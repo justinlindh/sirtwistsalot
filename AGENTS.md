@@ -1,0 +1,73 @@
+# Working on Sir Twists-a-Lot
+
+A Rubik's cube machine: Raspberry Pi 5, Pico 2, two cameras, six steppers. This guide is for coding agents and people alike.
+
+Read `docs/spec.md` before changing behavior. It is the authority on what the software does, and section 5 on safety. If code and spec disagree, fix one of them in the same change. For wiring, the build guide in the [3D design](https://claude.ai/artifact/3R4xdr6PnHCqUwSbXdvS4C) wins.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `make check` | Everything that must pass before a merge |
+| `make rust`, `make pico`, `make web` | Each part of it alone |
+| `make types` | Regenerates the TypeScript types. Run it after changing `crates/api` or `crates/types` |
+| `cargo test -p twist-cube` | The tests of one crate |
+| `cargo run --bin sirtwist -- serve --mock` | The whole program with no hardware |
+
+## Where things live
+
+| Path | Owns | Notes |
+|---|---|---|
+| `crates/types` | Faces, turns, inputs, stop reasons | `no_std` |
+| `crates/protocol` | Messages between Pi and Pico, and their framing | `no_std` |
+| `crates/motion` | How long turns take, and when each step happens | `no_std` |
+| `crates/controller` | Safety rules, square tracking, ring colors | `no_std`. Runs on the Pico and in the mock |
+| `crates/cube`, `crates/solver` | Cube state, notation, finding turns | |
+| `crates/vision` | Pictures to stickers | Knows nothing of cameras |
+| `crates/machine` | Runs, settings, calibration, hardware traits | |
+| `crates/sim` | Mock Pico, mock cameras, scenarios | |
+| `crates/camera` | The real cameras, through libcamera | Left out of builds without it |
+| `crates/api` | Every type the web page sees | |
+| `crates/server` | HTTP, WebSocket, storage, the `sirtwist` program | |
+| `web/` | The web page | `src/lib/api` is generated. Never edit it |
+| `firmware/` | The Pico program | Thin. Logic belongs in the crates above |
+
+## Rules that must hold
+
+- **Safety lives in `crates/controller`, and nowhere else.** No message may switch a rule off. Each rule has a test named after it, such as `s2_...`, that fails without the rule.
+- **The Pi never times steps.** It sends a whole run, and the Pico carries it out.
+- **Nothing above `crates/machine/src/hardware.rs` knows whether the machine is real.** If mock mode needs a special case there, the traits are wrong.
+- **The mock's true cube reaches the software only through pictures.** No shortcuts, even in tests of whole runs.
+- **`types`, `protocol`, `api` and the hardware traits are contracts.** Say so in the pull request when you change one, and raise `PROTOCOL_VERSION` when a message changes.
+
+## Easy to get wrong
+
+- Messages to the Pico are encoded with `postcard`, which can't read enums tagged with `#[serde(tag = ...)]`. That form is fine in `api`, but never in `types` or `protocol`.
+- `ts-rs` turns 64-bit numbers into `bigint`, but JSON delivers plain numbers. Mark such fields `#[ts(type = "number")]`.
+- There are two face orders: `Face::ALL` for stickers, and `Face::MOTORS` for pins and per-motor arrays. Use `index()` and `motor()`, never a cast.
+- A quarter turn is 50 full steps, or 12.5 electrical cycles. After an odd number of them, square sits half a cycle further on.
+- The FAULT input also reads as a fault whenever the loop is open.
+- In the mock's `World`, a tip stands at `turning + tip_error`. Don't put the same angle in both.
+- `vision::read` takes the centers as known, so a cube loaded half a turn round looks possible. Only `check_loading` can catch it, and it needs the long exposures.
+- The Pico forgets its settings when it restarts. It sends `HelloAck` unasked, and refuses most commands until it gets `Hello` and `Configure` again.
+
+## Tests
+
+- Tests come with the code. A bug fix starts with a test that fails.
+- Simulated or paused clocks, never long sleeps.
+- Random tests print their seed.
+- Mark slow tests `#[ignore]`, and say how to run them.
+- Look at the web page in a real browser, at phone and desktop width, before calling it done.
+- Never claim that something works without the command you ran and what it printed.
+
+## Style
+
+- `cargo fmt`, and no Clippy warnings. TypeScript in strict mode.
+- Comments say what the code does and why, for a reader who knows nothing of its history. Keep them short. No dates, changelogs, measured results or names of computers.
+- Text for users is plain and short: what happened, then what to do.
+
+## Git
+
+- Branch, then pull request. Never commit to `main`.
+- One topic per pull request. Leave unrelated files alone.
+- Before a branch is pushed, rebase it on `main`. After that, merge `main` into it instead.

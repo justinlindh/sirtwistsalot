@@ -18,9 +18,11 @@ twist-protocol.workspace = true
 twist-types.workspace = true
 twist-vision.workspace = true
 async-trait.workspace = true
+rand.workspace = true
 jpeg-encoder.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 png.workspace = true

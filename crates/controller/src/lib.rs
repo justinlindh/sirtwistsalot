@@ -1,2 +1,876 @@
 //! The machine's safety rules, square tracking and ring colors. Runs on the Pico and in the mock.
+//!
+//! [`Controller`] is a plain state machine. It touches no pins, clocks or flash. Whatever wraps it, the
+//! firmware or the mock, does this:
+//!
+//! 1. Calls [`Controller::update`] at once when an input changes, and at least every 0.5 ms. If the loop
+//!    or FAULT was low for a moment since the last call, it passes that on, however short it was.
+//! 2. Applies [`Controller::outputs`] after every call to any method, before anything else. When
+//!    `motors_on` goes false it stops the STEP pulses too.
+//! 3. Takes [`Controller::next_movement`] right after that, and starts it at once. The first one after the
+//!    motors go on has to finish its pulses within 0.3 ms.
+//! 4. Reports each movement's end, with [`Controller::movement_finished`] when all its time has passed, or
+//!    with [`Controller::movement_cut`] when the motors went off before that. It calls `update` with fresh
+//!    inputs just before, since the next movement may start right away.
+//! 5. Writes [`Controller::next_save`] to flash and reports with [`Controller::saved`]. The motors are
+//!    always off meanwhile, and stay off until the report.
+//! 6. Sends everything from [`Controller::next_event`] to the Pi.
+//! 7. Feeds the hardware watchdog only after `update` has returned, never from an interrupt or a timer.
+//!
+//! All moments are microseconds on one clock that never goes back.
 #![no_std]
+
+use heapless::{Deque, String};
+use twist_motion::{Drive, Limits, Movement, QUARTER_UNITS, Rate};
+use twist_protocol::{
+    Config, FromPico, LogLevel, MAX_STEPS, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico,
+};
+use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopReason, Tips};
+
+mod button;
+mod square;
+
+use button::{Button, Times};
+pub use square::Saved;
+use square::Square;
+
+/// The motors may go on from this voltage up.
+pub const START_MV: u32 = 22_000;
+/// Below this the motor power counts as gone.
+pub const STOP_MV: u32 = 19_500;
+/// Below this the drivers have surely lost their phase. Above it they may still hold one.
+const DRIVERS_RESET_MV: u32 = 5_000;
+/// The motor switch must have dropped the voltage by this long after the loop opens.
+const STUCK_US: u64 = 5_000_000;
+/// The drivers may report a fault for this long after the loop closes, while they wake.
+const FAULT_WAKE_US: u64 = 1_000_000;
+/// The FAULT line can fall slightly before the loop input does. The loop is the real reason then.
+const REASON_US: u64 = 5_000;
+
+const SILENT_US: u64 = 500_000;
+/// After this long without the Pi, no program is running.
+const PROGRAM_GONE_US: u64 = 2_000_000;
+
+/// The motors hold still this long after a calibration move.
+const HOLD_US: u64 = 2_000_000;
+/// Lets the current rise and the tips settle after the motors go on.
+const SETTLE_AFTER_ALIGN_US: u32 = 2_000;
+/// A movement this overdue will never end.
+const OVERDUE_US: u64 = 2_000_000;
+
+/// One press always allows a run to start this long after it, and a repeat after the run. That leaves time
+/// to read and plan, also when web runs need a press each.
+const GRACE_US: u64 = 30_000_000;
+
+const STATUS_US: u64 = 50_000;
+const BLINK_US: u64 = 250_000;
+const MAX_LIGHTS_MS: u32 = 120_000;
+const MAX_ARM_MS: u32 = 30 * 60 * 1000;
+const MAX_SETTLE_MS: u16 = 1_000;
+const MAX_BACKOFF_DEG: f32 = 10.0;
+
+/// The levels of the output pins. All false is safe.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outputs {
+    /// ENABLE is this, inverted.
+    pub motors_on: bool,
+    pub lights: bool,
+    pub ring_red: bool,
+    pub ring_green: bool,
+    pub ring_blue: bool,
+}
+
+/// Rules S1 to S3: whether anything may move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gate {
+    /// The loop is open.
+    Open,
+    /// The loop is closed, but power or a driver isn't ready.
+    Waiting {
+        since: u64,
+    },
+    Ready,
+    Stopped {
+        reason: StopReason,
+        needs_lid: bool,
+        at: u64,
+        /// Something was moving.
+        cut_short: bool,
+    },
+    SwitchStuck,
+}
+
+struct Run {
+    id: u32,
+    speed: Speed,
+    steps: heapless::Vec<Step, MAX_STEPS>,
+    done: u8,
+}
+
+#[allow(clippy::large_enum_variant)] // There is no heap to box a run on.
+enum Job {
+    Run(Run),
+    Jog { face: Face, microsteps: i32 },
+}
+
+struct Moving {
+    movement: Movement,
+    aligning: bool,
+    /// The drivers lost their phase after this movement began.
+    forgot: bool,
+    overdue_at: u64,
+}
+
+/// A run that was cut short, until the Pi is told.
+struct Ended {
+    run: u32,
+    steps_done: u8,
+    reason: StopReason,
+    at: u64,
+}
+
+/// What the Pi hears of at once, instead of at the next regular status.
+type Shown = (bool, bool, bool, SafetyState, Ring, bool, bool, bool);
+
+pub struct Controller {
+    now: u64,
+    inputs: Inputs,
+    gate: Gate,
+    /// When the loop opened. `None` while it's closed.
+    open_since: Option<u64>,
+    button: Button,
+    /// The last press of Start or the end of the last job, if web runs may follow it.
+    armed_at: Option<u64>,
+
+    firmware: String<32>,
+    reset: ResetReason,
+    config: Option<Config>,
+    /// The Pi speaks this version.
+    greeted: bool,
+    heard_at: u64,
+    answered: Option<(u16, Result<(), Refusal>)>,
+    /// The Pi went silent during this job.
+    link_lost: bool,
+    activity: Activity,
+
+    square: Square,
+    loaded: Option<Run>,
+    job: Option<Job>,
+    motors_on: bool,
+    /// Also set while the motors are off again, until it's known how far they got.
+    moving: Option<Moving>,
+    /// Not yet handed over.
+    next: Option<Movement>,
+    hold_until: u64,
+    ended: Option<Ended>,
+
+    flash: Option<Saved>,
+    saving: Option<Saved>,
+    next_save: Option<Saved>,
+    save_after: u64,
+
+    lights_until: u64,
+    ring: Ring,
+    ring_since: u64,
+    events: Deque<FromPico, 24>,
+    shown: Option<Shown>,
+    status_at: u64,
+}
+
+impl Controller {
+    /// `saved` is what flash holds, or `None` if that is blank or damaged.
+    pub fn new(now: u64, inputs: Inputs, saved: Option<Saved>, reset: ResetReason, firmware: &str) -> Self {
+        let square = Square::new(saved);
+        let mut controller = Controller {
+            now,
+            inputs,
+            gate: Gate::Open,
+            open_since: None,
+            button: Button::new(now, inputs.start_pressed),
+            armed_at: None,
+            firmware: String::try_from(firmware).unwrap_or_default(),
+            reset,
+            config: None,
+            greeted: false,
+            heard_at: now,
+            answered: None,
+            link_lost: false,
+            activity: Activity::Idle,
+            square,
+            loaded: None,
+            job: None,
+            motors_on: false,
+            moving: None,
+            next: None,
+            hold_until: 0,
+            ended: None,
+            flash: saved,
+            saving: None,
+            next_save: None,
+            save_after: 0,
+            lights_until: 0,
+            ring: Ring::Dark,
+            ring_since: now,
+            events: Deque::new(),
+            shown: None,
+            status_at: now,
+        };
+        // Tells the Pi that a restart has lost its settings.
+        controller.tell(controller.hello());
+        controller.step();
+        controller
+    }
+
+    pub fn update(&mut self, now: u64, inputs: Inputs) {
+        self.now = self.now.max(now);
+        self.inputs = inputs;
+        self.step();
+    }
+
+    /// Acts on a command from the Pi and queues the answer. A repeat gets the same answer again.
+    ///
+    /// A tip that the cameras see out of square is a slip as well (S6). The Pi says so by moving it with
+    /// `Jog`, and then square is unknown until `ConfirmSquare`. The cameras can only judge tips that the
+    /// motors have held since the slip, so `ConfirmSquare` and `SetSquare` are refused with `NotReady`
+    /// until a `Jog` has switched the motors on. A `Jog` by zero does only that.
+    pub fn command(&mut self, now: u64, seq: u16, command: ToPico) {
+        self.now = self.now.max(now);
+        self.heard_at = self.now;
+        let hello = matches!(command, ToPico::Hello { .. });
+        let answer = match self.answered {
+            // Harmless to repeat, and may come between a command and its repeat.
+            _ if command == ToPico::Heartbeat => Ok(()),
+            // A new program starts numbering afresh, so its greeting is never a repeat.
+            Some((last, answer)) if last == seq && !hello => answer,
+            _ => {
+                let answer = self.obey(command);
+                self.answered = Some((seq, answer));
+                answer
+            }
+        };
+        self.tell(match answer {
+            Ok(()) => FromPico::Ack { seq },
+            Err(why) => FromPico::Refused { seq, why },
+        });
+        if hello {
+            self.tell(self.hello());
+        }
+        self.step();
+    }
+
+    /// The movement ran to its end, waiting time included.
+    pub fn movement_finished(&mut self, now: u64) {
+        self.movement_ended(now, [u32::MAX; 6]);
+    }
+
+    /// The motors went off before the movement's end, after this many pulses of each motor.
+    pub fn movement_cut(&mut self, now: u64, pulses: [u32; 6]) {
+        // Without a stop from here, the pulses broke off by themselves.
+        if self.motors_on && self.moving.is_some() {
+            self.stop(StopReason::DriverFault);
+        }
+        self.movement_ended(now, pulses);
+    }
+
+    /// The write from [`next_save`](Self::next_save) is over.
+    pub fn saved(&mut self, now: u64, worked: bool) {
+        self.now = self.now.max(now);
+        if let Some(saved) = self.saving.take() {
+            self.flash = worked.then_some(saved);
+            if !worked {
+                self.log(LogLevel::Error, "Couldn't save where the motors stand. Trying again.");
+                self.save_after = self.now + 1_000_000;
+            }
+        }
+        self.step();
+    }
+
+    pub fn outputs(&self) -> Outputs {
+        let lit = !matches!(self.ring, Ring::BlueBlink | Ring::WhiteBlink)
+            || ((self.now - self.ring_since) / BLINK_US).is_multiple_of(2);
+        let (red, green, blue) = match self.ring {
+            Ring::Dark => (false, false, false),
+            Ring::Blue | Ring::BlueBlink => (false, false, true),
+            Ring::Purple => (true, false, true),
+            Ring::White | Ring::WhiteBlink => (true, true, true),
+            Ring::Green => (false, true, false),
+            Ring::Red => (true, false, false),
+        };
+        Outputs {
+            motors_on: self.motors_on,
+            lights: self.lights_on(),
+            ring_red: red && lit,
+            ring_green: green && lit,
+            ring_blue: blue && lit,
+        }
+    }
+
+    /// Something to start now.
+    pub fn next_movement(&mut self) -> Option<Movement> {
+        self.next.take()
+    }
+
+    /// Something to write to flash now.
+    pub fn next_save(&mut self) -> Option<Saved> {
+        self.next_save.take()
+    }
+
+    /// Something to send to the Pi. A status comes last, so it is always up to date.
+    pub fn next_event(&mut self) -> Option<FromPico> {
+        if let Some(event) = self.events.pop_front() {
+            return Some(event);
+        }
+        let status = self.status();
+        let shown = (
+            status.inputs.loop_closed,
+            status.inputs.fault,
+            status.inputs.start_pressed,
+            status.safety,
+            status.ring,
+            status.motors_on,
+            status.lights_on,
+            status.square_known,
+        );
+        if self.shown == Some(shown) && self.now < self.status_at + STATUS_US {
+            return None;
+        }
+        self.shown = Some(shown);
+        self.status_at = self.now;
+        Some(FromPico::Status(status))
+    }
+
+    pub fn status(&self) -> Status {
+        Status {
+            inputs: Inputs { start_pressed: self.button.is_down(), ..self.inputs },
+            safety: self.safety(),
+            ring: self.ring,
+            motors_on: self.motors_on,
+            lights_on: self.lights_on(),
+            armed_ms_left: self.armed_ms_left(),
+            square_known: self.square.known(),
+        }
+    }
+
+    fn safety(&self) -> SafetyState {
+        match self.gate {
+            Gate::Open => SafetyState::Open,
+            Gate::Waiting { .. } => SafetyState::NoPower,
+            Gate::Ready if self.job.is_some() => SafetyState::Moving,
+            Gate::Ready if self.armed_ms_left() > 0 => SafetyState::Armed,
+            Gate::Ready => SafetyState::Ready,
+            Gate::Stopped { reason, needs_lid, .. } => SafetyState::Stopped { reason, needs_lid },
+            Gate::SwitchStuck => SafetyState::SwitchStuck,
+        }
+    }
+
+    fn lights_on(&self) -> bool {
+        self.now < self.lights_until
+    }
+
+    // ---- Every call ends here ----
+
+    fn step(&mut self) {
+        self.watch_gate();
+        self.watch_link();
+        self.watch_button();
+        self.watch_motors();
+        self.save();
+        self.begin();
+        self.report_end();
+        let ring = self.ring_color();
+        if ring != self.ring {
+            self.ring = ring;
+            self.ring_since = self.now;
+        }
+    }
+
+    /// Power and drivers as the motors need them before they go on.
+    fn may_go_on(&self) -> bool {
+        self.inputs.loop_closed && self.inputs.motor_mv >= START_MV && !self.inputs.fault
+    }
+
+    fn watch_gate(&mut self) {
+        let Inputs { loop_closed, motor_mv, fault, .. } = self.inputs;
+        if !loop_closed || motor_mv < DRIVERS_RESET_MV {
+            self.square.drivers_forgot();
+            if let Some(m) = &mut self.moving {
+                m.forgot = true;
+            }
+        }
+        if !loop_closed {
+            self.square.let_go();
+            let since = *self.open_since.get_or_insert(self.now);
+            match self.gate {
+                Gate::Open | Gate::SwitchStuck => {}
+                Gate::Waiting { .. } => self.gate = Gate::Open,
+                Gate::Ready => self.stop(StopReason::LoopOpened),
+                Gate::Stopped { reason: StopReason::LoopOpened, .. } => {}
+                Gate::Stopped { at, cut_short: true, .. } if self.now - at <= REASON_US => {
+                    let reason = StopReason::LoopOpened;
+                    self.gate = Gate::Stopped { reason, needs_lid: false, at, cut_short: true };
+                    if let Some(ended) = &mut self.ended {
+                        ended.reason = reason;
+                    }
+                }
+                Gate::Stopped { .. } => self.gate = Gate::Open,
+            }
+            if self.now - since >= STUCK_US && motor_mv > STOP_MV {
+                self.gate = Gate::SwitchStuck;
+            }
+            return;
+        }
+        self.open_since = None;
+        match self.gate {
+            Gate::Open | Gate::Stopped { reason: StopReason::LoopOpened, .. } => {
+                if matches!(self.activity, Activity::Solved | Activity::Failed) {
+                    self.activity = Activity::Idle;
+                }
+                self.gate = Gate::Waiting { since: self.now };
+                self.watch_waiting(self.now);
+            }
+            Gate::Waiting { since } => self.watch_waiting(since),
+            Gate::Ready | Gate::Stopped { needs_lid: false, .. } => {
+                if fault {
+                    self.stop(StopReason::DriverFault);
+                } else if motor_mv < STOP_MV {
+                    self.stop(StopReason::PowerLost);
+                }
+            }
+            Gate::Stopped { .. } | Gate::SwitchStuck => {}
+        }
+    }
+
+    fn watch_waiting(&mut self, since: u64) {
+        let stopped = |reason| Gate::Stopped { reason, needs_lid: true, at: self.now, cut_short: false };
+        if !self.square.drivers_known() {
+            // The Pico restarted, but the drivers may be holding a phase it knows nothing of. Only opening
+            // the loop is sure to reset them.
+            self.gate = stopped(StopReason::PowerLost);
+        } else if self.may_go_on() {
+            self.gate = Gate::Ready;
+        } else if self.inputs.fault && self.inputs.motor_mv >= START_MV && self.now - since >= FAULT_WAKE_US {
+            self.gate = stopped(StopReason::DriverFault);
+        }
+    }
+
+    fn watch_link(&mut self) {
+        let silent = self.now - self.heard_at;
+        if self.job.is_some() {
+            self.link_lost |= silent >= SILENT_US;
+        } else if silent >= PROGRAM_GONE_US {
+            self.armed_at = None;
+            self.loaded = None;
+        }
+    }
+
+    fn program_runs(&self) -> bool {
+        self.greeted && self.now - self.heard_at < PROGRAM_GONE_US
+    }
+
+    fn watch_button(&mut self) {
+        let clear = match self.gate {
+            Gate::Ready => true,
+            Gate::Stopped { reason: StopReason::LoopOpened, .. } => false,
+            Gate::Stopped { needs_lid, .. } => !needs_lid && self.may_go_on(),
+            _ => false,
+        };
+        let counts = clear && self.job.is_none() && self.program_runs();
+        let ms = |ms: u16| u64::from(ms) * 1000;
+        let times = self.config.as_ref().map_or(Times { hold_us: 1_000_000, stuck_us: 5_000_000 }, |c| {
+            Times { hold_us: ms(c.hold_ms), stuck_us: ms(c.stuck_ms) }
+        });
+        let mut presses = heapless::Vec::<Press, 4>::new();
+        self.button.update(self.now, self.inputs.start_pressed, counts, &times, |p| {
+            // At most two at once.
+            let _ = presses.push(p);
+        });
+        for press in presses {
+            if matches!(press, Press::Tap | Press::Hold) {
+                self.gate = Gate::Ready;
+                self.armed_at = Some(self.now);
+            }
+            self.tell(FromPico::StartButton(press));
+        }
+    }
+
+    fn watch_motors(&mut self) {
+        if !self.motors_on {
+            return;
+        }
+        match &self.moving {
+            Some(m) if self.now >= m.overdue_at => {
+                self.log(LogLevel::Error, "A movement never ended.");
+                self.stop(StopReason::DriverFault);
+            }
+            None if self.job.is_none() && self.now >= self.hold_until => self.motors_on = false,
+            _ => {}
+        }
+    }
+
+    // ---- Moving ----
+
+    /// Motors off now, and everything that was going to happen is forgotten.
+    fn stop(&mut self, reason: StopReason) {
+        self.motors_on = false;
+        if self.next.take().is_some() {
+            // Never handed over, so nothing has moved.
+            self.moving = None;
+        } else if self.moving.is_some() {
+            self.square.slip();
+        }
+        let cut_short = self.job.is_some();
+        match self.job.take() {
+            Some(Job::Run(run)) => {
+                self.ended = Some(Ended { run: run.id, steps_done: run.done, reason, at: self.now });
+            }
+            Some(Job::Jog { .. }) => self.log(LogLevel::Warn, "A calibration move was cut short."),
+            None => {}
+        }
+        self.loaded = None;
+        self.armed_at = None;
+        self.activity = Activity::Idle;
+        self.button.ignore();
+        self.gate = match reason {
+            StopReason::LoopOpened if !cut_short => Gate::Open,
+            StopReason::Requested if !cut_short => self.gate,
+            _ => {
+                // A tripped driver stays off until the loop opens, and low voltage may have reset them all.
+                let needs_lid = matches!(reason, StopReason::PowerLost | StopReason::DriverFault);
+                Gate::Stopped { reason, needs_lid, at: self.now, cut_short }
+            }
+        };
+    }
+
+    /// Starts a waiting job once flash holds the mark that something is moving.
+    fn begin(&mut self) {
+        if self.job.is_none() || self.moving.is_some() {
+            return;
+        }
+        if self.motors_on {
+            return self.move_on();
+        }
+        if self.saving.is_some() || self.flash.is_none_or(|f| f.square) {
+            return;
+        }
+        if self.link_lost {
+            return self.stop(StopReason::LinkLost);
+        }
+        if !self.may_go_on() {
+            return self.stop(StopReason::PowerLost);
+        }
+        self.motors_on = true;
+        let units = self.square.misalignment(self.microsteps());
+        self.start(Movement::align(units, SETTLE_AFTER_ALIGN_US), true);
+    }
+
+    fn start(&mut self, movement: Movement, aligning: bool) {
+        let overdue_at = self.now + movement.lasts_ns() / 1000 + OVERDUE_US;
+        self.next = Some(movement.clone());
+        self.moving = Some(Moving { movement, aligning, forgot: false, overdue_at });
+    }
+
+    fn movement_ended(&mut self, now: u64, pulses: [u32; 6]) {
+        self.now = self.now.max(now);
+        if let Some(m) = self.moving.take() {
+            self.next = None;
+            let units = m.movement.units_after(pulses);
+            if m.aligning {
+                self.square.aligned(units);
+            } else {
+                self.square.turned(units);
+            }
+            if m.forgot {
+                self.square.drivers_forgot();
+            }
+            if self.motors_on {
+                if m.aligning {
+                    self.square.all_held();
+                } else {
+                    self.step_done();
+                }
+                self.move_on();
+            }
+        }
+        self.step();
+    }
+
+    fn step_done(&mut self) {
+        match &mut self.job {
+            Some(Job::Run(run)) => {
+                let (step, run) = (run.done, {
+                    run.done += 1;
+                    run.id
+                });
+                self.tell(FromPico::StepDone { run, step, at_us: self.now });
+            }
+            Some(Job::Jog { face, .. }) => {
+                let face = *face;
+                self.job = None;
+                self.armed_at = Some(self.now);
+                self.hold_until = self.now + HOLD_US;
+                self.tell(FromPico::JogDone { face });
+                if self.link_lost {
+                    self.stop(StopReason::LinkLost);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The next movement of the job, now that the motors are on and stand still.
+    fn move_on(&mut self) {
+        let microsteps = self.microsteps();
+        let config = self.config.as_ref();
+        let limits = Limits::for_tips(config.map_or(Tips::Corner, |c| c.tips));
+        let forward = |face: Face| if config.is_some_and(|c| c.reversed[face.motor()]) { -1 } else { 1 };
+        let (movement, starts) = match &self.job {
+            None => return,
+            Some(Job::Run(run)) => {
+                let Some(step) = run.steps.get(usize::from(run.done)) else {
+                    let run = run.id;
+                    self.job = None;
+                    self.motors_on = false;
+                    self.armed_at = (!self.link_lost).then_some(self.now);
+                    return self.tell(FromPico::RunFinished { run, at_us: self.now });
+                };
+                if self.link_lost {
+                    return self.stop(StopReason::LinkLost);
+                }
+                let Speed { speed, accel, settle_ms, backoff_deg } = run.speed;
+                let backoff = if backoff_deg > 0.0 { backoff_deg.min(MAX_BACKOFF_DEG) } else { 0.0 };
+                let drives = step.turns().map(|t| {
+                    let quarters = i32::from(t.amount.quarters()) * forward(t.face);
+                    Drive::quarters(t.face.motor(), quarters, microsteps, backoff)
+                });
+                let drives: heapless::Vec<Drive, 2> = drives.collect();
+                let settle_ms = settle_ms.min(MAX_SETTLE_MS);
+                let movement = Movement::turn(microsteps, &drives, limits.hold(speed, accel), settle_ms);
+                (movement, (run.done == 0).then_some(run.id))
+            }
+            Some(Job::Jog { face, microsteps: far }) => {
+                let far = far * forward(*face);
+                let drive = Drive { motor: face.motor(), microsteps: far, backoff: 0 };
+                (Movement::turn(microsteps, &[drive], Rate::SLOWEST, 0), None)
+            }
+        };
+        if let Some(run) = starts {
+            self.tell(FromPico::RunStarted { run, at_us: self.now });
+        }
+        self.start(movement, false);
+    }
+
+    fn microsteps(&self) -> u8 {
+        self.config.as_ref().map_or(1, |c| c.microsteps)
+    }
+
+    /// Tells the Pi about a run that was cut short, once its last movement has been counted and the reason
+    /// is certain.
+    fn report_end(&mut self) {
+        if self.moving.is_none()
+            && let Some(ended) = self.ended.take_if(|e| self.now - e.at >= REASON_US)
+        {
+            let Ended { run, steps_done, reason, .. } = ended;
+            self.tell(FromPico::RunStopped { run, steps_done, reason });
+        }
+    }
+
+    /// Keeps flash up to date, but only while the motors are off, since a write can hold up everything else.
+    fn save(&mut self) {
+        if self.motors_on || self.moving.is_some() || self.saving.is_some() || self.now < self.save_after {
+            return;
+        }
+        let wanted = self.square.to_save(self.job.is_some());
+        if !self.flash.is_some_and(|f| wanted.same(&f)) {
+            self.saving = Some(wanted);
+            self.next_save = Some(wanted);
+        }
+    }
+
+    // ---- Commands ----
+
+    fn obey(&mut self, command: ToPico) -> Result<(), Refusal> {
+        match command {
+            ToPico::Hello { protocol } => {
+                // The program restarted, so nobody follows this job any more.
+                self.link_lost = self.job.is_some();
+                self.armed_at = None;
+                self.loaded = None;
+                self.activity = Activity::Idle;
+                self.greeted = protocol == PROTOCOL_VERSION;
+                return if self.greeted { Ok(()) } else { Err(Refusal::ProtocolMismatch) };
+            }
+            ToPico::Stop => {
+                self.stop(StopReason::Requested);
+                return Ok(());
+            }
+            _ if !self.greeted => return Err(Refusal::ProtocolMismatch),
+            _ => {}
+        }
+        match command {
+            ToPico::Hello { .. } | ToPico::Stop | ToPico::Heartbeat => {}
+            ToPico::Configure(config) => self.configure(config)?,
+            ToPico::LoadRun { run, speed, steps } => {
+                let config = self.config.as_ref().ok_or(Refusal::BadConfig)?;
+                let pairs = Limits::for_tips(config.tips).pairs;
+                if steps.is_empty() || !steps.iter().all(|s| s.is_valid() && (pairs || !s.is_pair())) {
+                    return Err(Refusal::BadStep);
+                }
+                self.loaded = Some(Run { id: run, speed, steps, done: 0 });
+            }
+            ToPico::StartRun { run } => {
+                self.may_move()?;
+                if !self.square.known() {
+                    return Err(Refusal::SquareUnknown);
+                }
+                let run = self.loaded.take_if(|r| r.id == run).ok_or(Refusal::NoSuchRun)?;
+                self.begin_job(Job::Run(run));
+            }
+            ToPico::Jog { face, microsteps } => {
+                self.may_move()?;
+                let config = self.config.as_ref().ok_or(Refusal::BadConfig)?;
+                let half_turn = 2 * QUARTER_UNITS as u32 / 32 * u32::from(config.microsteps);
+                if microsteps.unsigned_abs() > half_turn {
+                    return Err(Refusal::BadStep);
+                }
+                self.begin_job(Job::Jog { face, microsteps });
+            }
+            ToPico::SetSquare { face } => {
+                self.may_judge_square()?;
+                self.square.store(face.motor());
+            }
+            ToPico::ConfirmSquare => {
+                if !self.square.known() {
+                    self.may_judge_square()?;
+                    self.motors_on = false;
+                    self.square.confirm();
+                }
+            }
+            ToPico::Lights { ms } => {
+                self.lights_until = self.now + u64::from(ms.min(MAX_LIGHTS_MS)) * 1000;
+            }
+            ToPico::Activity(activity) => self.activity = activity,
+        }
+        Ok(())
+    }
+
+    fn configure(&mut self, config: Config) -> Result<(), Refusal> {
+        if self.is_busy() {
+            return Err(Refusal::Busy);
+        }
+        let ok = matches!(config.microsteps, 1 | 2 | 4 | 8 | 16 | 32)
+            && (500..=2000).contains(&config.hold_ms)
+            && (3000..=10_000).contains(&config.stuck_ms)
+            && config.arm_ms <= MAX_ARM_MS;
+        if !ok {
+            return Err(Refusal::BadConfig);
+        }
+        self.motors_on = false;
+        self.loaded = None;
+        self.square.fit(config.tips);
+        self.config = Some(config);
+        Ok(())
+    }
+
+    /// Something moves, is about to, or was cut and hasn't been counted yet.
+    fn is_busy(&self) -> bool {
+        self.job.is_some() || self.moving.is_some()
+    }
+
+    fn may_move(&self) -> Result<(), Refusal> {
+        if self.is_busy() {
+            return Err(Refusal::Busy);
+        }
+        if self.gate != Gate::Ready || !self.may_go_on() {
+            return Err(Refusal::NotReady);
+        }
+        let limit = self.arm_us() + GRACE_US;
+        if self.armed_at.is_some_and(|at| self.now - at < limit) { Ok(()) } else { Err(Refusal::NotArmed) }
+    }
+
+    /// The cameras can only judge a phase that the motors have held.
+    fn may_judge_square(&self) -> Result<(), Refusal> {
+        if self.is_busy() {
+            Err(Refusal::Busy)
+        } else if !self.square.is_held() {
+            Err(Refusal::NotReady)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn begin_job(&mut self, job: Job) {
+        self.job = Some(job);
+        self.link_lost = false;
+        self.button.ignore();
+        // The ring is white from here on. Afterwards it shows what the Pi does next.
+        if self.activity != Activity::Reading {
+            self.activity = Activity::Idle;
+        }
+    }
+
+    fn arm_us(&self) -> u64 {
+        self.config.as_ref().map_or(0, |c| u64::from(c.arm_ms) * 1000)
+    }
+
+    /// Web runs are allowed for this much longer. The time starts over after each job.
+    fn armed_ms_left(&self) -> u32 {
+        if self.gate != Gate::Ready {
+            return 0;
+        }
+        let used = if self.job.is_some() { 0 } else { self.now - self.armed_at.unwrap_or(0) };
+        self.armed_at.map_or(0, |_| (self.arm_us().saturating_sub(used) / 1000) as u32)
+    }
+
+    // ---- Ring ----
+
+    fn ring_color(&self) -> Ring {
+        let asked = self.activity == Activity::WaitingForStart;
+        match self.gate {
+            Gate::SwitchStuck => Ring::Red,
+            // A web action can only wait here for the press that clears the stop.
+            Gate::Stopped { needs_lid: false, reason, .. }
+                if asked && reason != StopReason::LoopOpened && self.program_runs() =>
+            {
+                Ring::BlueBlink
+            }
+            Gate::Stopped { .. } => Ring::Red,
+            Gate::Open | Gate::Waiting { .. } => Ring::Dark,
+            Gate::Ready if self.job.is_some() => Ring::White,
+            // Red stays if the Pi hangs.
+            Gate::Ready if !self.program_runs() && self.activity != Activity::Failed => Ring::Dark,
+            Gate::Ready if self.button.is_held() => Ring::Purple,
+            Gate::Ready => match self.activity {
+                Activity::Idle => Ring::Blue,
+                Activity::WaitingForStart => Ring::BlueBlink,
+                Activity::AboutToMove => Ring::WhiteBlink,
+                Activity::Reading => Ring::White,
+                Activity::Solved => Ring::Green,
+                Activity::Failed => Ring::Red,
+            },
+        }
+    }
+
+    // ---- Events ----
+
+    fn tell(&mut self, event: FromPico) {
+        if self.events.is_full() {
+            // Only when the wrapper stopped sending. The latest news matters most.
+            self.events.pop_front();
+        }
+        let _ = self.events.push_back(event);
+    }
+
+    fn hello(&self) -> FromPico {
+        FromPico::HelloAck {
+            protocol: PROTOCOL_VERSION,
+            firmware: self.firmware.clone(),
+            reset: self.reset,
+            square_known: self.square.known(),
+        }
+    }
+
+    fn log(&mut self, level: LogLevel, text: &str) {
+        let text = String::try_from(text).unwrap_or_default();
+        self.tell(FromPico::Log { level, text });
+    }
+}

@@ -1,0 +1,547 @@
+//! One group of tests for each safety rule in the spec, named after it.
+
+mod bench;
+
+use bench::*;
+use twist_controller::Saved;
+use twist_protocol::{Config, FromPico, Refusal, Speed, ToPico};
+use twist_types::{Activity, Amount, Face, Inputs, Ring, SafetyState, Step, StopReason, Tips, Turn};
+
+fn nothing_moves(b: &mut Bench, ms: u64) {
+    let movements = b.movements;
+    b.ms(ms);
+    assert_eq!(b.movements, movements, "something moved");
+    assert!(!b.motors_on());
+}
+
+fn run_stopped(b: &Bench) -> Option<(u8, StopReason)> {
+    b.events.iter().rev().find_map(|(_, e)| match e {
+        FromPico::RunStopped { steps_done, reason, .. } => Some((*steps_done, *reason)),
+        _ => None,
+    })
+}
+
+#[test]
+fn s1_nothing_moves_before_the_first_press() {
+    let mut b = Bench::new();
+    assert!(!b.motors_on());
+    b.close_lid();
+    assert_eq!(b.safety(), SafetyState::Ready);
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotArmed));
+    assert_eq!(b.send(ToPico::Jog { face: Face::R, microsteps: 8 }), Err(Refusal::NotArmed));
+    nothing_moves(&mut b, 5000);
+    b.tap();
+    b.run(FAST, four_turns());
+    assert_eq!(b.count(|e| matches!(e, FromPico::StepDone { .. })), 4);
+}
+
+#[test]
+fn s1_start_needs_the_loop_the_voltage_and_healthy_drivers() {
+    let good = Inputs { loop_closed: true, motor_mv: 22_000, fault: false, start_pressed: false };
+    let bad = [
+        Inputs { loop_closed: false, ..good },
+        Inputs { motor_mv: 21_999, ..good },
+        Inputs { fault: true, ..good },
+    ];
+    for inputs in bad {
+        let mut b = Bench::new();
+        b.set(|i| *i = inputs);
+        b.ms(100);
+        b.tap();
+        let ready = |e: &FromPico| matches!(e, FromPico::Status(s) if s.safety == SafetyState::Ready);
+        assert_eq!(b.count(ready), 0, "{inputs:?}");
+        assert_eq!(b.count(|e| matches!(e, FromPico::StartButton(_))), 0, "{inputs:?}");
+        assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotReady), "{inputs:?}");
+        nothing_moves(&mut b, 100);
+    }
+    let mut b = Bench::new();
+    b.set(|i| *i = good);
+    b.ms(100);
+    b.tap();
+    b.start(FAST, four_turns()).unwrap();
+}
+
+#[test]
+fn s1_low_voltage_keeps_the_motors_off_even_when_armed() {
+    let mut b = Bench::armed();
+    b.set(|i| i.motor_mv = 21_000);
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotReady));
+    b.set(|i| i.motor_mv = 24_000);
+    b.start(FAST, four_turns()).unwrap();
+    // It drops before the motors go on.
+    assert!(!b.motors_on());
+    b.set(|i| i.motor_mv = 21_000);
+    nothing_moves(&mut b, 1000);
+}
+
+#[test]
+fn s1_start_must_be_seen_released_and_acts_on_release() {
+    let mut b = Bench::new();
+    b.set(|i| i.start_pressed = true);
+    b.ms(100);
+    b.close_lid();
+    assert_eq!(b.safety(), SafetyState::Ready);
+    b.ms(200);
+    b.set(|i| i.start_pressed = false);
+    b.ms(100);
+    assert_eq!(b.safety(), SafetyState::Ready, "that press began before everything was in place");
+
+    // The same, but so shortly before that the contact may still have been bouncing.
+    b.open_lid();
+    b.set(|i| i.start_pressed = true);
+    b.ms(5);
+    b.close_lid();
+    b.set(|i| i.start_pressed = false);
+    b.ms(100);
+    assert_eq!(b.safety(), SafetyState::Ready);
+
+    b.set(|i| i.start_pressed = true);
+    b.ms(200);
+    assert_eq!(b.safety(), SafetyState::Ready, "still down");
+    b.set(|i| i.start_pressed = false);
+    b.ms(30);
+    assert_eq!(b.safety(), SafetyState::Armed);
+}
+
+#[test]
+fn s1_drivers_must_be_reset_after_a_restart() {
+    let mut b = Bench::armed();
+    b.run(FAST, vec![turn(Face::R, Amount::Cw)]);
+    b.ms(50);
+    // Only the Pico restarts. The drivers keep their phase, which it can't know.
+    b.controller = twist_controller::Controller::new(
+        b.now,
+        b.inputs,
+        b.flash,
+        twist_protocol::ResetReason::Watchdog,
+        "bench",
+    );
+    b.greet();
+    b.tap();
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotReady));
+    b.cycle_lid();
+    b.tap();
+    b.run(FAST, four_turns());
+    assert!(b.is_square());
+}
+
+/// A name, what happens, the reason to expect, and whether the lid must be opened afterwards.
+type Stop = (&'static str, fn(&mut Inputs), StopReason, bool);
+
+fn stops() -> [Stop; 3] {
+    [
+        ("loop", |i| i.loop_closed = false, StopReason::LoopOpened, false),
+        ("fault", |i| i.fault = true, StopReason::DriverFault, true),
+        ("voltage", |i| i.motor_mv = 19_499, StopReason::PowerLost, true),
+    ]
+}
+
+#[test]
+fn s2_every_stop_turns_the_motors_off_at_once() {
+    for (name, change, reason, needs_lid) in stops() {
+        let mut b = Bench::mid_turn();
+        assert!(b.motors_on());
+        b.set(change);
+        assert!(!b.motors_on(), "{name}");
+        assert_eq!(b.safety(), Bench::stopped(reason, needs_lid), "{name}");
+        assert_eq!(b.ring(), Ring::Red, "{name}");
+        b.ms(10);
+        assert_eq!(run_stopped(&b), Some((0, reason)), "{name}");
+    }
+}
+
+#[test]
+fn s2_a_stop_forgets_the_run_and_needs_a_new_press() {
+    for (name, change, ..) in stops() {
+        let mut b = Bench::mid_turn();
+        b.send(ToPico::LoadRun { run: 2, speed: FAST, steps: four_turns().into_iter().collect() }).unwrap();
+        b.set(change);
+        b.ms(20);
+        // Everything is well again right away.
+        b.set(|i| *i = Inputs { loop_closed: true, motor_mv: 24_000, fault: false, start_pressed: false });
+        nothing_moves(&mut b, 3000);
+        b.cycle_lid();
+        nothing_moves(&mut b, 3000);
+        assert_eq!(b.send(ToPico::StartRun { run: 2 }), Err(Refusal::NotArmed), "{name}");
+        b.tap();
+        b.jog(Face::R, 0);
+        b.send(ToPico::ConfirmSquare).unwrap();
+        assert_eq!(b.send(ToPico::StartRun { run: 2 }), Err(Refusal::NoSuchRun), "{name}");
+    }
+}
+
+#[test]
+fn s2_a_stop_ends_arming_even_when_nothing_moves() {
+    for (name, change, ..) in stops() {
+        let mut b = Bench::armed();
+        b.set(change);
+        b.ms(20);
+        b.cycle_lid();
+        assert_eq!(b.safety(), SafetyState::Ready, "{name}");
+        assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotArmed), "{name}");
+    }
+}
+
+#[test]
+fn s2_after_a_loss_of_power_the_lid_must_be_opened() {
+    let mut b = Bench::mid_turn();
+    b.set(|i| i.motor_mv = 0);
+    b.ms(1000);
+    b.set(|i| i.motor_mv = 24_000);
+    b.ms(1000);
+    b.tap();
+    assert_eq!(b.safety(), Bench::stopped(StopReason::PowerLost, true));
+    b.cycle_lid();
+    assert_eq!(b.safety(), SafetyState::Ready);
+    b.tap();
+    assert_eq!(b.safety(), SafetyState::Armed);
+}
+
+#[test]
+fn s2_a_fault_line_that_falls_just_before_the_loop_is_not_blamed() {
+    let mut b = Bench::mid_turn();
+    b.set(|i| i.fault = true);
+    b.us(100);
+    b.set(|i| i.loop_closed = false);
+    assert_eq!(b.safety(), Bench::stopped(StopReason::LoopOpened, false));
+    b.ms(10);
+    assert_eq!(run_stopped(&b), Some((0, StopReason::LoopOpened)));
+}
+
+#[test]
+fn s3_a_stuck_motor_switch_blocks_everything_until_power_is_removed() {
+    let mut b = Bench::ready();
+    b.set(|i| *i = Inputs { loop_closed: false, fault: true, ..*i });
+    b.ms(4900);
+    assert_eq!(b.safety(), SafetyState::Open);
+    assert_eq!(b.ring(), Ring::Dark);
+    b.ms(200);
+    assert_eq!(b.safety(), SafetyState::SwitchStuck);
+    assert_eq!(b.ring(), Ring::Red);
+
+    // Neither closing the lid nor the red button clears it.
+    b.close_lid();
+    b.tap();
+    assert_eq!(b.safety(), SafetyState::SwitchStuck);
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotReady));
+    b.open_lid();
+    b.ms(6000);
+    b.close_lid();
+    assert_eq!(b.safety(), SafetyState::SwitchStuck);
+
+    b.power_cut();
+    b.ms(50);
+    assert_eq!(b.safety(), SafetyState::Ready);
+}
+
+#[test]
+fn s3_a_switch_that_opens_in_time_is_fine() {
+    let mut b = Bench::ready();
+    b.set(|i| *i = Inputs { loop_closed: false, fault: true, ..*i });
+    b.ms(4000);
+    b.set(|i| i.motor_mv = 19_000);
+    b.ms(10_000);
+    assert_eq!(b.safety(), SafetyState::Open);
+}
+
+#[test]
+fn s4_an_odd_count_of_quarter_turns_moves_square_by_half_a_cycle() {
+    use Amount::*;
+    let mut b = Bench::armed();
+    let mut odd = false;
+    // After every run the drivers forget their phase, so only the count can tell where square is.
+    for amount in [Cw, Cw, Half, Ccw, Ccw, Ccw, Half, Cw] {
+        b.run(FAST, vec![turn(Face::F, amount)]);
+        b.ms(20);
+        odd ^= amount != Half;
+        let saved = b.flash.unwrap();
+        assert_eq!(saved.odd, [false, false, false, odd, false, false]);
+        assert_eq!(saved.phase, calibrated().phase);
+        assert!(saved.square);
+        b.cycle_lid();
+        b.tap();
+        assert!(b.is_square(), "after {amount:?}");
+    }
+}
+
+#[test]
+fn s4_the_counts_survive_a_power_cut() {
+    let mut b = Bench::armed();
+    b.run(FAST, vec![turn(Face::U, Amount::Cw), turn(Face::R, Amount::Cw)]);
+    b.ms(20);
+    b.power_cut();
+    b.cycle_lid();
+    b.tap();
+    assert!(b.square_known());
+    b.run(FAST, four_turns());
+    assert!(b.is_square());
+}
+
+#[test]
+fn s5_each_motor_is_at_its_phase_within_300_us() {
+    for microsteps in [8, 16, 32] {
+        let mut b = Bench::armed();
+        b.send(ToPico::Configure(Config { microsteps, ..config() })).unwrap();
+        assert_eq!(b.motors.map(|m| m.driver), [0; 6], "the open lid sent every driver home");
+        b.start(FAST, four_turns()).unwrap();
+        b.until("motors on", |b| b.motors_on());
+        b.us(300);
+        assert_eq!(b.motors.map(|m| m.driver), PHASES);
+        b.us(200);
+        assert!(b.is_square(), "a tip was pulled out of square");
+
+        // Now they stand at other phases, and forget them again.
+        b.until("the end", |b| !b.running());
+        b.run(FAST, vec![turn(Face::D, Amount::Cw)]);
+        let phases = b.motors.map(|m| m.driver);
+        assert_ne!(phases, PHASES);
+        b.ms(20);
+        b.cycle_lid();
+        b.tap();
+        b.start(FAST, four_turns()).unwrap();
+        b.until("motors on", |b| b.motors_on());
+        b.us(300);
+        assert_eq!(b.motors.map(|m| m.driver), phases);
+    }
+}
+
+#[test]
+fn s5_drivers_that_remember_are_left_alone() {
+    let mut b = Bench::armed();
+    for _ in 0..3 {
+        b.run(FAST, vec![turn(Face::R, Amount::Cw)]);
+        let before = b.motors.map(|m| m.driver);
+        b.start(FAST, vec![turn(Face::R, Amount::Cw)]).unwrap();
+        b.until("motors on", |b| b.motors_on());
+        b.us(1000);
+        assert_eq!(b.motors.map(|m| m.driver), before);
+        b.until("the end", |b| !b.running());
+        assert!(b.is_square());
+    }
+}
+
+/// A slip leaves only slow moves, until the motors have held the tips and the cameras have confirmed them.
+fn only_slow_moves_until_confirmed(b: &mut Bench) {
+    assert!(!b.square_known());
+    b.cycle_lid();
+    b.tap();
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::SquareUnknown));
+    assert_eq!(b.send(ToPico::ConfirmSquare), Err(Refusal::NotReady), "nothing has held the tips yet");
+    b.fastest = 0.0;
+    for face in Face::MOTORS {
+        // What the cameras would measure.
+        b.jog(face, 0);
+        let off = (b.motors[face.motor()].tip + 800).rem_euclid(1600) - 800;
+        b.jog(face, -off / 4);
+    }
+    assert!(b.fastest < 46.0, "found square at {} degrees per second", b.fastest);
+    assert!(b.is_square());
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::SquareUnknown));
+    b.send(ToPico::ConfirmSquare).unwrap();
+    b.ms(20);
+    assert!(b.square_known());
+    assert_eq!(b.flash.map(|f| f.square), Some(true));
+    b.run(FAST, four_turns());
+    b.cycle_lid();
+    b.tap();
+    b.run(FAST, four_turns());
+    assert!(b.is_square());
+}
+
+#[test]
+fn s6_a_stop_during_a_turn_is_a_slip() {
+    for (_, change, ..) in stops() {
+        let mut b = Bench::mid_turn();
+        b.set(change);
+        b.ms(20);
+        only_slow_moves_until_confirmed(&mut b);
+    }
+    let mut b = Bench::mid_turn();
+    b.send(ToPico::Stop).unwrap();
+    b.ms(20);
+    only_slow_moves_until_confirmed(&mut b);
+}
+
+#[test]
+fn s6_a_missing_count_is_a_slip() {
+    for flash in [None, Some(Saved { square: false, ..calibrated() })] {
+        let mut b = Bench::plugged_in(flash);
+        b.greet();
+        only_slow_moves_until_confirmed(&mut b);
+    }
+}
+
+#[test]
+fn s6_power_lost_during_a_run_is_found_at_the_next_start() {
+    let mut b = Bench::mid_turn();
+    assert_eq!(b.flash.map(|f| f.square), Some(false), "marked before anything moved");
+    b.power_cut();
+    only_slow_moves_until_confirmed(&mut b);
+}
+
+#[test]
+fn s6_a_tip_seen_out_of_square_is_a_slip_once_it_is_moved() {
+    let mut b = Bench::armed();
+    b.stalled[Face::R.motor()] = true;
+    b.run(FAST, vec![turn(Face::R, Amount::Cw)]);
+    b.stalled = [false; 6];
+    assert!(!b.is_square());
+    b.jog(Face::R, 1);
+    only_slow_moves_until_confirmed(&mut b);
+}
+
+#[test]
+fn s7_only_opposite_faces_turn_together() {
+    // A pair that could never be made here, but can arrive over the wire.
+    #[derive(serde::Serialize)]
+    struct Forged(Turn, Option<Turn>);
+    let (r, u, l) = (Face::R, Face::U, Face::L);
+    let quarter = |face| Turn::new(face, Amount::Cw);
+    for bad in [u, r] {
+        let bytes = postcard::to_allocvec(&Forged(quarter(r), Some(quarter(bad)))).unwrap();
+        let step: Step = postcard::from_bytes(&bytes).unwrap();
+        let mut b = Bench::armed();
+        assert_eq!(b.start(FAST, vec![step]), Err(Refusal::BadStep));
+        nothing_moves(&mut b, 100);
+    }
+    // The bench checks that each movement has one motor, or two opposite ones.
+    let mut b = Bench::armed();
+    let pair = Step::pair(quarter(r), Turn::new(l, Amount::Half)).unwrap();
+    b.run(FAST, vec![pair, turn(u, Amount::Cw), pair]);
+    assert_eq!(b.motors.map(|m| m.tip), [3200, 0, 6400, 0, 1600, 0]);
+}
+
+#[test]
+fn s7_corner_tips_turn_one_face_at_a_time() {
+    let mut b = Bench::plugged_in(Some(Saved { tips: Tips::Corner, ..calibrated() }));
+    b.greet();
+    b.send(ToPico::Configure(Config { tips: Tips::Corner, ..config() })).unwrap();
+    let mut b = with_tips_square(b);
+    let quarter = |face| Turn::new(face, Amount::Cw);
+    let pair = Step::pair(quarter(Face::R), quarter(Face::L)).unwrap();
+    assert_eq!(b.start(FAST, vec![pair]), Err(Refusal::BadStep));
+    b.run(FAST, four_turns());
+    assert!(b.is_square());
+}
+
+/// Finds square again, as after a change of tips.
+fn with_tips_square(mut b: Bench) -> Bench {
+    b.close_lid();
+    b.tap();
+    b.jog(Face::R, 0);
+    for face in Face::MOTORS {
+        let off = (b.motors[face.motor()].tip + 800).rem_euclid(1600) - 800;
+        b.jog(face, -off / 4);
+        b.send(ToPico::SetSquare { face }).unwrap();
+    }
+    b.send(ToPico::ConfirmSquare).unwrap();
+    b.ms(20);
+    assert!(b.is_square());
+    b
+}
+
+#[test]
+fn s8_motors_go_off_after_a_run() {
+    let mut b = Bench::armed();
+    b.run(FAST, four_turns());
+    assert!(!b.motors_on());
+    let (finished, _) = b.events.iter().rfind(|(_, e)| matches!(e, FromPico::RunFinished { .. })).unwrap();
+    assert_eq!(b.off_at, *finished);
+}
+
+#[test]
+fn s8_motors_go_off_after_two_seconds_without_movement() {
+    let mut b = Bench::armed();
+    b.jog(Face::R, 40);
+    let done = b.now;
+    b.ms(1900);
+    assert!(b.motors_on(), "it holds the tip for the cameras");
+    b.ms(200);
+    assert!(!b.motors_on());
+    assert!((1_999_000..=2_001_000).contains(&(b.off_at - done)));
+}
+
+#[test]
+fn s9_speed_is_held_to_the_limit_of_the_tips() {
+    let wild = Speed { speed: 1e9, accel: 1e12, settle_ms: 0, backoff_deg: 0.0 };
+    let mut b = Bench::armed();
+    b.run(wild, vec![turn(Face::R, Amount::Half); 3]);
+    assert!((5000.0..=9100.0).contains(&b.fastest), "{}", b.fastest);
+
+    let mut b = Bench::new();
+    b.send(ToPico::Configure(Config { tips: Tips::Corner, ..config() })).unwrap();
+    let mut b = with_tips_square(b);
+    b.run(wild, vec![turn(Face::R, Amount::Half); 3]);
+    assert!((350.0..=364.0).contains(&b.fastest), "{}", b.fastest);
+}
+
+#[test]
+fn s9_no_limits_can_be_raised_before_the_tips_are_known() {
+    let mut b = Bench::plugged_in(Some(calibrated()));
+    b.send(ToPico::Hello { protocol: twist_protocol::PROTOCOL_VERSION }).unwrap();
+    b.close_lid();
+    b.tap();
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::BadConfig));
+}
+
+#[test]
+fn s10_a_silent_pi_stops_the_run_after_the_turn_in_progress() {
+    let mut b = Bench::armed();
+    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 100, backoff_deg: 0.0 };
+    b.start(slow, four_turns()).unwrap();
+    b.until("the first turn", |b| b.motors[Face::R.motor()].tip > 0);
+    b.heartbeat = false;
+    b.ms(5000);
+    // The first turn takes 0.53 s, so the silence is noticed during it or the second one.
+    let (done, reason) = run_stopped(&b).expect("the run went on without the Pi");
+    assert_eq!(reason, StopReason::LinkLost);
+    assert!((1..=2).contains(&done), "{done}");
+    assert!(b.is_square(), "stopped in the middle of a turn");
+    assert!(b.square_known());
+    assert_eq!(b.safety(), Bench::stopped(StopReason::LinkLost, false));
+    assert_eq!(b.ring(), Ring::Red);
+
+    b.heartbeat = true;
+    b.ms(100);
+    assert_eq!(b.start(slow, four_turns()), Err(Refusal::NotReady));
+    b.tap();
+    b.run(FAST, four_turns());
+}
+
+#[test]
+fn s10_a_short_silence_does_no_harm() {
+    let mut b = Bench::armed();
+    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 100, backoff_deg: 0.0 };
+    b.start(slow, four_turns()).unwrap();
+    for _ in 0..4 {
+        b.heartbeat = false;
+        b.ms(390);
+        b.heartbeat = true;
+        b.ms(150);
+    }
+    b.until("the end", |b| !b.running());
+    assert_eq!(b.count(|e| matches!(e, FromPico::RunFinished { .. })), 1);
+}
+
+#[test]
+fn s11_the_ring_shows_red_without_the_pi() {
+    for (_, change, ..) in stops() {
+        let mut b = Bench::mid_turn();
+        b.heartbeat = false;
+        b.set(change);
+        b.ms(10_000);
+        let out = b.outputs();
+        assert_eq!((out.ring_red, out.ring_green, out.ring_blue), (true, false, false));
+    }
+    let mut b = Bench::ready();
+    b.heartbeat = false;
+    b.set(|i| i.loop_closed = false);
+    b.ms(6000);
+    assert_eq!(b.ring(), Ring::Red, "stuck switch");
+
+    let mut b = Bench::ready();
+    b.send(ToPico::Activity(Activity::Failed)).unwrap();
+    b.heartbeat = false;
+    b.ms(10_000);
+    assert_eq!(b.ring(), Ring::Red);
+}
