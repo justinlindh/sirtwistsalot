@@ -1,0 +1,177 @@
+//! Puts everything together and runs it until somebody asks it to end.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use clap::{Args, ValueEnum};
+use tokio::net::TcpListener;
+use twist_api::{CalibrationStep, Mode};
+use twist_machine::brains::{RealPlanner, RealReader};
+use twist_machine::calibration::{CalibrationData, STEPS};
+use twist_machine::store::Store;
+use twist_machine::{Machine, Parts, settings, wall_clock};
+
+use crate::logs::Logs;
+use crate::mock::{self, Mock};
+use crate::store::SqliteStore;
+use crate::system::{Control, NoControl, PiControl, Vitals};
+use crate::{App, real, router};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Half {
+    Real,
+    Mock,
+}
+
+#[derive(Args, Debug)]
+pub struct Options {
+    /// Run without any hardware. The same as --motion mock --cameras mock
+    #[arg(long, conflicts_with_all = ["motion", "cameras"])]
+    mock: bool,
+    /// Where the Pico, motors, switches and buttons come from
+    #[arg(long, value_enum, default_value = "real")]
+    motion: Half,
+    /// Where the pictures come from
+    #[arg(long, value_enum, default_value = "real")]
+    cameras: Half,
+    /// How many times faster than real time the mock machine runs
+    #[arg(long, default_value_t = 1.0, value_parser = speed)]
+    mock_speed: f32,
+    /// Address and port of the web page. By default 0.0.0.0:80, or 127.0.0.1:8080 with a mock
+    #[arg(long)]
+    listen: Option<SocketAddr>,
+    /// Folder for the database and pictures. By default /var/lib/sirtwist, or ./data with a mock
+    #[arg(long)]
+    data: Option<PathBuf>,
+}
+
+fn speed(text: &str) -> Result<f32, String> {
+    let n: f32 = text.parse().map_err(|_| "not a number".to_string())?;
+    if (0.1..=50.0).contains(&n) { Ok(n) } else { Err("use 0.1 to 50".into()) }
+}
+
+impl Options {
+    fn halves(&self) -> (Half, Half) {
+        if self.mock { (Half::Mock, Half::Mock) } else { (self.motion, self.cameras) }
+    }
+}
+
+/// On the first start with a mock, the guided steps for its half count as done, so that it can be
+/// used at once. A real half always starts uncalibrated.
+fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras: Half) -> anyhow::Result<()> {
+    let saved = store.load()?;
+    if saved.calibration.is_some() {
+        return Ok(());
+    }
+    let at = wall_clock()();
+    let mut data = CalibrationData::default();
+    if cameras == Half::Mock {
+        data.vision = mock.vision.clone();
+        (data.focus, data.white_balance) = (mock.focus, mock.white_balance);
+    }
+    for step in STEPS {
+        let of_cameras = matches!(step, CalibrationStep::Cameras | CalibrationStep::Colors);
+        if (if of_cameras { cameras } else { motion }) == Half::Mock {
+            data.finish(step, at, "Set up for the mock machine.".into());
+        }
+    }
+    if saved.settings.is_none() && data.may_run() {
+        let mut first = settings::defaults();
+        first.values.insert("motion.profile".into(), "Careful".into());
+        store.save_settings(&first, at, &[])?;
+    }
+    Ok(store.save_calibration(&data, at)?)
+}
+
+pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
+    let (motion, cameras) = options.halves();
+    let any_mock = motion == Half::Mock || cameras == Half::Mock;
+    let data = options.data.unwrap_or_else(|| if any_mock { "data" } else { "/var/lib/sirtwist" }.into());
+    let listen = options.listen.unwrap_or_else(|| {
+        if any_mock { SocketAddr::from(([127, 0, 0, 1], 8080)) } else { SocketAddr::from(([0, 0, 0, 0], 80)) }
+    });
+
+    let mock = any_mock.then(|| mock::start(options.mock_speed)).transpose()?;
+    let link = match &mock {
+        Some(m) if motion == Half::Mock => m.link.clone(),
+        _ => real::link()?,
+    };
+    let source = match &mock {
+        Some(m) if cameras == Half::Mock => m.cameras.clone(),
+        _ => real::cameras()?,
+    };
+
+    let word = |half| if half == Half::Mock { "mock" } else { "real" };
+    let store = SqliteStore::open(&data, &format!("{} motors and {} cameras", word(motion), word(cameras)))?;
+    let store = Arc::new(store);
+    if let Some(m) = &mock {
+        set_up_mock(&*store, m, motion, cameras)?;
+    }
+    tracing::info!("Loading the solver. The first time takes longer.");
+    let tables = data.join("tables");
+    let planner = tokio::task::spawn_blocking(move || RealPlanner::load(&tables)).await??;
+    let machine = Machine::start(Parts {
+        link,
+        cameras: source,
+        planner: Arc::new(planner),
+        reader: Arc::new(RealReader),
+        store: store.clone(),
+        clock: wall_clock(),
+    })?;
+
+    // Any mock half means that this may be somebody's own computer.
+    let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock) {
+        Some(pi) => Arc::new(pi),
+        None => Arc::new(NoControl),
+    };
+    let app = App {
+        machine: machine.clone(),
+        store,
+        logs,
+        mode: Mode {
+            mock_motion: motion == Half::Mock,
+            mock_cameras: cameras == Half::Mock,
+            version: env!("CARGO_PKG_VERSION").into(),
+        },
+        control,
+        vitals: Vitals::start(),
+        data,
+        panel: mock.map(|m| m.panel),
+    };
+
+    let listener = TcpListener::bind(listen).await.map_err(|e| {
+        anyhow::anyhow!("can't listen on {listen}: {e}. Choose another address with --listen")
+    })?;
+    tracing::info!("Open http://{} in a browser.", listener.local_addr()?);
+    tokio::select! {
+        ended = axum::serve(listener, router(Arc::new(app))) => ended?,
+        () = asked_to_end() => tracing::info!("Ending."),
+    }
+    // Open pages would keep a patient shutdown waiting forever, so only the machine gets time.
+    let tidy = async {
+        if machine.snapshot().run.is_some() {
+            machine.stop().await;
+            while machine.snapshot().run.is_some() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+        machine.flush().await;
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(5), tidy).await;
+    Ok(())
+}
+
+async fn asked_to_end() {
+    use tokio::signal::unix::{SignalKind, signal};
+    match signal(SignalKind::terminate()) {
+        Ok(mut terminate) => {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+        }
+        Err(_) => drop(tokio::signal::ctrl_c().await),
+    }
+}

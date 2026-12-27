@@ -1,0 +1,63 @@
+//! The `sirtwist` program: the web page, its API and storage, around the machine.
+
+mod answer;
+mod api;
+mod live;
+pub mod logs;
+pub mod mock;
+mod origin;
+mod pictures;
+mod real;
+mod report;
+pub mod serve;
+pub mod store;
+pub mod system;
+mod web;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use tokio::sync::watch;
+use twist_api::{MockAction, MockScenario, MockState, Mode, Problem, State};
+use twist_machine::Machine;
+
+pub use api::router;
+
+/// The person at the mock machine. The real one has no such thing.
+#[async_trait]
+pub trait Panel: Send + Sync {
+    async fn act(&self, action: MockAction) -> Result<(), Problem>;
+    fn state(&self) -> watch::Receiver<MockState>;
+    fn scenarios(&self) -> Vec<MockScenario>;
+}
+
+/// Everything the routes need.
+pub struct App {
+    pub machine: Machine,
+    pub store: Arc<store::SqliteStore>,
+    pub logs: logs::Logs,
+    pub mode: Mode,
+    pub control: Arc<dyn system::Control>,
+    pub vitals: system::Vitals,
+    /// Where the data is, for the free space.
+    pub data: PathBuf,
+    pub panel: Option<Arc<dyn Panel>>,
+}
+
+impl App {
+    fn state_of(&self, now: twist_machine::Snapshot) -> State {
+        State {
+            mode: self.mode.clone(),
+            machine: now.machine,
+            cube: now.cube,
+            run: now.run,
+            waiting: now.waiting,
+            last_run: now.last_run,
+            reading: now.reading,
+            settings: now.settings,
+            calibration: now.calibration,
+            mock: self.panel.as_ref().map(|p| p.state().borrow().clone()),
+        }
+    }
+}

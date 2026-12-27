@@ -1,0 +1,285 @@
+//! What the user is told when something is wrong. Every sentence for the user about a run,
+//! a stop or a refusal is written here.
+
+use twist_api::{CameraId, Problem};
+use twist_protocol::Refusal;
+use twist_types::{Face, StopReason};
+use twist_vision::Unreadable;
+
+use crate::hardware::{CameraError, LinkError};
+
+pub fn problem(code: &str, message: impl Into<String>, fix: impl Into<String>) -> Problem {
+    let fix = fix.into();
+    Problem { code: code.into(), message: message.into(), fix: (!fix.is_empty()).then_some(fix) }
+}
+
+/// The motor on this side, in words.
+pub fn side(face: Face) -> &'static str {
+    match face {
+        Face::U => "upper",
+        Face::R => "right",
+        Face::F => "front",
+        Face::D => "lower",
+        Face::L => "left",
+        Face::B => "back",
+    }
+}
+
+fn camera_name(camera: CameraId) -> &'static str {
+    match camera {
+        CameraId::Top => "top",
+        CameraId::Lower => "lower",
+    }
+}
+
+pub fn busy() -> Problem {
+    problem("busy", "The machine is already busy.", "Wait until it's done, or press Stop.")
+}
+
+pub fn calibrating() -> Problem {
+    problem("busy", "Calibration is in progress.", "Finish the step, or cancel it on the Calibrate page.")
+}
+
+pub fn link_down() -> Problem {
+    problem(
+        "link_down",
+        "The motor controller isn't answering.",
+        "Unplug the machine, wait ten seconds and plug it in again.",
+    )
+}
+
+pub fn firmware_mismatch() -> Problem {
+    problem(
+        "firmware_mismatch",
+        "The motor controller runs a different version of the program.",
+        "On the System page, choose Flash the Pico.",
+    )
+}
+
+pub fn lid_open() -> Problem {
+    problem(
+        "lid_open",
+        "The lid or the lever is open, or the heat switch has tripped.",
+        "Push the lever in and close the lid. If both are closed, let the machine cool down.",
+    )
+}
+
+pub fn no_power() -> Problem {
+    problem(
+        "no_power",
+        "The motors have no power.",
+        "Turn the red button until it pops out, and check that the power supply is plugged in.",
+    )
+}
+
+pub fn switch_stuck() -> Problem {
+    problem(
+        "switch_stuck",
+        "The motor switch is stuck, so opening the lid no longer cuts the power.",
+        "Unplug the machine now. Replace the switch before using it again.",
+    )
+}
+
+pub fn driver_fault() -> Problem {
+    problem(
+        "driver_fault",
+        "A motor driver shut itself off.",
+        "Open the lid and the lever, wait a minute and close them again. If it comes back, feel for a hot motor.",
+    )
+}
+
+pub fn needs_lid() -> Problem {
+    problem("needs_lid", "The machine was stopped.", "Open the lid and the lever, then close them again.")
+}
+
+pub fn camera_missing(camera: CameraId) -> Problem {
+    let name = camera_name(camera);
+    problem(
+        "camera_missing",
+        format!("The {name} camera isn't answering."),
+        "Unplug the machine, check that camera's cable at both ends, and plug it in again.",
+    )
+}
+
+pub fn camera_error(error: &CameraError) -> Problem {
+    match error {
+        CameraError::Missing(camera) => camera_missing(*camera),
+        CameraError::Timeout => problem(
+            "camera_timeout",
+            "The cameras took too long to take a picture.",
+            "Try again. If it keeps happening, restart the Pi on the System page.",
+        ),
+    }
+}
+
+pub fn not_seen() -> Problem {
+    problem(
+        "loading_not_seen",
+        "The machine hasn't seen how the cube was put in.",
+        "Open the lid and the lever for two seconds with your hands out of the way, then close them.",
+    )
+}
+
+pub fn empty() -> Problem {
+    problem(
+        "no_cube",
+        "The machine sees no cube inside.",
+        "Open the lid and the lever, put one in, and close them after two seconds.",
+    )
+}
+
+pub fn loaded_wrong(at: Face, found: &str, expected: &str) -> Problem {
+    problem(
+        "loaded_wrong",
+        format!(
+            "The cube is the wrong way round. The {} side is {found} and should be {expected}.",
+            side(at)
+        ),
+        "Take the cube out and put it in the other way.",
+    )
+}
+
+pub fn wait_for_start() -> Problem {
+    problem("not_armed", "The last press of Start has run out.", "Press Start on the machine.")
+}
+
+pub fn stopped_by_user() -> Problem {
+    problem("stopped", "You stopped the machine.", "Press Start on the machine to go on.")
+}
+
+pub fn stopped(reason: StopReason) -> Problem {
+    match reason {
+        StopReason::LoopOpened => problem(
+            "loop_opened",
+            "The machine stopped because the lid or the lever was opened, or the heat switch tripped.",
+            "Open both for two seconds so the machine sees the cube, close them, then press Start.",
+        ),
+        StopReason::PowerLost => problem(
+            "power_lost",
+            "The machine stopped because the motors lost their power.",
+            "Turn the red button until it pops out. Open the lid and the lever, close them, then press Start.",
+        ),
+        StopReason::DriverFault => driver_fault(),
+        StopReason::Requested => stopped_by_user(),
+        StopReason::LinkLost => problem(
+            "link_lost",
+            "The machine stopped because its two computers lost contact.",
+            "Open the lid and the lever, close them, then press Start. If it keeps happening, unplug the machine.",
+        ),
+    }
+}
+
+pub fn link_error(error: &LinkError) -> Problem {
+    match error {
+        LinkError::Silent => link_down(),
+        LinkError::Mismatch => firmware_mismatch(),
+        LinkError::Refused(why) => refused(*why),
+    }
+}
+
+fn refused(why: Refusal) -> Problem {
+    match why {
+        Refusal::NotArmed => wait_for_start(),
+        Refusal::NotReady => problem(
+            "not_ready",
+            "The machine isn't ready to move.",
+            "Check that the lid and the lever are closed and the red button is out. Then press Start.",
+        ),
+        Refusal::Busy => busy(),
+        Refusal::SquareUnknown => problem(
+            "square_unknown",
+            "The machine doesn't know if every tip is square.",
+            "Press Start to let it look again. If that doesn't help, redo the Square step on the Calibrate page.",
+        ),
+        Refusal::ProtocolMismatch => firmware_mismatch(),
+        Refusal::NoSuchRun | Refusal::BadStep | Refusal::BadConfig => problem(
+            "refused",
+            "The motor controller refused the turns.",
+            "Try again. If it keeps happening, download a bug report on the System page.",
+        ),
+    }
+}
+
+pub fn unreadable(why: Unreadable, doubtful: usize) -> Problem {
+    match why {
+        Unreadable::TooDark => problem(
+            "too_dark",
+            "The pictures are too dark to read the cube.",
+            "Check that the lights come on with the button on the Cameras page.",
+        ),
+        Unreadable::Unsure => problem(
+            "unsure",
+            match doubtful {
+                1 => "One sticker isn't clear enough to be sure of its color.".to_string(),
+                n => format!("{n} stickers aren't clear enough to be sure of their colors."),
+            },
+            "Correct them on the Cameras page and start again.",
+        ),
+        Unreadable::Impossible(why) => problem(
+            "impossible_reading",
+            format!("The colors that were read don't make a possible cube: {why}."),
+            "Correct the wrong stickers on the Cameras page. If they are all right, the cube was put together wrong.",
+        ),
+    }
+}
+
+pub fn impossible(what: &str, why: impl std::fmt::Display) -> Problem {
+    problem("impossible_cube", format!("{what} isn't possible: {why}."), "Check the stickers and try again.")
+}
+
+pub fn not_calibrated() -> Problem {
+    problem(
+        "not_calibrated",
+        "The machine isn't set up yet, so it can only do single turns.",
+        "Do the first three steps on the Calibrate page.",
+    )
+}
+
+pub fn cannot_see() -> Problem {
+    problem(
+        "cameras_not_calibrated",
+        "The machine can't read a cube yet.",
+        "Do the Cameras and Colors steps on the Calibrate page.",
+    )
+}
+
+pub fn wrong_result(attempts: u32) -> Problem {
+    let tries = if attempts == 1 { "one try".to_string() } else { format!("{attempts} tries") };
+    problem(
+        "wrong_result",
+        format!("The cube didn't end up as planned after {tries}."),
+        "Choose a slower speed on the Machine page and try again.",
+    )
+}
+
+pub fn square_not_found() -> Problem {
+    problem(
+        "square_not_found",
+        "The machine couldn't bring every tip back to square.",
+        "Check that no tip is loose or stuck, then press Start again.",
+    )
+}
+
+pub fn went_quiet() -> Problem {
+    problem(
+        "run_lost",
+        "The motor controller stopped reporting in the middle of a run.",
+        "Press Start to try again.",
+    )
+}
+
+pub fn storage() -> Problem {
+    problem(
+        "storage",
+        "The memory card couldn't be written or read.",
+        "Check the free space on the System page. Then restart the Pi.",
+    )
+}
+
+pub fn internal() -> Problem {
+    problem(
+        "internal",
+        "Something went wrong inside the program.",
+        "Try again. If it keeps happening, download a bug report on the System page.",
+    )
+}

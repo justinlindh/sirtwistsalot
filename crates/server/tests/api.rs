@@ -1,0 +1,638 @@
+//! The API over real HTTP and WebSocket connections, on the pretend machine and a real database.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use tokio::time::sleep;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem};
+use twist_cube::Cube;
+use twist_machine::brains::Planner;
+use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
+use twist_machine::store::Store;
+use twist_server::logs::Logs;
+use twist_server::store::SqliteStore;
+use twist_server::system::{Control, NoControl, Order, Vitals};
+use twist_server::{App, Panel, router};
+use twist_types::SafetyState;
+
+#[derive(Default)]
+struct Orders(Mutex<Vec<Order>>);
+
+impl Control for Orders {
+    fn order(&self, order: Order) -> Result<(), Problem> {
+        self.0.lock().unwrap().push(order);
+        Ok(())
+    }
+}
+
+struct FakePanel(watch::Sender<MockState>);
+
+#[async_trait]
+impl Panel for FakePanel {
+    async fn act(&self, action: MockAction) -> Result<(), Problem> {
+        if let MockAction::Lid { closed } = action {
+            self.0.send_modify(|s| s.lid_closed = closed);
+        }
+        Ok(())
+    }
+
+    fn state(&self) -> watch::Receiver<MockState> {
+        self.0.subscribe()
+    }
+
+    fn scenarios(&self) -> Vec<MockScenario> {
+        vec![MockScenario { id: "first".into(), name: "First power-up".into(), about: String::new() }]
+    }
+}
+
+struct Site {
+    rig: Rig,
+    address: String,
+    client: reqwest::Client,
+    server: tokio::task::JoinHandle<()>,
+}
+
+fn scrambled(text: &str) -> Cube {
+    Cube::solved().turned(FakePlanner.parse(text).unwrap().turns)
+}
+
+async fn wait(ms: u64) {
+    sleep(Duration::from_millis(ms)).await;
+}
+
+impl Site {
+    async fn with(folder: &Path, control: Arc<dyn Control>, panel: Option<Arc<dyn Panel>>) -> Site {
+        let store = Arc::new(SqliteStore::open(folder, "test").unwrap());
+        if store.load().unwrap().calibration.is_none() {
+            let ready = MemoryStore::calibrated();
+            let ready = ready.memory();
+            store.save_calibration(ready.calibration.as_ref().unwrap(), 1).unwrap();
+            store.save_settings(&ready.settings[0], 1, &[]).unwrap();
+        }
+        let rig = Rig::default();
+        let machine = rig.machine(store.clone());
+        let app = App {
+            machine,
+            store,
+            logs: Logs::default(),
+            mode: Mode { mock_motion: true, mock_cameras: true, version: "1.2.3".into() },
+            control,
+            vitals: Vitals::start(),
+            data: folder.into(),
+            panel,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let server = tokio::spawn(async move { axum::serve(listener, router(Arc::new(app))).await.unwrap() });
+        Site { rig, address, client: reqwest::Client::new(), server }
+    }
+
+    async fn new(folder: &Path) -> Site {
+        Site::with(folder, Arc::new(NoControl), None).await
+    }
+
+    /// With a cube inside and Start pressed not long ago.
+    async fn armed(folder: &Path, cube: Cube) -> Site {
+        let site = Site::new(folder).await;
+        site.load(cube).await;
+        site
+    }
+
+    async fn load(&self, cube: Cube) {
+        self.rig.open();
+        self.rig.put_cube(cube);
+        wait(1200).await;
+        self.rig.close();
+        self.rig.status(|s| {
+            s.safety = SafetyState::Armed;
+            s.armed_ms_left = 300_000;
+        });
+        wait(100).await;
+    }
+
+    async fn send(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let mut request = self.client.request(method, format!("http://{}/api{path}", self.address));
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    async fn get(&self, path: &str) -> Value {
+        let (status, body) = self.send(Method::GET, path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        body
+    }
+
+    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+        self.send(Method::POST, path, Some(body)).await
+    }
+
+    async fn socket(&self) -> Socket {
+        let mut socket = Socket(connect_async(format!("ws://{}/api/ws", self.address)).await.unwrap().0);
+        assert_eq!(socket.next().await["event"], "state");
+        socket
+    }
+
+    /// Runs an action to its end and returns the summary.
+    async fn run(&self, action: Value) -> Value {
+        let mut socket = self.socket().await;
+        let (status, body) = self.post("/actions", action).await;
+        assert_eq!((status, &body), (StatusCode::ACCEPTED, &Value::Null));
+        socket.until("run_ended").await
+    }
+}
+
+struct Socket(WebSocketStream<MaybeTlsStream<TcpStream>>);
+
+impl Socket {
+    async fn next(&mut self) -> Value {
+        loop {
+            if let Message::Text(text) = self.0.next().await.expect("the connection stays open").unwrap() {
+                return serde_json::from_str(&text).unwrap();
+            }
+        }
+    }
+
+    async fn until(&mut self, event: &str) -> Value {
+        loop {
+            let mut next = self.next().await;
+            if next["event"] == event {
+                return next["data"].take();
+            }
+        }
+    }
+}
+
+fn assert_problem(answer: &(StatusCode, Value), status: StatusCode, code: &str) {
+    assert_eq!((answer.0, answer.1["code"].as_str()), (status, Some(code)), "{}", answer.1);
+    assert!(answer.1["message"].as_str().unwrap().ends_with('.'), "{}", answer.1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_solve_from_the_web_to_the_history() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), scrambled("R U2 F'")).await;
+    let mut socket = site.socket().await;
+    let (status, _) = site.post("/actions", json!({"kind": "solve"})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let (mut steps, mut stages) = (Vec::new(), Vec::new());
+    let ended = loop {
+        let next = socket.next().await;
+        match next["event"].as_str().unwrap() {
+            "step_done" => steps.push(next["data"]["step"].as_u64().unwrap()),
+            "run" => stages.push(next["data"]["stage"].as_str().unwrap().to_string()),
+            "run_ended" => break next["data"].clone(),
+            _ => {}
+        }
+    };
+    assert_eq!(steps, [1, 2, 3]);
+    assert_eq!(stages, ["read", "plan", "turn", "check"]);
+    assert_eq!((&ended["outcome"], &ended["turns"]), (&json!("done"), &json!(3)));
+
+    let state = site.get("/state").await;
+    assert_eq!(state["cube"], Cube::solved().to_string());
+    assert_eq!((&state["run"], &state["mode"]["version"]), (&Value::Null, &json!("1.2.3")));
+    assert_eq!(state["last_run"]["id"], ended["id"]);
+
+    let detail = site.get(&format!("/runs/{}", ended["id"])).await;
+    assert_eq!(detail["step_ms"].as_array().unwrap().len(), 3);
+    assert_eq!(detail["settings"]["motion.profile"], "Careful");
+    let mut pictures = Vec::new();
+    for _ in 0..100 {
+        pictures = site.get(&format!("/runs/{}", ended["id"])).await["pictures"].as_array().unwrap().clone();
+        if pictures.len() == 8 {
+            break;
+        }
+        wait(20).await;
+    }
+    assert_eq!(pictures.len(), 8);
+    let url = format!("http://{}{}", site.address, pictures[0].as_str().unwrap());
+    let picture = site.client.get(url).send().await.unwrap();
+    assert_eq!(picture.headers()["content-type"], "image/jpeg");
+    assert!(picture.bytes().await.unwrap().starts_with(&[0xFF, 0xD8]));
+    for path in ["/runs/1/pictures/..%2f..%2fsirtwist.db", "/runs/1/pictures/9-top-long.jpg", "/runs/99"] {
+        assert_problem(&site.send(Method::GET, path, None).await, StatusCode::NOT_FOUND, "not_found");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_action_works_through_the_api() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), scrambled("L")).await;
+    let truth = || site.rig.truth().cube.unwrap();
+    let scramble = site.run(json!({"kind": "scramble"})).await;
+    assert_eq!(scramble["action"]["cube"], truth().to_string());
+    site.run(json!({"kind": "set_scramble", "text": "F R"})).await;
+    assert_eq!(truth(), scrambled("F R"));
+    site.run(json!({"kind": "set_state", "cube": scrambled("B2").to_string()})).await;
+    assert_eq!(truth(), scrambled("B2"));
+    let patterns = site.get("/patterns").await;
+    site.run(json!({"kind": "pattern", "id": patterns[0]["id"]})).await;
+    assert_eq!(patterns[0]["cube"], truth().to_string());
+    site.run(json!({"kind": "solve"})).await;
+    site.run(json!({"kind": "turns", "text": "D"})).await;
+    assert_eq!(truth(), scrambled("D"));
+    let endurance = site.run(json!({"kind": "endurance", "rounds": 1, "minutes": null})).await;
+    assert_eq!(endurance["problem"]["code"], "heat_check");
+
+    let runs = site.get("/runs").await;
+    let kinds: Vec<_> =
+        runs["runs"].as_array().unwrap().iter().map(|r| r["action"]["kind"].clone()).collect();
+    let expected = [
+        "solve",
+        "scramble",
+        "endurance",
+        "turns",
+        "solve",
+        "pattern",
+        "set_state",
+        "set_scramble",
+        "scramble",
+    ];
+    assert_eq!(kinds, expected);
+    assert_eq!(runs["runs"][0]["part_of"], endurance["id"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_stopping_and_pressing() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), scrambled("R")).await;
+    site.rig.status(|s| (s.safety, s.armed_ms_left) = (SafetyState::Ready, 0));
+    wait(60).await;
+    let (status, waiting) = site.post("/actions", json!({"kind": "solve"})).await;
+    assert_eq!((status, &waiting["ms_left"]), (StatusCode::ACCEPTED, &json!(30_000)));
+    let mut socket = site.socket().await;
+    let (status, _) = site.send(Method::POST, "/stop", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(socket.until("waiting").await, Value::Null);
+    site.rig.press(Press::Tap);
+    assert_eq!(socket.until("run_ended").await["outcome"], "done");
+
+    site.load(scrambled("R U")).await;
+    site.rig.truth().troubles.push_back(Trouble::Pause(1));
+    site.post("/actions", json!({"kind": "solve"})).await;
+    let busy = site.post("/actions", json!({"kind": "solve"})).await;
+    assert_problem(&busy, StatusCode::CONFLICT, "busy");
+    socket.until("step_done").await;
+    site.send(Method::POST, "/stop", None).await;
+    let ended = socket.until("run_ended").await;
+    assert_eq!((&ended["outcome"], &ended["problem"]["code"]), (&json!("stopped"), &json!("stopped")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn problems_have_a_sentence_and_a_fitting_status() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    wait(100).await;
+    let open = site.post("/actions", json!({"kind": "solve"})).await;
+    assert_problem(&open, StatusCode::CONFLICT, "lid_open");
+    let mistake = site.post("/actions/preview", json!({"kind": "turns", "text": "R U Q"})).await;
+    assert_problem(&mistake, StatusCode::UNPROCESSABLE_ENTITY, "bad_notation");
+    assert_eq!(mistake.1["at"], 4);
+    let short = site.post("/actions/preview", json!({"kind": "set_state", "cube": "UUU"})).await;
+    assert_problem(&short, StatusCode::UNPROCESSABLE_ENTITY, "bad_cube");
+    assert!(short.1.get("at").is_none());
+    let unknown = site.post("/actions", json!({"kind": "explode"})).await;
+    assert_problem(&unknown, StatusCode::BAD_REQUEST, "bad_request");
+    let nowhere = site.send(Method::GET, "/nowhere", None).await;
+    assert_problem(&nowhere, StatusCode::NOT_FOUND, "not_found");
+    let wrong_method = site.send(Method::GET, "/stop", None).await;
+    assert_problem(&wrong_method, StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
+    let no_camera = site.send(Method::GET, "/cameras/side/stream", None).await;
+    assert_problem(&no_camera, StatusCode::NOT_FOUND, "not_found");
+    let huge = site.post("/actions", json!({"kind": "turns", "text": "R".repeat(2 << 20)})).await;
+    assert_problem(&huge, StatusCode::PAYLOAD_TOO_LARGE, "too_large");
+    let not_live = site.send(Method::GET, "/ws", None).await;
+    assert_problem(&not_live, StatusCode::BAD_REQUEST, "bad_request");
+    site.rig.link(false);
+    wait(100).await;
+    let silent = site.post("/lights", json!({"seconds": 5})).await;
+    assert_problem(&silent, StatusCode::SERVICE_UNAVAILABLE, "link_down");
+}
+
+#[tokio::test(start_paused = true)]
+async fn other_websites_are_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let ask = |method: Method, path: &str, origin: &str| {
+        let url = format!("http://{}{path}", site.address);
+        site.client.request(method, url).header("origin", origin).send()
+    };
+    let own = format!("http://{}", site.address);
+    assert_eq!(ask(Method::POST, "/api/stop", &own).await.unwrap().status(), StatusCode::NO_CONTENT);
+    for origin in ["http://evil.example", "null", "http://127.0.0.1:1"] {
+        for (method, path) in [(Method::POST, "/api/stop"), (Method::PUT, "/api/settings")] {
+            let refused = ask(method, path, origin).await.unwrap();
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+            assert_eq!(refused.json::<Value>().await.unwrap()["code"], "wrong_origin");
+        }
+    }
+    // Reading changes nothing, and the browser keeps the answer from the other website anyway.
+    assert_eq!(ask(Method::GET, "/api/state", "http://evil.example").await.unwrap().status(), StatusCode::OK);
+
+    let connect = |origin: String| {
+        let mut request = format!("ws://{}/api/ws", site.address).into_client_request().unwrap();
+        request.headers_mut().insert("origin", origin.parse().unwrap());
+        connect_async(request)
+    };
+    assert!(connect(own).await.is_ok());
+    let Err(SocketError::Http(refused)) = connect("http://evil.example".into()).await else {
+        panic!("another website could listen")
+    };
+    assert_eq!(refused.status().as_u16(), 403);
+}
+
+#[tokio::test(start_paused = true)]
+async fn history_survives_a_restart_and_a_power_cut() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), scrambled("R U")).await;
+    let first = site.run(json!({"kind": "solve"})).await;
+    let (status, saved) = {
+        let mut s = site.get("/settings").await;
+        s["values"]["run.keep"] = json!(77);
+        site.send(Method::PUT, "/settings", Some(s)).await
+    };
+    assert_eq!((status, &saved["version"]), (StatusCode::OK, &json!(2)));
+    // The power goes in the middle of the second run.
+    site.load(scrambled("R U")).await;
+    site.rig.truth().troubles.push_back(Trouble::Pause(1));
+    site.post("/actions", json!({"kind": "solve"})).await;
+    wait(1500).await;
+    site.server.abort();
+
+    let site = Site::new(folder.path()).await;
+    let runs = site.get("/runs").await["runs"].clone();
+    assert_eq!(runs.as_array().unwrap().len(), 2);
+    assert_eq!((&runs[0]["outcome"], &runs[0]["problem"]["code"]), (&json!("failed"), &json!("interrupted")));
+    assert_eq!((&runs[1]["id"], &runs[1]["outcome"]), (&first["id"], &json!("done")));
+    let state = site.get("/state").await;
+    assert_eq!(state["settings"]["values"]["run.keep"], 77);
+    assert_eq!(state["last_run"]["id"], runs[0]["id"]);
+    assert!(state["calibration"]["steps"][5]["done_at"].is_i64());
+    // A run without details can still be opened, and the next one gets its own number.
+    site.get(&format!("/runs/{}", runs[0]["id"])).await;
+    site.load(scrambled("F")).await;
+    let third = site.run(json!({"kind": "solve"})).await;
+    assert_eq!(third["id"].as_i64(), Some(runs[0]["id"].as_i64().unwrap() + 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn pictures_of_old_runs_are_deleted() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), Cube::solved()).await;
+    let mut settings = site.get("/settings").await;
+    settings["values"]["run.keep"] = json!(10);
+    site.send(Method::PUT, "/settings", Some(settings)).await;
+    for _ in 0..13 {
+        site.run(json!({"kind": "turns", "text": "R"})).await;
+        wait(100).await;
+    }
+    let kept = || {
+        let folders = std::fs::read_dir(folder.path().join("pictures")).unwrap();
+        let mut runs: Vec<i64> =
+            folders.map(|e| e.unwrap().file_name().to_str().unwrap().parse().unwrap()).collect();
+        runs.sort_unstable();
+        runs
+    };
+    // They are written and deleted on the side.
+    for _ in 0..100 {
+        if kept() == Vec::from_iter(4..=13) {
+            break;
+        }
+        wait(50).await;
+    }
+    assert_eq!(kept(), Vec::from_iter(4..=13));
+    let runs = site.get("/runs").await;
+    assert_eq!(runs["runs"].as_array().unwrap().len(), 13);
+    let old = site.get("/runs/1").await;
+    assert_eq!((&old["pictures"], old["steps"].as_array().unwrap().len()), (&json!([]), 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn history_has_pages_filters_and_statistics() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let empty = site.get("/runs/statistics").await;
+    assert_eq!((&empty["solves"], &empty["success_rate"]), (&json!(0), &Value::Null));
+    for i in 0..6 {
+        site.load(scrambled("R U")).await;
+        if i == 2 {
+            site.rig.truth().unclear.extend([vec![0], vec![0]]);
+        }
+        site.run(json!({"kind": "solve"})).await;
+    }
+    let page = site.get("/runs?limit=4").await;
+    let ids = |page: &Value| -> Vec<i64> {
+        page["runs"].as_array().unwrap().iter().map(|r| r["id"].as_i64().unwrap()).collect()
+    };
+    assert_eq!((ids(&page), &page["next"]), (vec![6, 5, 4, 3], &json!(3)));
+    let rest = site.get("/runs?limit=4&before=3").await;
+    assert_eq!((ids(&rest), &rest["next"]), (vec![2, 1], &Value::Null));
+    assert_eq!(ids(&site.get("/runs?outcome=failed").await), [3]);
+    let statistics = site.get("/runs/statistics").await;
+    assert_eq!(statistics["solves"], 6);
+    assert!((statistics["success_rate"].as_f64().unwrap() - 5.0 / 6.0).abs() < 1e-6);
+    assert!(statistics["average_of_5_ms"].is_u64() && statistics["average_of_12_ms"].is_null());
+    let bad = site.send(Method::GET, "/runs?limit=many", None).await;
+    assert_problem(&bad, StatusCode::BAD_REQUEST, "bad_request");
+}
+
+#[tokio::test(start_paused = true)]
+async fn settings_through_the_api() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let mut socket = site.socket().await;
+    let old = site.get("/settings").await;
+    let put = |s: Value| site.send(Method::PUT, "/settings", Some(s));
+    let mut new = old.clone();
+    new["values"]["solver.budget_ms"] = json!(5);
+    assert_problem(&put(new.clone()).await, StatusCode::UNPROCESSABLE_ENTITY, "invalid_setting");
+    new["values"]["solver.budget_ms"] = json!(500);
+    assert_eq!(put(new.clone()).await.0, StatusCode::OK);
+    assert_eq!(socket.until("settings").await["version"], 2);
+    assert_problem(&put(new).await, StatusCode::CONFLICT, "settings_changed");
+    let versions = site.get("/settings/versions").await;
+    assert_eq!((&versions[0]["version"], &versions[0]["changed"]), (&json!(2), &json!(["solver.budget_ms"])));
+    let (status, restored) = site.send(Method::POST, "/settings/versions/1/restore", None).await;
+    assert_eq!((status, &restored["version"]), (StatusCode::OK, &json!(3)));
+    assert_eq!(restored["values"], old["values"]);
+    let missing = site.send(Method::POST, "/settings/versions/9/restore", None).await;
+    assert_problem(&missing, StatusCode::NOT_FOUND, "not_found");
+    let schema = site.get("/settings/schema").await;
+    assert!(schema.as_array().unwrap().iter().any(|d| d["key"] == "profile.speed"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn calibration_through_the_api() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let mut socket = site.socket().await;
+    let (status, _) = site.send(Method::POST, "/calibration/cutoffs/start", None).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let session = socket.until("calibration").await;
+    assert_eq!(session["active"]["step"], "cutoffs");
+    let again = site.send(Method::POST, "/calibration/colors/start", None).await;
+    assert_problem(&again, StatusCode::CONFLICT, "busy");
+    let (status, _) = site.post("/calibration/cutoffs/input", json!({"kind": "cancel"})).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    while !socket.until("calibration").await["active"].is_null() {}
+    let late = site.post("/calibration/cutoffs/input", json!({"kind": "cancel"})).await;
+    assert_problem(&late, StatusCode::CONFLICT, "no_session");
+    assert_eq!(site.get("/calibration").await["steps"].as_array().unwrap().len(), 6);
+    assert_eq!(site.get("/calibration/speed").await["step"], "speed");
+    let wrong = site.send(Method::POST, "/calibration/taste/start", None).await;
+    assert_problem(&wrong, StatusCode::NOT_FOUND, "not_found");
+}
+
+#[tokio::test(start_paused = true)]
+async fn cameras_and_corrections() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), scrambled("R")).await;
+    let early = site.send(Method::GET, "/cameras/top/last/long", None).await;
+    assert_problem(&early, StatusCode::NOT_FOUND, "not_found");
+    site.rig.truth().unclear.push_back(vec![9]);
+    let (status, reading) = site.send(Method::POST, "/read", None).await;
+    assert_eq!((status, &reading["cube"]), (StatusCode::OK, &Value::Null));
+    assert_eq!(reading["problem"]["code"], "unsure");
+    let right = json!([{"index": 9, "color": scrambled("R").0[9]}]);
+    let (_, corrected) = site.send(Method::PUT, "/reading/stickers", Some(right)).await;
+    assert_eq!(corrected["cube"], scrambled("R").to_string());
+    for kind in ["short", "long", "merged"] {
+        let url = format!("http://{}/api/cameras/lower/last/{kind}?t=1", site.address);
+        let picture = site.client.get(url).send().await.unwrap();
+        assert_eq!(picture.headers()["content-type"], "image/jpeg");
+    }
+
+    site.rig.show(CameraId::Top, b"first");
+    let url = format!("http://{}/api/cameras/top/stream", site.address);
+    let mut live = site.client.get(&url).send().await.unwrap();
+    let kind = live.headers()["content-type"].to_str().unwrap().to_string();
+    assert_eq!(kind, "multipart/x-mixed-replace; boundary=picture");
+    let part = live.chunk().await.unwrap().unwrap();
+    let expected =
+        b"--picture\r\nContent-Type: image/jpeg\r\nContent-Length: 5\r\n\r\nfirst\r\n--picture\r\n";
+    assert_eq!(&part[..], expected);
+    site.rig.show(CameraId::Top, b"second");
+    let part = live.chunk().await.unwrap().unwrap();
+    assert!(part.starts_with(b"Content-Type") && part.ends_with(b"second\r\n--picture\r\n"));
+    site.rig.camera(CameraId::Top, false);
+    wait(60).await;
+    let gone = site.send(Method::GET, "/cameras/top/stream", None).await;
+    assert_problem(&gone, StatusCode::SERVICE_UNAVAILABLE, "camera_missing");
+    assert_eq!(site.post("/lights", json!({"seconds": 30})).await.0, StatusCode::NO_CONTENT);
+    wait(60).await;
+    assert!(site.rig.truth().lit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn system_orders_are_refused_on_a_mock_and_while_running() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), scrambled("R U")).await;
+    for order in ["restart", "reboot", "shutdown", "flash"] {
+        let refused = site.send(Method::POST, &format!("/system/{order}"), None).await;
+        assert_problem(&refused, StatusCode::CONFLICT, "mock_only");
+    }
+    let unknown = site.send(Method::POST, "/system/explode", None).await;
+    assert_problem(&unknown, StatusCode::NOT_FOUND, "not_found");
+    assert_eq!(site.send(Method::GET, "/mock", None).await.0, StatusCode::NOT_FOUND);
+
+    let folder = tempfile::tempdir().unwrap();
+    let orders = Arc::new(Orders::default());
+    let site = Site::with(folder.path(), orders.clone(), None).await;
+    site.load(scrambled("R U")).await;
+    assert_eq!(site.send(Method::POST, "/system/restart", None).await.0, StatusCode::ACCEPTED);
+    site.rig.truth().troubles.push_back(Trouble::Pause(0));
+    site.post("/actions", json!({"kind": "solve"})).await;
+    wait(100).await;
+    let busy = site.send(Method::POST, "/system/reboot", None).await;
+    assert_problem(&busy, StatusCode::CONFLICT, "busy");
+    assert_eq!(*orders.0.lock().unwrap(), [Order::Restart]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn system_page_downloads_and_restore() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::armed(folder.path(), scrambled("R U")).await;
+    let system = site.get("/system").await;
+    assert_eq!((&system["firmware"], &system["firmware_matches"]), (&json!("fake"), &json!(true)));
+    assert!(system["free_bytes"].as_u64().unwrap() > 0);
+    assert!(site.get("/system/log").await.is_array());
+
+    let backup = site.get("/system/backup").await;
+    let mut changed = site.get("/settings").await;
+    changed["values"]["tips"] = json!("corner");
+    site.send(Method::PUT, "/settings", Some(changed)).await;
+    assert!(site.get("/calibration/speed").await["done_at"].is_null());
+    let mut other = backup.clone();
+    other["machine"] = json!("mock motors and mock cameras");
+    assert_problem(&site.post("/system/backup", other).await, StatusCode::CONFLICT, "wrong_backup");
+    assert_eq!(site.post("/system/backup", backup).await.0, StatusCode::OK);
+    assert_eq!(site.get("/settings").await["values"]["tips"], "claw");
+    assert!(site.get("/calibration/speed").await["done_at"].is_i64());
+    let nonsense = site.post("/system/backup", json!({"settings": 1})).await;
+    assert_problem(&nonsense, StatusCode::BAD_REQUEST, "bad_request");
+
+    site.run(json!({"kind": "solve"})).await;
+    let url = format!("http://{}/api/system/report", site.address);
+    let report = site.client.get(url).send().await.unwrap();
+    assert!(report.headers()["content-disposition"].to_str().unwrap().contains("sirtwist-report.zip"));
+    let bytes = report.bytes().await.unwrap();
+    let zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let names: Vec<String> = zip.file_names().map(|n| n.unwrap().to_string()).collect();
+    for name in ["state.json", "system.json", "backup.json", "log.txt", "runs/1.json"] {
+        assert!(names.iter().any(|n| n == name), "{name} is missing from {names:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mock_panel_works_and_shows_in_the_state() {
+    let folder = tempfile::tempdir().unwrap();
+    let blank = MockState {
+        lid_closed: false,
+        lever_closed: false,
+        heat_tripped: false,
+        stop_pressed: false,
+        power_on: true,
+        cube: None,
+        loaded_wrong: false,
+        faults: Vec::new(),
+        speed: 1.0,
+        scenario: None,
+    };
+    let panel = Arc::new(FakePanel(watch::channel(blank).0));
+    let site = Site::with(folder.path(), Arc::new(NoControl), Some(panel)).await;
+    let mut socket = site.socket().await;
+    assert_eq!(site.get("/state").await["mock"]["lid_closed"], false);
+    let (status, _) = site.post("/mock/actions", json!({"kind": "lid", "closed": true})).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(socket.until("mock").await["lid_closed"], true);
+    assert_eq!(site.get("/mock").await["lid_closed"], true);
+    assert_eq!(site.get("/mock/scenarios").await[0]["id"], "first");
+}
+
+#[tokio::test(start_paused = true)]
+async fn page_addresses_give_the_page_with_or_without_a_build() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    for path in ["/", "/history", "/history/12"] {
+        let page = site.client.get(format!("http://{}{path}", site.address)).send().await.unwrap();
+        assert_eq!(page.status(), StatusCode::OK);
+        assert!(page.headers()["content-type"].to_str().unwrap().starts_with("text/html"));
+    }
+    let missing = site.client.get(format!("http://{}/assets/none.js", site.address)).send().await.unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}

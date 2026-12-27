@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# A pretend machine, solver, reader and store for tests.
+fakes = []
+
 [dependencies]
 twist-api.workspace = true
 twist-cube.workspace = true
@@ -17,6 +21,14 @@ twist-solver.workspace = true
 twist-types.workspace = true
 twist-vision.workspace = true
 async-trait.workspace = true
+chrono.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+twist-machine = { path = ".", features = ["fakes"] }
+tokio = { workspace = true, features = ["test-util"] }

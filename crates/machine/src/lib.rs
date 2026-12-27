@@ -1,3 +1,20 @@
 //! Runs, settings and calibration, on top of the hardware traits.
 
+mod actions;
+pub mod brains;
+pub mod calibration;
+#[cfg(feature = "fakes")]
+pub mod fakes;
+mod guide;
+mod handle;
 pub mod hardware;
+mod orientation;
+mod owner;
+pub mod problem;
+mod run;
+pub mod settings;
+mod square;
+pub mod store;
+mod writer;
+
+pub use handle::{Backup, Clock, Health, Machine, Parts, Snapshot, wall_clock};
