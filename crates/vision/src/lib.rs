@@ -1,5 +1,14 @@
 //! Turns pictures into stickers.
 
+mod assign;
+mod color;
+mod learn;
+mod loading;
+mod map;
+mod reading;
+mod sample;
+mod tips;
+
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -87,22 +96,31 @@ pub enum Loading {
     },
 }
 
-pub fn read(_frames: &ReadingFrames, _calibration: &Calibration, _min_confidence: f32) -> Reading {
-    todo!("package C")
+/// Reads the cube. `cube` is an error if any sticker's confidence is below `min_confidence`.
+///
+/// The centers count as known, since the tips cover them. [`check_loading`] is what checks them.
+pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f32) -> Reading {
+    reading::read(frames, calibration, min_confidence)
 }
 
-/// Checks the four side caps while the lid is open.
-pub fn check_loading(_top: &Picture, _lower: &Picture, _calibration: &Calibration) -> Loading {
-    todo!("package C")
+/// Checks the four side caps while the lid and lever are open.
+///
+/// Any exposure works, but give it the long one, since the caps are in the shade.
+pub fn check_loading(top: &Picture, lower: &Picture, calibration: &Calibration) -> Loading {
+    loading::check_loading(top, lower, calibration)
 }
 
 /// How far each tip stands from square, clockwise in degrees, in `Face::MOTORS` order.
 /// `None` where it can't be seen.
-pub fn tip_errors(_frames: &ReadingFrames, _calibration: &Calibration) -> [Option<f32>; 6] {
-    todo!("package C")
+pub fn tip_errors(frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {
+    tips::tip_errors(frames, calibration)
 }
 
 /// Learns the colors and the light from pictures of a solved cube.
-pub fn learn_colors(_frames: &ReadingFrames, _calibration: &Calibration) -> Result<Calibration, Unreadable> {
-    todo!("package C")
+pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result<Calibration, Unreadable> {
+    learn::learn_colors(frames, calibration)
 }
+
+/// Half the width of a tip, and how far it holds its motor from the cube, in millimeters.
+pub const TIP_HALF: f32 = 7.5;
+pub const TIP_HEIGHT: f32 = 30.0;
