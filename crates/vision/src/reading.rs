@@ -1,0 +1,129 @@
+//! Reads the whole cube.
+
+use twist_cube::Face;
+
+use crate::assign::{Costs, assign};
+use crate::color::Look;
+use crate::map::Map;
+use crate::sample::{Region, Regions};
+use crate::{Calibration, Reading, ReadingFrames, Sticker, Unreadable};
+
+/// How far a clean sticker's color may stray from its reference, one standard deviation.
+const STRAY: f32 = 0.026;
+/// How strongly noise in the light moves a color, relative to the light's brightness.
+const NOISE_WEIGHT: f32 = 2.0;
+/// The most that one sticker can cost, so that a single bad one can't outweigh the rest.
+const COST_CAP: f32 = 12.0;
+/// A sticker whose color is further than this from the reference isn't named at all.
+const NO_COLOR: f32 = 0.35;
+/// Below this the light is mostly noise.
+const DARK_LEVEL: f32 = 0.14;
+/// A picture whose brighter parts are above this is lit, whatever the cube looks like.
+const LIT: f32 = 0.35;
+
+pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f32) -> Reading {
+    let regions = Regions::measure(frames, calibration);
+    let hidden = |s: usize| calibration.hidden.contains(&s);
+    let center = |s: usize| s % 9 == 4;
+    let references = calibration.references.map(Look::new);
+
+    let corrected: Vec<[f32; 3]> = regions
+        .stickers
+        .iter()
+        .enumerate()
+        .map(|(s, r)| {
+            let light = calibration.brightness.get(s).copied().unwrap_or(1.0).max(0.01);
+            r.rgb.map(|c| c / light)
+        })
+        .collect();
+    let gain = overall_gain(&corrected, &references, |s| !hidden(s) && !center(s));
+
+    let mut costs: Costs = [[0.0; 6]; 54];
+    let mut distances = [[0.0f32; 6]; 54];
+    for s in (0..54).filter(|s| !center(*s) && !hidden(*s)) {
+        let look = Look::new(corrected[s].map(|c| c / gain));
+        distances[s] = references.map(|r| look.distance(&r));
+        costs[s] = cost(&regions.stickers[s], &distances[s]);
+    }
+    let best = assign(&costs);
+
+    let dark = too_dark(frames, &regions, |s| !hidden(s) && !center(s));
+    let maps = calibration.faces.map(|q| Map::new(&q));
+    let stickers: Vec<Sticker> = (0..54)
+        .map(|s| {
+            let color = best.cube.0[s];
+            // Nothing was measured here, so show the color that belongs here.
+            let unseen = hidden(s) || center(s);
+            let reference = &references[color.index()];
+            Sticker {
+                color: (!dark && distances[s][color.index()] < NO_COLOR).then_some(color),
+                rgb: if unseen {
+                    calibration.references[color.index()]
+                } else {
+                    corrected[s].map(|c| (c / gain).clamp(0.0, 1.0))
+                },
+                distances: if unseen { references.map(|r| reference.distance(&r)) } else { distances[s] },
+                confidence: if dark { 0.0 } else { confidence(best.margins[s]) },
+                hidden: hidden(s),
+                outline: maps[s / 9].sticker(s % 9),
+            }
+        })
+        .collect();
+
+    let unsure = |s: &Sticker| s.color.is_none() || s.confidence < min_confidence;
+    let cube = if dark {
+        Err(Unreadable::TooDark)
+    } else if stickers.iter().any(unsure) {
+        Err(Unreadable::Unsure)
+    } else {
+        best.check.map(|()| best.cube).map_err(Unreadable::Impossible)
+    };
+    Reading { stickers, cube }
+}
+
+/// Costs act like the logarithm of how unlikely a color is.
+fn cost(region: &Region, distances: &[f32; 6]) -> [f32; 6] {
+    let total = crate::sample::sum(region.rgb).max(1e-6);
+    let noise = NOISE_WEIGHT * region.noise / total;
+    // A region that is mostly covered or patchy says less.
+    let patchy = if region.kept < 0.35 { 4.0 } else { 1.0 };
+    let spread = (STRAY * STRAY + noise * noise) * patchy;
+    distances.map(|d| (d * d / (2.0 * spread)).min(COST_CAP))
+}
+
+/// 0 when another color fits as well, and close to 1 when none comes near.
+fn confidence(margin: f32) -> f32 {
+    (margin / 2.0).tanh()
+}
+
+/// How much brighter all colors are than their references.
+fn overall_gain(corrected: &[[f32; 3]], references: &[Look; 6], seen: impl Fn(usize) -> bool) -> f32 {
+    let mut gains: Vec<f32> = (0..54)
+        .filter(|s| seen(*s))
+        .map(|s| {
+            let look = Look::new(corrected[s]);
+            let nearest = references
+                .iter()
+                .min_by(|a, b| look.tone_distance(a).total_cmp(&look.tone_distance(b)))
+                .expect("there are six colors");
+            look.brighter_than(nearest)
+        })
+        .collect();
+    if gains.is_empty() {
+        return 1.0;
+    }
+    let at = gains.len() / 2;
+    *gains.select_nth_unstable_by(at, f32::total_cmp).1
+}
+
+/// Whether some face gets too little light to be read.
+pub fn too_dark(frames: &ReadingFrames, regions: &Regions, seen: impl Fn(usize) -> bool) -> bool {
+    let dark_face = Face::ALL.into_iter().any(|face| {
+        let first = face.index() * 9;
+        let mut levels: Vec<f32> =
+            (first..first + 9).filter(|s| seen(*s)).map(|s| regions.stickers[s].level).collect();
+        levels.sort_unstable_by(f32::total_cmp);
+        levels.get(levels.len() / 2).is_some_and(|l| *l < DARK_LEVEL)
+    });
+    dark_face && [&frames.top.long, &frames.lower.long].iter().any(|p| p.bright_end() < LIT)
+}
