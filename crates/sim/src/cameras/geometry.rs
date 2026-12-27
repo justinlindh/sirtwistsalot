@@ -2,6 +2,7 @@
 
 use twist_api::CameraId;
 use twist_types::Face;
+use twist_vision::design;
 
 pub type V3 = [f32; 3];
 
@@ -36,7 +37,7 @@ pub fn rotate(v: V3, axis: V3, degrees: f32) -> V3 {
 }
 
 /// Half the width of the cube.
-pub const HALF: f32 = 28.0;
+pub const HALF: f32 = design::CUBE_HALF;
 /// Distance between neighboring stickers.
 pub const PITCH: f32 = 2.0 * HALF / 3.0;
 
@@ -68,11 +69,6 @@ impl Frame {
     }
 }
 
-/// How far each camera is from the cube's center.
-const DISTANCE: f32 = 205.0;
-/// Focal length, as a share of the picture's width.
-const FOCAL: f32 = 1.06;
-
 #[derive(Clone, Copy, Debug)]
 pub struct Camera {
     pub pos: V3,
@@ -87,18 +83,18 @@ pub struct Camera {
 
 impl Camera {
     pub fn new(id: CameraId, width: usize, height: usize) -> Self {
-        let from: V3 = match id {
-            CameraId::Top => [-1.0, 1.0, -1.0],
-            CameraId::Lower => [1.0, -1.0, 1.0],
+        let pos = match id {
+            CameraId::Top => design::TOP_CAMERA,
+            CameraId::Lower => scale(design::TOP_CAMERA, -1.0),
         };
-        let forward = unit(scale(from, -1.0));
+        let forward = unit(scale(pos, -1.0));
         let right = unit(cross(forward, [0.0, 1.0, 0.0]));
         Camera {
-            pos: scale(unit(from), DISTANCE),
+            pos,
             right,
             up: cross(right, forward),
             forward,
-            focal: FOCAL * width as f32,
+            focal: design::FOCAL * width as f32,
             width,
             height,
         }

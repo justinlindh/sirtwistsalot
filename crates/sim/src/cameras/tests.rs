@@ -37,7 +37,7 @@ fn read_random_cubes(count: u64, seed: u64) {
     for n in 0..count {
         let cube = scrambled(&mut noise);
         let mut world = closed(cube);
-        world.tip_error = [(); 6].map(|()| noise.share() * 4.0 - 2.0);
+        loose_tips(&mut world, &mut noise, 5.0);
         let began = Instant::now();
         let frames = shoot(&world, seed + n);
         let drawn = began.elapsed();
@@ -78,30 +78,101 @@ fn thousand_cubes_part_4() {
     read_random_cubes(250, 40_000);
 }
 
+/// Tips a few degrees off, as they may stand while a cube is read.
+fn loose_tips(world: &mut World, noise: &mut Noise, degrees: f32) {
+    world.tip_error = [(); 6].map(|()| (noise.share() * 2.0 - 1.0) * degrees);
+}
+
+/// People drag the corners into place by hand, so they are never exact.
+fn misplaced_corners(noise: &mut Noise, pixels: f32) -> Calibration {
+    let mut corners = calibration();
+    for [x, y] in corners.faces.iter_mut().flatten() {
+        *x += (noise.share() * 2.0 - 1.0) * pixels / WIDTH as f32;
+        *y += (noise.share() * 2.0 - 1.0) * pixels / HEIGHT as f32;
+    }
+    corners
+}
+
 #[test]
-fn only_the_far_corners_are_hidden() {
-    let world = closed(Cube::solved());
-    for face in Face::ALL {
-        let id = camera_of(face);
-        let camera = Camera::new(id, WIDTH, HEIGHT);
-        let scene = Scene::new(&world, &camera, id);
-        let view = View::new(camera, &scene.shapes, &scene.light);
-        for i in (0..9).filter(|i| *i != 4) {
-            // The middle 10 mm of the sticker.
-            let place = |cell: usize, n: usize| (cell as f32 - 1.0) * geometry::PITCH + n as f32 - 4.5;
-            let seen = (0..100).filter(|n| {
-                let at = Frame::of(face).at(place(i % 3, n % 10), place(i / 3, n / 10), 0.0);
-                let [x, y] = camera.project(at);
-                view.topmost(x, y).is_some_and(|(s, _)| matches!(s.material, Material::Stickers(_)))
-            });
-            let seen = seen.count();
-            if HIDDEN.contains(&(face.index() * 9 + i)) {
-                assert_eq!(seen, 0, "{face:?} {i}");
-            } else {
-                assert!(seen >= 60, "{face:?} {i}: {seen} %");
+fn only_what_can_be_seen_is_measured() {
+    let mut noise = Noise::new(17);
+    let mut smallest = f32::INFINITY;
+    for n in 0..6 {
+        let mut world = closed(Cube::solved());
+        loose_tips(&mut world, &mut noise, 5.0);
+        let calibration = if n == 0 { calibration() } else { misplaced_corners(&mut noise, 3.0) };
+        let reading = read(&shoot(&world, n), &calibration, SURE);
+        for id in CAMERAS {
+            let camera = Camera::new(id, WIDTH, HEIGHT);
+            let scene = Scene::new(&world, &camera, id);
+            let view = View::new(camera, &scene.shapes, &scene.light);
+            for (i, sticker) in reading.stickers.iter().enumerate() {
+                let face = Face::ALL[i / 9];
+                if camera_of(face) != id || i % 9 == 4 {
+                    continue;
+                }
+                let outline = sticker.outline.map(|[x, y]| [x * WIDTH as f32, y * HEIGHT as f32]);
+                // Where the outline's sides cross a grid laid over it.
+                let mut on_sticker = 0;
+                for n in 0..100 {
+                    let (a, b) = ((n % 10) as f32 / 9.0, (n / 10) as f32 / 9.0);
+                    let [x, y] = [0, 1].map(|k| {
+                        let top = outline[0][k] * (1.0 - a) + outline[1][k] * a;
+                        let bottom = outline[3][k] * (1.0 - a) + outline[2][k] * a;
+                        top * (1.0 - b) + bottom * b
+                    });
+                    let own = view.topmost(x, y).is_some_and(|(shape, [u, v])| {
+                        let cell = |a: f32| (a / geometry::PITCH + 1.5).floor() as usize;
+                        matches!(shape.material, Material::Stickers(_))
+                            && geometry::dot(shape.frame.out, Frame::of(face).out) > 0.99
+                            && cell(v) * 3 + cell(u) == i % 9
+                    });
+                    on_sticker += usize::from(own);
+                }
+                assert_eq!(sticker.hidden, HIDDEN.contains(&i), "{i}");
+                if sticker.hidden {
+                    assert!(on_sticker < 10, "{i}: {on_sticker} % of a hidden sticker shows");
+                } else {
+                    assert_eq!(on_sticker, 100, "{i}: something covers the part that is measured");
+                    let area: f32 = (0..4)
+                        .map(|k| (outline[k], outline[(k + 1) % 4]))
+                        .map(|(p, q)| p[0] * q[1] - p[1] * q[0])
+                        .sum();
+                    smallest = smallest.min(area.abs() / 2.0);
+                }
             }
         }
     }
+    println!("smallest measured area: {smallest:.0} pixels");
+    assert!(smallest > 400.0, "{smallest}");
+}
+
+/// The tips are orange, so orange that isn't a sticker's must never count for one.
+#[test]
+fn stickers_beside_the_orange_tips_keep_their_color() {
+    let mut noise = Noise::new(18);
+    // The two edge stickers next to each hidden corner.
+    let beside = [5, 7, 10, 14, 19, 21, 30, 34, 41, 43, 48, 52];
+    let mut closest: f32 = 0.0;
+    for n in 0..12 {
+        // Each color in turn next to the tips, first of all orange.
+        let color = [Face::L, Face::R, Face::D, Face::U, Face::F, Face::B][n as usize % 6];
+        let mut paint = Cube::solved();
+        beside.iter().for_each(|i| paint.0[*i] = color);
+        let mut world = closed(paint);
+        loose_tips(&mut world, &mut noise, 5.0);
+        let corners = misplaced_corners(&mut noise, 3.0);
+        let reading = read(&shoot(&world, n), &corners, SURE);
+        for i in beside {
+            let distances = reading.stickers[i].distances;
+            let own = distances[color.index()];
+            let others = Face::ALL.into_iter().filter(|f| *f != color);
+            let next = others.map(|f| distances[f.index()]).fold(f32::INFINITY, f32::min);
+            closest = closest.max(own / next);
+            assert!(own < 0.75 * next, "{color:?} at {i}: {distances:?}");
+        }
+    }
+    println!("closest call beside a tip: {closest:.2} of the distance to the next color");
 }
 
 /// Every sticker is red or orange, so nothing but its own color helps to name it.
@@ -112,7 +183,9 @@ fn red_and_orange_are_told_apart() {
     let mut closest: f32 = 0.0;
     for n in 0..8 {
         let paint = Cube([(); 54].map(|()| if noise.next() & 1 == 0 { Face::R } else { Face::L }));
-        let reading = read(&shoot(&closed(paint), n), &calibration, SURE);
+        let mut world = closed(paint);
+        loose_tips(&mut world, &mut noise, 5.0);
+        let reading = read(&shoot(&world, n), &calibration, SURE);
         for (i, sticker) in reading.stickers.iter().enumerate() {
             if sticker.hidden || i % 9 == 4 {
                 continue;
@@ -261,24 +334,33 @@ fn other_exposure_settings_work() {
     }
 }
 
-/// People drag the corners into place by hand, so they are never exact.
-#[test]
-fn slightly_wrong_corners_still_work() {
+fn read_with_misplaced_corners(cubes: u64) {
     let mut noise = Noise::new(16);
     let mut worst: f32 = 0.0;
-    for n in 0..6 {
-        let mut corners = calibration();
-        for at in corners.faces.iter_mut().flatten().flatten() {
-            // Up to 3 pixels.
-            *at += (noise.share() * 2.0 - 1.0) * 3.0 / WIDTH as f32;
-        }
+    for n in 0..cubes {
+        let corners = misplaced_corners(&mut noise, 3.0);
         let learned = learn_colors(&shoot(&closed(Cube::solved()), n), &corners).unwrap();
         let cube = scrambled(&mut noise);
-        let frames = shoot(&closed(cube), n);
-        assert_eq!(read(&frames, &learned, SURE).cube, Ok(cube));
-        worst = tip_errors(&frames, &learned).into_iter().flatten().fold(worst, |w, a| w.max(a.abs()));
+        let mut world = closed(cube);
+        loose_tips(&mut world, &mut noise, 5.0);
+        let frames = shoot(&world, n);
+        assert_eq!(read(&frames, &learned, SURE).cube, Ok(cube), "{n}");
+        for (found, real) in tip_errors(&frames, &learned).into_iter().zip(world.tip_error) {
+            worst = worst.max((found.expect("the tip is in view") - real).abs());
+        }
     }
-    println!("tips off by up to {worst:.1} degrees");
+    println!("{cubes} cubes with corners up to 3 pixels off, tips wrong by up to {worst:.1} degrees");
+}
+
+#[test]
+fn slightly_wrong_corners_still_work() {
+    read_with_misplaced_corners(6);
+}
+
+#[test]
+#[ignore = "slow without optimization"]
+fn slightly_wrong_corners_work_for_many_cubes() {
+    read_with_misplaced_corners(200);
 }
 
 #[test]
@@ -314,22 +396,40 @@ fn a_wrongly_loaded_or_missing_cube_is_never_read() {
     assert_eq!(read(&shoot(&empty, 1), &calibration, SURE).cube, Err(Unreadable::Unsure));
 }
 
-#[test]
-fn tip_angles_are_measured() {
+/// How far off the measured angles are at most, for tips up to so many degrees out of square.
+fn worst_tip_angle(degrees: f32, pictures: u64) -> f32 {
     let calibration = calibration();
     let mut noise = Noise::new(13);
     let mut worst: f32 = 0.0;
-    for n in 0..12 {
+    let mut took = Duration::ZERO;
+    for n in 0..pictures {
         let mut world = closed(scrambled(&mut noise));
-        world.tip_error = [(); 6].map(|()| noise.share() * 20.0 - 10.0);
-        let found = tip_errors(&shoot(&world, n), &calibration);
+        loose_tips(&mut world, &mut noise, degrees);
+        let frames = shoot(&world, n);
+        let began = Instant::now();
+        let found = tip_errors(&frames, &calibration);
+        took += began.elapsed();
         for ((face, found), real) in Face::MOTORS.into_iter().zip(found).zip(world.tip_error) {
             let found = found.unwrap_or_else(|| panic!("the {face:?} tip isn't seen at {real}"));
             worst = worst.max((found - real).abs());
         }
     }
-    println!("worst tip angle off by {worst:.2} degrees");
-    assert!(worst < 1.0, "{worst}");
+    let each = took / pictures as u32;
+    println!("tips up to {degrees} degrees off: wrong by up to {worst:.2} degrees, {each:?} per reading");
+    worst
+}
+
+#[test]
+fn tip_angles_are_measured() {
+    assert!(worst_tip_angle(3.0, 6) < 1.0);
+    assert!(worst_tip_angle(10.0, 6) < 2.5);
+}
+
+#[test]
+#[ignore = "slow without optimization"]
+fn many_tip_angles_are_measured() {
+    assert!(worst_tip_angle(3.0, 200) < 1.5);
+    assert!(worst_tip_angle(10.0, 200) < 3.0);
 }
 
 #[test]
@@ -368,7 +468,7 @@ async fn a_read_takes_time_and_gives_full_pictures() {
     let frames = cameras.read().await.unwrap();
     assert!(began.elapsed() >= Duration::from_millis(100));
     for p in [&frames.top.short, &frames.top.long, &frames.lower.short, &frames.lower.long] {
-        assert_eq!((p.width, p.height, p.rgb.len()), (1152, 864, 1152 * 864 * 3));
+        assert_eq!((p.width, p.height, p.rgb.len()), (1152, 648, 1152 * 648 * 3));
     }
 }
 

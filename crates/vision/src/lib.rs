@@ -2,12 +2,14 @@
 
 mod assign;
 mod color;
+pub mod design;
 mod learn;
 mod loading;
 mod map;
 mod reading;
 mod sample;
 mod tips;
+mod window;
 
 use std::sync::Arc;
 
@@ -47,7 +49,7 @@ pub struct Calibration {
     pub references: [[f32; 3]; 6],
     /// How bright each sticker's place is, 1 on average.
     pub brightness: Vec<f32>,
-    /// Stickers behind the tips.
+    /// Stickers behind the tips. Ones that the geometry shows to be covered count as hidden as well.
     pub hidden: Vec<usize>,
     /// How much longer the long exposure is.
     pub exposure_ratio: f32,
@@ -62,6 +64,8 @@ pub struct Sticker {
     pub distances: [f32; 6],
     pub confidence: f32,
     pub hidden: bool,
+    /// The part of the sticker that was measured, which is less than all of it beside a tip. For hidden
+    /// stickers and centers it is the whole sticker.
     pub outline: Quad,
 }
 
@@ -120,7 +124,3 @@ pub fn tip_errors(frames: &ReadingFrames, calibration: &Calibration) -> [Option<
 pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result<Calibration, Unreadable> {
     learn::learn_colors(frames, calibration)
 }
-
-/// Half the width of a tip, and how far it holds its motor from the cube, in millimeters.
-pub const TIP_HALF: f32 = 7.5;
-pub const TIP_HEIGHT: f32 = 30.0;

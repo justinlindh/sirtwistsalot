@@ -2,14 +2,15 @@
 
 use twist_cube::Face;
 
-use crate::map::{Map, beside_tip, seen_from_top};
+use crate::design::LEVER_TRAVEL;
+use crate::map::{Axes, Projection, seen_from_top};
 use crate::sample::{Patch, sum};
+use crate::window::{square, windows};
 use crate::{Calibration, Loading, Picture};
 
 const SIDES: [Face; 4] = [Face::F, Face::R, Face::B, Face::L];
-/// Reach of a cap from its middle, and of a sticker, as shares of a face.
-const CAP_REACH: f32 = 0.07;
-const STICKER_REACH: f32 = 0.08;
+/// Reach of a cap from its middle, in millimeters.
+const CAP_REACH: f32 = 4.0;
 /// Below this the picture is too dark to say anything.
 const DARK: f32 = 0.02;
 /// Brightnesses to try, each this much above the last.
@@ -82,17 +83,15 @@ pub fn check_loading(top: &Picture, lower: &Picture, calibration: &Calibration) 
 /// Measures every sticker and cap on the two sides that a camera sees.
 fn look(picture: &Picture, from_top: bool, calibration: &Calibration) -> Vec<Spot> {
     let mut spots = Vec::with_capacity(18);
+    let camera = Projection::new(calibration, from_top, picture);
     for (side, face) in SIDES.into_iter().enumerate().filter(|(_, f)| seen_from_top(*f) == from_top) {
-        let map = Map::new(&calibration.faces[face.index()]);
-        for i in 0..9 {
+        let axes = Axes::of(face);
+        for (i, window) in windows(face, &camera, LEVER_TRAVEL).into_iter().enumerate() {
             let sticker = face.index() * 9 + i;
-            if calibration.hidden.contains(&sticker) {
-                continue;
-            }
             let cap = i == 4;
-            let reach = if cap { CAP_REACH } else { STICKER_REACH };
-            let middle = [((i % 3) as f32 + 0.5) / 3.0, ((i / 3) as f32 + 0.5) / 3.0];
-            let patch = Patch::new(picture, &map, middle, reach, true, |at| cap || beside_tip(face, at));
+            let window = if cap { Some(square([0.0; 2], CAP_REACH)) } else { window };
+            let Some(window) = window else { continue };
+            let patch = Patch::new(picture, &camera, &axes, &window, true);
             let [r, g, b] = patch.rgb;
             let (most, least) = (r.max(g).max(b), r.min(g).min(b));
             let light = calibration.brightness.get(sticker).copied().unwrap_or(1.0);
