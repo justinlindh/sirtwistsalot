@@ -115,10 +115,10 @@ pub fn place(sticker: usize) -> Place {
 }
 
 /// The stickers of each corner piece, the U or D one first, then clockwise as seen from outside.
-pub static CORNERS: LazyLock<[[usize; 3]; 8]> = LazyLock::new(|| pieces::<3, 8>());
+pub static CORNERS: LazyLock<[[usize; 3]; 8]> = LazyLock::new(pieces::<3, 8>);
 
 /// The stickers of each edge piece, the U or D one first, or else the F or B one.
-pub static EDGES: LazyLock<[[usize; 2]; 12]> = LazyLock::new(|| pieces::<2, 12>());
+pub static EDGES: LazyLock<[[usize; 2]; 12]> = LazyLock::new(pieces::<2, 12>);
 
 fn pieces<const STICKERS: usize, const COUNT: usize>() -> [[usize; STICKERS]; COUNT] {
     let mut found: Vec<[i8; 3]> = Vec::new();
