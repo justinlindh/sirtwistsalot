@@ -1,0 +1,21 @@
+[package]
+name = "twist-sim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+twist-api.workspace = true
+twist-controller.workspace = true
+twist-cube.workspace = true
+twist-machine.workspace = true
+twist-motion.workspace = true
+twist-protocol.workspace = true
+twist-types.workspace = true
+twist-vision.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true

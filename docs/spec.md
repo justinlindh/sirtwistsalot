@@ -1,0 +1,556 @@
+# Sir Twists-a-Lot software spec
+
+Software for a machine that reads a 3×3 cube with two cameras and turns it with six stepper motors. It runs on a Raspberry Pi 5 and a Pico 2, and is operated from a start button on the machine and a web page.
+
+This document says what to build and how the pieces talk to each other. The build guide in the 3D design is the authority on wiring and on the machine's safety rules. Section 5 restates those rules as requirements.
+
+## 1. Goals
+
+1. Tap **Start** on the machine and it solves the cube. Hold Start and it scrambles it. Neither needs a network or a browser.
+2. Do everything else from a web page: solve, scramble, set the cube to a given scramble, turn single faces, watch the cameras, see what was detected, tune, and calibrate.
+3. Run the whole thing on a laptop with no hardware, through a mock machine realistic enough to demo and to test against.
+4. Never let the web page or the Pi bypass a safety rule. The Pico enforces them alone.
+
+Not goals: logins or user accounts, access from outside the home network, cubes other than 3×3, and turning two axes at once. Anyone on the network may use the machine.
+
+## 2. Decisions
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Operating system | Raspberry Pi OS Lite, 64-bit | It carries Raspberry Pi's own camera software and Pico flashing tools. Nothing here needs a desktop |
+| Pi language | Rust | One fast binary, and it shares code with the Pico |
+| Pico language | Rust, `no_std`, with Embassy | Safety and motion code is then the same code in the mock and on the Pico |
+| Camera access | Rust, with the `libcamera` crate | It sets exposure, gain, white balance and focus on every single frame, which the short and long exposures need. The `rpicam` command-line tools document no way to change exposure while running |
+| Web server | axum, on Tokio | HTTP, WebSocket and embedded files in one process |
+| Web page | TypeScript, Svelte 5 and Vite, with three.js for the 3D cube | Compiled into the Rust binary, so there is nothing else to deploy |
+| Solver | Two-phase algorithm, from a copy of the MIT-licensed `kociemba` crate kept in this repository | It takes a goal state as well as a start state. The copy lets us fix its dependency, its table location and its console output |
+| Storage | SQLite, plus image files | Survives a power cut. Easy to back up |
+| Start at boot | One systemd service | Restarts after a crash and works before the network is up |
+
+## 3. System overview
+
+```
+ Browser ──HTTP/WebSocket──► sirtwist (Rust, on the Pi)
+                              │  server    pages, API
+                              │  machine   what to do next
+                              │  vision    pictures → stickers
+                              │  solver    stickers → turns
+                              ├──► camera workers ──► top camera, lower camera
+                              └──serial──► Pico 2 (Rust)
+                                            controller  safety rules
+                                            motion      step timing
+                                            └──► 6 motors, lights, ring,
+                                                 lid, lever, heat, start
+```
+
+The Pi decides **what** to turn. The Pico decides **whether** it may turn, and **when** each step happens. Linux is never in the timing path.
+
+### 3.1 Repository layout
+
+| Path | Contents | `no_std` |
+|---|---|---|
+| `crates/types` | Faces, turns, inputs, ring and stop reasons, shared by everything | yes |
+| `crates/api` | Every type the web page sees. The TypeScript types are generated from it | |
+| `crates/cube` | Cube state, notation, facelets, validity, patterns | |
+| `crates/solver` | Two-phase search, tables, choice of the quickest solution | |
+| `crates/protocol` | Messages between Pi and Pico, and their framing | yes |
+| `crates/motion` | Speed profiles and step timing | yes |
+| `crates/controller` | The safety state machine, square tracking, ring colors | yes |
+| `crates/vision` | Regions, color reading, sticker assignment | |
+| `crates/machine` | Runs, hardware traits, settings, calibration | |
+| `crates/sim` | Mock Pico, mock cameras, virtual cube, fault injection | |
+| `crates/camera` | The real cameras, through libcamera. Left out of builds without them | |
+| `crates/server` | API, WebSocket, storage. Builds the `sirtwist` binary | |
+| `web/` | The web page | |
+| `firmware/` | Pico program. Thin: pins, timers and flash around `controller` and `motion` | yes |
+| `deploy/` | systemd unit, package, install notes | |
+
+### 3.2 Faces, cameras and motors
+
+Faces are named from the front of the machine: Up, Right, Front, Down, Left, Back. White is Up and green is Front by default (setting `load_orientation`).
+
+| Camera | Sits at | Sees |
+|---|---|---|
+| `top` | Rear left post, looking down | Up, Left, Back |
+| `lower` | Front right column, looking up | Down, Right, Front |
+
+Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
+
+A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12.5 electrical cycles.
+
+## 4. What happens in a run
+
+```
+ open lid ─► load cube ─► close lever, lid ─► READY ─► start
+                 │                                        │
+          photos of the caps                              ▼
+          check loading                 read ─► plan ─► turn ─► check
+                                          ▲                       │
+                                          └── slower, if wrong ───┘
+```
+
+1. **Loading.** While the loop is open, photograph the cube about twice a second. Keep the last picture that shows all four side caps. Refuse to run without one, or if a cap is on the wrong side. Say which.
+2. **Ready.** Every condition in rule S1 holds. The ring is blue. The loading photo stays good while the loop stays closed, so runs can follow each other with the lid shut.
+3. **Start.** The physical button (section 5.2), or the web page while armed (section 5.3).
+4. **Read.** Lights on, a short and a long exposure from both cameras, lights off. Turn the pictures into 54 stickers.
+5. **Plan.** Find a turn list from the detected state to the goal state.
+6. **Turn.** Send the whole list to the Pico, which runs it and reports each finished turn.
+7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half speed, twice at most.
+
+Every kind of run is the same pipeline with a different goal:
+
+| Action | Goal state |
+|---|---|
+| Solve | Solved |
+| Scramble | A uniformly random reachable state, whatever the cube looks like now |
+| Set to scramble | Solved, with the typed scramble applied |
+| Set to state | A state painted or pasted by the user |
+| Pattern | A named state, such as checkerboard |
+| Apply turns | The current state with the typed turns applied, done literally |
+
+Targets, on the Pi:
+
+| Step | Target |
+|---|---|
+| Start to first movement | 500 ms |
+| of which reading | 300 ms |
+| of which planning | 100 ms |
+| Stop input to motors off, on the Pico | 1 ms |
+| Web stop button to motors off | 100 ms on the home network |
+
+### 4.1 Planning
+
+- Search for the time budget (`solver.budget_ms`) and collect solutions. Score each by estimated turning time from `crates/motion`, not by its number of turns, and take the quickest.
+- Put two opposite faces that follow each other into one step when `motion.pair_opposite` is on.
+- A step never starts until the one before has stopped square.
+- Return the best solution so far when the budget runs out. Any valid state must get an answer.
+
+### 4.2 Notation
+
+Accept face turns (`R`, `R'`, `R2`), wide turns (`Rw`, `r`), slices (`M E S`), rotations (`x y z`), brackets with repeats (`(R U R' U')3`), and curly quotes or `i` for prime. The machine can't rotate the cube or turn slices, so convert everything to face turns. If that leaves the cube rotated relative to what the user typed, say how to hold it.
+
+A typed scramble follows the usual convention of white on top and green in front. If the machine loads the cube another way, convert by color, so the result matches what the user would get by hand.
+
+## 5. Safety
+
+### 5.1 Rules the Pico enforces
+
+These live in `crates/controller`. No message from the Pi can switch one off. Each has at least one test with its number in the name.
+
+| # | Requirement |
+|---|---|
+| S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then Start must be seen released, then pressed, and it acts when released again |
+| S2 | A stop is the loop opening, a driver fault, or the motor voltage falling below 19.5 V. On a stop, motors go off, every queued turn is forgotten, and a new press of Start is needed. If only the voltage fell, the lid must also be opened and closed |
+| S3 | If the loop has been open for 5 s and the motor voltage is still above 19.5 V, the motor switch is stuck. Show red and refuse to start until power is removed |
+| S4 | Each motor's square position is a saved electrical phase plus a count of odd quarter turns. An odd count moves square by half a cycle |
+| S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
+| S6 | A stop during a turn, a missing count, or a tip seen out of square is a slip. After a slip, only slow square-finding moves are allowed until the cameras confirm square. The hardware watchdog is always on |
+| S7 | One step at a time. A step turns one face, or two opposite faces. With corner tips, always one face |
+| S8 | Motors go off after every run, and after 2 s without movement |
+| S9 | Speed and acceleration are held to firmware limits for the fitted tips, whatever the Pi asks for |
+| S10 | If the Pi goes silent for 500 ms during a run, finish the turn in progress, then stop as in S2 |
+| S11 | The Pico drives the ring by itself, so red still shows if the Pi hangs |
+
+### 5.2 The Start button
+
+| Press | Does |
+|---|---|
+| Tap, under 1 s | Solve |
+| Hold until the ring turns purple, 1 to 5 s | Scramble |
+| Longer than 5 s | Nothing, since the button may be stuck |
+
+- It acts on release. Presses while the cube is turning are ignored.
+- The Pico debounces and times the press, and reports which kind it was. The Pi chooses the turns. The two time limits are settings (`button.hold_ms`, `button.stuck_ms`).
+- If a web action is waiting, a tap runs that action. A hold cancels it and scrambles.
+
+### 5.3 Starting from the web page
+
+Someone could press a web button while another person's hands are in the machine. So:
+
+- A press of the physical button **arms** the machine.
+- While armed, web actions run without another press. The ring blinks white for 1 s before anything moves.
+- Arming ends on any stop, when the lid or lever opens, or after `safety.arm_minutes` without a run.
+- When not armed, a web action waits for the button. The page says "Press Start on the machine" and the ring blinks blue. It gives up after 30 s.
+- `safety.arm_minutes = 0` means every run needs a press.
+
+The web **Stop** is a convenience and is labeled that way. It is no substitute for the red button, and the page says so next to it.
+
+### 5.4 Ring
+
+| Ring | Meaning |
+|---|---|
+| Dark | Lid or lever open, or no program running |
+| Blue | Ready |
+| Blue, blinking | A web action is waiting for Start |
+| Purple | Start has been held for 1 s, so letting go scrambles |
+| White, blinking | About to move, started from the web page |
+| White | Reading or turning |
+| Green | Solved, until the lid opens or another run starts |
+| Red | Fault, stuck switch, or a run cut short |
+
+After a scramble, or any goal other than solved, the ring goes back to blue.
+
+The web page uses the same colors for the same states.
+
+### 5.5 Where this differs from the build guide
+
+- **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving.
+- **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, for at most 2 minutes.
+
+## 6. Web page
+
+### 6.1 Overall
+
+- Works on a phone and on a desktop. The phone layout is one column with the actions first.
+- Dark by default, matching the machine: charcoal surfaces, warm white text, and one orange accent. The six sticker colors are used only for stickers. Each sticker can also show its letter, for color-blind users.
+- State comes over a WebSocket and is never guessed in the browser. If the connection drops, the page grays out, disables its buttons and says so.
+- A button that can't work now is disabled and says why, for example "Close the lid".
+- Esc is Stop, on every page.
+
+Every page has this bar on top:
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ Sir Twists-a-Lot  ● READY  Lid ✓ Lever ✓ Heat ✓ 24.1 V ✓   [ STOP ]  │
+│ Machine   Cameras   Cube   Tune   Calibrate   History   System       │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+### 6.2 Machine
+
+The page for daily use.
+
+```
+┌───────────────────────────────────┬──────────────────────────────────┐
+│                                   │  [        SOLVE        ]         │
+│                                   │  [ Scramble ]  [ Set to... ]     │
+│          3D cube, live            │  [ Pattern  ]  [ Turn faces ]    │
+│       drag to look around         │                                  │
+│                                   │  Speed  Careful ▼   Tips  Claw   │
+│                                   ├──────────────────────────────────┤
+│                                   │  Top camera     Lower camera     │
+│                                   │  [ picture ]    [ picture ]      │
+├───────────────────────────────────┴──────────────────────────────────┤
+│ R U2 F' │ L D' B2 R' U ... 8 of 19      read 0.24  plan 0.09  turn … │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- The 3D cube shows the last known state and animates each turn as the Pico reports it. Before the first reading it is gray.
+- **Scramble** shows the sequence first, with *Another* and *Go*.
+- **Set to...** opens the Cube page.
+- **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
+- The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
+- A failed run shows one plain sentence about what happened and what to do next.
+
+### 6.3 Cameras
+
+For seeing what the machine sees.
+
+- Both cameras large, live, with a *Lights on for 30 s* button.
+- Overlays that can be switched on and off: the nine regions per face, the detected color, the confidence, and the hidden stickers.
+- Choice of picture: live, last short exposure, last long exposure, or both combined.
+- An unfolded cube beside them with the detected stickers. Clicking a sticker highlights its region in the picture, and lists its measured color, the distance to each reference color, and how sure the reading is.
+- *Read now* does a reading without moving anything.
+- Click a sticker to correct it. A corrected reading can be used for the next run.
+
+### 6.4 Cube
+
+For choosing a goal state.
+
+- A text box for a scramble, checked while typing, with the exact spot of any mistake marked.
+- Two choices: **Make this scramble** (the result is a solved cube with it applied, whatever the cube looks like now) and **Just do these turns**.
+- An unfolded cube to paint, with a palette. It says at once if a state is impossible, and why: wrong color count, twisted corner, flipped edge, or two swapped pieces.
+- A box to paste or copy the state as 54 letters.
+- Patterns, each with a picture.
+- A 3D preview of the result, the planned turns, and the estimated time. Then *Go*.
+
+### 6.5 Tune
+
+All settings, grouped as in section 7. Each has its unit, its allowed range, its default, and one line on what it does.
+
+- Named speed profiles: choose, copy, edit, rename, delete. The built-in ones can only be copied.
+- A small graph shows speed over time for a quarter and a half turn, with the resulting time, and it updates as values change.
+- *Try it* runs a short test: one face back and forth, or all six in turn, and then a camera check that every tip is square.
+- Unsaved changes are marked. Saved versions are kept, so an earlier one can be restored.
+- Settings that could damage the machine ask for confirmation, with the reason.
+
+### 6.6 Calibrate
+
+A checklist of guided steps. Each shows whether it's done, when, and its result.
+
+| Step | What it does |
+|---|---|
+| 1. Cutoffs | Walks through lid, lever, heat plug and stop button with no cube, and confirms each one from the Pico's inputs |
+| 2. Directions | Turns each motor slowly, asks which way it went, and stores a flip if needed |
+| 3. Square | Steps each motor until the camera sees its tip square, then checks a quarter turn on and back |
+| 4. Cameras | Sets focus, and lets the user drag the corners of each face over the picture |
+| 5. Colors | With a solved cube loaded, stores the six reference colors and each region's brightness |
+| 6. Speed | Raises speed in small steps, checking square after each, and stops at the first miss. Suggests a profile with a margin |
+
+- Until steps 1 to 3 are done, only the *First run* profile and single turns are available.
+- Swapping tips clears steps 3 and 6.
+- The stop button needs a test on each day of use. The page shows a reminder until it sees the motor voltage fall and return.
+
+### 6.7 History
+
+- A list of runs: time, action, result, number of turns, and total time. Filter by result.
+- One run shows its pictures, detected stickers, turn list, time per stage, time per turn, settings used, and events. *Replay* plays it on the 3D cube.
+- Statistics: best, average, average of the last 5 and 12, success rate, and a chart over time.
+- *Endurance* repeats scramble and solve for a number of rounds or minutes. It rests between rounds so the motors stay cool, and stops at the first failure, and reminds the user to do the heat check afterwards.
+
+### 6.8 System
+
+- Versions, uptime, Pi temperature, power warnings, free space, and link quality to the Pico and cameras.
+- Live log with a level filter, and a download of everything needed for a bug report.
+- Flash the Pico with the program built into this version. The page warns if the versions don't match.
+- Back up and restore settings and calibration.
+- *Restart program*, *Restart Pi* and *Shut down Pi*. Shut down before unplugging protects the memory card.
+
+### 6.9 Access
+
+There is no login. The page is plain HTTP for a trusted home network.
+
+The server refuses requests that a browser sends on behalf of another website, by checking their origin. Otherwise any page the user visits could start the machine. Nobody using the machine's own page ever notices this.
+
+## 7. Settings
+
+Every setting is defined once, in Rust, with its type, unit, range, default and help text. The web page builds its forms from that definition.
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `load_orientation` | White up, green front | 24 | How the cube is loaded |
+| `tips` | Claw | Claw, corner | Which tips are fitted |
+| `safety.arm_minutes` | 5 | 0–30 | How long one press allows web starts |
+| `motion.profile` | First run | – | Speed profile in use |
+| `motion.pair_opposite` | Off | – | Turn opposite faces together |
+| `motion.microsteps` | 8 | 1–32 | Microsteps per full step |
+| `profile.speed` | 180 °/s | 45–9000 | Top speed |
+| `profile.accel` | 1000 °/s² | 200–300 000 | Acceleration |
+| `profile.settle_ms` | 350 | 0–1000 | Wait after a turn |
+| `profile.backoff_deg` | 0 | 0–10 | Overshoot and return, for tips with play |
+| `solver.budget_ms` | 80 | 10–5000 | Search time |
+| `vision.short_us`, `vision.long_us` | 4000, 32 000 | 50–200 000 | Exposure times |
+| `vision.gain` | 1.0 | 1–16 | Sensor gain |
+| `vision.min_confidence` | 0.6 | 0–1 | Below this, ask instead of guessing |
+| `run.retries` | 2 | 0–5 | Slower repeats after a wrong result |
+| `run.keep` | 200 | 10–5000 | Runs whose pictures are kept |
+| `endurance.rest_s` | 10 | 5–600 | Rest after each scramble and solve |
+| `button.hold_ms` | 1000 | 500–2000 | Press this long to scramble |
+| `button.stuck_ms` | 5000 | 3000–10 000 | Ignore a press longer than this |
+
+Built-in profiles. The numbers are starting points from the design's estimate, to be replaced by calibration.
+
+| Profile | Speed | Acceleration | Settle | Quarter turn |
+|---|---|---|---|---|
+| First run | 180 °/s | 1000 °/s² | 350 ms | 0.68 s |
+| Careful | 720 °/s | 8000 °/s² | 60 ms | 0.22 s |
+| Fast | 2400 °/s | 60 000 °/s² | 15 ms | 0.08 s |
+| Full | 4500 °/s | 220 000 °/s² | 8 ms | 0.04 s |
+
+With corner tips the firmware limits speed to 360 °/s, and always turns one face at a time.
+
+Motor current is set by hand on the drivers. The page shows the target of 0.75 V as a reminder, and has no control for it.
+
+## 8. Interfaces
+
+### 8.1 Hardware traits
+
+Everything above these two traits is the same code in the mock and on the real machine. Signatures are a guide, and the crate is the authority.
+
+```rust
+pub trait MotionLink: Send + Sync {
+    async fn send(&self, cmd: ToPico) -> Result<(), LinkError>;
+    fn events(&self) -> broadcast::Receiver<FromPico>;
+}
+
+pub trait CameraSource: Send + Sync {
+    /// Short and long exposures from both cameras, lights already on.
+    async fn read(&self, exposures: Exposures) -> Result<ReadingFrames, CameraError>;
+    fn preview(&self, camera: CameraId) -> watch::Receiver<JpegFrame>;
+    async fn configure(&self, config: CameraConfig) -> Result<(), CameraError>;
+}
+```
+
+### 8.2 Pi to Pico
+
+Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encoded, with a sequence number and a CRC, in COBS frames. Commands are acknowledged, and repeated if not. A version mismatch refuses everything but flashing.
+
+| To the Pico | Purpose |
+|---|---|
+| `Hello`, `Heartbeat` | Versions, and proof that the Pi is alive |
+| `Configure` | Tips, microsteps, directions |
+| `LoadRun` | Run number, speed profile, up to 64 steps |
+| `StartRun` | Start the loaded run. Refused unless armed |
+| `Stop` | Stop now |
+| `Jog` | Move one motor by microsteps, slowly. For calibration |
+| `SetSquare` | Store the present phase as square |
+| `Lights` | On for a limited time |
+| `Activity` | Reading, idle, waiting for start, goal reached, or failed. For the ring |
+
+| From the Pico | Purpose |
+|---|---|
+| `HelloAck` | Versions, reset reason, and whether square is known |
+| `Status` | Inputs, voltage, state and armed time. 20 times a second, and at once on a change |
+| `StartButton` | Tap, hold reached, hold released, or stuck |
+| `StepDone` | Run number, step, and time on the Pico's clock |
+| `RunEnded` | Finished, or stopped with a reason |
+| `Refused` | Which command, and which rule |
+| `Log` | Text for the log |
+
+**Pins on the Pico.** The build guide is the authority.
+
+| Pin | Direction | Use |
+|---|---|---|
+| GP0, GP1 | UART TX, RX | To the Pi's pins 10 and 8 |
+| GP2–GP7 | out | STEP for right, back, left, front, up, down |
+| GP8–GP13 | out | DIR, in the same order |
+| GP14, GP15, GP16 | out | Microstep mode M0, M1, M2, shared by all six |
+| GP17 | out | ENABLE for all six. High is off |
+| GP18 | in, pull-up | Start. Low is pressed |
+| GP19 | out | Lights |
+| GP20 | in | FAULT. Low when a driver has tripped, and also whenever the loop is open |
+| GP21, GP27, GP28 | out | Ring blue, red, green. No PWM on GP21, which shares its channel with a STEP pin |
+| GP22 | in | Loop. High when lid, lever and heat are all closed |
+| GP26 | analog in | Motor voltage divided by 13 |
+
+STEP pulses are at least 1.9 µs high and 1.9 µs low. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
+
+### 8.3 Browser to Pi
+
+JSON. The TypeScript types are generated from the Rust ones, and a test fails if they are out of date.
+
+| Request | Purpose |
+|---|---|
+| `GET /api/state` | Everything the page needs to draw itself |
+| `POST /api/actions` | Start a run: `solve`, `scramble`, `set_scramble`, `set_state`, `pattern`, `turns`, `endurance` |
+| `POST /api/actions/preview` | The same, returning the plan without moving |
+| `POST /api/stop` | Stop |
+| `POST /api/read` | Read the cube without moving |
+| `PUT /api/reading/stickers` | Correct a reading |
+| `GET /api/cameras/{top,lower}/stream` | Live picture, as MJPEG |
+| `GET /api/cameras/{top,lower}/last/{short,long,merged}` | Pictures from the last reading |
+| `POST /api/lights` | Lights on for a limited time |
+| `GET`, `PUT /api/settings`, `GET /api/settings/schema` | Settings and their definitions |
+| `GET /api/settings/versions`, `POST .../restore` | Earlier settings |
+| `GET`, `POST /api/calibration/{step}/...` | Guided steps |
+| `GET /api/runs`, `/api/runs/{id}` | History |
+| `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
+| `GET /api/ws` | Live events |
+| `/api/mock/...` | Mock only (section 9). Absent on the real machine |
+
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `log`.
+
+Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
+
+## 9. Mock mode
+
+`sirtwist serve --mock` runs everything on a normal computer.
+
+### 9.1 What is real and what is simulated
+
+| Real | Simulated |
+|---|---|
+| Web page, API, storage | The Pico's pins, clock and flash |
+| Runs, planning, solver | Motors, power, switches and buttons |
+| Vision, on rendered pictures | Cameras and lights |
+| Safety rules: the same `controller` crate | The cube and the user's hands |
+| Pi–Pico messages, encoded and decoded | The serial cable |
+
+The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware.
+
+### 9.2 Virtual machine
+
+- It holds a cube with true sticker positions, and turns it at the speed that the profile implies. `--mock-speed` scales time.
+- A cube comes scrambled. Its true state is hidden from the software, which has to read it from the pictures.
+- Cameras render the cube in perspective from the two real viewpoints. The pictures include tips and motors that hide what they really hide, uneven light with the bottom at about an eighth of the front, sensor noise, slight blur, and glossy highlights. Both exposures behave as on the machine: too bright in one, too dark in the other.
+- Motors have an electrical phase, so the square logic is exercised. Acceleration above a set limit makes a motor slip.
+
+### 9.3 Mock panel
+
+A drawer on every page, only in mock mode, for the things a person would do by hand:
+
+```
+┌─ MOCK MACHINE ───────────────────────────────────────────────────────┐
+│ Lid [open|closed]   Lever [out|in]   Heat [ok|tripped]  (START)      │
+│ Red button [released|pressed]    Power [on|off]    Ring ●            │
+│ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
+│ Load it  [right way] [rotated]                                       │
+│ Faults  [Stall Right] [Trip driver] [Stick motor switch]             │
+│         [Unplug top camera] [Dim lights] [Misread sticker]           │
+│         [Freeze Pi link] [Cut power now]                             │
+│ Scenario [First power-up ▼] [Play]                                   │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- START works like the real one: click to tap, press and hold to scramble.
+- A **MOCK** badge is always visible in the top bar.
+- *Demo* closes the lid and lever, loads a scrambled cube and presses Start, so a visitor sees a solve with one click.
+- Scenarios are scripts of these same actions. The automated tests use them too.
+
+### 9.4 Mock mode is done when
+
+1. After starting one command, a new visitor can watch a solve within 10 s, by pressing *Demo*.
+2. Every action in section 4 reaches its goal from 1000 random states, with the cube read from pictures alone.
+3. Every fault in the panel gives a clear message, the right ring color and a way back to ready.
+4. Every rule in section 5.1 has a test that fails when the rule is removed.
+5. The page works at 390 px and at 1440 px wide.
+
+## 10. Vision
+
+1. **Regions.** Four corners per face, from calibration, give a perspective map. Each sticker is sampled at its middle, away from edges.
+2. **Combine exposures.** Work in linear light. Ignore clipped pixels, and take each region from the exposure that suits it.
+3. **Correct.** Divide by the region's brightness from calibration, which removes the uneven light.
+4. **Compare.** Measure the distance to the six reference colors, mostly by hue and saturation. Red against orange is the hard pair, so test it on its own.
+5. **Assign together.** Centers are known from the loading. Choose the best overall assignment in which every edge and corner is a real piece used once, instead of taking the nearest color sticker by sticker.
+6. **Fill in** the six hidden stickers from their corners.
+7. **Check** that the state is possible, and give each sticker a confidence from the gap between its best and second-best color.
+
+If the state is impossible or a confidence is below `vision.min_confidence`, take new pictures once. If that fails too, don't move. Show the doubtful stickers and let the user correct them.
+
+Tips are checked with the same pictures: the angle of each tip's edges gives how far it is from square.
+
+## 11. On the Raspberry Pi
+
+- **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port and cameras only.
+- **Address.** `http://sirtwist.local`, on port 80.
+- **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures, solver tables and backups.
+- **First start** creates the solver tables. The package ships them, so this takes no time on the machine.
+- **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
+- **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back.
+- **Power cuts** are normal, since the machine has no switch. The database runs with full sync, and files are written to a temporary name and then renamed.
+- **Pico.** Flashed from the Pi over the debug wires with OpenOCD.
+
+## 12. Building it
+
+Agree on the shared crates first, then work in parallel. Each package owns its folders, and changes to someone else's go through the owner.
+
+| Package | Owns | Done when |
+|---|---|---|
+| 0. Foundation | Workspace, shared types, traits, protocol messages, settings definitions, CI | Everything compiles with stubs, and the page shows live mock state |
+| A. Cube and solver | `cube`, `solver` | Notation, validity and goal-state tests pass. 10 000 random pairs are solved within the time budget |
+| B. Controller and motion | `controller`, `motion`, the mock Pico in `sim` | A test for each safety rule. The code builds for the Pico as well |
+| C. Vision and mock cameras | `vision`, the mock cameras in `sim` | 1000 random cubes read without an error from rendered pictures, noise included |
+| D. Machine and server | `machine`, `server` | Every action works through the API in mock mode, and history survives a restart |
+| E. Web page | `web` | All pages, both widths, tested in a real browser against the mock |
+| 1. Integration | – | Section 9.4 is met |
+
+A, B, C, D and E run at the same time after package 0. These wait for the hardware:
+
+| Package | Owns | Done when |
+|---|---|---|
+| F. Pico program | `firmware` | The cutoff tests in the build guide pass with no cube |
+| G. Real cameras | `crates/camera` | Both exposures from both cameras within the reading target |
+| H. Deployment | `deploy` | A fresh card runs the machine after one command, and it survives ten power cuts |
+
+Rules for all packages:
+
+- Tests come with the code. CI runs formatting, lints, Rust tests, web tests, and a browser test against the mock.
+- `controller`, `motion` and `protocol` also build for the Pico in CI, so that nothing drifts.
+- Work on branches, merge by pull request.
+
+## 13. Later
+
+- Hold Start for 5 s with the lid open to shut the Pi down.
+- Step through a run one turn at a time, with a photo after each.
+- Time-lapse or slow-motion video of a solve.
+- A big-screen page with only the cube and a timer.
