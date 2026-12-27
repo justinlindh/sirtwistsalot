@@ -13,4 +13,8 @@ twist-types.workspace = true
 twist-protocol.workspace = true
 twist-motion.workspace = true
 heapless.workspace = true
+
+[dev-dependencies]
+postcard = { workspace = true, features = ["alloc"] }
+rand.workspace = true
 serde.workspace = true
