@@ -45,3 +45,13 @@ all = { level = "warn", priority = -1 }
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# Creating the search tables and drawing pictures take far too long without this.
+[profile.dev.package.twist-solver]
+opt-level = 3
+[profile.dev.package.twist-cube]
+opt-level = 3
+[profile.dev.package.twist-vision]
+opt-level = 3
+[profile.dev.package.twist-sim]
+opt-level = 3

@@ -23,7 +23,7 @@ Not goals: logins or user accounts, access from outside the home network, cubes 
 | Camera access | Rust, with the `libcamera` crate | It sets exposure, gain, white balance and focus on every single frame, which the short and long exposures need. The `rpicam` command-line tools document no way to change exposure while running |
 | Web server | axum, on Tokio | HTTP, WebSocket and embedded files in one process |
 | Web page | TypeScript, Svelte 5 and Vite, with three.js for the 3D cube | Compiled into the Rust binary, so there is nothing else to deploy |
-| Solver | Two-phase algorithm, from a copy of the MIT-licensed `kociemba` crate kept in this repository | It takes a goal state as well as a start state. The copy lets us fix its dependency, its table location and its console output |
+| Solver | Our own two-phase search | It aims for the shortest turning time, not the fewest turns, and goes from any state to any other. The Rust crates we found are ports with unclear licenses |
 | Storage | SQLite, plus image files | Survives a power cut. Easy to back up |
 | Start at boot | One systemd service | Restarts after a crash and works before the network is up |
 
@@ -140,7 +140,7 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | # | Requirement |
 |---|---|
 | S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then Start must be seen released, then pressed, and it acts when released again |
-| S2 | A stop is the loop opening, a driver fault, or the motor voltage falling below 19.5 V. On a stop, motors go off, every queued turn is forgotten, and a new press of Start is needed. If only the voltage fell, the lid must also be opened and closed |
+| S2 | A stop is the loop opening, a driver fault, or the motor voltage falling below 19.5 V. On a stop, motors go off, every queued turn is forgotten, and a new press of Start is needed. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
 | S3 | If the loop has been open for 5 s and the motor voltage is still above 19.5 V, the motor switch is stuck. Show red and refuse to start until power is removed |
 | S4 | Each motor's square position is a saved electrical phase plus a count of odd quarter turns. An odd count moves square by half a cycle |
 | S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
@@ -168,7 +168,7 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 Someone could press a web button while another person's hands are in the machine. So:
 
 - A press of the physical button **arms** the machine.
-- While armed, web actions run without another press. The ring blinks white for 1 s before anything moves.
+- While armed, web actions run without another press. The ring blinks white for 1 s before anything moves. The Pi sees to that wait, since the Pico can't tell a web start from another.
 - Arming ends on any stop, when the lid or lever opens, or after `safety.arm_minutes` without a run.
 - When not armed, a web action waits for the button. The page says "Press Start on the machine" and the ring blinks blue. It gives up after 30 s.
 - `safety.arm_minutes = 0` means every run needs a press.
@@ -179,7 +179,7 @@ The web **Stop** is a convenience and is labeled that way. It is no substitute f
 
 | Ring | Meaning |
 |---|---|
-| Dark | Lid or lever open, or no program running |
+| Dark | Lid or lever open, or no program running. After a run was cut short, red stays until the loop closes |
 | Blue | Ready |
 | Blue, blinking | A web action is waiting for Start |
 | Purple | Start has been held for 1 s, so letting go scrambles |
@@ -497,7 +497,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 
 ## 10. Vision
 
-1. **Regions.** Four corners per face, from calibration, give a perspective map. Each sticker is sampled at its middle, away from edges.
+1. **Regions.** Four corners per face, from calibration, give a perspective map. Each sticker is sampled only where the camera can see it, away from edges. The tips also cover part of the two edge stickers beside each hidden corner, twelve in all.
 2. **Combine exposures.** Work in linear light. Ignore clipped pixels, and take each region from the exposure that suits it.
 3. **Correct.** Divide by the region's brightness from calibration, which removes the uneven light.
 4. **Compare.** Measure the distance to the six reference colors, mostly by hue and saturation. Red against orange is the hard pair, so test it on its own.
@@ -507,6 +507,8 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 
 If the state is impossible or a confidence is below `vision.min_confidence`, take new pictures once. If that fails too, don't move. Show the doubtful stickers and let the user correct them.
 
+A cube loaded half a turn round still looks possible, because the centers are taken as known. Only the loading photos can catch that, so no run starts without them.
+
 Tips are checked with the same pictures: the angle of each tip's edges gives how far it is from square.
 
 ## 11. On the Raspberry Pi
@@ -514,7 +516,7 @@ Tips are checked with the same pictures: the angle of each tip's edges gives how
 - **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port and cameras only.
 - **Address.** `http://sirtwist.local`, on port 80.
 - **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures, solver tables and backups.
-- **First start** creates the solver tables. The package ships them, so this takes no time on the machine.
+- **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
 - **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back.
 - **Power cuts** are normal, since the machine has no switch. The database runs with full sync, and files are written to a temporary name and then renamed.
