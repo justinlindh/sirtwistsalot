@@ -13,3 +13,6 @@ twist-cube.workspace = true
 twist-motion.workspace = true
 twist-types.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+rand.workspace = true
