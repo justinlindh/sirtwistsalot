@@ -25,6 +25,10 @@ pub struct World {
     pub faults: Vec<MockFault>,
     /// Simulated seconds per real second.
     pub speed: f32,
+    /// A motor told to accelerate faster than this loses its place, in degrees per second squared.
+    pub slip_accel: f32,
+    /// Motors with their wires swapped, which turn the other way, in `Face::MOTORS` order.
+    pub wired_backwards: [bool; 6],
 }
 
 impl Default for World {
@@ -44,6 +48,8 @@ impl Default for World {
             lights_on: false,
             faults: Vec::new(),
             speed: 1.0,
+            slip_accel: 260_000.0,
+            wired_backwards: [false; 6],
         }
     }
 }
@@ -51,6 +57,10 @@ impl Default for World {
 impl World {
     pub fn loop_closed(&self) -> bool {
         self.lid_closed && self.lever_closed && !self.heat_tripped
+    }
+
+    pub fn has(&self, fault: &MockFault) -> bool {
+        self.faults.contains(fault)
     }
 }
 

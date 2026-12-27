@@ -4,8 +4,24 @@
 use serde::{Deserialize, Serialize};
 use twist_types::{Amount, Tips};
 
+mod movement;
+
+pub use movement::{Drive, MIN_PERIOD_NS, Movement, PULSE_HIGH_NS, Pulse, Track};
+
 /// Full steps in a quarter turn.
 pub const QUARTER_STEPS: u32 = 50;
+
+/// Degrees per full step.
+pub const STEP_DEGREES: f32 = 90.0 / QUARTER_STEPS as f32;
+
+/// Angles are counted in units, the finest microstep the drivers have: 32 per full step.
+pub const UNITS_PER_STEP: i32 = 32;
+
+/// Units in a quarter turn.
+pub const QUARTER_UNITS: i32 = QUARTER_STEPS as i32 * UNITS_PER_STEP;
+
+/// Units in one electrical cycle of four full steps. A driver can't tell one cycle from the next.
+pub const CYCLE_UNITS: i32 = 4 * UNITS_PER_STEP;
 
 /// Hard limits, whatever the Pi asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -23,6 +39,38 @@ impl Limits {
             Tips::Claw => Limits { speed: 9000.0, accel: 300_000.0, pairs: true },
             Tips::Corner => Limits { speed: 360.0, accel: 8000.0, pairs: false },
         }
+    }
+
+    /// The nearest rate within these limits. Also replaces numbers that make no sense.
+    pub fn hold(&self, speed: f32, accel: f32) -> Rate {
+        // Written so that NaN ends up at the slowest rate.
+        let within = |x: f32, low: f32, high: f32| if x >= low { x.min(high) } else { low };
+        Rate {
+            speed: within(speed, Rate::SLOWEST.speed, self.speed),
+            accel: within(accel, Rate::SLOWEST.accel, self.accel),
+        }
+    }
+}
+
+/// A speed and an acceleration that the firmware allows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rate {
+    speed: f32,
+    accel: f32,
+}
+
+impl Rate {
+    /// Slow enough for any tips. For finding square.
+    pub const SLOWEST: Rate = Rate { speed: 45.0, accel: 200.0 };
+
+    /// Degrees per second.
+    pub const fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    /// Degrees per second squared.
+    pub const fn accel(&self) -> f32 {
+        self.accel
     }
 }
 
@@ -51,5 +99,14 @@ mod tests {
             let t = turn_seconds(speed, accel, Amount::Cw);
             assert!((t - seconds).abs() < 0.006, "{speed}: {t}");
         }
+    }
+
+    #[test]
+    fn nonsense_rates_become_slow_ones() {
+        let limits = Limits::for_tips(Tips::Claw);
+        for bad in [f32::NAN, f32::NEG_INFINITY, -1.0, 0.0] {
+            assert_eq!(limits.hold(bad, bad), Rate::SLOWEST);
+        }
+        assert_eq!(limits.hold(f32::INFINITY, 1e9), Rate { speed: limits.speed, accel: limits.accel });
     }
 }
