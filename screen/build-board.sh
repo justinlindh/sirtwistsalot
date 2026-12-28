@@ -14,7 +14,7 @@ fi
 # The Pi replaces a program of another version, so it only changes when the program does.
 sources=(screen/ui screen/board screen/container screen/build-board.sh Cargo.toml Cargo.lock
     crates/screen-core/src crates/screen-core/Cargo.toml crates/screen/src crates/protocol/src/frame.rs
-    crates/types/src)
+    crates/types/src ':!screen/board/test' ':!crates/screen-core/src/tests.rs')
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 version="$version+g$(git log -1 --format=%h --abbrev=8 -- "${sources[@]}")"
 if [ -n "$(git status --porcelain -- "${sources[@]}")" ]; then
