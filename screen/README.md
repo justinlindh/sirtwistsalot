@@ -49,7 +49,7 @@ This is needed once per screen. After that the Pi sends updates over the wire by
 | The picture is upside down | Set `CONFIG_SCREEN_TURNED=y` in `board/sdkconfig.defaults`, commit it, and repeat from step 1 |
 | It stays dark | Read what it says: `uvx --from pyserial pyserial-miniterm /dev/ttyACM0 115200`, then press RESET |
 
-To see the revision yourself, run `uvx esptool --chip esp32p4 read-mac`. It prints a line such as `Chip type: ESP32-P4 (revision v3.1)`. Everything from 3.0 on takes `first-load-rev3.bin`, and 1.x takes `first-load-rev1.bin`. By hand, that is `uvx esptool --chip esp32p4 write-flash 0x0 target/screen-board/first-load-rev3.bin`..
+To see the revision yourself, run `uvx esptool --chip esp32p4 read-mac`. It prints a line such as `Chip type: ESP32-P4 (revision v3.1)`. Everything from 3.0 on takes `first-load-rev3.bin`, and 1.x takes `first-load-rev1.bin`. By hand, that is `uvx esptool --chip esp32p4 write-flash 0x0 target/screen-board/first-load-rev3.bin`.
 
 ## The program on the board
 

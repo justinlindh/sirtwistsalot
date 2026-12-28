@@ -287,6 +287,8 @@ test('it dims, and the waking touch does nothing else', async () => {
   await desk.page.clock.fastForward(5 * 60_000 + 1000);
   assert.notEqual(await filter(), '');
   desk.greet();
+  // Home comes back when this arrives, and ignores touches for a moment after.
+  await desk.settle();
   await desk.page.clock.runFor(1000);
   await desk.tap(...HOME.solve);
   await desk.page.clock.runFor(200);
