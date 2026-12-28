@@ -36,7 +36,7 @@ screen:
 screen-test: screen
 	cd web && npm ci --no-audit --no-fund
 	cargo build -p twist-screen-core --example stand_in
-	node --test screen/web/test/
+	node --test --test-force-exit screen/web/test/
 
 # Writes the C header of the touchscreen's core anew.
 screen-header:

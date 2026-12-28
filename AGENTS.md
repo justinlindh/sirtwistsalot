@@ -14,6 +14,8 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `cargo test -p twist-cube` | The tests of one crate |
 | `make demo` | Builds the page and starts the whole program with no hardware |
 | `make deb`, `make deb-test` | Builds the package for the Pi in a container, and tries it out there |
+| `make screen`, `make screen-test` | Builds the touchscreen for the browser in a container, and drives it through every page |
+| `make screen-header` | Writes the C header of `crates/screen-core` anew |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
 ## Where things live
@@ -35,7 +37,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/server` | HTTP, WebSocket, storage, the `sirtwist` program | |
 | `web/` | The web page | `src/lib/api` is generated. Never edit it |
 | `deploy/` | The package for the Pi, its service, and installing it | See its README |
-| `screen/` | The touchscreen's pages, and its programs | C with LVGL. Logic belongs in `screen-core` |
+| `screen/` | The touchscreen's pages, and its programs | C with LVGL. Logic belongs in `screen-core`. See its README |
 | `firmware/` | The Pico program | Thin. Logic belongs in the crates above |
 
 ## Rules that must hold

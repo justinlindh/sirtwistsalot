@@ -630,12 +630,15 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It is a
 | Home | What the machine is doing, in the ring's color, and what to do next. The cube as a flat net. The time, large. **Solve**, **Scramble** and **More** |
 | Waiting | "Press Start", the choice, the seconds left, and **Cancel** |
 | Running | The stage, the time counting, the turns done, and **Stop**, labeled as a convenience |
+| More | The way to the four pages below |
 | Patterns | The names, to scroll and pick |
 | Speed and tips | The speed profiles, and which tips are fitted. A change of tips asks first, with a picture of both kinds |
 | Times | Last, best, average of five, and the number of solves |
 | Connect | The web address as text and as a QR code. Calibration and pictures are there |
 
-- Waiting and Running come up by themselves, whatever page is open. So does a problem that blocks the machine.
+- Waiting and Running come up by themselves, whatever page is open. Home follows them. It also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
+- A refusal covers the page until it is dismissed, or until a run starts.
 - Buttons are at least 12 mm on each side.
 - With the lever open, its handle hangs over the top edge, right of the middle. Nothing to read or touch goes into the top 60 pixels between 400 and 640 across.
 - When the Pi is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
@@ -647,7 +650,7 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 
 - Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
-- `Choose`, `SetTips` and `SetSpeed` get an `Answer`. Without one the screen says that it didn't work, and doesn't try again by itself.
+- `Choose`, `SetTips` and `SetSpeed` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
 
 ### 13.4 Its program
 
