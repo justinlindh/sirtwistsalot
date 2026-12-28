@@ -1,7 +1,7 @@
 PICO := thumbv8m.main-none-eabihf
 PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller -p twist-screen -p twist-screen-core
 
-.PHONY: check rust pico web types demo deb deb-test screen screen-test screen-header
+.PHONY: check rust pico web types demo deb deb-test screen screen-test screen-header screen-board screen-board-test
 
 # The whole program with no hardware, on http://127.0.0.1:8080
 demo:
@@ -37,6 +37,15 @@ screen-test: screen
 	cd web && npm ci --no-audit --no-fund
 	cargo build -p twist-screen-core --example stand_in
 	node --test --test-force-exit screen/web/test/
+
+# The touchscreen's program for its board, for both kinds of chip, into target/screen-board. Needs Podman or
+# Docker, and room for an image of several GB.
+screen-board:
+	screen/build-board.sh
+
+# Tries the board's program in an emulator, with a stand-in for the Pi.
+screen-board-test:
+	screen/build-board.sh --test
 
 # Writes the C header of the touchscreen's core anew.
 screen-header:

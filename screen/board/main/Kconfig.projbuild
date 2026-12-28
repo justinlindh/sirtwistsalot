@@ -1,0 +1,15 @@
+menu "Touchscreen"
+
+    config SCREEN_TURNED
+        bool "Turn the picture by half a turn"
+        default n
+        help
+            The picture stands upright with the 40-pin socket at the top. Say yes if it doesn't.
+
+    config SCREEN_EMULATED
+        bool "Run without a panel, for the emulator"
+        default n
+        help
+            Draws the picture, but shows it nowhere.
+
+endmenu

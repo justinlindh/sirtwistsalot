@@ -1,0 +1,5 @@
+# For the emulator, which has neither a panel nor PSRAM. Never in a program for the board.
+CONFIG_SCREEN_EMULATED=y
+# CONFIG_SPIRAM is not set
+CONFIG_CACHE_L2_CACHE_128KB=y
+CONFIG_CACHE_L2_CACHE_LINE_64B=y

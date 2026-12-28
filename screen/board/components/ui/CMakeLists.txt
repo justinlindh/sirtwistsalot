@@ -1,0 +1,11 @@
+set(ui "$ENV{SCREEN_SOURCE}/screen/ui")
+idf_component_register(
+    SRCS "${ui}/ui.c" "${ui}/pages.c" "${ui}/parts.c" "${CMAKE_CURRENT_BINARY_DIR}/assets.c"
+    INCLUDE_DIRS "${ui}"
+    REQUIRES core lvgl)
+
+file(GLOB assets "${ui}/assets/*")
+add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/assets.c"
+    COMMAND ${PYTHON} "${ui}/assets/embed.py" "${CMAKE_CURRENT_BINARY_DIR}/assets.c"
+    DEPENDS ${assets})

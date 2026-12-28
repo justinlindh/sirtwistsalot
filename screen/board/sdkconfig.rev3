@@ -1,0 +1,2 @@
+# Chips from revision 3 on.
+CONFIG_ESP32P4_REV_MIN_300=y

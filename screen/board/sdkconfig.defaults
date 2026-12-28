@@ -1,0 +1,40 @@
+CONFIG_IDF_TARGET="esp32p4"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# A new program has to prove itself, or the old one comes back.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Whatever hangs or crashes starts again.
+CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
+
+# Frames, fonts and widgets live in the PSRAM. The program runs from there as well, so that it doesn't have
+# to stop while an update is written to the flash.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_CACHE_L2_CACHE_256KB=y
+CONFIG_CACHE_L2_CACHE_LINE_128B=y
+CONFIG_FREERTOS_HZ=1000
+
+# Nothing that the Pi says gets lost while the flash is busy.
+CONFIG_UART_ISR_IN_IRAM=y
+CONFIG_LCD_DSI_ISR_CACHE_SAFE=y
+
+# The log goes to the socket called USB TO UART, on GPIO 37 and 38. GPIO 3 and 5 belong to the Pi.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# LVGL reads screen/ui/lv_conf.h instead.
+# CONFIG_LV_CONF_SKIP is not set
+CONFIG_LV_BUILD_EXAMPLES=n
+CONFIG_LV_BUILD_DEMOS=n

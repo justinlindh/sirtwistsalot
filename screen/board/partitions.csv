@@ -1,0 +1,5 @@
+# Two places for the program. An update goes into the one that isn't running.
+# Name,   Type, SubType, Offset,   Size
+otadata,  data, ota,     0x10000,  0x2000
+ota_0,    app,  ota_0,   0x20000,  0x400000
+ota_1,    app,  ota_1,   0x420000, 0x400000
