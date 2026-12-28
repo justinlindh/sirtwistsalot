@@ -1,0 +1,17 @@
+[package]
+name = "twist-screen"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+twist-types.workspace = true
+heapless.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+twist-protocol.workspace = true

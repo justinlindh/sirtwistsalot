@@ -14,6 +14,9 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `cargo test -p twist-cube` | The tests of one crate |
 | `make demo` | Builds the page and starts the whole program with no hardware |
 | `make deb`, `make deb-test` | Builds the package for the Pi in a container, and tries it out there |
+| `make screen`, `make screen-test` | Builds the touchscreen for the browser in a container, and drives it through every page |
+| `make screen-board`, `make screen-board-test` | Builds the touchscreen's program for its board in a container, and tries it in an emulator |
+| `make screen-header` | Writes the C header of `crates/screen-core` anew |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
 ## Where things live
@@ -22,6 +25,8 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 |---|---|---|
 | `crates/types` | Faces, turns, inputs, stop reasons | `no_std` |
 | `crates/protocol` | Messages between Pi and Pico, and their framing | `no_std` |
+| `crates/screen` | Messages between Pi and touchscreen | `no_std` |
+| `crates/screen-core` | The touchscreen's logic | `no_std`. Runs on the screen and in the mock |
 | `crates/motion` | How long turns take, and when each step happens | `no_std` |
 | `crates/controller` | Safety rules, square tracking, ring colors | `no_std`. Runs on the Pico and in the mock |
 | `crates/cube`, `crates/solver` | Cube state, notation, finding turns | |
@@ -33,11 +38,13 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/server` | HTTP, WebSocket, storage, the `sirtwist` program | |
 | `web/` | The web page | `src/lib/api` is generated. Never edit it |
 | `deploy/` | The package for the Pi, its service, and installing it | See its README |
+| `screen/` | The touchscreen's pages, and its programs | C with LVGL. Logic belongs in `screen-core`. See its README |
 | `firmware/` | The Pico program | Thin. Logic belongs in the crates above |
 
 ## Rules that must hold
 
 - **Safety lives in `crates/controller`, and nowhere else.** No message may switch a rule off. Each rule has a test named after it, such as `s2_...`, that fails without the rule.
+- **The touchscreen never starts a motor.** Its choices wait for Start, armed or not, and everything works without it.
 - **The Pi never times steps.** It sends a whole run, and the Pico carries it out.
 - **Nothing above `crates/machine/src/hardware.rs` knows whether the machine is real.** If mock mode needs a special case there, the traits are wrong.
 - **The mock's true cube reaches the software only through pictures.** No shortcuts, even in tests of whole runs.

@@ -85,4 +85,4 @@ Then open <http://127.0.0.1:8080> and press **Play the demo**. The **MOCK** butt
 
 ## License
 
-[MIT](LICENSE). The web page includes the Archivo font under the SIL Open Font License, and three.js and Svelte under MIT. Their notices are in [`web/public/licenses`](web/public/licenses).
+[MIT](LICENSE). The web page includes the Archivo font under the SIL Open Font License, and three.js and Svelte under MIT. Their notices are in [`web/public/licenses`](web/public/licenses). The touchscreen contains LVGL under MIT and ESP-IDF under Apache 2.0, and its builds put all notices beside it.

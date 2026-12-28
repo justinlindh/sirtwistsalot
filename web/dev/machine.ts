@@ -232,7 +232,7 @@ export class Machine {
 
   state(): State {
     return {
-      mode: { mock_motion: true, mock_cameras: true, version: '0.1.0' },
+      mode: { mock_motion: true, mock_cameras: true, mock_screen: true, version: '0.1.0' },
       machine: this.status(),
       cube: this.cube,
       orientation: this.seen,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { LogLine } from '../lib/api/LogLine';
+  import type { ScreenInfo } from '../lib/api/ScreenInfo';
   import type { State } from '../lib/api/State';
   import type { SystemInfo } from '../lib/api/SystemInfo';
   import { BACKUP_URL, client, REPORT_URL } from '../lib/client.ts';
@@ -44,6 +45,12 @@
     const [d, h, m] = [Math.floor(s / 86_400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60];
     return d > 0 ? `${d} d ${h} h` : h > 0 ? `${h} h ${m} min` : `${m} min`;
   };
+
+  function touchscreen(screen: ScreenInfo | null): string {
+    if (screen === null) return 'not connected';
+    if (screen.updating !== null) return `getting a new version, ${Math.floor(screen.updating * 100)} %`;
+    return screen.matches ? screen.version : `${screen.version}, doesn't match this version`;
+  }
 
   type Job = 'restart' | 'reboot' | 'shutdown' | 'flash' | 'restore';
   const JOBS: Record<Job, { button: string; ask: string; go: string; done: string }> = {
@@ -112,6 +119,7 @@
         {@render row('Top camera', machine.machine.top_camera_up ? 'up' : 'down', !machine.machine.top_camera_up)}
         {@render row('Lower camera', machine.machine.lower_camera_up ? 'up' : 'down', !machine.machine.lower_camera_up)}
         {@render row('Camera restarts', info ? String(info.camera_restarts) : '–')}
+        {@render row('Touchscreen', info ? touchscreen(info.screen) : '–', info?.screen?.matches === false)}
       </dl>
     </section>
 

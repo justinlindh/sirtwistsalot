@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -16,10 +16,14 @@ use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem};
 use twist_cube::Cube;
+use twist_machine::Machine;
 use twist_machine::brains::Planner;
 use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
 use twist_machine::store::Store;
+use twist_protocol::frame::{Decoder, encode};
+use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
 use twist_server::logs::Logs;
+use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
 use twist_server::system::{Control, NoControl, Order, Vitals};
 use twist_server::{App, Panel, router};
@@ -57,6 +61,8 @@ impl Panel for FakePanel {
 
 struct Site {
     rig: Rig,
+    /// Without a handle, the machine would end tidily, which a power cut doesn't let it.
+    _machine: Machine,
     address: String,
     client: reqwest::Client,
     server: tokio::task::JoinHandle<()>,
@@ -81,24 +87,59 @@ impl Site {
         }
         let rig = Rig::default();
         let machine = rig.machine(store.clone());
+        let mock_screen = panel.is_some().then(|| Arc::new(SocketPort::default()));
+        let screen = match &mock_screen {
+            Some(port) => {
+                let url = "http://127.0.0.1".into();
+                let about = About { version: "1.2.3".into(), url, mock: true, programs: None };
+                screen::start(machine.clone(), store.clone(), port.clone(), about)
+            }
+            None => watch::channel(None).1,
+        };
         let app = App {
-            machine,
+            screen,
+            machine: machine.clone(),
             store,
             logs: Logs::default(),
-            mode: Mode { mock_motion: true, mock_cameras: true, version: "1.2.3".into() },
+            mode: Mode {
+                mock_motion: true,
+                mock_cameras: true,
+                mock_screen: mock_screen.is_some(),
+                version: "1.2.3".into(),
+            },
             control,
             vitals: Vitals::start(),
             data: folder.into(),
             panel,
+            mock_screen,
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let server = tokio::spawn(async move { axum::serve(listener, router(Arc::new(app))).await.unwrap() });
-        Site { rig, address, client: reqwest::Client::new(), server }
+        Site { rig, _machine: machine, address, client: reqwest::Client::new(), server }
     }
 
     async fn new(folder: &Path) -> Site {
         Site::with(folder, Arc::new(NoControl), None).await
+    }
+
+    async fn with_panel(folder: &Path) -> Site {
+        let blank = MockState {
+            lid_closed: false,
+            lever_closed: false,
+            heat_tripped: false,
+            stop_pressed: false,
+            power_on: true,
+            cube: None,
+            up: twist_api::Face::U,
+            front: twist_api::Face::F,
+            tips: twist_api::Tips::Claw,
+            faults: Vec::new(),
+            speed: 1.0,
+            scenario: None,
+        };
+        let panel = Arc::new(FakePanel(watch::channel(blank).0));
+        Site::with(folder, Arc::new(NoControl), Some(panel)).await
     }
 
     /// With a cube inside and Start pressed not long ago.
@@ -609,22 +650,7 @@ async fn system_page_downloads_and_restore() {
 #[tokio::test(start_paused = true)]
 async fn the_mock_panel_works_and_shows_in_the_state() {
     let folder = tempfile::tempdir().unwrap();
-    let blank = MockState {
-        lid_closed: false,
-        lever_closed: false,
-        heat_tripped: false,
-        stop_pressed: false,
-        power_on: true,
-        cube: None,
-        up: twist_api::Face::U,
-        front: twist_api::Face::F,
-        tips: twist_api::Tips::Claw,
-        faults: Vec::new(),
-        speed: 1.0,
-        scenario: None,
-    };
-    let panel = Arc::new(FakePanel(watch::channel(blank).0));
-    let site = Site::with(folder.path(), Arc::new(NoControl), Some(panel)).await;
+    let site = Site::with_panel(folder.path()).await;
     let mut socket = site.socket().await;
     assert_eq!(site.get("/state").await["mock"]["lid_closed"], false);
     let (status, _) = site.post("/mock/actions", json!({"kind": "lid", "closed": true})).await;
@@ -632,6 +658,92 @@ async fn the_mock_panel_works_and_shows_in_the_state() {
     assert_eq!(socket.until("mock").await["lid_closed"], true);
     assert_eq!(site.get("/mock").await["lid_closed"], true);
     assert_eq!(site.get("/mock/scenarios").await[0]["id"], "first");
+}
+
+type Wire = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn plug_in(site: &Site, origin: Option<&str>) -> Result<Wire, SocketError> {
+    let mut request = format!("ws://{}/api/mock/screen", site.address).into_client_request().unwrap();
+    if let Some(origin) = origin {
+        request.headers_mut().insert("origin", origin.parse().unwrap());
+    }
+    connect_async(request).await.map(|(socket, _)| socket)
+}
+
+async fn say(wire: &mut Wire, seq: u16, message: FromScreen) {
+    let bytes = encode(seq, &message).unwrap().to_vec();
+    // The bytes of a message may come in any portions.
+    let (first, second) = bytes.split_at(bytes.len() / 2);
+    for part in [first, second] {
+        wire.send(Message::Binary(part.to_vec().into())).await.unwrap();
+    }
+}
+
+async fn hear(wire: &mut Wire, decoder: &mut Decoder, fits: impl Fn(&ToScreen) -> bool) -> ToScreen {
+    loop {
+        let Message::Binary(bytes) = wire.next().await.expect("still plugged in").unwrap() else { continue };
+        // Whatever follows in the same portion is dropped, which a screen has to bear anyway.
+        let mut messages = bytes.iter().filter_map(|b| decoder.push::<ToScreen>(*b));
+        if let Some(found) = messages.find_map(|m| m.ok().map(|f| f.message).filter(&fits)) {
+            return found;
+        }
+    }
+}
+
+async fn introduce(wire: &mut Wire, decoder: &mut Decoder) {
+    let version = "web".try_into().unwrap();
+    say(wire, 1, FromScreen::Hello { protocol: PROTOCOL_VERSION, version, chip: 0 }).await;
+    hear(wire, decoder, |m| matches!(m, ToScreen::View(_))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mock_screen_speaks_over_a_socket() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::with_panel(folder.path()).await;
+    site.load(scrambled("R U")).await;
+    assert_eq!(site.get("/state").await["mode"]["mock_screen"], true);
+    assert_eq!(site.get("/system").await["screen"], Value::Null);
+
+    let (mut wire, mut decoder) = (plug_in(&site, None).await.unwrap(), Decoder::new());
+    introduce(&mut wire, &mut decoder).await;
+    let screen = &site.get("/system").await["screen"];
+    assert_eq!((&screen["version"], &screen["matches"]), (&json!("web"), &json!(true)));
+
+    say(&mut wire, 2, FromScreen::Choose(Choice::Solve)).await;
+    let answer = hear(&mut wire, &mut decoder, |m| matches!(m, ToScreen::Answer { .. })).await;
+    assert_eq!(answer, ToScreen::Answer { to: 2, refused: None });
+    assert_eq!(site.get("/state").await["waiting"]["action"]["kind"], "solve");
+
+    // Another one takes over, and the first is told why.
+    let mut second = plug_in(&site, None).await.unwrap();
+    let close = loop {
+        match wire.next().await.unwrap().unwrap() {
+            Message::Close(frame) => break frame.unwrap(),
+            _ => continue,
+        }
+    };
+    assert_eq!(u16::from(close.code), 4000);
+    introduce(&mut second, &mut Decoder::new()).await;
+
+    drop(second);
+    wait(1000).await;
+    assert_eq!(site.get("/system").await["screen"], Value::Null);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mock_screen_is_only_for_the_own_page_and_the_mock() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::with_panel(folder.path()).await;
+    let refused = |answer: Result<Wire, SocketError>| match answer {
+        Err(SocketError::Http(refused)) => refused.status().as_u16(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused(plug_in(&site, Some("http://evil.example")).await), 403);
+    assert!(plug_in(&site, Some(&format!("http://{}", site.address))).await.is_ok());
+
+    let folder = tempfile::tempdir().unwrap();
+    let real = Site::new(folder.path()).await;
+    assert_eq!(refused(plug_in(&real, None).await), 404);
 }
 
 #[tokio::test(start_paused = true)]

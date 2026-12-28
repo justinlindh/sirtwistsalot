@@ -23,6 +23,8 @@ class View {
   hidden = $state(document.hidden);
   still = $state(false);
   mockOpen = $state(false);
+  /** The mock touchscreen plugs itself in again whenever the panel comes back. */
+  screenPlugged = $state(false);
 
   constructor() {
     window.addEventListener('hashchange', () => {

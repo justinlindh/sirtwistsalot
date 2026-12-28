@@ -1,0 +1,19 @@
+language = "C"
+include_guard = "SCREEN_CORE_H"
+header = "/* Made from crates/screen-core by its test `header`. Don't edit it. */"
+cpp_compat = true
+no_includes = true
+sys_includes = ["stdbool.h", "stddef.h", "stdint.h"]
+documentation_style = "c99"
+usize_is_size_t = true
+
+[export]
+include = ["ScreenAct", "ScreenList"]
+
+[export.rename]
+"Look" = "ScreenLook"
+"ListState" = "ScreenListState"
+
+[enum]
+prefix_with_name = true
+rename_variants = "ScreamingSnakeCase"

@@ -1,0 +1,60 @@
+//! The Pi's end of the touchscreen: greets it, keeps it up to date, and does what is chosen on it.
+//!
+//! All of this is a task of its own, next to the web page's. The machine never waits for it, and it never
+//! waits for the screen: what can't be sent now is made afresh later, or dropped.
+
+mod link;
+pub mod serial;
+pub mod socket;
+#[cfg(test)]
+mod tests;
+mod text;
+mod update;
+mod view;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::watch;
+use tokio::time::sleep;
+use twist_api::ScreenInfo;
+use twist_machine::Machine;
+use twist_machine::hardware::ScreenPort;
+
+use crate::store::SqliteStore;
+use link::{Link, Memory};
+
+/// A port that fails at once isn't tried again without a pause.
+const PAUSE: Duration = Duration::from_millis(200);
+
+/// What the screen is told besides the state of the machine.
+pub struct About {
+    pub version: String,
+    /// Where a browser finds the machine.
+    pub url: String,
+    pub mock: bool,
+    /// The folder with programs for the screen. `None` if this one takes no updates.
+    pub programs: Option<PathBuf>,
+}
+
+/// Looks after the touchscreen from now on. The answer says whether there is one.
+pub fn start(
+    machine: Machine,
+    store: Arc<SqliteStore>,
+    port: Arc<dyn ScreenPort>,
+    about: About,
+) -> watch::Receiver<Option<ScreenInfo>> {
+    let (told, info) = watch::channel(None);
+    tokio::spawn(async move {
+        let mut memory = Memory::new(&machine);
+        let requests = link::requests(machine.clone());
+        loop {
+            let wire = port.open().await;
+            Link::new(&machine, &store, &about, &told, &requests, &mut memory).talk(wire).await;
+            told.send_replace(None);
+            sleep(PAUSE).await;
+        }
+    });
+    info
+}

@@ -23,11 +23,11 @@ deploy/install.sh <user>@sirtwist.local
 
 Then open <http://sirtwist.local>. With another hostname, the address is that name with `.local`.
 
-The first time, restart the Pi once when it says that the boot settings changed: `ssh -t <user>@sirtwist.local sudo reboot`. They free the serial port on pins 8 and 10 from the login console and switch it on, and let the Pi find both cameras. The mock machine runs without that.
+The first time, restart the Pi once when it says that the boot settings changed: `ssh -t <user>@sirtwist.local sudo reboot`. They free the serial port on pins 8 and 10 from the login console and switch it on, switch on the one for the touchscreen on pins 32 and 33, and let the Pi find both cameras. The mock machine runs without that.
 
 The same command updates it. Settings, history and `/etc/sirtwist.conf` stay.
 
-`make deb` only builds the package. `make deb-test` also tries it out in a container, and needs Podman.
+`make deb` only builds the package. It carries the program for the touchscreen, whose tools are a download of several GB. With `SCREEN_PROGRAM=no` in front, `make deb` and `deploy/install.sh` leave it out, and the touchscreen keeps the program that it has. `make deb-test` also tries it out in a container, and needs Podman.
 
 ## Go back
 
@@ -47,14 +47,17 @@ Leave out `-f` to see all of it. Raspberry Pi OS keeps the log in memory, so it 
 
 ## Switch from mock to real
 
-A new installation runs the mock machine. `/etc/sirtwist.conf` chooses the motors and the cameras separately:
+A new installation runs the mock machine. `/etc/sirtwist.conf` chooses the motors, the cameras and the touchscreen separately:
 
 ```
 MOTION=real
 CAMERAS=real
+SCREEN=real
 ```
 
 Change it on the Pi with `sudo nano /etc/sirtwist.conf`, then run `sudo systemctl restart sirtwist`.
+
+A file from an earlier version may have no `SCREEN` line. Add it to use the real touchscreen with a mock. With real motors and cameras, the real one is always used. It may be missing.
 
 > [!NOTE]
 > This version has no program for the Pico and no support for the real cameras. With `real`, it only writes that to the log, and there is no web page until you change it back to `mock`.

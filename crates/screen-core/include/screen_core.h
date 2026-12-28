@@ -1,0 +1,286 @@
+/* Made from crates/screen-core by its test `header`. Don't edit it. */
+
+#ifndef SCREEN_CORE_H
+#define SCREEN_CORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum ScreenPage
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // Before the first view.
+  SCREEN_PAGE_CONNECTING,
+  // Nothing heard from the Pi for a while.
+  SCREEN_PAGE_SILENT,
+  // The Pi and the screen need the same version.
+  SCREEN_PAGE_MISMATCH,
+  SCREEN_PAGE_HOME,
+  SCREEN_PAGE_WAITING,
+  SCREEN_PAGE_RUNNING,
+  SCREEN_PAGE_MORE,
+  SCREEN_PAGE_PATTERNS,
+  SCREEN_PAGE_SPEED,
+  // Asks before the other tips count as fitted.
+  SCREEN_PAGE_TIPS,
+  SCREEN_PAGE_TIMES,
+  SCREEN_PAGE_CONNECT,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenPage ScreenPage;
+#else
+typedef uint8_t ScreenPage;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenMode
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_MODE_BLOCKED,
+  SCREEN_MODE_READY,
+  SCREEN_MODE_WAITING,
+  SCREEN_MODE_READING,
+  SCREEN_MODE_PLANNING,
+  SCREEN_MODE_TURNING,
+  SCREEN_MODE_CHECKING,
+  SCREEN_MODE_DONE,
+  SCREEN_MODE_FAILED,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenMode ScreenMode;
+#else
+typedef uint8_t ScreenMode;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenRing
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_RING_DARK,
+  SCREEN_RING_BLUE,
+  SCREEN_RING_PURPLE,
+  SCREEN_RING_WHITE,
+  SCREEN_RING_GREEN,
+  SCREEN_RING_RED,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenRing ScreenRing;
+#else
+typedef uint8_t ScreenRing;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenTips
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_TIPS_CLAW,
+  SCREEN_TIPS_CORNER,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenTips ScreenTips;
+#else
+typedef uint8_t ScreenTips;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+// What can be tapped.
+enum ScreenAct
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_ACT_OPEN_MORE,
+  SCREEN_ACT_OPEN_PATTERNS,
+  SCREEN_ACT_OPEN_SPEED,
+  SCREEN_ACT_OPEN_TIMES,
+  SCREEN_ACT_OPEN_CONNECT,
+  SCREEN_ACT_BACK,
+  SCREEN_ACT_SOLVE,
+  SCREEN_ACT_SCRAMBLE,
+  // An entry of the patterns.
+  SCREEN_ACT_PATTERN,
+  // An entry of the speeds.
+  SCREEN_ACT_SPEED,
+  SCREEN_ACT_FIT_CLAW,
+  SCREEN_ACT_FIT_CORNER,
+  SCREEN_ACT_CONFIRM_TIPS,
+  SCREEN_ACT_CANCEL,
+  SCREEN_ACT_STOP,
+  // Closes the notice.
+  SCREEN_ACT_DISMISS,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenAct ScreenAct;
+#else
+typedef uint8_t ScreenAct;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenList
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_LIST_PATTERNS,
+  SCREEN_LIST_SPEEDS,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenList ScreenList;
+#else
+typedef uint8_t ScreenList;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+// What the board does for an update. A function that is missing counts as one that fails. They are called
+// from within the other functions of this library, so they must not call any of those.
+typedef struct ScreenFlash {
+  // Makes room for a program of this many bytes beside the present one, and drops what an earlier update
+  // has left there. False if there is no room.
+  bool (*begin)(uint32_t bytes);
+  // Writes the bytes that follow the ones before.
+  bool (*write)(const uint8_t *bytes, size_t len);
+  // Reads the whole program back and checks it. If it is good, the next start is with it, on trial.
+  bool (*finish)(void);
+  void (*restart)(void);
+  // The present program works, and stays.
+  void (*confirm)(void);
+  // The present program doesn't work. Restarts with the one before.
+  void (*go_back)(void);
+} ScreenFlash;
+
+// A list to choose from. `count` is 0 while it isn't whole.
+typedef struct ScreenListState {
+  uint16_t revision;
+  uint8_t count;
+} ScreenListState;
+
+// Everything on the pages. All text is UTF-8 and ends in a zero.
+typedef struct ScreenLook {
+  ScreenPage page;
+  ScreenMode mode;
+  ScreenRing ring;
+  bool ring_blinks;
+  bool dimmed;
+  bool mock;
+  // Whether a choice can be made now.
+  bool can_start;
+  // A request has been without an answer for a moment.
+  bool asking;
+  uint8_t title[49];
+  uint8_t detail[97];
+  // Covers the page until it is dismissed.
+  bool notice;
+  uint8_t notice_message[97];
+  uint8_t notice_fix[97];
+  // Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
+  uint8_t cube[54];
+  bool has_cube;
+  uint8_t steps_done;
+  uint8_t steps;
+  bool has_time;
+  // Of the present run or the last one, in words. So are the two below.
+  uint8_t time[25];
+  uint8_t best[25];
+  uint8_t average[25];
+  uint32_t solves;
+  // Seconds until the waiting choice lapses.
+  uint32_t waiting_s;
+  ScreenTips tips;
+  // The tips that the question is about.
+  ScreenTips asked_tips;
+  // The present entry of the speeds, or -1.
+  int16_t speed;
+  uint8_t speed_name[33];
+  struct ScreenListState patterns;
+  struct ScreenListState speeds;
+  uint8_t address[97];
+  // A new program for the screen is coming in.
+  bool updating;
+  uint8_t updated_percent;
+} ScreenLook;
+
+#ifdef __cplusplus
+extern "C" {
+#endif // __cplusplus
+
+// Begins afresh. `version` is the program's own, or NULL. `chip` is the chip's revision times 100, or 0
+// where there is none to update. `now` is in milliseconds here and everywhere, and must not go back.
+//
+// # Safety
+// `version` is NULL or points to text that ends in a zero.
+void screen_start(uint64_t now,
+                  const char *version,
+                  uint16_t chip);
+
+// Lets the Pi replace the program. Call it after `screen_start`. Without it every update is turned down.
+// `on_trial` if the program runs for the first time after an update, and has yet to prove itself.
+//
+// # Safety
+// `flash` is NULL or points to a `ScreenFlash`, with functions that can be called at any later time.
+void screen_allow_updates(uint64_t now,
+                          const struct ScreenFlash *flash,
+                          bool on_trial);
+
+// Call this at least ten times a second.
+void screen_tick(uint64_t now);
+
+// Takes bytes from the Pi, in pieces of any size.
+//
+// # Safety
+// `bytes` points to `len` readable bytes, or `len` is 0.
+void screen_receive(uint64_t now, const uint8_t *bytes, size_t len);
+
+// Moves bytes for the Pi into `into`, at most `len`, and returns how many. Call it after each of the others
+// until it returns 0.
+//
+// # Safety
+// `into` points to `len` bytes that can be written and hold some value already, or `len` is 0.
+size_t screen_send(uint8_t *into,
+                   size_t len);
+
+// A finger came down. If this returns false, the pages must not hear of this touch.
+bool screen_press(uint64_t now);
+
+// Something was tapped. `act` is a `ScreenAct`. For an entry of a list, `revision` and `index` say which one
+// was drawn there, and otherwise they are 0.
+void screen_act(uint64_t now,
+                uint8_t act,
+                uint16_t revision,
+                uint8_t index);
+
+// Fills in what the pages show.
+//
+// # Safety
+// `look` is NULL or points to a `Look` that can be written.
+void screen_look(uint64_t now, struct ScreenLook *look);
+
+// Writes the name of an entry into `name`, with a zero at the end. `list` is a `ScreenList`. Returns false
+// if there is no such entry.
+//
+// # Safety
+// `name` points to `len` bytes that can be written and hold some value already, or `len` is 0.
+bool screen_entry(uint8_t list,
+                  uint8_t index,
+                  uint8_t *name,
+                  size_t len);
+
+#ifdef __cplusplus
+}  // extern "C"
+#endif  // __cplusplus
+
+#endif  /* SCREEN_CORE_H */

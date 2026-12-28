@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the package for the Pi in a container. The last line printed is its path.
-# Set ENGINE to podman or docker to choose one.
+# Set ENGINE to podman or docker to choose one, and SCREEN_PROGRAM=no to leave out the program for the
+# touchscreen itself, which takes a large download to build.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,6 +18,17 @@ if [ -n "$(git status --porcelain)" ]; then
     version="$version.changed"
 fi
 
+# The touchscreen's program for the mock panel. It has a container of its own.
+if [ -e screen/build.sh ]; then
+    ENGINE=$engine screen/build.sh >&2
+fi
+# The one for the touchscreen itself.
+board=no
+if [ "${SCREEN_PROGRAM:-yes}" != no ] && [ -e screen/build-board.sh ]; then
+    ENGINE=$engine screen/build-board.sh >&2
+    board=yes
+fi
+
 work=$PWD/target/deploy
 mkdir -p "$work"
 # In Podman without root, root inside is the user outside. In Docker it's the real root.
@@ -26,7 +38,7 @@ if ! "$engine" --version | grep -qi podman; then
 fi
 
 "$engine" build --tag localhost/sirtwist-build deploy/container
-"$engine" run --rm "${as[@]}" --security-opt label=disable --env VERSION="$version" \
+"$engine" run --rm "${as[@]}" --security-opt label=disable --env VERSION="$version" --env SCREEN_BOARD=$board \
     --volume "$PWD:/src:ro" --volume "$work:/work" \
     localhost/sirtwist-build bash /src/deploy/container/package.sh
 

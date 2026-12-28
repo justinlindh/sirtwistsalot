@@ -23,6 +23,7 @@ Not goals: logins or user accounts, access from outside the home network, cubes 
 | Camera access | Rust, with the `libcamera` crate | It sets exposure, gain, white balance and focus on every single frame, which the short and long exposures need. The `rpicam` command-line tools document no way to change exposure while running |
 | Web server | axum, on Tokio | HTTP, WebSocket and embedded files in one process |
 | Web page | TypeScript, Svelte 5 and Vite, with three.js for the 3D cube | Compiled into the Rust binary, so there is nothing else to deploy |
+| Touchscreen | LVGL in C, around a Rust core | One program for the screen itself and for the mock (section 13) |
 | Solver | Our own two-phase search | It aims for the shortest turning time, not the fewest turns, and goes from any state to any other. The Rust crates we found are ports with unclear licenses |
 | Storage | SQLite, plus image files | Survives a power cut. Easy to back up |
 | Start at boot | One systemd service | Restarts after a crash and works before the network is up |
@@ -36,6 +37,7 @@ Not goals: logins or user accounts, access from outside the home network, cubes 
                               │  vision    pictures → stickers
                               │  solver    stickers → turns
                               ├──► camera workers ──► top camera, lower camera
+                              ├──serial──► touchscreen (its own program)
                               └──serial──► Pico 2 (Rust)
                                             controller  safety rules
                                             motion      step timing
@@ -54,6 +56,8 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/cube` | Cube state, notation, facelets, validity, patterns | |
 | `crates/solver` | Two-phase search, tables, choice of the quickest solution | |
 | `crates/protocol` | Messages between Pi and Pico, and their framing | yes |
+| `crates/screen` | Messages between Pi and touchscreen | yes |
+| `crates/screen-core` | The touchscreen's logic, for the screen itself and for the mock | yes |
 | `crates/motion` | Speed profiles and step timing | yes |
 | `crates/controller` | The safety state machine, square tracking, ring colors | yes |
 | `crates/vision` | Regions, color reading, sticker assignment | |
@@ -63,6 +67,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/server` | API, WebSocket, storage. Builds the `sirtwist` binary | |
 | `web/` | The web page | |
 | `firmware/` | Pico program. Thin: pins, timers and flash around `controller` and `motion` | yes |
+| `screen/` | The touchscreen's pages, and its programs for the board and the browser | |
 | `deploy/` | systemd unit, package, install notes | |
 
 ### 3.2 Faces, cameras and motors
@@ -391,7 +396,7 @@ Motor current is set by hand on the drivers. The page shows the target of 0.75 V
 
 ### 8.1 Hardware traits
 
-Everything above these two traits is the same code in the mock and on the real machine. Signatures are a guide, and the crate is the authority.
+Everything above these three traits is the same code in the mock and on the real machine. Signatures are a guide, and the crate is the authority.
 
 ```rust
 pub trait MotionLink: Send + Sync {
@@ -404,6 +409,11 @@ pub trait CameraSource: Send + Sync {
     async fn read(&self, exposures: Exposures) -> Result<ReadingFrames, CameraError>;
     fn preview(&self, camera: CameraId) -> watch::Receiver<JpegFrame>;
     async fn configure(&self, config: CameraConfig) -> Result<(), CameraError>;
+}
+
+pub trait ScreenPort: Send + Sync {
+    /// Waits until there is a wire to the touchscreen. It lasts until reading or writing fails.
+    async fn open(&self) -> Box<dyn Wire>; // AsyncRead + AsyncWrite
 }
 ```
 
@@ -480,6 +490,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
 | `GET /api/ws` | Live events |
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
+| `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
 WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `log`.
 
@@ -499,7 +510,7 @@ Errors have a fixed code, a sentence for the user, and what to do about it. The 
 | Safety rules: the same `controller` crate | The cube and the user's hands |
 | Pi–Pico messages, encoded and decoded | The serial cable |
 
-The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware.
+The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware. With any mock half, `--screen` chooses between the real touchscreen and the one in the mock panel.
 
 ### 9.2 Virtual machine
 
@@ -525,6 +536,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │         [Unplug top camera] [Dim lights] [Misread sticker]           │
 │         [Freeze Pi link] [Cut power now]                             │
 │ Scenario [First power-up ▼] [Play]                                   │
+│ Touchscreen [Plug in]   (its picture)                                │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -568,8 +580,8 @@ Tips are checked with the same pictures: the way brightness changes around each 
 - **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port, the cameras and the pins that the Pico is flashed over. Beyond that it may only restart and shut down the Pi.
 - **Address.** `http://sirtwist.local`, on port 80.
 - **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures, solver tables and backups. The mock and the real machine keep separate databases and pictures there.
-- **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors and for the cameras. Updates leave the file alone.
-- **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, and lets the Pi find both cameras.
+- **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Updates leave the file alone.
+- **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, switches on the one on pins 32 and 33 for the touchscreen, and lets the Pi find both cameras.
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
 - **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back.
@@ -595,6 +607,7 @@ A, B, C, D and E run at the same time after package 0. These wait for the hardwa
 | Package | Owns | Done when |
 |---|---|---|
 | F. Pico program | `firmware` | The cutoff tests in the build guide pass with no cube |
+| I. Touchscreen on its board | `screen/board` | It starts by itself with the machine, survives being unplugged, and takes an update from the Pi |
 | G. Real cameras | `crates/camera` | Both exposures from both cameras within the reading target |
 | H. Deployment | `deploy` | A fresh card runs the machine after one command, and it survives ten power cuts |
 
@@ -604,7 +617,74 @@ Rules for all packages:
 - `controller`, `motion` and `protocol` also build for the Pico in CI, so that nothing drifts.
 - Work on branches, merge by pull request.
 
-## 13. Later
+## 13. Touchscreen
+
+A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It is a small computer with its own program, because both of the Pi's display sockets are taken by cameras. The build guide is the authority on its wiring.
+
+### 13.1 Rules
+
+- **It never starts a motor.** A choice made on it waits for a press of Start, even while the machine is armed, and lapses like one from the web page: after 30 s, when the lid or lever opens, or after any stop.
+- **Nothing depends on it.** The Pi never waits for it. Without it, solving and scrambling from Start work as before. The web page shows a missing screen on the System page, and nowhere else.
+- **It is unchecked input.** What it sends goes through the same checks as a request from the web page. A damaged or unknown message is dropped.
+- **It has no Wi-Fi.** The radio stays off. Everything comes from the Pi over the wire.
+
+### 13.2 What it shows
+
+800 × 480, lying down, with the picture turned so that the 40-pin socket is at the top.
+
+| Page | Contents |
+|---|---|
+| Home | What the machine is doing, in the ring's color, and what to do next. The cube as a flat net. The time, large. **Solve**, **Scramble** and **More** |
+| Waiting | "Press Start", the choice, the seconds left, and **Cancel** |
+| Running | The stage, the time counting, the turns done, and **Stop**, labeled as a convenience |
+| More | The way to the four pages below |
+| Patterns | The names, to scroll and pick |
+| Speed and tips | The speed profiles, and which tips are fitted. A change of tips asks first, with a picture of both kinds |
+| Times | Last, best, average of five, and the number of solves |
+| Connect | The web address as text and as a QR code. Calibration and pictures are there |
+
+- Waiting and Running come up by themselves, whatever page is open. Home follows them. It also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
+- A refusal covers the page until it is dismissed, or until a run starts.
+- Buttons are at least 12 mm on each side.
+- With the lever open, its handle hangs over the top edge, right of the middle. Nothing to read or touch goes into the top 60 pixels between 400 and 640 across.
+- When the Pi is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
+- After 5 minutes without a touch or a run it dims. A touch wakes it and does nothing else.
+
+### 13.3 The wire
+
+Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages are in `crates/screen`, in the same frames as the Pico's, with a protocol version of their own.
+
+- Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
+- A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
+- `Choose`, `SetTips` and `SetSpeed` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `SetTips` and `SetSpeed` are refused while anything is going on.
+- The Pi drops what comes faster than a person can tap, without an answer. It never drops `Stop`.
+- With another protocol version, only `Hello` and the update messages count.
+
+### 13.4 Its program
+
+| Part | Language | Does |
+|---|---|---|
+| `crates/screen-core` | Rust, `no_std` | Frames, greeting, timeouts, which page is due, and what each touch sends. Offered to C as a small library |
+| `screen/ui` | C, with LVGL 9 | Draws the pages. No logic beyond that |
+| `screen/board` | C, with ESP-IDF | Panel, touch, serial port, backlight and updates |
+| `screen/web` | C, with Emscripten | The same core and pages on a canvas |
+
+- C for the drawing, since LVGL is what the board's maker supports, and Slint's free license doesn't cover devices.
+- **Updates.** The first program goes in over the screen's USB socket. After that the package for the Pi carries the program, and the Pi sends it over the wire when the versions differ and the machine is idle. The screen checks the whole of it before it changes over, and goes back to the old one if the new one crashes, loses power or hasn't met the Pi within 90 s. Chips before and after revision 3 need different builds, so the package carries both and `Hello` says which. They lie in `/usr/lib/sirtwist` as `screen*.bin`. Version and chip are read from the file itself, where ESP-IDF puts them. An update waits while the machine is in use, and goes on where it was after a lost connection. The Pi tries a version five times at most, until it's started again.
+
+### 13.5 In mock mode
+
+The mock panel has a **Touchscreen** that runs the real core and pages as WebAssembly. It talks to the program over `/api/mock/screen`, a WebSocket that carries the bytes of the wire. It can be unplugged there. There is one screen at a time, and a second one takes over. So only the board's own part stays untested without the hardware.
+
+It is done when:
+
+- every page can be reached and used by touch in a real browser,
+- each choice waits for Start on the mock and runs after it, and
+- unplugging the screen in the middle of a run changes nothing about the run.
+
+## 14. Later
 
 - Hold Start for 5 s with the lid open to shut the Pi down.
 - Step through a run one turn at a time, with a photo after each.

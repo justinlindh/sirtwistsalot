@@ -55,10 +55,12 @@ pub fn encode<T: Serialize>(seq: u16, message: &T) -> Result<Vec<u8, MAX_FRAME>,
     body[end..end + CRC].copy_from_slice(&crc);
 
     let mut out = Vec::new();
-    // The buffer starts as zeros, which leaves one at each end.
+    // The buffer starts as zeros, which leaves one at the start.
     out.resize_default(MAX_FRAME).map_err(|_| FrameError::TooLong)?;
     let n = cobs::encode(&body[..end + CRC], &mut out[1..MAX_FRAME - 1]);
     out.truncate(n + 2);
+    // After a last block of full length, the encoder leaves a needless code here.
+    out[n + 1] = 0;
     Ok(out)
 }
 
@@ -109,7 +111,7 @@ fn open<T: DeserializeOwned>(bytes: &mut [u8]) -> Result<Frame<T>, FrameError> {
 mod tests {
     extern crate std;
 
-    use std::vec::Vec as StdVec;
+    use std::{vec, vec::Vec as StdVec};
 
     use rand::{Rng, SeedableRng, rngs::StdRng};
     use twist_types::{Amount, Face, Step, Turn};
@@ -155,6 +157,34 @@ mod tests {
             let bytes = encode(seq, &message).unwrap();
             assert_eq!(bytes[1..bytes.len() - 1].iter().filter(|b| **b == 0).count(), 0);
             assert_eq!(feed(&mut decoder, &bytes), [Ok(Frame { seq, message })]);
+        }
+    }
+
+    #[test]
+    fn every_frame_ends_with_its_own_zero() {
+        // COBS counts in blocks of 254 bytes, so the lengths around that are the special ones.
+        for length in 0..=MAX_BODY - SEQ - CRC {
+            for filler in [0, 1, 0xff] {
+                let bytes = encode(0x0101, &Raw(length, filler)).unwrap();
+                assert_eq!((bytes[0], bytes[bytes.len() - 1]), (0, 0), "{length} bytes of {filler}");
+                let inside = bytes[1..bytes.len() - 1].iter().filter(|b| **b == 0).count();
+                assert_eq!(inside, 0, "{length} bytes of {filler}");
+                let mut contents = bytes[1..bytes.len() - 1].to_vec();
+                let n = cobs::decode_in_place(&mut contents).unwrap();
+                assert_eq!(contents[SEQ..n - CRC], vec![filler; length], "{length} bytes of {filler}");
+            }
+        }
+    }
+
+    /// So many equal bytes, with nothing around them.
+    struct Raw(usize, u8);
+
+    impl Serialize for Raw {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeTuple;
+            let mut tuple = s.serialize_tuple(self.0)?;
+            (0..self.0).try_for_each(|_| tuple.serialize_element(&self.1))?;
+            tuple.end()
         }
     }
 
