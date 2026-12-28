@@ -1,0 +1,11 @@
+#!/usr/bin/make -f
+# The program is already built. This only puts it into a package.
+%:
+	dh $@
+
+# The user has to exist before the service starts.
+execute_before_dh_installsystemd:
+	dh_installsysusers
+
+override_dh_builddeb:
+	dh_builddeb -- -Zzstd

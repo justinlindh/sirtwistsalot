@@ -1,10 +1,12 @@
 //! The computer that the program runs on: its health, and restarting it.
 
+use std::fmt::Display;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
+use rustix::process::{Signal, getpid, kill_process};
 use twist_api::Problem;
 use twist_machine::problem::problem;
 
@@ -38,6 +40,8 @@ impl Control for NoControl {
 
 /// The program for the Pico that came with this version.
 const PICO_PROGRAM: &str = "/usr/lib/sirtwist/pico.elf";
+/// Tells OpenOCD which of the Pi's pins the debug wires are on.
+const PICO_WIRES: &str = "/usr/lib/sirtwist/pico.cfg";
 
 /// The Raspberry Pi in the machine.
 pub struct PiControl(());
@@ -53,20 +57,25 @@ fn is_raspberry_pi() -> bool {
     fs::read_to_string("/proc/device-tree/model").is_ok_and(|m| m.starts_with("Raspberry Pi"))
 }
 
+fn failed(what: &str, why: &dyn Display) -> Problem {
+    tracing::error!("{what} failed: {why}");
+    problem("order_failed", "That didn't work.", "Look at the log on the System page for the reason.")
+}
+
 fn run(program: &str, arguments: &[&str]) -> Result<(), Problem> {
-    let failed = |why: String| {
-        tracing::error!("{program} failed: {why}");
-        problem("order_failed", "That didn't work.", "Look at the log on the System page for the reason.")
-    };
-    let output = Command::new(program).args(arguments).output().map_err(|e| failed(e.to_string()))?;
-    if output.status.success() { Ok(()) } else { Err(failed(String::from_utf8_lossy(&output.stderr).into())) }
+    let output = Command::new(program).args(arguments).output().map_err(|e| failed(program, &e))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(failed(program, &String::from_utf8_lossy(&output.stderr)))
+    }
 }
 
 impl Control for PiControl {
     fn order(&self, order: Order) -> Result<(), Problem> {
         match order {
-            // systemd starts it again.
-            Order::Restart => run("systemctl", &["--no-block", "restart", "sirtwist.service"]),
+            // Ends the program tidily, and systemd starts it again. That takes no permission.
+            Order::Restart => kill_process(getpid(), Signal::TERM).map_err(|e| failed("ending", &e)),
             Order::Reboot => run("systemctl", &["--no-block", "reboot"]),
             Order::Shutdown => run("systemctl", &["--no-block", "poweroff"]),
             Order::Flash if !Path::new(PICO_PROGRAM).exists() => Err(problem(
@@ -76,10 +85,7 @@ impl Control for PiControl {
             )),
             Order::Flash => {
                 let program = format!("program {PICO_PROGRAM} verify reset exit");
-                run(
-                    "openocd",
-                    &["-f", "interface/raspberrypi-swd.cfg", "-f", "target/rp2350.cfg", "-c", &program],
-                )
+                run("openocd", &["-f", PICO_WIRES, "-c", &program])
             }
         }
     }

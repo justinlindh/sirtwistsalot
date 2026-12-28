@@ -17,7 +17,7 @@ use crate::logs::Logs;
 use crate::mock::{self, Mock};
 use crate::store::SqliteStore;
 use crate::system::{Control, NoControl, PiControl, Vitals};
-use crate::{App, real, router};
+use crate::{App, real, router, systemd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Half {
@@ -45,6 +45,12 @@ pub struct Options {
     /// Folder for the database and pictures. By default /var/lib/sirtwist, or ./data with a mock
     #[arg(long)]
     data: Option<PathBuf>,
+    /// Folder for the solver's tables. By default the folder "tables" with the other data
+    #[arg(long)]
+    tables: Option<PathBuf>,
+    /// Let the System page restart and shut down this Raspberry Pi, even with a mock
+    #[arg(long)]
+    control_pi: bool,
 }
 
 fn speed(text: &str) -> Result<f32, String> {
@@ -113,7 +119,7 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
         set_up_mock(&*store, m, motion, cameras)?;
     }
     tracing::info!("Loading the solver. The first time takes longer.");
-    let tables = data.join("tables");
+    let tables = options.tables.unwrap_or_else(|| data.join("tables"));
     let planner = tokio::task::spawn_blocking(move || RealPlanner::load(&tables)).await??;
     let machine = Machine::start(Parts {
         link,
@@ -124,8 +130,8 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
         clock: wall_clock(),
     })?;
 
-    // Any mock half means that this may be somebody's own computer.
-    let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock) {
+    // Any mock half means that this may be somebody's own computer, unless told otherwise.
+    let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock || options.control_pi) {
         Some(pi) => Arc::new(pi),
         None => Arc::new(NoControl),
     };
@@ -148,6 +154,12 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
         anyhow::anyhow!("can't listen on {listen}: {e}. Choose another address with --listen")
     })?;
     tracing::info!("Open http://{} in a browser.", listener.local_addr()?);
+    let watched = machine.clone();
+    systemd::ready(move || {
+        let machine = watched.clone();
+        // Only the machine's own task answers this, so a stuck one counts as dead.
+        async move { machine.backup().await.is_ok() }
+    });
     tokio::select! {
         ended = axum::serve(listener, router(Arc::new(app))) => ended?,
         () = asked_to_end() => tracing::info!("Ending."),
@@ -161,6 +173,8 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
             }
         }
         machine.flush().await;
+        // If the page asked for this, the answer to it may still be on its way.
+        tokio::time::sleep(Duration::from_millis(300)).await;
     };
     let _ = tokio::time::timeout(Duration::from_secs(5), tidy).await;
     Ok(())

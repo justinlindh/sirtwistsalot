@@ -1,0 +1,75 @@
+#!/bin/sh
+# Sets up the Pi's boot files for the machine: the serial port on pins 8 and 10, free of the login
+# console, and both cameras. Running it again changes nothing.
+# Usage: boot-settings [folder of config.txt]
+set -eu
+
+boot=${1:-/boot/firmware}
+config=$boot/config.txt
+cmdline=$boot/cmdline.txt
+first="# Sir Twists-a-Lot begins. Its updates write this part again."
+last="# Sir Twists-a-Lot ends."
+changed=no
+
+for file in "$config" "$cmdline"; do
+    if [ ! -s "$file" ]; then
+        echo "$file is missing, so the boot settings weren't changed." >&2
+        exit 1
+    fi
+done
+
+# Replaces a file with what comes in, if that differs. A power cut leaves the old or the new one.
+write() {
+    cat > "$1.new"
+    if [ ! -s "$1.new" ]; then
+        rm -f "$1.new"
+        echo "Working out the new $1 failed, so it wasn't changed." >&2
+        exit 1
+    fi
+    if cmp -s "$1" "$1.new"; then
+        rm "$1.new"
+        return
+    fi
+    [ -e "$1.before-sirtwist" ] || cp "$1" "$1.before-sirtwist"
+    sync
+    mv "$1.new" "$1"
+    sync
+    changed=yes
+}
+
+others=$(awk -v first="$first" -v last="$last" '
+    $0 == first { inside = 1 }
+    !inside { print }
+    $0 == last { inside = 0 }' "$config")
+
+# A choice that somebody made about the cameras stays.
+cameras=camera_auto_detect=1
+if printf '%s\n' "$others" | grep -q '^[[:space:]]*camera_auto_detect='; then
+    cameras=
+fi
+if printf '%s\n' "$others" | grep -q '^[[:space:]]*camera_auto_detect=0'; then
+    echo "Finding cameras is switched off in $config, so name both cameras there yourself."
+fi
+
+{
+    printf '%s\n' "$others" "$first"
+    # Not enable_uart=1, which on a Pi 5 moves the console to these pins.
+    printf '%s\n' "[pi5]" "dtparam=uart0=on" "[all]"
+    [ -z "$cameras" ] || printf '%s\n' "$cameras"
+    printf '%s\n' "$last"
+} | write "$config"
+
+# The kernel takes only the first line.
+awk 'NR == 1 {
+    line = ""
+    for (i = 1; i <= NF; i++) {
+        if ($i ~ /^console=(serial0|ttyAMA0|ttyS0)(,|$)/) continue
+        if ($i ~ /^console=/) console = 1
+        line = line (line == "" ? "" : " ") $i
+    }
+    print line (console ? "" : " console=tty1")
+}' "$cmdline" | write "$cmdline"
+
+if [ $changed = yes ]; then
+    echo "The boot settings changed. They count after the Pi's next restart."
+fi

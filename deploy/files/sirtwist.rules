@@ -1,0 +1,14 @@
+// Lets the System page restart and shut down the Pi, and nothing else. Restarting the program takes
+// no permission.
+polkit.addRule(function (action, subject) {
+    if (subject.user != "sirtwist") return polkit.Result.NOT_HANDLED;
+    switch (action.id) {
+    case "org.freedesktop.login1.reboot":
+    case "org.freedesktop.login1.power-off":
+    // While somebody is logged in, for example over SSH
+    case "org.freedesktop.login1.reboot-multiple-sessions":
+    case "org.freedesktop.login1.power-off-multiple-sessions":
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

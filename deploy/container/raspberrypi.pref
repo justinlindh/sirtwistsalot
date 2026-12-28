@@ -1,0 +1,7 @@
+Package: *
+Pin: origin archive.raspberrypi.com
+Pin-Priority: 100
+
+Package: libcamera*:any libpisp*:any
+Pin: origin archive.raspberrypi.com
+Pin-Priority: 990
