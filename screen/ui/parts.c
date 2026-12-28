@@ -85,6 +85,7 @@ lv_obj_t *button(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, K
     LV_ASSERT(w >= TOUCH && h >= TOUCH);
     lv_obj_t *obj = box(parent, x, y, w, h);
     lv_obj_set_clickable(obj, true);
+    lv_obj_set_press_lock(obj, false); /* Sliding off it is a way out. */
     lv_obj_set_style_radius(obj, 12, 0);
     lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
     lv_color_t back = kind == MAIN ? ACCENT : kind == DANGER ? STOP : GROUND;

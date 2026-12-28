@@ -81,8 +81,9 @@ export class Desk {
   #wire = new Wire();
   #sending = Promise.resolve();
 
-  static async open(browser, address, { width = 800, clock = false } = {}) {
+  static async open(browser, address, { width = 800, clock = false, plugged = true } = {}) {
     const desk = new Desk();
+    desk.plug(plugged);
     desk.page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
     desk.page.on('pageerror', (error) => desk.errors.push(error.message));
     desk.page.on('console', (line) => line.type() === 'error' && desk.errors.push(line.text()));

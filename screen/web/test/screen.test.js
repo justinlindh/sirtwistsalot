@@ -99,18 +99,16 @@ test('it greets the Pi and keeps in touch', async () => {
 });
 
 test('before the greeting, in silence, and with another version', async () => {
-  desk = await all.open();
-  desk.plug(false);
-  await desk.settle(500);
+  desk = await all.open({ plugged: false });
   await picture('connecting');
-  await desk.settle(3500);
+  assert.ok(await changes(() => desk.settle(4000)));
   await picture('silent');
   desk.plug(true);
-  await desk.settle(1500);
+  assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
   desk.protocol = 2;
   desk.greet();
-  await desk.settle();
+  assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');
 });
 
@@ -300,17 +298,19 @@ test('it dims, and the waking touch does nothing else', async () => {
 
 test('a button shows that it is touched', async () => {
   await open();
+  const before = await desk.pixels();
   await desk.page.mouse.move(20 + HOME.more[0], 20 + HOME.more[1]);
-  assert.ok(await changes(async () => {
-    await desk.page.mouse.down();
-    await desk.settle();
-  }));
+  await desk.page.mouse.down();
+  await desk.settle(300);
+  await picture('home-touched');
+  assert.ok(!before.equals(await desk.pixels()));
   // Lifting elsewhere is a way out.
-  await desk.page.mouse.move(20 + HOME.solve[0], 100);
+  await desk.page.mouse.move(20 + HOME.more[0], 120, { steps: 5 });
+  await desk.settle(300);
   await desk.page.mouse.up();
-  await desk.settle();
+  await desk.settle(300);
   await picture('home-untouched');
-  await asked();
+  assert.ok(before.equals(await desk.pixels()));
 });
 
 test('in a hidden tab it keeps in touch', async () => {
