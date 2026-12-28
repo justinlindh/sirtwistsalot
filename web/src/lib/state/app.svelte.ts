@@ -1,0 +1,158 @@
+import type { Action } from '../api/Action';
+import type { Event } from '../api/Event';
+import type { LogLine } from '../api/LogLine';
+import type { MockAction } from '../api/MockAction';
+import type { Problem } from '../api/Problem';
+import type { State } from '../api/State';
+import { client, problemOf } from '../client.ts';
+import { COLOR_NAMES, COLORS, LETTER_COLORS } from '../cube/colors.ts';
+import { readScheme } from '../cube/scheme.ts';
+import type { Face } from '../api/Face';
+import { Connection, type Link, type Socket } from './connection.ts';
+import { describe, whyNot } from './describe.ts';
+import { Once } from './once.ts';
+import { reduce } from './reduce.ts';
+
+const LOG_LINES = 500;
+
+class App {
+  state = $state.raw<State | null>(null);
+  link = $state<Link>('connecting');
+  /** Something the last request ran into. */
+  notice = $state.raw<Problem | null>(null);
+  sending = $state(false);
+  log = $state.raw<LogLine[]>([]);
+  now = $state(performance.now());
+
+  live = $derived(this.link === 'live');
+  status = $derived(describe(this.state, this.link));
+  whyNot = $derived(whyNot(this.state, this.link));
+  canStart = $derived(this.whyNot === null && !this.sending);
+  // Two steps, so that the scheme stays the same object until the setting itself changes. The 3D cube
+  // makes new materials whenever it does.
+  private orientation = $derived(this.state?.settings.values['load_orientation']);
+  scheme = $derived(readScheme(this.orientation));
+
+  private waitingUntil = $state(0);
+  private armedUntil = $state(0);
+  private runSince = $state(0);
+  waitingLeft = $derived(Math.max(0, this.waitingUntil - this.now));
+  armedLeft = $derived(Math.max(0, this.armedUntil - this.now));
+  /** Time since this page first saw the run, for a running clock. */
+  runTime = $derived(this.state?.run ? Math.max(0, this.now - this.runSince) : 0);
+
+  private readonly listeners = new Set<(event: Event) => void>();
+  private readonly once = new Once((busy) => (this.sending = busy));
+  private readonly connection = new Connection(
+    {
+      open: () => new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/ws`) as Socket,
+      probe: () => client.state(3000),
+      hidden: () => document.hidden,
+    },
+    (event) => this.receive(event),
+    (link) => (this.link = link),
+  );
+
+  start(): void {
+    this.connection.start();
+    const wake = () => {
+      if (!document.hidden) this.connection.wake();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted) wake();
+    });
+    setInterval(() => {
+      if (document.hidden) return;
+      if (this.state?.run || this.waitingLeft > 0 || this.armedLeft > 0) this.now = performance.now();
+    }, 100);
+  }
+
+  /** Hears every event as it arrives, for things that care about more than the newest state. */
+  listen(f: (event: Event) => void): () => void {
+    this.listeners.add(f);
+    return () => this.listeners.delete(f);
+  }
+
+  private receive(event: Event): void {
+    const before = this.state;
+    this.state = reduce(before, event);
+    this.now = performance.now();
+    if (event.event === 'log') this.log = [...this.log.slice(1 - LOG_LINES), event.data];
+    if (event.event === 'state' || event.event === 'waiting') {
+      this.waitingUntil = this.now + (this.state?.waiting?.ms_left ?? 0);
+    }
+    if (event.event === 'state' || event.event === 'machine') {
+      this.armedUntil = this.now + (this.state?.machine.armed_ms_left ?? 0);
+    }
+    if (this.state?.run && this.state.run.id !== before?.run?.id) this.runSince = this.now;
+    if (event.event === 'run' || event.event === 'run_ended' || event.event === 'waiting') this.once.reacted();
+    for (const f of this.listeners) f(event);
+  }
+
+  /** Starts a run. Returns whether the machine took it. */
+  async run(action: Action): Promise<boolean> {
+    if (!this.canStart) return false;
+    let taken = false;
+    this.notice = null;
+    await this.once.run(async () => {
+      taken = await this.try(() => client.start(action));
+      if (!taken) this.once.reacted();
+    });
+    return taken;
+  }
+
+  /** Always sends, even without a WebSocket, since stopping twice does no harm. */
+  async stop(): Promise<void> {
+    await this.try(() => client.stop());
+  }
+
+  /** Runs a request and shows the problem if it fails. */
+  async try(send: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await send();
+      return true;
+    } catch (e) {
+      this.notice = problemOf(e);
+      return false;
+    }
+  }
+
+  private mockQueue: Promise<unknown> = Promise.resolve();
+
+  /** Sends hand movements one after another, so that a release never overtakes its press. */
+  mock(action: MockAction): Promise<boolean> {
+    const done = this.mockQueue.then(() => this.try(() => client.mock(action)));
+    this.mockQueue = done;
+    return done;
+  }
+
+  color = (face: Face): string => COLORS[this.scheme[face]];
+  colorName = (face: Face): string => COLOR_NAMES[this.scheme[face]];
+  letterColor = (face: Face): string => LETTER_COLORS[this.scheme[face]];
+}
+
+export const app = new App();
+
+class Prefs {
+  letters = $state(read('letters') === 'on');
+  setLetters(on: boolean): void {
+    this.letters = on;
+    try {
+      localStorage.setItem('letters', on ? 'on' : 'off');
+    } catch {
+      // Private windows may refuse to store. The choice then lasts until the page closes.
+    }
+  }
+}
+
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export const prefs = new Prefs();

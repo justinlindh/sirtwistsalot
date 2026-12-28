@@ -1,0 +1,312 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Event } from '../src/lib/api/Event';
+import type { State } from '../src/lib/api/State';
+import { Machine } from '../dev/machine';
+import { applyTurns, SOLVED } from '../src/lib/cube/cube';
+import { feed } from '../src/lib/cube3d/feed';
+import { TurnPlayer } from '../src/lib/cube3d/player';
+import { Connection, type Link, type Socket } from '../src/lib/state/connection';
+import { clock, describe as status, seconds, verdict, whyNot } from '../src/lib/state/describe';
+import { changes, freeName, invalid, rebase, toConfirm } from '../src/lib/state/draft';
+import { Latest } from '../src/lib/state/latest';
+import { Once } from '../src/lib/state/once';
+import { reduce } from '../src/lib/state/reduce';
+import { curve, speedAt, ticks } from '../src/lib/motion';
+import { neighbor } from '../src/lib/ui/net';
+import { SCHEMA } from '../dev/schema';
+
+const machine = new Machine({ history: 0 });
+machine.close();
+const fresh = (): State => structuredClone(machine.state());
+const running = (state: State, steps: string[][] = [['R'], ['U2']]): State => ({
+  ...state,
+  run: {
+    id: 7, action: { kind: 'solve' }, stage: 'turn', attempt: 1, round: null, steps_done: 0,
+    plan: { action: { kind: 'solve' }, start: SOLVED, goal: SOLVED, steps, scramble: null, estimated_ms: null, note: null },
+    times: { read_ms: 240, plan_ms: 80, turn_ms: null, check_ms: null, total_ms: null },
+  },
+});
+const ended = (id: number, more = {}): Extract<Event, { event: 'run_ended' }> => ({
+  event: 'run_ended',
+  data: {
+    id, started_at: 0, action: { kind: 'solve' }, outcome: 'done', turns: 20, profile: 'Careful', problem: null, part_of: null,
+    times: { read_ms: 1, plan_ms: 1, turn_ms: 1, check_ms: 1, total_ms: 6789 }, ...more,
+  },
+});
+
+describe('events', () => {
+  it('are ignored before the first full state', () => {
+    expect(reduce(null, { event: 'cube', data: SOLVED })).toBeNull();
+    expect(reduce(null, { event: 'state', data: fresh() })).toEqual(fresh());
+  });
+  it('move a run along and end it', () => {
+    let s: State | null = running({ ...fresh(), waiting: { action: { kind: 'solve' }, ms_left: 5 } });
+    s = reduce(s, { event: 'run', data: s.run! })!;
+    expect(s.waiting).toBeNull();
+    s = reduce(s, { event: 'step_done', data: { run: 7, step: 1, cube: 'x' } })!;
+    expect([s.run?.steps_done, s.cube]).toEqual([1, 'x']);
+    s = reduce(s, ended(7))!;
+    expect(s.run).toBeNull();
+    expect(s.last_run?.id).toBe(7);
+  });
+  it('about another run leave the current one alone', () => {
+    let s = running(fresh());
+    s = reduce(s, { event: 'step_done', data: { run: 6, step: 9, cube: 'x' } })!;
+    expect(s.run?.steps_done).toBe(0);
+    expect(reduce(s, ended(6))?.run?.id).toBe(7);
+  });
+});
+
+describe('words', () => {
+  it('say why nothing can start, in the right order', () => {
+    const s = fresh();
+    expect(whyNot(s, 'live')).toBeNull();
+    expect(whyNot(null, 'live')?.code).toBe('connecting');
+    expect(whyNot(s, 'lost')?.code).toBe('lost');
+    const blocked = { ...s, machine: { ...s.machine, blocked: { code: 'lid_open', message: 'The lid is open.', fix: 'Close it.' } } };
+    expect(whyNot(blocked, 'live')?.message).toBe('The lid is open.');
+    expect(whyNot(running(blocked), 'live')?.code).toBe('running');
+  });
+  it('never claim a state while the connection is gone', () => {
+    expect(status(running(fresh()), 'lost')).toEqual({ label: 'Not connected', ring: null });
+    expect(status(running(fresh()), 'live').label).toBe('Turning');
+  });
+  it('sum up a run', () => {
+    expect(verdict(ended(1).data)).toBe('Solved in 6.79\u00a0s, 20 turns');
+    expect(verdict(ended(1, { outcome: 'stopped' }).data)).toBe('Solve: stopped');
+    expect(seconds(125_000)).toBe('2 min 5 s');
+    expect(clock(61_001)).toBe('1:02');
+  });
+});
+
+describe('the live cube', () => {
+  const cube = applyTurns(SOLVED, [{ face: 'R', quarters: 1 }]);
+  const step = (after: string): Event => ({ event: 'step_done', data: { run: 7, step: 1, cube: after } });
+  const setup = () => {
+    const player = new TurnPlayer();
+    player.set(SOLVED);
+    return { player, state: running({ ...fresh(), cube: SOLVED }) };
+  };
+  it('animates a turn that explains the new cube', () => {
+    const { player, state } = setup();
+    feed(player, step(cube), state, 0, false);
+    expect(player.moving).toBe(true);
+    // The server may repeat the cube afterwards. That must not cut the turn short.
+    feed(player, { event: 'cube', data: cube }, state, 1, false);
+    expect(player.moving).toBe(true);
+    expect(player.latest).toBe(cube);
+  });
+  it('stays gray while the cube is unknown', () => {
+    const player = new TurnPlayer();
+    const state = running({ ...fresh(), cube: null });
+    expect(feed(player, step(''), state, 0, false)).toBe(false);
+    expect(player.latest).toBeNull();
+    expect(reduce(state, step(''))?.cube).toBeNull();
+    expect(reduce(state, step(''))?.run?.steps_done).toBe(1);
+  });
+  it('jumps when a turn was missed or nobody is watching', () => {
+    const missed = setup();
+    const other = applyTurns(SOLVED, [{ face: 'F', quarters: 2 }]);
+    feed(missed.player, step(other), missed.state, 0, false);
+    expect([missed.player.moving, missed.player.latest]).toEqual([false, other]);
+    const hidden = setup();
+    feed(hidden.player, step(cube), hidden.state, 0, true);
+    expect([hidden.player.moving, hidden.player.latest]).toEqual([false, cube]);
+  });
+});
+
+describe('sending once', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  it('drops a second press until the machine has reacted', async () => {
+    const busy: boolean[] = [];
+    const once = new Once((b) => busy.push(b));
+    const send = vi.fn(() => Promise.resolve());
+    const first = once.run(send);
+    expect(await once.run(send)).toBe(false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await once.run(send)).toBe(false);
+    once.reacted();
+    await first;
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(busy).toEqual([true, false]);
+  });
+  it('opens again by itself, and after an error', async () => {
+    const once = new Once(() => {});
+    const quiet = once.run(() => Promise.resolve());
+    await vi.advanceTimersByTimeAsync(1600);
+    await quiet;
+    await expect(once.run(() => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    const send = vi.fn(() => Promise.resolve());
+    const last = once.run(send);
+    expect(send).toHaveBeenCalled();
+    once.reacted();
+    await last;
+  });
+});
+
+describe('sending the latest', () => {
+  it('skips what was replaced, and always ends with the newest', async () => {
+    const sent: number[] = [];
+    let open = () => {};
+    const latest = new Latest((n: number) => {
+      sent.push(n);
+      return new Promise<void>((resolve) => (open = resolve));
+    });
+    const all = latest.push(1);
+    await Promise.resolve();
+    void latest.push(2);
+    void latest.push(3);
+    open();
+    await vi.waitFor(() => expect(sent).toEqual([1, 3]));
+    open();
+    await all;
+    await latest.settled();
+    expect(sent).toEqual([1, 3]);
+  });
+});
+
+describe('connection', () => {
+  class Fake implements Socket {
+    onmessage: Socket['onmessage'] = null;
+    onclose: Socket['onclose'] = null;
+    onerror: Socket['onerror'] = null;
+    closed = false;
+    close() {
+      this.closed = true;
+    }
+    say(event: Event) {
+      this.onmessage?.({ data: JSON.stringify(event) });
+    }
+  }
+  let sockets: Fake[];
+  let links: Link[];
+  let events: string[];
+  let hidden: boolean;
+  let alive: boolean;
+  let c: Connection;
+  const hello = (): Event => ({ event: 'state', data: fresh() });
+  beforeEach(() => {
+    vi.useFakeTimers();
+    [sockets, links, events, hidden, alive] = [[], [], [], false, true];
+    c = new Connection(
+      {
+        open: () => {
+          sockets.push(new Fake());
+          return sockets.at(-1)!;
+        },
+        probe: () => (alive ? Promise.resolve() : Promise.reject(new Error('gone'))),
+        hidden: () => hidden,
+      },
+      (e) => events.push(e.event),
+      (l) => links.push(l),
+    );
+    c.start();
+  });
+  afterEach(() => {
+    c.stop();
+    vi.useRealTimers();
+  });
+
+  it('is live only after the full state, and comes back after a loss', async () => {
+    expect(links).toEqual([]);
+    sockets[0]!.say(hello());
+    expect(links).toEqual(['live']);
+    sockets[0]!.onclose!();
+    expect(links).toEqual(['live', 'lost']);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.say(hello());
+    expect(links).toEqual(['live', 'lost', 'live']);
+  });
+  it('ignores an old socket that still speaks', async () => {
+    sockets[0]!.say(hello());
+    const old = sockets[0]!;
+    const { onmessage } = old;
+    old.onclose!();
+    await vi.advanceTimersByTimeAsync(400);
+    events.length = 0;
+    onmessage!({ data: JSON.stringify(hello()) });
+    expect(events).toEqual([]);
+    expect(old.closed).toBe(true);
+  });
+  it('notices a machine that vanished without closing the connection', async () => {
+    sockets[0]!.say(hello());
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(links).toEqual(['live']);
+    alive = false;
+    await vi.advanceTimersByTimeAsync(4500);
+    expect(links).toEqual(['live', 'lost']);
+  });
+  it('waits while hidden, and asks at once when seen again', async () => {
+    sockets[0]!.say(hello());
+    hidden = true;
+    alive = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(links).toEqual(['live']);
+    hidden = false;
+    c.wake();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(links).toEqual(['live', 'lost']);
+  });
+  it('slows down its tries, but not to more than five seconds', async () => {
+    for (let n = 0; n < 8; n++) {
+      sockets.at(-1)!.onclose!();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(sockets).toHaveLength(n + 2);
+    }
+    expect(links).toEqual(['lost']);
+  });
+});
+
+describe('unsaved settings', () => {
+  const saved = fresh().settings;
+  const edited = () => {
+    const draft = structuredClone(saved);
+    draft.values['tips'] = 'corner';
+    draft.values['solver.budget_ms'] = 200;
+    return draft;
+  };
+  it('are found, checked and confirmed', () => {
+    expect(changes(saved, structuredClone(saved))).toEqual([]);
+    expect(changes(saved, edited()).sort()).toEqual(['solver.budget_ms', 'tips']);
+    expect(toConfirm(SCHEMA, changes(saved, edited())).map((c) => c.label)).toEqual(['Tips']);
+    const budget = SCHEMA.find((d) => d.key === 'solver.budget_ms')!;
+    expect([invalid(budget, 80), invalid(budget, null), invalid(budget, 9)]).toEqual([
+      null, 'Enter a number.', 'Must be from 10 to 5,000.',
+    ]);
+  });
+  it('stay on top when someone else saves', () => {
+    const theirs = structuredClone(saved);
+    theirs.version++;
+    theirs.values['run.retries'] = 4;
+    const merged = rebase(saved, edited(), theirs);
+    expect(merged.version).toBe(theirs.version);
+    expect([merged.values['run.retries'], merged.values['tips']]).toEqual([4, 'corner']);
+  });
+  it('get free profile names', () => {
+    const p = saved.profiles[0]!;
+    expect(freeName([{ ...p, name: 'Careful' }, { ...p, name: 'Careful 2' }], 'Careful 2')).toBe('Careful 3');
+  });
+});
+
+describe('drawing helpers', () => {
+  it('give the turning times from the spec', () => {
+    for (const [speed, accel, s] of [[180, 1000, 0.68], [720, 8000, 0.22], [2400, 60_000, 0.08], [4500, 220_000, 0.04]] as const) {
+      expect(Math.abs(curve({ speed, accel }, 90).seconds - s)).toBeLessThan(0.006);
+    }
+    const c = curve({ speed: 100, accel: 1000 }, 90);
+    expect(speedAt(c, 0.05)).toBeCloseTo(50);
+    expect(speedAt(c, 0.5)).toBe(100);
+  });
+  it('choose round marks', () => {
+    expect(ticks(720, 3)).toEqual([0, 250, 500, 750]);
+    expect(ticks(0.3)).toEqual([0, 0.1, 0.2, 0.3]);
+  });
+  it('move across the unfolded cube', () => {
+    expect(neighbor(7, 'ArrowDown')).toBe(19);
+    expect(neighbor(18, 'ArrowLeft')).toBe(38);
+    expect(neighbor(0, 'ArrowUp')).toBeNull();
+    expect(neighbor(0, 'Enter')).toBeNull();
+  });
+});

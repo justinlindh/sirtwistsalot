@@ -1,0 +1,242 @@
+// Serves the routes in section 8.3 of the spec from the stand-in machine.
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { extname, join, normalize } from 'node:path';
+import { WebSocketServer } from 'ws';
+import type { CalibrationStep } from '../src/lib/api/CalibrationStep';
+import type { CameraId } from '../src/lib/api/CameraId';
+import type { Statistics } from '../src/lib/api/Statistics';
+import { Machine, PATTERNS, Refusal, SCENARIOS, type Options } from './machine.ts';
+import { draw } from './picture.ts';
+import { SCHEMA } from './schema.ts';
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+};
+
+export interface StandIn {
+  url: string;
+  machine: Machine;
+  /** How often each `POST` path was called, for tests. */
+  posts: Map<string, number>;
+  /** Cuts every connection and refuses new ones, as if the machine lost power. */
+  setDown(down: boolean): void;
+  close(): Promise<void>;
+}
+
+export async function serve(options: Options & { port?: number; pages?: string } = {}): Promise<StandIn> {
+  const machine = new Machine(options);
+  const posts = new Map<string, number>();
+  let down = false;
+  const http = createServer((req, res) => {
+    if (down) {
+      req.socket.destroy();
+      return;
+    }
+    answer(req, res).catch((e: unknown) => {
+      if (e instanceof Refusal) return json(res, e.problem, e.status);
+      console.error(e);
+      if (!res.headersSent) json(res, { code: 'internal', message: 'The stand-in broke.', fix: 'Look at its terminal.' }, 500);
+    });
+  });
+  const sockets = new WebSocketServer({ noServer: true });
+  http.on('upgrade', (req, socket, head) => {
+    if (down || req.url !== '/api/ws') {
+      socket.destroy();
+      return;
+    }
+    sockets.handleUpgrade(req, socket, head, (ws) => {
+      ws.send(JSON.stringify({ event: 'state', data: machine.state() }));
+      const quiet = machine.listen((event) => ws.send(JSON.stringify(event)));
+      ws.on('close', quiet);
+      ws.on('error', quiet);
+    });
+  });
+
+  async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://stand-in');
+    const path = url.pathname;
+    const method = req.method ?? 'GET';
+    if (method === 'POST') posts.set(path, (posts.get(path) ?? 0) + 1);
+    if (!path.startsWith('/api/')) return page(res, path);
+    const at = (pattern: RegExp, verb = 'GET') => (method === verb ? pattern.exec(path) : null);
+    const is = (verb: string, exact: string) => method === verb && path === exact;
+    let m: RegExpExecArray | null;
+
+    if (is('GET', '/api/state')) return json(res, machine.state());
+    if (is('POST', '/api/actions')) return done(res, () => machine.start(body), await read(req));
+    if (is('POST', '/api/actions/preview')) return json(res, machine.preview(JSON.parse(await read(req))));
+    if (is('POST', '/api/stop')) return done(res, () => machine.stop());
+    if (is('POST', '/api/read')) return done(res, () => machine.read());
+    if (is('PUT', '/api/reading/stickers')) return done(res, () => machine.correct(body), await read(req));
+    if (is('GET', '/api/patterns')) return json(res, PATTERNS);
+    if (is('POST', '/api/lights')) return done(res, () => machine.lights(body.seconds), await read(req));
+
+    if ((m = at(/^\/api\/cameras\/(top|lower)\/stream$/))) return stream(req, res, m[1] as CameraId);
+    if ((m = at(/^\/api\/cameras\/(top|lower)\/last\/(short|long|merged)$/))) {
+      const id = m[1] as CameraId;
+      if (machine.state().reading === null) throw new Refusal(404, 'no_reading', 'Nothing has been read yet.', 'Press Read now first.');
+      return picture(res, draw(id, machine.trueCube, exposure(m[2]!)));
+    }
+    if ((m = at(/^\/api\/runs\/(\d+)\/pictures\/(top|lower)-(short|long)\.jpg$/))) {
+      const run = machine.runs.find((r) => r.summary.id === Number(m![1]));
+      return picture(res, draw(m[2] as CameraId, run?.start ?? null, exposure(m[3]!)));
+    }
+
+    if (is('GET', '/api/settings')) return json(res, machine.getSettings());
+    if (is('PUT', '/api/settings')) return json(res, machine.saveSettings(JSON.parse(await read(req))));
+    if (is('GET', '/api/settings/schema')) return json(res, SCHEMA);
+    if (is('GET', '/api/settings/versions')) return json(res, machine.versions.map(({ settings: _, ...v }) => v));
+    if ((m = at(/^\/api\/settings\/versions\/(\d+)\/restore$/, 'POST'))) return json(res, machine.restoreSettings(Number(m[1])));
+
+    if ((m = at(/^\/api\/calibration\/(\w+)\/start$/, 'POST'))) return done(res, () => machine.startCalibration(m![1] as CalibrationStep));
+    if ((m = at(/^\/api\/calibration\/(\w+)\/input$/, 'POST'))) {
+      return done(res, () => machine.answerCalibration(m![1] as CalibrationStep, body), await read(req));
+    }
+
+    if (is('GET', '/api/runs')) {
+      const before = Number(url.searchParams.get('before') ?? Infinity);
+      const outcome = url.searchParams.get('outcome');
+      const limit = Number(url.searchParams.get('limit') ?? 50);
+      const all = machine.runs.map((r) => r.summary).filter((r) => r.id < before && (outcome === null || r.outcome === outcome));
+      const runs = all.slice(0, limit);
+      return json(res, { runs, next: all.length > limit ? runs.at(-1)!.id : null });
+    }
+    if (is('GET', '/api/runs/statistics')) return json(res, statistics());
+    if ((m = at(/^\/api\/runs\/(\d+)$/))) {
+      const run = machine.runs.find((r) => r.summary.id === Number(m![1]));
+      if (!run) throw new Refusal(404, 'no_run', "That run isn't kept any more.");
+      return json(res, run);
+    }
+
+    if (is('GET', '/api/system')) {
+      return json(res, {
+        version: '0.1.0',
+        firmware: machine.has('link_frozen') ? null : '0.1.0',
+        firmware_matches: true,
+        uptime_s: Math.round((Date.now() - machine.startedAt) / 1000) + 93_600,
+        temperature_c: 51.2,
+        power_warning: false,
+        free_bytes: 48_300_000_000,
+        link_errors: 2,
+        camera_restarts: 0,
+      });
+    }
+    if (at(/^\/api\/system\/(restart|reboot|shutdown|flash)$/, 'POST')) return done(res, () => {});
+    if (is('GET', '/api/system/log')) return json(res, machine.log);
+    if (is('GET', '/api/system/report')) return file(res, 'sirtwist-report.json', { log: machine.log, state: machine.state() });
+    if (is('GET', '/api/system/backup')) return file(res, 'sirtwist-backup.json', machine.getSettings());
+    if (is('POST', '/api/system/backup')) return done(res, () => {}, JSON.stringify((await read(req)).length));
+
+    if (is('GET', '/api/mock/scenarios')) return json(res, SCENARIOS);
+    if (is('POST', '/api/mock/actions')) return done(res, () => machine.mock(body), await read(req));
+    throw new Refusal(404, 'no_route', "The machine doesn't know that request.");
+  }
+
+  /** The parsed body of the request being answered. Only read inside `done`. */
+  let body: any;
+  function done(res: ServerResponse, act: () => void, text = 'null'): void {
+    body = JSON.parse(text);
+    act();
+    res.writeHead(204).end();
+  }
+
+  const exposure = (which: string) => ({ exposure: which === 'short' ? 0.45 : which === 'long' ? 1.7 : 1, noise: which === 'short' ? 22 : 10 });
+
+  function stream(req: IncomingMessage, res: ServerResponse, id: CameraId): void {
+    if (!machine.cameraUp(id)) throw new Refusal(503, 'camera_down', `The ${id} camera isn't answering.`, 'Check its cable.');
+    res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame', 'cache-control': 'no-store' });
+    const frame = () => {
+      if (!machine.cameraUp(id) || down) {
+        res.destroy();
+        return;
+      }
+      const bright = machine.has('dim_lights') ? 0.25 : machine.lightsOn ? 1 : 0.62;
+      const jpg = draw(id, machine.trueCube, { exposure: bright, noise: 14 });
+      res.write(`--frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${jpg.length}\r\n\r\n`);
+      res.write(jpg);
+      res.write('\r\n');
+    };
+    frame();
+    // The browser shows a picture only once the next one begins.
+    frame();
+    const timer = setInterval(frame, 250);
+    req.on('close', () => clearInterval(timer));
+    res.on('close', () => clearInterval(timer));
+  }
+
+  function statistics(): Statistics {
+    const solves = machine.runs.map((r) => r.summary).filter((r) => r.action.kind === 'solve');
+    const times = solves.flatMap((r) => (r.outcome === 'done' && r.times.total_ms !== null ? [r.times.total_ms] : []));
+    const mean = (v: number[]) => Math.round(v.reduce((a, b) => a + b, 0) / v.length);
+    const trimmed = (n: number) => (times.length < n ? null : mean(times.slice(0, n).sort((a, b) => a - b).slice(1, -1)));
+    return {
+      solves: solves.length,
+      success_rate: solves.length > 0 ? times.length / solves.length : null,
+      best_ms: times.length > 0 ? Math.min(...times) : null,
+      mean_ms: times.length > 0 ? mean(times) : null,
+      average_of_5_ms: trimmed(5),
+      average_of_12_ms: trimmed(12),
+    };
+  }
+
+  async function page(res: ServerResponse, path: string): Promise<void> {
+    const root = options.pages;
+    if (!root) return json(res, { code: 'no_page', message: 'Open the address that Vite shows instead.', fix: null }, 404);
+    const file = join(root, normalize(path === '/' ? '/index.html' : path));
+    if (!file.startsWith(root) || !(await stat(file).catch(() => null))?.isFile()) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
+    createReadStream(file).pipe(res);
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    http.once('error', reject);
+    http.listen(options.port ?? 0, '127.0.0.1', resolve);
+  });
+  const cut = () => {
+    for (const ws of sockets.clients) ws.terminate();
+    http.closeAllConnections();
+  };
+  return {
+    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
+    machine,
+    posts,
+    setDown(now) {
+      down = now;
+      if (down) cut();
+    },
+    close: () => {
+      machine.close();
+      cut();
+      return new Promise((resolve) => http.close(() => resolve()));
+    },
+  };
+}
+
+function json(res: ServerResponse, value: unknown, status = 200): void {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+}
+
+function file(res: ServerResponse, name: string, value: unknown): void {
+  res.writeHead(200, { 'content-type': 'application/json', 'content-disposition': `attachment; filename="${name}"` });
+  res.end(JSON.stringify(value, null, 2));
+}
+
+function picture(res: ServerResponse, jpg: Buffer): void {
+  res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'no-store' }).end(jpg);
+}
+
+async function read(req: IncomingMessage): Promise<string> {
+  const parts: Buffer[] = [];
+  for await (const part of req) parts.push(part as Buffer);
+  return Buffer.concat(parts).toString();
+}
