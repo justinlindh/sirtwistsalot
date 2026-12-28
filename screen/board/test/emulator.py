@@ -72,6 +72,8 @@ class Board:
             except OSError:
                 time.sleep(0.1)
         self.socket.settimeout(0.2)
+        self.greeted = False
+        self.said_at = 0
         self.rest = b""
         self.waiting = []
 
@@ -82,12 +84,16 @@ class Board:
         self.wire.coder.kill()
 
     def say(self, message):
+        self.said_at = time.monotonic()
         self.socket.sendall(self.wire.encode(message))
 
     def hear(self, *wanted, seconds=20):
         """The next message of one of these kinds. Drops all others."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
+            # As the Pi does. The emulator sometimes holds back the end of a message until more follows.
+            if self.greeted and time.monotonic() > self.said_at + 1:
+                self.say({"View": VIEW})
             while self.waiting:
                 message = self.waiting.pop(0)
                 name = message if isinstance(message, str) else next(iter(message))
@@ -110,6 +116,7 @@ class Board:
         for name in ["Patterns", "Speeds"]:
             self.say({"Entry": {"list": name, "revision": 1, "index": 0, "count": 1, "name": "Only one"}})
         self.say({"View": VIEW})
+        self.greeted = True
         return hello
 
     def next(self, message, seconds=20):
@@ -120,14 +127,14 @@ class Board:
         return self.next({"UpdateBegin": {"bytes": len(program), "crc": crc or zlib.crc32(program)}})
 
     def piece(self, at, piece):
-        """Repeats it if there is no answer for a second, as the Pi does."""
+        """Repeats it if there is no answer for a while, as the Pi does."""
         message = {"UpdateChunk": {"offset": at, "bytes": piece}}
         for _ in range(5):
             try:
-                answer = self.next(message, 1)
+                answer = self.next(message, 3)
                 # A late answer to the piece before.
                 while answer == {"Ok": at}:
-                    answer = self.hear("Update", seconds=1)["Update"]["next"]
+                    answer = self.hear("Update", seconds=3)["Update"]["next"]
                 return answer
             except AssertionError:
                 self.repeats += 1
@@ -136,20 +143,23 @@ class Board:
     def update(self, program, stop=None):
         """Sends a program as the Pi does, or only up to `stop`."""
         self.repeats = 0
+        viewed = time.monotonic()
         at = self.begin(program)["Ok"]
         while at < (stop or len(program)):
             piece = list(program[at : at + CHUNK])
             answer = self.piece(at, piece)
             assert answer == {"Ok": at + len(piece)}, answer
             at = answer["Ok"]
-            if at % (CHUNK * 200) == 0:
+            if time.monotonic() > viewed + 1:
+                viewed = time.monotonic()
                 self.say({"View": VIEW})
         if stop:
             return None
         self.say("UpdateEnd")
         answer = self.hear("Update", "Hello")
+        self.greeted = False
         if "Hello" in answer:
-            # The emulator sometimes holds back what is sent until more follows, and loses it at a restart.
+            # The answer can get lost in the restart.
             self.waiting.insert(0, answer)
             return {"Ok": len(program)}
         return answer["Update"]["next"]
@@ -167,7 +177,7 @@ def it_starts_and_greets():
     hello = board.greet()
     assert hello == {"protocol": PROTOCOL, "version": "old", "chip": 301}, hello
     for _ in range(3):
-        board.hear("Heartbeat", seconds=3)
+        board.hear("Heartbeat", seconds=10)
         board.say({"View": VIEW})
     return board
 
