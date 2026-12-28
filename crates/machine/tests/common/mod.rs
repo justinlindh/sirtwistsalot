@@ -112,3 +112,15 @@ impl Bench {
 pub fn code(problem: &Option<Problem>) -> &str {
     problem.as_ref().map_or("", |p| &p.code)
 }
+
+pub fn kind(action: &Action) -> &'static str {
+    match action {
+        Action::Solve => "solve",
+        Action::Scramble { .. } => "scramble",
+        Action::SetScramble { .. } => "set_scramble",
+        Action::SetState { .. } => "set_state",
+        Action::Pattern { .. } => "pattern",
+        Action::Turns { .. } => "turns",
+        Action::Endurance { .. } => "endurance",
+    }
+}

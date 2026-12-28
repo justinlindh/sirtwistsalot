@@ -24,7 +24,7 @@ use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason,
 use crate::actions::{self, Aim, Prepared};
 use crate::brains::{Planner, Reader, Seen, Watch};
 use crate::calibration::CalibrationData;
-use crate::handle::{Clock, Command, Machine, Parts, Reply, Shared, Snapshot, lock};
+use crate::handle::{Clock, Command, Machine, Origin, Parts, Reply, Shared, Snapshot, lock};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
@@ -300,6 +300,8 @@ impl Machine {
                 active: None,
                 slack: calibration.slack_for(tips),
             },
+            run_ms: None,
+            just_ended: false,
         };
         let shared = Arc::new(Shared::new(snapshot, tuning));
         let alive = Arc::new(Mutex::new(Instant::now()));
@@ -661,8 +663,12 @@ impl Owner {
 
     fn on_command(&mut self, command: Command) {
         match command {
-            Command::Act(prepared, reply) => {
-                let _ = reply.send(self.on_act(prepared));
+            Command::Act(prepared, origin, reply) => {
+                let _ = reply.send(self.on_act(prepared, origin));
+            }
+            Command::Cancel(reply) => {
+                self.cancel_waiting("Cancelled.");
+                let _ = reply.send(());
             }
             Command::Stop(reply) => {
                 self.cancel_waiting("Cancelled.");
@@ -708,6 +714,15 @@ impl Owner {
                 Ok(new) => self.use_settings(new, reply),
                 Err(p) => drop(reply.send(Err(p))),
             },
+            Command::Set(key, value, reply) => {
+                let mut new = self.settings.clone();
+                new.values.insert(key.into(), value);
+                match settings::edit(&self.settings, new, &self.calibration) {
+                    _ if self.is_occupied() => drop(reply.send(Err(self.occupied()))),
+                    Ok(new) => self.use_settings(new, reply),
+                    Err(p) => drop(reply.send(Err(p))),
+                }
+            }
             Command::Restore(backup, reply) => self.on_restore(*backup, reply),
             Command::Backup(reply) => {
                 let backup =
@@ -751,14 +766,16 @@ impl Owner {
         if self.session.is_some() { problem::calibrating() } else { problem::busy() }
     }
 
-    fn on_act(&mut self, prepared: Prepared) -> Result<Option<WaitingAction>, Problem> {
+    fn on_act(&mut self, prepared: Prepared, origin: Origin) -> Result<Option<WaitingAction>, Problem> {
         if self.is_occupied() {
             return Err(self.occupied());
         }
         if let Some(p) = self.blocked_for(&prepared) {
             return Err(p);
         }
-        if self.is_armed() && self.tuning().arm_minutes > 0 {
+        // On the touchscreen somebody may only be looking around, with hands near the machine.
+        let may_start = origin == Origin::WebPage;
+        if may_start && self.is_armed() && self.tuning().arm_minutes > 0 {
             self.cancel_waiting("Another action was chosen.");
             self.job = Some(Job::Run { prepared, web: true });
             return Ok(None);
@@ -1207,6 +1224,12 @@ impl Owner {
         let old = self.status.replace(new);
         let closed = new.inputs.loop_closed;
         let was_closed = old.is_some_and(|s| s.inputs.loop_closed);
+        let is_new_stop =
+            matches!(new.safety, SafetyState::Stopped { .. }) && old.is_none_or(|s| s.safety != new.safety);
+        if is_new_stop || (was_closed && !closed) {
+            // Even while busy, and even if all is well again by now.
+            self.cancel_waiting("The machine was stopped or opened.");
+        }
         if !closed && (was_closed || old.is_none()) {
             self.start_watching();
             self.jammed = false;

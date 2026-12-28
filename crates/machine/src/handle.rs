@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 use twist_api::{
@@ -54,6 +55,10 @@ pub struct Snapshot {
     pub reading: Option<Reading>,
     pub settings: Settings,
     pub calibration: Calibration,
+    /// How long the present run has been going on.
+    pub run_ms: Option<u32>,
+    /// The last run ended since the lid was closed, so its result is what is in the machine.
+    pub just_ended: bool,
 }
 
 /// Numbers for the System page.
@@ -71,13 +76,25 @@ pub struct Backup {
     pub calibration: CalibrationData,
 }
 
+/// Where an action was chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    WebPage,
+    /// Never starts anything by itself.
+    Touchscreen,
+}
+
 pub(crate) enum Command {
-    Act(actions::Prepared, Reply<Option<WaitingAction>>),
+    Act(actions::Prepared, Origin, Reply<Option<WaitingAction>>),
+    /// Drops the action that waits for Start, and stops nothing.
+    Cancel(oneshot::Sender<()>),
     Stop(oneshot::Sender<()>),
     Read(Reply<Reading>),
     Correct(Vec<StickerCorrection>, Reply<Reading>),
     Lights(Duration, Reply<()>),
     Settings(Settings, Reply<Settings>),
+    /// One setting, only while nothing is going on.
+    Set(&'static str, Value, Reply<Settings>),
     Restore(Box<Backup>, Reply<Settings>),
     Backup(oneshot::Sender<Backup>),
     Calibrate(CalibrationStep, Reply<()>),
@@ -98,6 +115,8 @@ pub(crate) struct Shared {
 struct Inner {
     snapshot: Snapshot,
     waiting_until: Instant,
+    /// When the run with this number was first heard of.
+    run_began: Option<(i64, Instant)>,
     events: broadcast::Sender<Event>,
 }
 
@@ -110,7 +129,7 @@ impl Shared {
     pub fn new(snapshot: Snapshot, tuning: Tuning) -> Self {
         let (events, _) = broadcast::channel(1024);
         Shared {
-            inner: Mutex::new(Inner { snapshot, waiting_until: Instant::now(), events }),
+            inner: Mutex::new(Inner { snapshot, waiting_until: Instant::now(), run_began: None, events }),
             health: Mutex::default(),
             frames: Mutex::default(),
             tuning: Mutex::new(tuning),
@@ -120,11 +139,20 @@ impl Shared {
     /// Updates the snapshot and tells everybody, as one step. Whoever subscribes sees each
     /// change exactly once, in the snapshot or as an event.
     pub fn publish(&self, event: Event) {
-        let mut inner = lock(&self.inner);
+        let inner = &mut *lock(&self.inner);
         let snapshot = &mut inner.snapshot;
         match event.clone() {
-            Event::Machine(m) => snapshot.machine = m,
-            Event::Run(run) => snapshot.run = Some(run),
+            Event::Machine(m) => {
+                snapshot.just_ended &= m.inputs.loop_closed;
+                snapshot.machine = m;
+            }
+            Event::Run(run) => {
+                if inner.run_began.is_none_or(|(id, _)| id != run.id) {
+                    inner.run_began = Some((run.id, Instant::now()));
+                }
+                snapshot.just_ended = false;
+                snapshot.run = Some(run);
+            }
             Event::StepDone { step, cube, .. } => {
                 snapshot.cube = (!cube.is_empty()).then_some(cube);
                 if let Some(run) = &mut snapshot.run {
@@ -133,6 +161,7 @@ impl Shared {
             }
             Event::RunEnded(summary) => {
                 snapshot.run = None;
+                snapshot.just_ended = snapshot.machine.inputs.loop_closed;
                 snapshot.last_run = Some(summary);
             }
             Event::Cube(cube) => snapshot.cube = cube,
@@ -165,6 +194,8 @@ impl Inner {
         if let Some(w) = &mut s.waiting {
             w.ms_left = self.waiting_until.saturating_duration_since(Instant::now()).as_millis() as u32;
         }
+        let began = self.run_began.filter(|(id, _)| s.run.as_ref().is_some_and(|r| r.id == *id));
+        s.run_ms = began.map(|(_, at)| at.elapsed().as_millis() as u32);
         s
     }
 }
@@ -211,7 +242,21 @@ impl Machine {
     /// Starts a run, or lets it wait for a press of Start, in which case it says how long.
     pub async fn act(&self, action: Action) -> Result<Option<WaitingAction>, Problem> {
         let prepared = actions::prepare(action, &*self.planner, &self.way())?;
-        self.ask(|reply| Command::Act(prepared, reply)).await
+        self.ask(|reply| Command::Act(prepared, Origin::WebPage, reply)).await
+    }
+
+    /// Lets an action from the touchscreen wait for a press of Start, even while armed.
+    pub async fn choose(&self, action: Action) -> Result<(), Problem> {
+        let prepared = actions::prepare(action, &*self.planner, &self.way())?;
+        self.ask(|reply| Command::Act(prepared, Origin::Touchscreen, reply)).await.map(drop)
+    }
+
+    /// Drops the action that waits for a press of Start. A run goes on.
+    pub async fn cancel(&self) {
+        let (done, cancelled) = oneshot::channel();
+        if self.commands.send(Command::Cancel(done)).await.is_ok() {
+            let _ = cancelled.await;
+        }
     }
 
     /// Plans the action from the last known cube, without moving.
@@ -269,6 +314,11 @@ impl Machine {
 
     pub async fn save_settings(&self, new: Settings) -> Result<Settings, Problem> {
         self.ask(|reply| Command::Settings(new, reply)).await
+    }
+
+    /// Changes one setting. Refused while anything is going on.
+    pub async fn set(&self, key: &'static str, value: Value) -> Result<Settings, Problem> {
+        self.ask(|reply| Command::Set(key, value, reply)).await
     }
 
     /// Brings back earlier settings, as a new version.
