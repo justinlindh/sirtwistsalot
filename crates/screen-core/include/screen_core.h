@@ -146,6 +146,23 @@ typedef uint8_t ScreenList;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+// What the board does for an update. A function that is missing counts as one that fails. They are called
+// from within the other functions of this library, so they must not call any of those.
+typedef struct ScreenFlash {
+  // Makes room for a program of this many bytes beside the present one, and drops what an earlier update
+  // has left there. False if there is no room.
+  bool (*begin)(uint32_t bytes);
+  // Writes the bytes that follow the ones before.
+  bool (*write)(const uint8_t *bytes, size_t len);
+  // Reads the whole program back and checks it. If it is good, the next start is with it, on trial.
+  bool (*finish)(void);
+  void (*restart)(void);
+  // The present program works, and stays.
+  void (*confirm)(void);
+  // The present program doesn't work. Restarts with the one before.
+  void (*go_back)(void);
+} ScreenFlash;
+
 // A list to choose from. `count` is 0 while it isn't whole.
 typedef struct ScreenListState {
   uint16_t revision;
@@ -192,6 +209,9 @@ typedef struct ScreenLook {
   struct ScreenListState patterns;
   struct ScreenListState speeds;
   uint8_t address[97];
+  // A new program for the screen is coming in.
+  bool updating;
+  uint8_t updated_percent;
 } ScreenLook;
 
 #ifdef __cplusplus
@@ -206,6 +226,15 @@ extern "C" {
 void screen_start(uint64_t now,
                   const char *version,
                   uint16_t chip);
+
+// Lets the Pi replace the program. Call it after `screen_start`. Without it every update is turned down.
+// `on_trial` if the program runs for the first time after an update, and has yet to prove itself.
+//
+// # Safety
+// `flash` is NULL or points to a `ScreenFlash`, with functions that can be called at any later time.
+void screen_allow_updates(uint64_t now,
+                          const struct ScreenFlash *flash,
+                          bool on_trial);
 
 // Call this at least ten times a second.
 void screen_tick(uint64_t now);

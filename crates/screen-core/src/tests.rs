@@ -9,6 +9,7 @@ use twist_types::{Face, Ring};
 use super::*;
 use crate::ScreenAct as A;
 use crate::ScreenPage as P;
+use crate::update::TRIAL_MS;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
 const PATTERNS: [&str; 4] = ["Checkerboard", "Six spots", "Superflip", "Tetris"];
@@ -253,16 +254,6 @@ fn another_version_is_said_and_only_its_greeting_counts() {
     assert_eq!(hellos(&desk.heard()), 2);
     desk.greet();
     desk.show(Mode::Ready);
-    assert_eq!(desk.page(), P::Home);
-}
-
-#[test]
-fn updates_are_turned_down() {
-    let mut desk = Desk::ready();
-    desk.send(ToScreen::UpdateBegin { bytes: 9, crc: 9 });
-    desk.send(ToScreen::UpdateChunk { offset: 0, bytes: Vec::new() });
-    desk.send(ToScreen::UpdateEnd);
-    assert_eq!(desk.heard(), [FromScreen::Update { next: Err(()) }]);
     assert_eq!(desk.page(), P::Home);
 }
 
@@ -698,6 +689,313 @@ fn a_touch_meant_for_the_page_before_does_nothing() {
     assert!(desk.core.press(desk.now));
 }
 
+// Updates
+
+/// The other half of the board's flash, and what has been asked of it.
+#[derive(Default)]
+struct Half {
+    room: u32,
+    bytes: StdVec<u8>,
+    broken: bool,
+    bad_image: bool,
+    calls: StdVec<&'static str>,
+}
+
+std::thread_local! {
+    static HALF: std::cell::RefCell<Half> = Default::default();
+}
+
+fn half<R>(f: impl FnOnce(&mut Half) -> R) -> R {
+    HALF.with_borrow_mut(f)
+}
+
+extern "C" fn begin(bytes: u32) -> bool {
+    half(|h| {
+        h.calls.push("begin");
+        h.bytes.clear();
+        bytes <= h.room
+    })
+}
+
+#[allow(unsafe_code)]
+extern "C" fn write(bytes: *const u8, len: usize) -> bool {
+    // SAFETY: the core passes a slice of its own.
+    let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+    half(|h| {
+        h.bytes.extend(bytes);
+        !h.broken
+    })
+}
+
+extern "C" fn finish() -> bool {
+    half(|h| {
+        h.calls.push("finish");
+        !h.bad_image
+    })
+}
+
+extern "C" fn restart() {
+    half(|h| h.calls.push("restart"));
+}
+
+extern "C" fn confirm() {
+    half(|h| h.calls.push("confirm"));
+}
+
+extern "C" fn go_back() {
+    half(|h| h.calls.push("go back"));
+}
+
+const FLASH: ScreenFlash = ScreenFlash {
+    begin: Some(begin),
+    write: Some(write),
+    finish: Some(finish),
+    restart: Some(restart),
+    confirm: Some(confirm),
+    go_back: Some(go_back),
+};
+
+fn program(len: usize) -> StdVec<u8> {
+    (0..len).map(|i| (i * 7 + i / 256) as u8).collect()
+}
+
+impl Desk {
+    /// On a board with room for 2000 bytes.
+    fn board() -> Desk {
+        let mut desk = Desk::ready();
+        half(|h| *h = Half { room: 2000, ..Half::default() });
+        desk.core.allow_updates(desk.now, FLASH, false);
+        desk
+    }
+
+    fn update(&mut self, message: ToScreen) -> Result<u32, ()> {
+        self.send(message);
+        match self.heard().as_slice() {
+            [FromScreen::Update { next }] => *next,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn begin(&mut self, program: &[u8]) -> Result<u32, ()> {
+        self.update(ToScreen::UpdateBegin { bytes: program.len() as u32, crc: frame::checksum(program) })
+    }
+
+    fn chunk(&mut self, program: &[u8], offset: usize) -> Result<u32, ()> {
+        let end = program.len().min(offset + 256);
+        let bytes = Vec::from_slice(&program[offset..end]).unwrap();
+        self.update(ToScreen::UpdateChunk { offset: offset as u32, bytes })
+    }
+
+    /// Sends what is missing, as the Pi does.
+    fn rest(&mut self, program: &[u8], mut next: u32) -> Result<u32, ()> {
+        while (next as usize) < program.len() {
+            next = self.chunk(program, next as usize)?;
+        }
+        self.update(ToScreen::UpdateEnd)
+    }
+}
+
+fn calls() -> StdVec<&'static str> {
+    half(|h| std::mem::take(&mut h.calls))
+}
+
+#[test]
+fn an_update_is_written_checked_and_started() {
+    let mut desk = Desk::board();
+    let program = program(1000);
+    assert_eq!(desk.begin(&program), Ok(0));
+    assert_eq!(desk.chunk(&program, 0), Ok(256));
+    assert_eq!((desk.look().updating, desk.look().updated_percent), (true, 25));
+    assert_eq!(desk.rest(&program, 256), Ok(1000));
+    assert!(half(|h| h.bytes == program));
+    assert_eq!(calls(), ["begin", "finish"]);
+    // The answer has time to leave, and can be repeated if it got lost.
+    assert_eq!(desk.update(ToScreen::UpdateEnd), Ok(1000));
+    assert_eq!(calls(), [""; 0]);
+    desk.pass(300);
+    assert_eq!(calls(), ["restart"]);
+    desk.pass(1000);
+    assert_eq!(calls(), [""; 0]);
+}
+
+#[test]
+fn only_the_expected_piece_is_written() {
+    let mut desk = Desk::board();
+    let program = program(1000);
+    desk.begin(&program).unwrap();
+    // A gap, then the first, a repeat, a wrong order, and an overlap.
+    assert_eq!(desk.chunk(&program, 256), Ok(0));
+    assert_eq!(desk.chunk(&program, 0), Ok(256));
+    assert_eq!(desk.chunk(&program, 0), Ok(256));
+    assert_eq!(desk.chunk(&program, 512), Ok(256));
+    assert_eq!(desk.chunk(&program, 200), Ok(256));
+    assert_eq!(desk.update(ToScreen::UpdateChunk { offset: 256, bytes: Vec::new() }), Ok(256));
+    // The end too early asks for the rest.
+    assert_eq!(desk.update(ToScreen::UpdateEnd), Ok(256));
+    assert_eq!(calls(), ["begin"]);
+    assert_eq!(desk.rest(&program, 256), Ok(1000));
+    assert!(half(|h| h.bytes == program));
+}
+
+#[test]
+fn a_damaged_program_is_never_started() {
+    let mut desk = Desk::board();
+    let good = program(600);
+    let mut bad = good.clone();
+    bad[300] ^= 1;
+    desk.begin(&good).unwrap();
+    assert_eq!(desk.rest(&bad, 0), Err(()));
+    assert_eq!(calls(), ["begin"], "it isn't even looked at");
+    // The CRC is right, but the chip can't run it.
+    half(|h| h.bad_image = true);
+    desk.begin(&good).unwrap();
+    assert_eq!(desk.rest(&good, 0), Err(()));
+    assert_eq!(calls(), ["begin", "finish"]);
+    desk.pass(1000);
+    assert_eq!(calls(), [""; 0]);
+    // The next try begins at the beginning.
+    half(|h| h.bad_image = false);
+    assert_eq!(desk.begin(&good), Ok(0));
+    assert_eq!(desk.rest(&good, 0), Ok(600));
+}
+
+#[test]
+fn a_program_without_room_is_turned_down() {
+    let mut desk = Desk::board();
+    assert_eq!(desk.begin(&program(2001)), Err(()));
+    assert_eq!(desk.begin(&[]), Err(()));
+    assert_eq!(desk.update(ToScreen::UpdateBegin { bytes: u32::MAX, crc: 0 }), Err(()));
+    assert_eq!(desk.chunk(&program(100), 0), Err(()));
+    assert_eq!(desk.update(ToScreen::UpdateEnd), Err(()));
+    // More than was announced.
+    desk.begin(&program(300)).unwrap();
+    let long = program(512);
+    assert_eq!((desk.chunk(&long, 0), desk.chunk(&long, 256)), (Ok(256), Err(())));
+    assert_eq!(half(|h| h.bytes.len()), 256);
+}
+
+#[test]
+fn a_failed_write_ends_the_update() {
+    let mut desk = Desk::board();
+    let program = program(1000);
+    desk.begin(&program).unwrap();
+    half(|h| h.broken = true);
+    assert_eq!(desk.chunk(&program, 0), Err(()));
+    half(|h| h.broken = false);
+    assert_eq!(desk.chunk(&program, 0), Err(()));
+    assert_eq!(desk.begin(&program), Ok(0));
+    assert_eq!(desk.rest(&program, 0), Ok(1000));
+}
+
+#[test]
+fn an_update_goes_on_after_a_silence() {
+    let mut desk = Desk::board();
+    let program = program(1000);
+    desk.begin(&program).unwrap();
+    desk.chunk(&program, 0).unwrap();
+    desk.pass(60_000);
+    desk.heard();
+    assert_eq!(desk.page(), P::Silent);
+    assert!(!desk.look().updating);
+    desk.greet();
+    desk.show(Mode::Ready);
+    desk.heard();
+    assert_eq!(desk.begin(&program), Ok(256));
+    assert_eq!(desk.rest(&program, 256), Ok(1000));
+    assert_eq!(calls(), ["begin", "finish"]);
+}
+
+#[test]
+fn another_program_replaces_an_unfinished_one() {
+    let mut desk = Desk::board();
+    let (one, two) = (program(1000), program(999));
+    desk.begin(&one).unwrap();
+    desk.chunk(&one, 0).unwrap();
+    assert_eq!(desk.begin(&two), Ok(0));
+    assert_eq!(desk.rest(&two, 0), Ok(999));
+    assert!(half(|h| h.bytes == two));
+}
+
+#[test]
+fn the_restart_waits_for_the_end_of_a_run() {
+    let mut desk = Desk::board();
+    let program = program(100);
+    desk.begin(&program).unwrap();
+    desk.show(Mode::Turning);
+    desk.rest(&program, 0).unwrap();
+    calls();
+    desk.pass_with(5000, &view(Mode::Turning));
+    assert_eq!(calls(), [""; 0]);
+    desk.show(Mode::Done);
+    desk.pass(100);
+    assert_eq!(calls(), ["restart"]);
+}
+
+#[test]
+fn a_screen_with_another_version_can_be_updated() {
+    let mut desk = Desk::board();
+    desk.send(ToScreen::Hello { protocol: PROTOCOL_VERSION + 1, version: Name::new() });
+    let program = program(1000);
+    desk.begin(&program).unwrap();
+    assert_eq!(desk.rest(&program, 0), Ok(1000));
+    assert_eq!(desk.page(), P::Mismatch);
+}
+
+#[test]
+fn without_flash_every_update_is_turned_down() {
+    let mut desk = Desk::ready();
+    for flash in [None, Some(ScreenFlash::default())] {
+        if let Some(flash) = flash {
+            desk.core.allow_updates(desk.now, flash, false);
+        }
+        assert_eq!(desk.begin(&program(9)), Err(()));
+        assert_eq!(desk.chunk(&program(9), 0), Err(()));
+        assert_eq!(desk.update(ToScreen::UpdateEnd), Err(()));
+        assert_eq!(desk.page(), P::Home);
+    }
+}
+
+#[test]
+fn a_new_program_stays_once_it_has_met_the_pi() {
+    let hello = |protocol| ToScreen::Hello { protocol, version: Name::new() };
+    for meets in [
+        &[hello(PROTOCOL_VERSION), ToScreen::View(view(Mode::Ready))][..],
+        // The Pi has another version, and the means to change that.
+        &[hello(9), ToScreen::UpdateBegin { bytes: 1, crc: 1 }],
+    ] {
+        half(|h| *h = Half::default());
+        let mut desk = Desk::alone();
+        desk.core.allow_updates(desk.now, FLASH, true);
+        desk.pass(80_000);
+        desk.send(meets[0].clone());
+        // Perhaps the Pi can't hear this screen.
+        assert_eq!(calls(), [""; 0]);
+        desk.send(meets[1].clone());
+        assert_eq!(calls()[0], "confirm");
+        desk.pass(200_000);
+        assert_eq!(calls(), [""; 0]);
+    }
+}
+
+#[test]
+fn a_new_program_that_never_meets_the_pi_goes_back() {
+    half(|h| *h = Half::default());
+    let mut desk = Desk::alone();
+    desk.core.allow_updates(desk.now, FLASH, true);
+    desk.show(Mode::Ready);
+    desk.pass(TRIAL_MS - 100);
+    assert_eq!(calls(), [""; 0]);
+    desk.pass(100);
+    assert_eq!(calls(), ["go back"]);
+}
+
+#[test]
+fn an_older_program_never_goes_back() {
+    let mut desk = Desk::board();
+    desk.pass(TRIAL_MS * 2);
+    assert_eq!(calls(), [""; 0]);
+}
+
 // Bad input
 
 #[test]
@@ -770,8 +1068,15 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
         },
-        1 => ToScreen::UpdateBegin { bytes: rng.random(), crc: rng.random() },
-        2 => ToScreen::UpdateChunk { offset: rng.random(), bytes: Vec::new() },
+        1 => match rng.random_range(0..3) {
+            0 => ToScreen::UpdateBegin { bytes: rng.random(), crc: rng.random() },
+            1 => ToScreen::UpdateBegin { bytes: rng.random_range(0..600), crc: 0 },
+            _ => ToScreen::UpdateEnd,
+        },
+        2 => ToScreen::UpdateChunk {
+            offset: if rng.random() { rng.random() } else { rng.random_range(0..3) * 256 },
+            bytes: core::iter::repeat_n(7, rng.random_range(0..=256)).collect(),
+        },
         3 => ToScreen::Address { url: anything(rng) },
         4..8 => ToScreen::Answer {
             to: rng.random_range(0..50),
@@ -818,6 +1123,8 @@ fn anything_can_happen() {
     let mut ears = Decoder::new();
     let mut now = rng.random_range(0..u64::from(u32::MAX) * 2);
     core.start(now, Name::new(), 0);
+    half(|h| h.room = 3000);
+    core.allow_updates(now, FLASH, true);
     let acts = [
         A::OpenMore,
         A::OpenPatterns,

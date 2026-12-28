@@ -2068,6 +2068,7 @@ name = "twist-screen-core"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
+ "crc",
  "heapless",
  "rand 0.9.5",
  "serde_json",

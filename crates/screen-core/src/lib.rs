@@ -14,10 +14,13 @@ use twist_types::Tips;
 pub mod ffi;
 mod list;
 mod look;
+mod update;
 mod words;
 
 use list::Names;
 pub use look::{Look, ScreenAct, ScreenList, ScreenMode, ScreenPage, ScreenRing, ScreenTips};
+pub use update::ScreenFlash;
+use update::Updates;
 
 /// Time between two greetings, and between two heartbeats once greeted.
 const HELLO_MS: u64 = 1000;
@@ -102,6 +105,7 @@ pub struct Core {
     awake: u64,
     /// When a page last came up by itself.
     moved: Option<u64>,
+    updates: Updates,
 }
 
 impl Default for Core {
@@ -134,6 +138,7 @@ impl Core {
             asked_tips: Tips::Claw,
             awake: 0,
             moved: None,
+            updates: Updates::new(),
         }
     }
 
@@ -149,7 +154,13 @@ impl Core {
         self.hello_at = None;
         self.awake = now;
         self.moved = None;
+        self.updates = Updates::new();
         self.tick(now);
+    }
+
+    /// Lets the Pi replace the program. Without this every update is turned down.
+    pub fn allow_updates(&mut self, now: u64, flash: ScreenFlash, on_trial: bool) {
+        self.updates.allow(now, flash, on_trial);
     }
 
     /// Call this at least ten times a second.
@@ -171,9 +182,11 @@ impl Core {
         } else if self.hello_at.is_none_or(|at| now.saturating_sub(at) >= HELLO_MS) {
             self.hello(now);
         }
-        if self.seen.as_ref().is_some_and(|s| is_waiting(s.view.mode) || is_running(s.view.mode)) {
+        let busy = self.seen.as_ref().is_some_and(|s| is_waiting(s.view.mode) || is_running(s.view.mode));
+        if busy {
             self.awake = now;
         }
+        self.updates.tick(now, busy);
         self.note_move(now, before);
     }
 
@@ -274,6 +287,10 @@ impl Core {
         look.asked_tips = self.asked_tips.into();
         look.patterns = self.patterns.state();
         look.speeds = self.speeds.state();
+        if let Some(percent) = self.updates.progress(now) {
+            look.updating = true;
+            look.updated_percent = percent;
+        }
         words::copy(&mut look.address, &self.address);
         if let Some(notice) = &self.notice {
             look.notice = true;
@@ -321,17 +338,26 @@ impl Core {
     }
 
     fn on_message(&mut self, now: u64, message: ToScreen) {
-        if let ToScreen::Hello { protocol, .. } = message {
-            return self.on_hello(now, protocol);
+        let next = match &message {
+            ToScreen::Hello { protocol, .. } => return self.on_hello(now, *protocol),
+            ToScreen::UpdateBegin { bytes, crc } => {
+                // The Pi sends this only to a screen that it has heard.
+                self.updates.met_the_pi();
+                Some(self.updates.begin(now, *bytes, *crc))
+            }
+            ToScreen::UpdateChunk { offset, bytes } => Some(self.updates.chunk(now, *offset, bytes)),
+            ToScreen::UpdateEnd => Some(self.updates.end(now)),
+            _ => None,
+        };
+        if self.link != Link::Greeting && (next.is_some() || self.link == Link::Greeted) {
+            self.heard = now;
         }
-        if let ToScreen::UpdateBegin { .. } = message {
-            // Nothing here can hold a new program.
-            return self.send(&FromScreen::Update { next: Err(()) });
+        if let Some(next) = next {
+            return self.send(&FromScreen::Update { next });
         }
         if self.link != Link::Greeted {
             return;
         }
-        self.heard = now;
         match message {
             ToScreen::View(view) => self.on_view(now, view),
             ToScreen::Entry { list, revision, index, count, name } => {
@@ -378,6 +404,8 @@ impl Core {
     }
 
     fn on_view(&mut self, now: u64, view: View) {
+        // The Pi sends views only to a screen that it has heard.
+        self.updates.met_the_pi();
         let old = self.seen.as_ref();
         let expected = old.filter(|s| s.view.counting && view.counting).and_then(|s| s.time_ms(now));
         let floor = match (expected, view.time_ms) {

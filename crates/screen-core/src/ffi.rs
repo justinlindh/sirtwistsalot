@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use twist_screen::{List, Name};
 
-use crate::{Core, Look, ScreenAct, ScreenList, words};
+use crate::{Core, Look, ScreenAct, ScreenFlash, ScreenList, words};
 
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
@@ -78,6 +78,19 @@ pub unsafe extern "C" fn screen_start(now: u64, version: *const c_char, chip: u1
         }
     }
     with((), |core| core.start(now, name, chip));
+}
+
+/// Lets the Pi replace the program. Call it after `screen_start`. Without it every update is turned down.
+/// `on_trial` if the program runs for the first time after an update, and has yet to prove itself.
+///
+/// # Safety
+/// `flash` is NULL or points to a `ScreenFlash`, with functions that can be called at any later time.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn screen_allow_updates(now: u64, flash: *const ScreenFlash, on_trial: bool) {
+    // SAFETY: the caller promises that it is NULL or can be read. It is copied during this call.
+    if let Some(flash) = unsafe { flash.as_ref() } {
+        with((), |core| core.allow_updates(now, *flash, on_trial));
+    }
 }
 
 /// Call this at least ten times a second.
@@ -214,6 +227,8 @@ mod tests {
             screen_receive(0, core::ptr::null(), 5);
             screen_receive(0, [0, 1, 2, 0].as_ptr(), 4);
             screen_tick(10);
+            screen_allow_updates(10, core::ptr::null(), true);
+            screen_allow_updates(10, &ScreenFlash::default(), true);
             assert_eq!(screen_send(core::ptr::null_mut(), 9), 0);
             let sent = screen_send(bytes.as_mut_ptr(), bytes.len());
             assert!(sent > 32 && bytes[0] == 0 && bytes[sent - 1] == 0);

@@ -66,9 +66,26 @@ static lv_obj_t *silent_make(void) {
                   "Start may still work. This page goes away by itself once the machine answers.");
 }
 
+/* How far a new program for the screen has come, or nothing. */
+static void updating_fill(lv_obj_t *label, const ScreenLook *look) {
+    char text[32];
+    lv_snprintf(text, sizeof text, "Updating this screen, %u %%", look->updated_percent);
+    set_text(label, look->updating ? text : "");
+}
+
+static lv_obj_t *mismatch_updating;
+
 static lv_obj_t *mismatch_make(void) {
-    return splash("This screen needs an update",
-                  "Its version differs from the machine's. Start and the web page still work.");
+    lv_obj_t *root = splash("This screen needs an update",
+                            "Its version differs from the machine's. Start and the web page still work.");
+    mismatch_updating = label(root, 60, 400, UI_WIDTH - 120, TEXT_30, INK, "");
+    lv_obj_set_style_text_align(mismatch_updating, LV_TEXT_ALIGN_CENTER, 0);
+    return root;
+}
+
+static void mismatch_fill(const ScreenLook *look, bool lit) {
+    (void)lit;
+    updating_fill(mismatch_updating, look);
 }
 
 /* Home */
@@ -77,7 +94,7 @@ static lv_obj_t *mismatch_make(void) {
 
 static struct {
     Status status;
-    lv_obj_t *time, *net, *solve, *scramble, *mock;
+    lv_obj_t *time, *net, *solve, *scramble, *mock, *updating;
     /* What the net shows, with colors from 0 to 5 and 6 for unknown. */
     uint8_t cube[54];
 } home;
@@ -122,6 +139,8 @@ static lv_obj_t *home_make(void) {
     home.net = box(root, UI_WIDTH - MARGIN - 12 * STICKER, 92, 12 * STICKER, 9 * STICKER);
     lv_obj_add_event_cb(home.net, draw_net, LV_EVENT_DRAW_MAIN, NULL);
     memset(home.cube, 6, sizeof home.cube);
+    home.updating = label(root, 460, 328, UI_WIDTH - MARGIN - 460, TEXT_24, MUTED, "");
+    lv_obj_set_style_text_align(home.updating, LV_TEXT_ALIGN_RIGHT, 0);
 
     int32_t y = UI_HEIGHT - MARGIN - TOUCH;
     home.solve = text_button(root, MARGIN, y, 340, TOUCH, MAIN, SCREEN_ACT_SOLVE, WIDE_44, "Solve");
@@ -151,6 +170,7 @@ static void home_fill(const ScreenLook *look, bool lit) {
         lv_obj_invalidate(home.net);
     }
     set_shown(home.mock, look->mock);
+    updating_fill(home.updating, look);
     set_enabled(home.solve, look->can_start && !look->asking);
     set_enabled(home.scramble, look->can_start && !look->asking);
 }
@@ -572,7 +592,7 @@ void notice_fill(const ScreenLook *look) {
 const Page pages[PAGES] = {
     [SCREEN_PAGE_CONNECTING] = {connecting_make, NULL},
     [SCREEN_PAGE_SILENT] = {silent_make, NULL},
-    [SCREEN_PAGE_MISMATCH] = {mismatch_make, NULL},
+    [SCREEN_PAGE_MISMATCH] = {mismatch_make, mismatch_fill},
     [SCREEN_PAGE_HOME] = {home_make, home_fill},
     [SCREEN_PAGE_WAITING] = {waiting_make, waiting_fill},
     [SCREEN_PAGE_RUNNING] = {running_make, running_fill},

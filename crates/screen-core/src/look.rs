@@ -164,6 +164,9 @@ pub struct Look {
     pub patterns: ListState,
     pub speeds: ListState,
     pub address: [u8; 97],
+    /// A new program for the screen is coming in.
+    pub updating: bool,
+    pub updated_percent: u8,
 }
 
 impl Look {
@@ -198,6 +201,8 @@ impl Look {
         patterns: ListState { revision: 0, count: 0 },
         speeds: ListState { revision: 0, count: 0 },
         address: [0; 97],
+        updating: false,
+        updated_percent: 0,
     };
 
     /// `elapsed` is the time since the view came. `speed` is the name of the present one, if its list is here.

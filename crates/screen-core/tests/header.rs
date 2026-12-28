@@ -11,6 +11,7 @@ fn the_header_is_up_to_date() {
         .with_config(config)
         .with_src(here.join("src/ffi.rs"))
         .with_src(here.join("src/look.rs"))
+        .with_src(here.join("src/update.rs"))
         .generate()
         .unwrap()
         .write(&mut made);
