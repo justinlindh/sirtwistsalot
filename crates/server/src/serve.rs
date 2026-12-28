@@ -15,9 +15,11 @@ use twist_machine::{Machine, Parts, settings, wall_clock};
 
 use crate::logs::Logs;
 use crate::mock::{self, Mock};
+use crate::screen::About;
+use crate::screen::socket::SocketPort;
 use crate::store::SqliteStore;
-use crate::system::{Control, NoControl, PiControl, Vitals};
-use crate::{App, real, router, systemd};
+use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
+use crate::{App, real, router, screen, systemd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Half {
@@ -27,8 +29,8 @@ pub enum Half {
 
 #[derive(Args, Debug)]
 pub struct Options {
-    /// Run without any hardware. The same as --motion mock --cameras mock
-    #[arg(long, conflicts_with_all = ["motion", "cameras"])]
+    /// Run without any hardware. The same as --motion mock --cameras mock --screen mock
+    #[arg(long, conflicts_with_all = ["motion", "cameras", "screen"])]
     mock: bool,
     /// Where the Pico, motors, switches and buttons come from
     #[arg(long, value_enum, default_value = "real")]
@@ -36,6 +38,9 @@ pub struct Options {
     /// Where the pictures come from
     #[arg(long, value_enum, default_value = "real")]
     cameras: Half,
+    /// Which touchscreen to look for: the real one, or the one in the page's mock panel. It may be missing
+    #[arg(long, value_enum, default_value = "real")]
+    screen: Half,
     /// How many times faster than real time the mock machine runs
     #[arg(long, default_value_t = 1.0, value_parser = speed)]
     mock_speed: f32,
@@ -66,7 +71,7 @@ impl Options {
 
 /// On the first start with a mock, the guided steps for its half count as done, so that it can be
 /// used at once. A real half always starts uncalibrated.
-fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras: Half) -> anyhow::Result<()> {
+pub(crate) fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras: Half) -> anyhow::Result<()> {
     let saved = store.load()?;
     if saved.calibration.is_some() {
         return Ok(());
@@ -96,6 +101,7 @@ fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras: Half) -> a
 
 pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
     let (motion, cameras) = options.halves();
+    let mock_screen = options.mock || options.screen == Half::Mock;
     let any_mock = motion == Half::Mock || cameras == Half::Mock;
     let data = options.data.unwrap_or_else(|| if any_mock { "data" } else { "/var/lib/sirtwist" }.into());
     let listen = options.listen.unwrap_or_else(|| {
@@ -135,24 +141,34 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
         Some(pi) => Arc::new(pi),
         None => Arc::new(NoControl),
     };
+    let listener = TcpListener::bind(listen).await.map_err(|e| {
+        anyhow::anyhow!("can't listen on {listen}: {e}. Choose another address with --listen")
+    })?;
+    let mock_screen = mock_screen.then(|| Arc::new(SocketPort::default()));
+    let port = mock_screen.clone().map_or_else(real::screen, |port| port);
+    let about = About {
+        version: env!("CARGO_PKG_VERSION").into(),
+        url: url(listener.local_addr()?),
+        mock: any_mock,
+        programs: mock_screen.is_none().then(|| SCREEN_PROGRAMS.into()),
+    };
     let app = App {
+        screen: screen::start(machine.clone(), store.clone(), port, about),
         machine: machine.clone(),
         store,
         logs,
         mode: Mode {
             mock_motion: motion == Half::Mock,
             mock_cameras: cameras == Half::Mock,
+            mock_screen: mock_screen.is_some(),
             version: env!("CARGO_PKG_VERSION").into(),
         },
         control,
         vitals: Vitals::start(),
         data,
         panel: mock.map(|m| m.panel),
+        mock_screen,
     };
-
-    let listener = TcpListener::bind(listen).await.map_err(|e| {
-        anyhow::anyhow!("can't listen on {listen}: {e}. Choose another address with --listen")
-    })?;
     tracing::info!("Open http://{} in a browser.", listener.local_addr()?);
     let watched = machine.clone();
     systemd::ready(move || {

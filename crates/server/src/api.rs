@@ -20,7 +20,7 @@ use twist_machine::problem::{busy, internal, problem};
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
 use crate::pictures::{Kind, from_files, jpeg};
 use crate::system::Order;
-use crate::{App, live, origin, report, web};
+use crate::{App, live, origin, report, screen, web};
 
 type Ours = Shared<Arc<App>>;
 
@@ -61,6 +61,9 @@ pub fn router(app: Arc<App>) -> Router {
             .route("/mock", get(mock_state))
             .route("/mock/scenarios", get(mock_scenarios))
             .route("/mock/actions", post(mock_act));
+    }
+    if app.mock_screen.is_some() {
+        api = api.route("/mock/screen", get(screen::socket::connect));
     }
     Router::new()
         .nest("/api", api)
@@ -247,6 +250,7 @@ fn info(app: &App) -> SystemInfo {
         free_bytes: app.vitals.free_bytes(&app.data),
         link_errors: health.link_errors,
         camera_restarts: health.camera_restarts,
+        screen: app.screen.borrow().clone(),
     }
 }
 

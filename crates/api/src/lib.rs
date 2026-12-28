@@ -55,6 +55,8 @@ api! {
     pub struct Mode {
         pub mock_motion: bool,
         pub mock_cameras: bool,
+        /// The touchscreen is the one in the mock panel.
+        pub mock_screen: bool,
         pub version: String,
     }
 
@@ -217,6 +219,7 @@ api! {
         pub next: Option<i64>,
     }
 
+    #[derive(Default)]
     pub struct Statistics {
         pub solves: u32,
         pub success_rate: Option<f32>,
@@ -400,6 +403,17 @@ api! {
         pub free_bytes: u64,
         pub link_errors: u32,
         pub camera_restarts: u32,
+        /// `None` while no touchscreen is connected. Nothing else depends on it.
+        pub screen: Option<ScreenInfo>,
+    }
+
+    pub struct ScreenInfo {
+        /// Of the screen's own program.
+        pub version: String,
+        /// False if that program is too old or too new to work with this version.
+        pub matches: bool,
+        /// While it gets a new program, how much of that it has, 0 to 1.
+        pub updating: Option<f32>,
     }
 
     pub struct LogLine {
