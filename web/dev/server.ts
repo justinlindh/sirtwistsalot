@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, normalize } from 'node:path';
-import { WebSocketServer } from 'ws';
+import { type WebSocket, WebSocketServer } from 'ws';
 import type { CalibrationStep } from '../src/lib/api/CalibrationStep';
 import type { CameraId } from '../src/lib/api/CameraId';
 import type { Statistics } from '../src/lib/api/Statistics';
@@ -18,6 +18,7 @@ const TYPES: Record<string, string> = {
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.wasm': 'application/wasm',
   '.webmanifest': 'application/manifest+json',
   '.woff2': 'font/woff2',
 };
@@ -29,6 +30,8 @@ export interface StandIn {
   posts: Map<string, number>;
   /** Video streams that are open now. */
   streams(): number;
+  /** The wire of the mock touchscreen: whether it's plugged in, what it said, and a way to answer. */
+  screen: { plugged(): boolean; said: number[]; send(bytes: number[]): void };
   /** Cuts every connection and refuses new ones, as if the machine lost power. */
   setDown(down: boolean): void;
   close(): Promise<void>;
@@ -38,6 +41,9 @@ export async function serve(options: Options & { port?: number; pages?: string }
   const machine = new Machine(options);
   const posts = new Map<string, number>();
   let streams = 0;
+  // The far end of the touchscreen's wire. It only carries bytes and knows none of its messages.
+  let wire: WebSocket | null = null;
+  const said: number[] = [];
   let down = false;
   const http = createServer((req, res) => {
     if (down) {
@@ -52,6 +58,17 @@ export async function serve(options: Options & { port?: number; pages?: string }
   });
   const sockets = new WebSocketServer({ noServer: true });
   http.on('upgrade', (req, socket, head) => {
+    if (!down && req.url === '/api/mock/screen') {
+      sockets.handleUpgrade(req, socket, head, (ws) => {
+        wire?.close(4000);
+        wire = ws;
+        ws.on('message', (bytes) => said.push(...(bytes as Buffer)));
+        ws.on('close', () => {
+          if (wire === ws) wire = null;
+        });
+      });
+      return;
+    }
     if (down || req.url !== '/api/ws') {
       socket.destroy();
       return;
@@ -133,6 +150,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
         free_bytes: 48_300_000_000,
         link_errors: 2,
         camera_restarts: 0,
+        screen: wire ? { version: 'web', matches: true, updating: null } : null,
       });
     }
     if (at(/^\/api\/system\/(restart|reboot|shutdown|flash)$/, 'POST')) return done(res, () => {});
@@ -222,6 +240,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
     machine,
     posts,
     streams: () => streams,
+    screen: { plugged: () => wire !== null, said, send: (bytes) => wire?.send(Uint8Array.from(bytes)) },
     setDown(now) {
       down = now;
       if (down) cut();
