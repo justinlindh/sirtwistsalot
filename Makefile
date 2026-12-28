@@ -1,5 +1,5 @@
 PICO := thumbv8m.main-none-eabihf
-PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller
+PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller -p twist-screen
 
 .PHONY: check rust pico web types demo deb deb-test
 

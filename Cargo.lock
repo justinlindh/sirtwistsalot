@@ -1988,6 +1988,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "twist-screen"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "serde",
+ "twist-protocol",
+ "twist-types",
+]
+
+[[package]]
 name = "twist-server"
 version = "0.1.0"
 dependencies = [

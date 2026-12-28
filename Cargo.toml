@@ -15,6 +15,7 @@ twist-api = { path = "crates/api" }
 twist-cube = { path = "crates/cube" }
 twist-solver = { path = "crates/solver" }
 twist-protocol = { path = "crates/protocol" }
+twist-screen = { path = "crates/screen" }
 twist-motion = { path = "crates/motion" }
 twist-controller = { path = "crates/controller" }
 twist-vision = { path = "crates/vision" }
