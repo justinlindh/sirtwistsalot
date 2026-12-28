@@ -1,10 +1,12 @@
 //! Reads the whole cube.
 
 use twist_cube::Face;
+use twist_cube::check::Impossible;
 
 use crate::assign::{Costs, assign};
 use crate::color::Look;
 use crate::map::{Axes, seen_from_top};
+use crate::orientation;
 use crate::sample::{Region, Regions};
 use crate::window::whole;
 use crate::{Calibration, Quad, Reading, ReadingFrames, Sticker, Unreadable};
@@ -24,7 +26,17 @@ const DARK_LEVEL: f32 = 0.14;
 /// A picture whose brighter parts are above this is lit, whatever the cube looks like.
 const LIT: f32 = 0.35;
 
-pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f32) -> Reading {
+pub fn read(
+    frames: &ReadingFrames,
+    calibration: &Calibration,
+    up: Face,
+    front: Face,
+    min_confidence: f32,
+) -> Reading {
+    let colors = orientation::colors_by_side(up, front);
+    let possible = colors.is_some();
+    // The color on each face of the machine.
+    let colors = colors.unwrap_or(Face::ALL);
     let regions = Regions::measure(frames, calibration);
     let center = |s: usize| s % 9 == 4;
     let hidden = |s: usize| !center(s) && regions.windows[s].is_none();
@@ -47,14 +59,16 @@ pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f
         let light = calibration.brightness.get(s).copied().unwrap_or(1.0).max(0.01) * gain;
         distances[s] =
             through_glare(corrected[s].map(|c| c / gain), regions.stickers[s].glare / light, &references);
-        costs[s] = cost(&regions.stickers[s], &distances[s]);
+        // The assignment works with places on the machine.
+        let by_color = cost(&regions.stickers[s], &distances[s]);
+        costs[s] = colors.map(|color| by_color[color.index()]);
     }
     let best = assign(&costs);
 
     let dark = too_dark(frames, &regions, |s| !hidden(s) && !center(s));
     let stickers: Vec<Sticker> = (0..54)
         .map(|s| {
-            let color = best.cube.0[s];
+            let color = colors[best.cube.0[s].index()];
             // Nothing was measured here, so show the color that belongs here.
             let unseen = hidden(s) || center(s);
             let reference = &references[color.index()];
@@ -76,6 +90,8 @@ pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f
     let unsure = |s: &Sticker| s.color.is_none() || s.confidence < min_confidence;
     let cube = if dark {
         Err(Unreadable::TooDark)
+    } else if !possible {
+        Err(Unreadable::Impossible(Impossible::Centers))
     } else if stickers.iter().any(unsure) {
         Err(Unreadable::Unsure)
     } else {
@@ -94,7 +110,7 @@ fn outline(regions: &Regions, sticker: usize) -> Quad {
 }
 
 /// The distance to each reference, if up to so much glare lies on the sticker.
-fn through_glare(rgb: [f32; 3], glare: f32, references: &[Look; 6]) -> [f32; 6] {
+pub fn through_glare(rgb: [f32; 3], glare: f32, references: &[Look; 6]) -> [f32; 6] {
     const TRIES: usize = 8;
     let most = glare.min(rgb[0]).min(rgb[1]).min(rgb[2]).max(0.0);
     let mut distances = [f32::INFINITY; 6];
@@ -124,7 +140,7 @@ fn confidence(margin: f32) -> f32 {
 }
 
 /// How much brighter all colors are than their references.
-fn overall_gain(corrected: &[[f32; 3]], references: &[Look; 6], seen: impl Fn(usize) -> bool) -> f32 {
+pub fn overall_gain(corrected: &[[f32; 3]], references: &[Look; 6], seen: impl Fn(usize) -> bool) -> f32 {
     let mut gains: Vec<f32> = (0..54)
         .filter(|s| seen(*s))
         .map(|s| {

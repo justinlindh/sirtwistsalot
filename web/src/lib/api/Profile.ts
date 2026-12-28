@@ -3,4 +3,13 @@
 /**
  * Editable as part of [`Settings`]. Built-in ones can only be copied.
  */
-export type Profile = { name: string, builtin: boolean, speed: number, accel: number, settle_ms: number, backoff_deg: number, };
+export type Profile = { name: string, builtin: boolean, speed: number, accel: number, settle_ms: number, 
+/**
+ * How far to turn past square, because the face lags behind the motor. With zero here and in
+ * `return_deg`, the values measured for the fitted tips are used.
+ */
+overshoot_deg: number, 
+/**
+ * How far to come back after that, so that the tip stands square.
+ */
+return_deg: number, };

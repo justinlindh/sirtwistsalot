@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Action } from '../lib/api/Action';
   import type { Face } from '../lib/api/Face';
   import type { Pattern } from '../lib/api/Pattern';
@@ -7,8 +8,10 @@
   import type { State } from '../lib/api/State';
   import { client, problemOf, RequestError } from '../lib/client.ts';
   import { checkCube } from '../lib/cube/check.ts';
+  import { COLOR_NAMES, COLORS, LETTER_COLORS } from '../lib/cube/colors.ts';
   import { applyTurns, FACES, isFace, SOLVED } from '../lib/cube/cube.ts';
   import { type Mistake, type Parsed, parseNotation } from '../lib/cube/notation.ts';
+  import { toUsual, USUAL } from '../lib/cube/scheme.ts';
   import { app } from '../lib/state/app.svelte.ts';
   import { seconds } from '../lib/state/describe.ts';
   import Choice from '../lib/ui/Choice.svelte';
@@ -31,8 +34,8 @@
 
   const typed = $derived(parseNotation(text));
   // The server reads the text too. If it finds a mistake that this page missed, that one is marked.
-  let missed = $state.raw<{ text: string; mistake: Mistake } | null>(null);
-  const parsed = $derived<Parsed>(typed.ok && missed?.text === text ? { ok: false, mistake: missed.mistake } : typed);
+  let missed = $state.raw<{ text: string; meaning: string; mistake: Mistake } | null>(null);
+  const parsed = $derived<Parsed>(typed.ok && missed?.text === text && missed.meaning === meaning ? { ok: false, mistake: missed.mistake } : typed);
   const impossible = $derived(checkCube(painted));
 
   /** What Go would do, or `null` while the input isn't usable. */
@@ -45,19 +48,26 @@
     if (way === 'paint') return painted.length === 54 ? painted : null;
     if (way === 'pattern') return patterns.find((p) => p.id === pattern)?.cube ?? SOLVED;
     if (!parsed.ok) return null;
-    if (meaning === 'turns') return machine.cube && applyTurns(machine.cube, parsed.turns);
-    // The server converts by color if the cube is loaded another way, so its answer comes first.
-    return plan?.goal ?? applyTurns(SOLVED, parsed.turns);
+    // These turn the machine's own sides, so they are applied before the cube is held the usual way.
+    if (meaning === 'turns') return machine.cube && toUsual(applyTurns(machine.cube, parsed.turns), app.scheme);
+    return applyTurns(SOLVED, parsed.turns);
   });
 
   let plan = $state.raw<Plan | null>(null);
   let refused = $state.raw<Problem | null>(null);
+  // A refusal may be over when the machine stands differently, so it's asked again then.
+  let refusedIn = '';
+  let again = $state(0);
+  $effect(() => {
+    if (refused && app.situation !== refusedIn) untrack(() => again++);
+  });
   const idle = $derived(machine.run === null);
   $effect(() => {
     const wanted = action;
     // The turns depend on the cube in the machine and on how it is set up.
     void machine.cube;
     void machine.settings.version;
+    void again;
     plan = null;
     refused = null;
     if (!wanted || !idle || !app.live) return;
@@ -69,9 +79,10 @@
       } catch (e) {
         if (old) return;
         if (e instanceof RequestError && e.at !== null && way === 'type') {
-          missed = { text, mistake: { at: e.at, length: 1, message: e.problem.message } };
+          missed = { text, meaning, mistake: { at: e.at, length: 1, message: e.problem.message } };
         } else {
           refused = problemOf(e);
+          refusedIn = app.situation;
         }
       }
     }, 300);
@@ -81,7 +92,7 @@
     };
   });
   $effect(() => {
-    if (way === 'pattern' && patterns.length === 0) void app.try(async () => (patterns = await client.patterns()));
+    if (app.live && way === 'pattern' && patterns.length === 0) void app.load('patterns', async () => (patterns = await client.patterns()));
   });
 
   function paint(sticker: number, face: Face = brush) {
@@ -127,7 +138,7 @@
         </label>
         <label>
           <input type="radio" name="meaning" value="turns" bind:group={meaning} />
-          <span><strong>Just do these turns</strong><br /><span class="muted">Turns the cube exactly as typed.</span></span>
+          <span><strong>Just do these turns</strong><br /><span class="muted">Turns the machine's sides exactly as typed. R is the motor on the right.</span></span>
         </label>
       </fieldset>
     {:else if way === 'paint'}
@@ -136,8 +147,8 @@
         {#each FACES as f (f)}
           <label class={{ on: brush === f }}>
             <input class="sr" type="radio" name="brush" value={f} bind:group={brush} />
-            <span class="swatch" style:background={app.color(f)} style:color={app.letterColor(f)}>{f}</span>
-            <span class={['number count', { off: counts[f] !== 9 }]}>{counts[f]}<span class="sr"> {app.colorName(f)}</span></span>
+            <span class="swatch" style:background={COLORS[f]} style:color={LETTER_COLORS[f]}>{f}</span>
+            <span class={['number count', { off: counts[f] !== 9 }]}>{counts[f]}<span class="sr"> {COLOR_NAMES[f]}</span></span>
           </label>
         {/each}
       </fieldset>
@@ -167,7 +178,7 @@
       <div class="row">
         <button class="button" onclick={copy}>{copied ? 'Copied' : 'Copy letters'}</button>
         <button class="button" onclick={() => (painted = SOLVED)}>Solved</button>
-        <button class="button" disabled={machine.cube === null} onclick={() => (painted = machine.cube ?? painted)}>Cube in the machine</button>
+        <button class="button" disabled={machine.cube === null} onclick={() => machine.cube && (painted = toUsual(machine.cube, app.scheme))}>Cube in the machine</button>
       </div>
       {#if machine.cube === null}<p class="muted small-text">The cube in the machine hasn't been read yet.</p>{/if}
     {:else}
@@ -197,6 +208,7 @@
             <strong class="number">{plan.steps.flat().length} turns</strong>{#if plan.estimated_ms !== null}<span class="muted">, about {seconds(plan.estimated_ms)}</span>{/if}
           </p>
           <TurnList steps={plan.steps} label="Planned turns" />
+          {#if app.scheme !== USUAL}<p class="muted small-text">These name the machine's own sides. The cube sits with {COLOR_NAMES[app.scheme.U].toLowerCase()} up and {COLOR_NAMES[app.scheme.F].toLowerCase()} in front.</p>{/if}
         {:else if plan.start !== null}
           <p>The cube already looks like this.</p>
         {:else}

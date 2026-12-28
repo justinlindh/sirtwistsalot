@@ -35,6 +35,12 @@ export function tapStart(s: StandIn): void {
   s.machine.mock({ kind: 'start', pressed: false });
 }
 
+/** Opens the lid and the lever, as hands do before they reach in. */
+export function openUp(s: StandIn): void {
+  s.machine.mock({ kind: 'lid', closed: false });
+  s.machine.mock({ kind: 'lever', closed: false });
+}
+
 /** The 3D cube shows exactly what is in the machine, and has stopped moving. */
 export async function cubeMatches(page: Page, s: StandIn): Promise<void> {
   const cube = page.getByTestId('cube');

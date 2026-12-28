@@ -1,11 +1,14 @@
 <script lang="ts">
   import type { Profile } from '../api/Profile';
-  import { curve, speedAt, ticks } from '../motion.ts';
+  import type { Slack } from '../api/Slack';
+  import { correction, curve, speedAt, ticks } from '../motion.ts';
 
-  let { profile }: { profile: Profile } = $props();
+  let { profile, slack }: { profile: Profile; slack: Slack } = $props();
 
-  const quarter = $derived(curve(profile, 90));
-  const half = $derived(curve(profile, 180));
+  const used = $derived(correction(profile, slack));
+  const quarter = $derived(curve(profile, 90, used));
+  const half = $derived(curve(profile, 180, used));
+  const source = $derived(used !== slack ? 'from this profile' : slack.measured ? 'as measured for the fitted tips' : 'usual for the fitted tips, not measured yet');
   const times = $derived(ticks(half.seconds));
   const speeds = $derived(ticks(Math.max(...half.points.map((p) => p[1]), 1), 3));
   const right = $derived(times.at(-1)!);
@@ -47,6 +50,9 @@
       <line class="cross" x1={x(at)} x2={x(at)} y1={M.top} y2={H - M.bottom} />
     {/if}
   </svg>
+  {#if used.overshoot_deg > 0 || used.return_deg > 0}
+    <p class="read number">With an overshoot of {used.overshoot_deg}° and a return of {Math.max(used.overshoot_deg, used.return_deg)}°, {source}.</p>
+  {/if}
   <p class="read number">
     {#if at !== null}
       At {ms(at)}: quarter {Math.round(speedAt(quarter, at)).toLocaleString('en')} °/s, half {Math.round(speedAt(half, at)).toLocaleString('en')} °/s

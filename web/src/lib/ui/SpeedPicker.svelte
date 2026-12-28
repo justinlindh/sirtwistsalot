@@ -2,6 +2,7 @@
   import type { Settings } from '../api/Settings';
   import { client } from '../client.ts';
   import { app } from '../state/app.svelte.ts';
+  import { unusable } from '../state/draft.ts';
 
   interface Props {
     settings: Settings;
@@ -13,31 +14,36 @@
   const FIRST = 'First run';
 
   const current = $derived(String(settings.values['motion.profile'] ?? ''));
+  const hidden = $derived(unusable(app.schema, settings));
+  const profiles = $derived(settings.profiles.filter((p) => !hidden.includes(p.name)));
+  // Corner tips have a slow profile of their own.
+  const slowest = $derived(onlyFirst && profiles.some((p) => p.name === FIRST));
+  const id = $props.id();
   let saving = $state(false);
   async function pick(e: Event & { currentTarget: HTMLSelectElement }) {
     const select = e.currentTarget;
     saving = true;
-    const ok = await app.try(() => client.saveSettings({ ...settings, values: { ...settings.values, 'motion.profile': select.value } }));
+    const ok = await app.act(() => client.saveSettings({ ...settings, values: { ...settings.values, 'motion.profile': select.value } }));
     if (!ok) select.value = current;
     saving = false;
   }
 </script>
 
-<label>
-  <span>Speed</span>
-  <select value={current} disabled={disabled || saving} onchange={pick}>
-    {#each settings.profiles as p (p.name)}<option value={p.name} disabled={onlyFirst && p.name !== FIRST}>{p.name}</option>{/each}
+<div>
+  <label for={id}>Speed</label>
+  <select {id} value={current} disabled={disabled || saving} onchange={pick}>
+    {#each profiles as p (p.name)}<option value={p.name} disabled={slowest && p.name !== FIRST}>{p.name}</option>{/each}
   </select>
-</label>
+</div>
 
 <style>
-  label {
+  div {
     display: flex;
     flex: 1;
     align-items: center;
     gap: 12px;
   }
-  span {
+  label {
     color: var(--muted);
   }
 </style>

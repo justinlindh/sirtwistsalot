@@ -4,8 +4,9 @@ use std::sync::LazyLock;
 
 use twist_cube::Face;
 
-use crate::map::{Axes, Projection, seen_from_top};
-use crate::window::{Window, holds, windows};
+use crate::faces;
+use crate::map::{Axes, Pose, Projection, seen_from_top};
+use crate::window::{Covers, Window, holds, square};
 use crate::{Calibration, Picture, ReadingFrames, Shots};
 
 /// Linear light for each 8-bit sRGB value.
@@ -23,6 +24,8 @@ const CLIPPED: u8 = 249;
 const MOST_CLIPPED: f32 = 0.65;
 /// Noise that averaging doesn't remove, at the lowest sensor gain.
 const FLOOR: f32 = 0.0025;
+/// Reach of a cap's color from its middle, in millimeters. It must fit in the dot of a robot cap.
+pub(crate) const CAP_REACH: f32 = 3.0;
 /// Samples along each side of a region.
 const GRID: usize = 20;
 
@@ -94,18 +97,22 @@ pub(crate) struct Patch {
     pub glare: f32,
 }
 
+impl Shots {
+    /// Linear light in the units of the long exposure, from the short one where the long one is cut off.
+    pub(crate) fn light(&self, at: [f32; 2], ratio: f32) -> Option<[f32; 3]> {
+        match self.long.light(at)? {
+            (long, false) => Some(long),
+            _ => self.short.light(at).map(|(c, _)| c.map(|c| c * ratio)),
+        }
+    }
+}
+
 impl Patch {
     /// Nothing seen at all.
     const NONE: Patch = Patch { rgb: [0.0; 3], kept: 0.0, clipped: 0.0, noise: FLOOR, glare: 0.0 };
 
     /// Measures one window of a face.
-    pub fn new(
-        picture: &Picture,
-        camera: &Projection,
-        axes: &Axes,
-        window: &Window,
-        keep_clipped: bool,
-    ) -> Self {
+    pub fn new(picture: &Picture, camera: &Projection, axes: &Axes, window: &Window) -> Self {
         let reach = [0, 1].map(|i| {
             let along = window.map(|p| p[i]);
             (along.into_iter().fold(f32::MAX, f32::min), along.into_iter().fold(f32::MIN, f32::max))
@@ -130,7 +137,7 @@ impl Patch {
                 let Some(p) = picture.pixel(at) else { continue };
                 let cut = p.iter().any(|v| *v >= CLIPPED);
                 clipped += usize::from(cut);
-                if cut && !keep_clipped {
+                if cut {
                     last = None;
                     continue;
                 }
@@ -194,12 +201,26 @@ pub(crate) struct Regions {
 }
 
 impl Regions {
+    /// With the tips holding the cube, and its faces standing as they do.
     pub fn measure(frames: &ReadingFrames, calibration: &Calibration) -> Self {
-        let cameras = [(false, &frames.lower), (true, &frames.top)]
-            .map(|(top, shots)| Projection::new(calibration, top, &shots.long));
+        // A face that is far off covers others, so the cube can't be read then in any case.
+        let pose = faces::loose_pose(frames, calibration);
+        Self::measure_with(frames, calibration, &pose, |_, _| 0.0)
+    }
+
+    /// With each face's tip standing this much further out.
+    pub fn measure_with(
+        frames: &ReadingFrames,
+        calibration: &Calibration,
+        pose: &Pose,
+        lift: impl Fn(Face, &Projection) -> f32,
+    ) -> Self {
+        let cameras = cameras(frames, calibration);
         let mut seen: Vec<Option<Window>> = Vec::with_capacity(54);
         for face in Face::ALL {
-            seen.extend(windows(face, &cameras[usize::from(seen_from_top(face))], 0.0));
+            let camera = &cameras[usize::from(seen_from_top(face))];
+            let covers = Covers::new(face, camera, calibration.tips, lift(face, camera));
+            seen.extend(covers.windows(face, pose));
         }
         for hidden in &calibration.hidden {
             if let Some(window) = seen.get_mut(*hidden) {
@@ -209,31 +230,52 @@ impl Regions {
         let both: Vec<[Patch; 2]> = seen
             .iter()
             .enumerate()
-            .map(|(s, window)| {
-                let Some(window) = window else { return [Patch::NONE; 2] };
-                let face = Face::ALL[s / 9];
-                let top = seen_from_top(face);
-                let shots: &Shots = if top { &frames.top } else { &frames.lower };
-                let axes = Axes::of(face);
-                [&shots.short, &shots.long]
-                    .map(|p| Patch::new(p, &cameras[usize::from(top)], &axes, window, false))
+            .map(|(s, window)| match window {
+                Some(window) => both_exposures(frames, &cameras, Face::ALL[s / 9], window),
+                None => [Patch::NONE; 2],
             })
             .collect();
         let ratio = measured_ratio(&both).unwrap_or(calibration.exposure_ratio.max(1.0));
-        let stickers = both
-            .into_iter()
-            .map(|[short, long]| {
-                let (patch, k) = if long.clipped < MOST_CLIPPED { (long, 1.0 / ratio) } else { (short, 1.0) };
-                Region {
-                    rgb: patch.rgb.map(|c| c * k),
-                    noise: patch.noise * k,
-                    level: sum(patch.rgb),
-                    kept: patch.kept,
-                    glare: patch.glare * k,
-                }
-            })
-            .collect();
+        let stickers = both.into_iter().map(|patches| Region::better(patches, ratio)).collect();
         Regions { stickers, windows: seen, cameras, ratio }
+    }
+
+    /// Measures the middle of a face's center cap.
+    pub fn cap(&self, frames: &ReadingFrames, face: Face) -> Region {
+        let window = square([0.0; 2], CAP_REACH);
+        Region::better(both_exposures(frames, &self.cameras, face, &window), self.ratio)
+    }
+}
+
+/// The lower camera, then the top one.
+pub(crate) fn cameras(frames: &ReadingFrames, calibration: &Calibration) -> [Projection; 2] {
+    [(false, &frames.lower), (true, &frames.top)]
+        .map(|(top, shots)| Projection::new(calibration, top, &shots.long))
+}
+
+/// Measures a window of a face in both exposures of its camera.
+fn both_exposures(
+    frames: &ReadingFrames,
+    cameras: &[Projection; 2],
+    face: Face,
+    window: &Window,
+) -> [Patch; 2] {
+    let top = seen_from_top(face);
+    let shots: &Shots = if top { &frames.top } else { &frames.lower };
+    let axes = Axes::of(face);
+    [&shots.short, &shots.long].map(|p| Patch::new(p, &cameras[usize::from(top)], &axes, window))
+}
+
+impl Region {
+    fn better([short, long]: [Patch; 2], ratio: f32) -> Self {
+        let (patch, k) = if long.clipped < MOST_CLIPPED { (long, 1.0 / ratio) } else { (short, 1.0) };
+        Region {
+            rgb: patch.rgb.map(|c| c * k),
+            noise: patch.noise * k,
+            level: sum(patch.rgb),
+            kept: patch.kept,
+            glare: patch.glare * k,
+        }
     }
 }
 

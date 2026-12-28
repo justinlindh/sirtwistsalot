@@ -4,7 +4,7 @@
 //! step is a job done by this same task. While a job waits for something, it keeps handling what
 //! arrives, so a stop is noticed at once and two jobs can never overlap.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::pin;
 use std::sync::{Arc, Mutex};
@@ -19,15 +19,14 @@ use twist_api::{
 };
 use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, Status, ToPico};
-use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason};
-use twist_vision::Loading;
+use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason, Tips};
 
 use crate::actions::{self, Aim, Prepared};
-use crate::brains::{Planner, Reader};
+use crate::brains::{Planner, Reader, Seen, Watch};
 use crate::calibration::CalibrationData;
 use crate::handle::{Clock, Command, Machine, Parts, Reply, Shared, Snapshot, lock};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
-use crate::orientation::color_name;
+use crate::orientation::{Orientation, color_name};
 use crate::problem;
 use crate::settings::{self, Tuning};
 use crate::store::StoreError;
@@ -43,7 +42,12 @@ const HEARTBEAT: Duration = Duration::from_millis(100);
 const LONGEST_SILENCE: Duration = Duration::from_millis(300);
 const WAIT_FOR_START: Duration = Duration::from_secs(30);
 const LOADING_LIGHTS: Duration = Duration::from_secs(120);
+/// Renewed while a run goes on, so they go out soon if this program doesn't end it properly.
+const LIGHTS_FOR_RUN: Duration = Duration::from_secs(10);
 const LOADING_PHOTOS: Duration = Duration::from_millis(400);
+const LIGHTS_FOR_PHOTO: Duration = Duration::from_secs(2);
+/// The lights need this long to be steady.
+pub(crate) const LIGHT_RISE: Duration = Duration::from_millis(20);
 /// A run that the Pico no longer performs, without having said how it ended.
 const LOST_AFTER: Duration = Duration::from_secs(1);
 
@@ -62,7 +66,7 @@ enum Input {
     Missed(u64),
     Link(bool),
     Cameras,
-    Photo(u64, Result<Loading, CameraError>),
+    Photo(Photo),
     Tick,
     /// Nobody holds a handle to the machine any more.
     Closed,
@@ -74,7 +78,7 @@ struct Inputs {
     link: Option<watch::Receiver<bool>>,
     top: Option<watch::Receiver<bool>>,
     lower: Option<watch::Receiver<bool>>,
-    photos: mpsc::UnboundedReceiver<(u64, Result<Loading, CameraError>)>,
+    photos: mpsc::UnboundedReceiver<Photo>,
     tick: Interval,
 }
 
@@ -122,7 +126,7 @@ impl Inputs {
             up = changed(&mut self.link) => Input::Link(up),
             _ = changed(&mut self.top) => Input::Cameras,
             _ = changed(&mut self.lower) => Input::Cameras,
-            Some((shot, seen)) = self.photos.recv() => Input::Photo(shot, seen),
+            Some(photo) = self.photos.recv() => Input::Photo(photo),
             _ = self.tick.tick() => Input::Tick,
         }
     }
@@ -134,13 +138,12 @@ enum Job {
     Calibrate(CalibrationStep),
 }
 
-/// What is known about how the cube was put in.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Loaded {
-    Unseen,
-    Empty,
-    Right,
-    Wrong { at: Face, found: Face },
+/// A loading photo that has been looked at.
+struct Photo {
+    /// The opening of the lid that it belongs to.
+    opening: u64,
+    watch: Box<dyn Watch>,
+    seen: Result<Seen, CameraError>,
 }
 
 /// Steps that the Pico is performing.
@@ -171,7 +174,7 @@ pub(crate) struct Owner {
     link_up: watch::Receiver<bool>,
     camera_up: [watch::Receiver<bool>; 2],
     outbox: mpsc::UnboundedSender<Sending>,
-    photo_done: mpsc::UnboundedSender<(u64, Result<Loading, CameraError>)>,
+    photo_done: mpsc::UnboundedSender<Photo>,
     alive: Arc<Mutex<Instant>>,
     helpers: JoinSet<()>,
 
@@ -188,6 +191,8 @@ pub(crate) struct Owner {
 
     job: Option<Job>,
     pub busy: bool,
+    /// The present job needs the cameras for itself.
+    cameras_taken: bool,
     /// Whether an open lid, a lost link and the like end the present job.
     pub watch_stops: bool,
     pub halt: Option<Halt>,
@@ -197,13 +202,28 @@ pub(crate) struct Owner {
     /// A press that is waiting for the Pico to say that it's armed.
     pressed: Option<Prepared>,
 
-    loaded: Loaded,
-    photo_shot: u64,
+    /// What the photos of the present loading show.
+    loaded: Seen,
+    /// Away while a photo is being looked at.
+    watch: Option<Box<dyn Watch>>,
+    opening: u64,
     photo_running: bool,
+    /// The lid is closed, and one last photo has been taken because the ones before weren't clear.
+    looked_again: bool,
+    /// Which way round the cube is, as last told to everybody.
+    shown: Option<Orientation>,
+    /// A face jammed, and nobody has looked inside yet.
+    pub jammed: bool,
     next_photo: Instant,
     /// Set while the loop is open, for as long as the lights may stay on.
     loading_until: Option<Instant>,
     lights_until: Option<Instant>,
+    /// The lights stay on for everybody to watch.
+    lit_for_run: bool,
+    /// When the Pico turns the lights off by itself.
+    lit_until: Option<Instant>,
+    /// Since when the Pico has reported the lights on.
+    pub lit_since: Option<Instant>,
 
     pub cube: Option<Cube>,
     pub reading: Option<Reading>,
@@ -220,6 +240,12 @@ pub(crate) struct Owner {
     pub motion: Option<Motion>,
     not_moving_since: Option<Instant>,
     pub jogged: Option<Face>,
+    /// Faces that may have stopped anywhere since square was last confirmed. `None` is any of them.
+    pub suspects: Option<BTreeSet<Face>>,
+    /// The last cube's colors are rather different from the ones that were learned.
+    pub odd_colors: bool,
+    /// What to tell the user while square is being looked for.
+    pub finding_square: Option<Problem>,
 
     pub session: Option<CalibrationSession>,
     pub answers: VecDeque<CalibrationInput>,
@@ -231,8 +257,9 @@ impl Machine {
     /// Starts the machine's task. It ends when the last handle is dropped.
     pub fn start(parts: Parts) -> Result<Machine, StoreError> {
         let saved = parts.store.load()?;
-        let calibration = saved.calibration.unwrap_or_default();
         let settings = saved.settings.map_or_else(settings::defaults, settings::repair);
+        let tips = settings::tips(&settings);
+        let calibration = saved.calibration.unwrap_or_default().sort_by_set(tips);
         let (commands, command_queue) = mpsc::channel(32);
         let (photo_done, photos) = mpsc::unbounded_channel();
         let (outbox, sending) = mpsc::unbounded_channel();
@@ -255,18 +282,26 @@ impl Machine {
             armed_ms_left: 0,
             square_known: false,
             blocked: Some(problem::link_down()),
+            notice: None,
             stop_test_due: true,
         };
-        let shared = Arc::new(Shared::new(Snapshot {
+        let tuning = Tuning::new(&settings, &calibration);
+        let snapshot = Snapshot {
             machine: blank,
             cube: None,
+            orientation: None,
             run: None,
             waiting: None,
             last_run: saved.last_run,
             reading: None,
             settings: settings.clone(),
-            calibration: Calibration { steps: calibration.statuses(&BTreeMap::new()), active: None },
-        }));
+            calibration: Calibration {
+                steps: calibration.statuses(tips, &BTreeMap::new()),
+                active: None,
+                slack: calibration.slack_for(tips),
+            },
+        };
+        let shared = Arc::new(Shared::new(snapshot, tuning));
         let alive = Arc::new(Mutex::new(Instant::now()));
         let mut helpers = JoinSet::new();
         helpers.spawn(send_in_order(parts.link.clone(), sending));
@@ -307,17 +342,25 @@ impl Machine {
             published: None,
             job: None,
             busy: false,
+            cameras_taken: false,
             watch_stops: false,
             halt: None,
             closed: false,
             waiting: None,
             pressed: None,
-            loaded: Loaded::Unseen,
-            photo_shot: 0,
+            loaded: Seen::Unclear,
+            watch: None,
+            opening: 0,
             photo_running: false,
+            looked_again: false,
+            shown: None,
+            jammed: false,
             next_photo: Instant::now(),
             loading_until: None,
             lights_until: None,
+            lit_for_run: false,
+            lit_until: None,
+            lit_since: None,
             cube: None,
             reading: None,
             reading_fresh: false,
@@ -330,6 +373,9 @@ impl Machine {
             motion: None,
             not_moving_since: None,
             jogged: None,
+            suspects: None,
+            odd_colors: false,
+            finding_square: None,
             session: None,
             answers: VecDeque::new(),
             power_fell: false,
@@ -405,6 +451,8 @@ impl Owner {
             Job::Calibrate(step) => self.guide(step).await,
         }
         self.busy = false;
+        self.cameras_taken = false;
+        self.lit_for_run = false;
         self.watch_stops = false;
         self.halt = None;
         self.motion = None;
@@ -487,7 +535,11 @@ impl Owner {
     }
 
     pub fn tuning(&self) -> Tuning {
-        Tuning::new(&self.settings, self.calibration.may_run())
+        Tuning::new(&self.settings, &self.calibration)
+    }
+
+    pub fn tips(&self) -> Tips {
+        settings::tips(&self.settings)
     }
 
     fn greet(&mut self) {
@@ -560,11 +612,20 @@ impl Owner {
 
     // Lights.
 
-    /// Puts the lights back to what the user or the open lid asked for.
-    pub fn set_lights(&self) {
-        let until = self.lights_until.max(self.loading_until);
-        let ms = until.map_or(0, |t| t.saturating_duration_since(Instant::now()).as_millis() as u32);
+    /// Sets the lights to what a run, an open lid or the user asks for.
+    pub fn set_lights(&mut self) {
+        let now = Instant::now();
+        let run = self.lit_for_run.then(|| now + LIGHTS_FOR_RUN);
+        let until = run.max(self.lights_until).max(self.loading_until);
+        self.lit_until = until;
+        let ms = until.map_or(0, |t| t.saturating_duration_since(now).as_millis() as u32);
         self.post(ToPico::Lights { ms });
+    }
+
+    /// Lights for the whole of a run, so that people can watch it.
+    pub fn light_run(&mut self, on: bool) {
+        self.lit_for_run = on;
+        self.set_lights();
     }
 
     pub fn keep_lights(&mut self, time: Duration) {
@@ -581,7 +642,7 @@ impl Owner {
             Input::Missed(n) => tracing::warn!("missed {n} messages from the motor controller"),
             Input::Link(up) => self.on_link(up),
             Input::Cameras => self.on_cameras(),
-            Input::Photo(shot, seen) => self.on_photo(shot, seen),
+            Input::Photo(photo) => self.on_photo(photo),
             Input::Tick => self.on_tick(),
             Input::Closed => {
                 self.closed = true;
@@ -617,8 +678,10 @@ impl Owner {
                 } else if !self.is_link_up() {
                     // Without it there is no light.
                     Some(problem::link_down())
+                } else if let Some(camera) = self.missing_camera() {
+                    Some(problem::camera_missing(camera))
                 } else {
-                    self.missing_camera().map(problem::camera_missing)
+                    self.unknown_way()
                 };
                 match refusal {
                     Some(p) => drop(reply.send(Err(p))),
@@ -638,15 +701,13 @@ impl Owner {
                 };
                 let _ = reply.send(result);
             }
-            Command::Settings(new, reply) => {
-                match settings::edit(&self.settings, new, self.calibration.may_run()) {
-                    Ok(new) if self.busy && self.is_basic_change(&new) => {
-                        drop(reply.send(Err(self.occupied())));
-                    }
-                    Ok(new) => self.use_settings(new, reply),
-                    Err(p) => drop(reply.send(Err(p))),
+            Command::Settings(new, reply) => match settings::edit(&self.settings, new, &self.calibration) {
+                Ok(new) if self.busy && self.is_basic_change(&new) => {
+                    drop(reply.send(Err(self.occupied())));
                 }
-            }
+                Ok(new) => self.use_settings(new, reply),
+                Err(p) => drop(reply.send(Err(p))),
+            },
             Command::Restore(backup, reply) => self.on_restore(*backup, reply),
             Command::Backup(reply) => {
                 let backup =
@@ -737,7 +798,9 @@ impl Owner {
             slot.confidence = 1.0;
             slot.corrected = true;
         }
-        let colors: Vec<Face> = reading.stickers.iter().filter_map(|s| s.color).collect();
+        let way = self.way();
+        let colors: Vec<Face> =
+            reading.stickers.iter().filter_map(|s| s.color.map(|c| way.side_of(c))).collect();
         reading.cube = None;
         match <[Face; 54]>::try_from(colors) {
             Ok(colors) => match self.planner.check(&Cube(colors)) {
@@ -766,10 +829,21 @@ impl Owner {
     pub fn use_settings(&mut self, new: Settings, reply: Reply<Settings>) {
         let changed = settings::changed(&self.settings, &new);
         let old = std::mem::replace(&mut self.settings, new.clone());
-        if old.values.get("tips") != new.values.get("tips") {
-            self.calibration.tips_changed();
+        let (old_tips, new_tips) = (settings::tips(&old), settings::tips(&new));
+        if old_tips != new_tips {
+            let last = old.values.get("motion.profile").and_then(|v| v.as_str()).map(String::from);
+            self.calibration.set_mut(old_tips).profile = last;
+            self.calibration.fitted.get_or_insert(old_tips);
+            // Other tips sit on their motors at other angles.
+            self.suspects = None;
+            self.failures.remove(&CalibrationStep::Square);
+            self.failures.remove(&CalibrationStep::Speed);
             self.save_calibration();
         }
+        if self.loaded == Seen::SameCaps {
+            self.show_way(Some(self.tuning().usual_orientation));
+        }
+        self.share_tuning();
         self.shared.publish(Event::Settings(new.clone()));
         if !self.busy {
             self.configure();
@@ -792,10 +866,12 @@ impl Owner {
         }
         let settings = Settings { version: self.settings.version, ..settings::repair(backup.settings) };
         // The backup's own calibration says which profiles it may use.
-        match settings::edit(&self.settings, settings, true) {
+        let calibration = backup.calibration.sort_by_set(settings::tips(&settings));
+        match settings::edit(&self.settings, settings, &calibration) {
             Ok(new) => {
                 self.use_settings(new, reply);
-                self.calibration = backup.calibration;
+                let fitted = self.calibration.fitted;
+                self.calibration = CalibrationData { fitted, ..calibration };
                 self.failures.clear();
                 self.save_calibration();
                 self.configure();
@@ -823,6 +899,7 @@ impl Owner {
         let power = status.inputs.motor_mv >= POWER_OFF_MV;
         match status.safety {
             SafetyState::SwitchStuck => return Some(problem::switch_stuck()),
+            _ if self.must_swap() => return Some(problem::swap_tips(self.tips())),
             _ if !status.inputs.loop_closed => return Some(problem::lid_open()),
             SafetyState::Open => return Some(problem::lid_open()),
             SafetyState::NoPower => return Some(problem::no_power()),
@@ -835,21 +912,69 @@ impl Owner {
             SafetyState::Stopped { needs_lid: true, .. } => return Some(problem::needs_lid()),
             _ => {}
         }
+        if self.jammed {
+            return Some(problem::look_inside());
+        }
         if !self.calibration.can_see() {
             return None;
         }
         if let Some(camera) = self.missing_camera() {
             return Some(problem::camera_missing(camera));
         }
+        self.unknown_way()
+    }
+
+    /// Why the cube in the machine can't be read, if it isn't known how it lies.
+    fn unknown_way(&self) -> Option<Problem> {
         match self.loaded {
-            Loaded::Right => None,
-            Loaded::Unseen => Some(problem::not_seen()),
-            Loaded::Empty => Some(problem::empty()),
-            Loaded::Wrong { at, found } => {
-                let colors = self.tuning().orientation;
-                let name = |f| color_name(colors.color_at(f));
-                Some(problem::loaded_wrong(at, name(found), name(at)))
-            }
+            Seen::Cube(_) | Seen::SameCaps => None,
+            Seen::Empty => Some(problem::empty(self.tips())),
+            Seen::Unclear if self.is_looking() => Some(problem::looking()),
+            Seen::Unclear => Some(problem::not_seen()),
+        }
+    }
+
+    /// The lid is closed, but the last photo isn't ready yet.
+    fn is_looking(&self) -> bool {
+        self.photo_running && self.status.is_some_and(|s| s.inputs.loop_closed)
+    }
+
+    /// Other tips were chosen in the settings, and the machine hasn't been opened and closed since.
+    fn must_swap(&self) -> bool {
+        self.calibration.fitted.is_some_and(|fitted| fitted != self.tips())
+    }
+
+    fn notice(&self) -> Option<Problem> {
+        if self.finding_square.is_some() {
+            return self.finding_square.clone();
+        }
+        if self.loaded == Seen::SameCaps {
+            let way = self.tuning().usual_orientation;
+            let name = |side| color_name(way.color_at(side));
+            return Some(problem::same_caps(name(Face::U), name(Face::F)));
+        }
+        self.odd_colors.then(problem::odd_colors)
+    }
+
+    /// Which way round the cube is, as far as anybody knows.
+    pub fn way(&self) -> Orientation {
+        match self.loaded {
+            Seen::Cube(way) => way,
+            Seen::SameCaps => self.tuning().usual_orientation,
+            _ => self.shown.unwrap_or_default(),
+        }
+    }
+
+    /// Tells everybody which way round the cube is. What was known about a cube that lay otherwise
+    /// no longer means anything.
+    fn show_way(&mut self, way: Option<Orientation>) {
+        if self.shown != way {
+            self.shown = way;
+            self.reading = None;
+            self.reading_fresh = false;
+            self.corrected = None;
+            self.shared.publish(Event::Orientation(way.map(Orientation::to_api)));
+            self.set_cube(None);
         }
     }
 
@@ -857,7 +982,7 @@ impl Owner {
         if let Some(p) = self.blocked() {
             return Some(p);
         }
-        if !self.calibration.may_run() && !prepared.is_single_turn() {
+        if !self.calibration.may_run(self.tips()) && !prepared.is_single_turn() {
             return Some(problem::not_calibrated());
         }
         if !self.calibration.can_see() && !matches!(prepared.aim, Aim::Turns(_)) {
@@ -877,7 +1002,7 @@ impl Owner {
 
     /// Why this guided step can't be started now.
     fn step_blocked(&self, step: CalibrationStep) -> Option<Problem> {
-        if let Some(p) = self.calibration.gate(step) {
+        if let Some(p) = self.calibration.gate(step, self.tips()) {
             return Some(p);
         }
         if !self.is_link_up() {
@@ -912,6 +1037,7 @@ impl Owner {
             armed_ms_left: status.armed_ms_left,
             square_known: status.square_known,
             blocked: if self.busy { Some(self.occupied()) } else { self.blocked() },
+            notice: self.notice(),
             stop_test_due: self.stop_test_due(),
         };
         // The Pico reports 20 times a second. Voltage ripple and a running countdown aren't news.
@@ -933,15 +1059,27 @@ impl Owner {
         }
     }
 
+    fn share_tuning(&self) {
+        *lock(&self.shared.tuning) = self.tuning();
+    }
+
     pub fn publish_calibration(&self) {
-        let steps = self.calibration.statuses(&self.failures);
-        self.shared.publish(Event::Calibration(Calibration { steps, active: self.session.clone() }));
+        self.share_tuning();
+        let steps = self.calibration.statuses(self.tips(), &self.failures);
+        let slack = self.calibration.slack_for(self.tips());
+        let active = self.session.clone();
+        self.shared.publish(Event::Calibration(Calibration { steps, active, slack }));
     }
 
     pub fn save_calibration(&self) {
+        self.store_calibration();
+        self.publish_calibration();
+    }
+
+    /// Without telling anybody, for what the page doesn't show.
+    pub fn store_calibration(&self) {
         let (data, at) = (self.calibration.clone(), (self.clock)());
         self.writer.write(move |store| store.save_calibration(&data, at));
-        self.publish_calibration();
     }
 
     fn stop_test_due(&self) -> bool {
@@ -968,9 +1106,11 @@ impl Owner {
             lock(&self.shared.health).link_errors += 1;
             self.cancel_waiting("The motor controller stopped answering.");
             self.status = None;
+            self.suspects = None;
             self.pressed = None;
             // Nobody knows if the lid was opened in the meantime.
-            self.loaded = Loaded::Unseen;
+            self.start_watching();
+            self.looked_again = true;
             self.loading_until = None;
             if self.watch_stops {
                 self.stop_job(Halt::Stopped(problem::stopped(StopReason::LinkLost)));
@@ -995,7 +1135,11 @@ impl Owner {
 
     fn on_pico(&mut self, message: FromPico) {
         match message {
-            FromPico::HelloAck { protocol, firmware, .. } => {
+            FromPico::HelloAck { protocol, firmware, square_known, .. } => {
+                // A new program doesn't know what the one before was doing, but the Pico does.
+                if square_known && self.suspects.is_none() {
+                    self.suspects = Some(BTreeSet::new());
+                }
                 self.mismatch = protocol != PROTOCOL_VERSION;
                 let mut health = lock(&self.shared.health);
                 health.firmware = Some(firmware.as_str().into());
@@ -1064,17 +1208,26 @@ impl Owner {
         let closed = new.inputs.loop_closed;
         let was_closed = old.is_some_and(|s| s.inputs.loop_closed);
         if !closed && (was_closed || old.is_none()) {
-            self.loaded = Loaded::Unseen;
+            self.start_watching();
+            self.jammed = false;
             self.reading_fresh = false;
             self.corrected = None;
-            self.photo_shot += 1;
             self.loading_until = Some(Instant::now() + LOADING_LIGHTS);
             self.next_photo = Instant::now();
             self.set_lights();
         } else if closed && !was_closed {
-            // A photo that began before this still counts, since the lid was open then.
             self.loading_until = None;
+            if self.must_swap() {
+                self.calibration.fitted = Some(self.tips());
+                self.save_calibration();
+            }
             self.set_lights();
+            self.finish_watching();
+        }
+        if !new.lights_on {
+            self.lit_since = None;
+        } else if self.lit_since.is_none() {
+            self.lit_since = Some(Instant::now());
         }
 
         if closed && was_closed && new.inputs.motor_mv < POWER_OFF_MV {
@@ -1150,7 +1303,7 @@ impl Owner {
                 Err(Action::Scramble { cube: None })
             }
         };
-        let prepared = action.or_else(|a| actions::prepare(a, &*self.planner, &self.tuning()));
+        let prepared = action.or_else(|a| actions::prepare(a, &*self.planner, &self.way()));
         match prepared {
             Ok(prepared) => match self.status.map(|s| s.safety) {
                 Some(SafetyState::Armed | SafetyState::Ready) => self.start_pressed(prepared),
@@ -1162,6 +1315,10 @@ impl Owner {
     }
 
     fn start_pressed(&mut self, prepared: Prepared) {
+        if self.is_looking() {
+            self.pressed = Some(prepared);
+            return;
+        }
         let unarmed = !matches!(self.status.map(|s| s.safety), Some(SafetyState::Armed | SafetyState::Ready));
         if let Some(p) = self.blocked_for(&prepared).or_else(|| unarmed.then(problem::needs_lid)) {
             tracing::warn!("Start was pressed, but: {} {}", p.message, p.fix.unwrap_or_default());
@@ -1181,83 +1338,134 @@ impl Owner {
         if quiet && self.motion.as_ref().is_some_and(|m| m.accepted && !m.finished) {
             self.stop_job(Halt::Failed(problem::went_quiet()));
         }
+        let left = self.lit_until.map(|t| t.saturating_duration_since(now));
+        if self.lit_for_run && left.is_some_and(|left| left < LIGHTS_FOR_RUN / 2) {
+            self.set_lights();
+        }
         if self.loading_until.is_some_and(|until| now >= until) {
             // The lights are off and the lid is still open, so nobody sees what changes from here on.
             self.loading_until = None;
-            self.photo_shot += 1;
-            self.loaded = Loaded::Unseen;
+            self.start_watching();
+            self.looked_again = true;
         }
-        let looking = matches!(self.session.as_ref().map(|s| s.step), Some(CalibrationStep::Cameras));
-        if self.loading_until.is_some_and(|until| now < until)
-            && now >= self.next_photo
-            && !self.photo_running
-            && !looking
-            && self.calibration.can_see()
-            && self.missing_camera().is_none()
-        {
+        if self.loading_until.is_some() && now >= self.next_photo {
             self.take_photo();
         }
         self.publish_machine();
     }
 
+    /// Forgets how the cube lay, and gets ready to watch the next one go in.
+    fn start_watching(&mut self) {
+        self.loaded = Seen::Unclear;
+        self.opening += 1;
+        self.watch = Some(self.reader.watch());
+        self.photo_running = false;
+        self.looked_again = false;
+    }
+
+    /// Takes one more photo after the lid was closed, if the ones before leave a doubt.
+    fn finish_watching(&mut self) {
+        let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
+        if closed && !self.photo_running && self.loaded == Seen::Unclear && !self.looked_again {
+            self.looked_again = true;
+            self.take_photo();
+        }
+    }
+
     /// Looks at the side caps, without holding up anything else.
     fn take_photo(&mut self) {
+        // The user is dragging corners, or a job needs the cameras for itself.
+        let dragging = self.session.as_ref().is_some_and(|s| s.step == CalibrationStep::Cameras);
+        let free = !self.photo_running && !dragging && !self.cameras_taken;
+        if !free || !self.calibration.can_see() || self.missing_camera().is_some() {
+            return;
+        }
+        let Some(mut watch) = self.watch.take() else { return };
         self.photo_running = true;
-        self.next_photo = Instant::now() + LOADING_PHOTOS;
-        let (cameras, reader, done, shot) =
-            (self.cameras.clone(), self.reader.clone(), self.photo_done.clone(), self.photo_shot);
-        let calibration = self.vision();
+        let now = Instant::now();
+        self.next_photo = now + LOADING_PHOTOS;
+        let left = self.lit_until.map_or(Duration::ZERO, |t| t.saturating_duration_since(now));
+        let (reply, lit) = oneshot::channel();
+        let ms = left.max(LIGHTS_FOR_PHOTO).as_millis() as u32;
+        let _ = self.outbox.send((ToPico::Lights { ms }, Some(reply)));
+        let steady = self.lit_since.is_some_and(|t| t.elapsed() >= LIGHT_RISE);
+
+        let (cameras, reader, done) = (self.cameras.clone(), self.reader.clone(), self.photo_done.clone());
+        let (calibration, opening) = (self.vision(), self.opening);
         self.helpers.spawn(async move {
-            let seen = match cameras.read().await {
+            let _ = lit.await;
+            if !steady {
+                tokio::time::sleep(LIGHT_RISE).await;
+            }
+            let photo = match cameras.read().await {
                 Ok(frames) => {
-                    // Caps near the lights need the short exposure, and the others the long one.
-                    let look = move || match reader.check_loading(
-                        &frames.top.long,
-                        &frames.lower.long,
-                        &calibration,
-                    ) {
-                        Loading::Unclear => {
-                            reader.check_loading(&frames.top.short, &frames.lower.short, &calibration)
-                        }
-                        seen => seen,
+                    let look = move || {
+                        watch.add(&frames, &calibration);
+                        let seen = Ok(watch.result());
+                        Photo { opening, watch, seen }
                     };
-                    Ok(tokio::task::spawn_blocking(look).await.unwrap_or(Loading::Unclear))
+                    tokio::task::spawn_blocking(look).await.ok()
                 }
-                Err(e) => Err(e),
+                Err(e) => Some(Photo { opening, watch, seen: Err(e) }),
             };
-            let _ = done.send((shot, seen));
+            // A crash while looking says nothing about the cube.
+            let nothing = || Photo { opening, watch: reader.watch(), seen: Ok(Seen::Unclear) };
+            let _ = done.send(photo.unwrap_or_else(nothing));
         });
     }
 
-    fn on_photo(&mut self, shot: u64, seen: Result<Loading, CameraError>) {
-        self.photo_running = false;
-        // The lid has moved since.
-        if shot != self.photo_shot {
+    fn on_photo(&mut self, photo: Photo) {
+        // The lid has been opened again since.
+        if photo.opening != self.opening {
             return;
         }
-        match seen {
-            Ok(Loading::Right) => self.loaded = Loaded::Right,
-            Ok(Loading::Wrong { at, found }) => self.loaded = Loaded::Wrong { at, found },
-            Ok(Loading::Empty) => {
-                self.loaded = Loaded::Empty;
-                self.set_cube(None);
+        self.photo_running = false;
+        self.watch = Some(photo.watch);
+        match photo.seen {
+            Ok(seen) => {
+                self.loaded = seen;
+                match seen {
+                    Seen::Empty => self.show_way(None),
+                    Seen::Cube(_) | Seen::SameCaps => self.show_way(Some(self.way())),
+                    Seen::Unclear => {}
+                }
             }
-            // A hand or the lever is in the way. The last clear picture still counts.
-            Ok(Loading::Unclear) => {}
             Err(e) => tracing::warn!("no loading photo: {e}"),
+        }
+        self.finish_watching();
+        if self.status.is_some_and(|s| s.inputs.loop_closed) && !self.photo_running {
+            self.set_lights();
+        }
+        if !self.busy
+            && let Some(prepared) = self.pressed.take()
+        {
+            self.start_pressed(prepared);
         }
         self.publish_machine();
     }
 
-    /// Says that the cube in the machine is known to be the right way round.
-    pub fn seen_loaded(&mut self) {
-        self.loaded = Loaded::Right;
+    /// Waits for a loading photo in progress, and takes no more until the job is over.
+    pub async fn take_cameras(&mut self) -> Result<(), Halt> {
+        self.cameras_taken = true;
+        while self.photo_running {
+            self.pump().await?;
+        }
+        Ok(())
+    }
+
+    /// Notes that the cube in the machine is known to lie this way.
+    pub fn seen_loaded(&mut self, way: Orientation) {
+        self.loaded = Seen::Cube(way);
+        self.show_way(Some(way));
     }
 
     pub fn vision(&self) -> twist_vision::Calibration {
         let tuning = self.tuning();
-        self.calibration
-            .vision_for(&tuning.orientation, tuning.long_us as f32 / tuning.short_us.max(1) as f32)
+        twist_vision::Calibration {
+            exposure_ratio: tuning.long_us as f32 / tuning.short_us.max(1) as f32,
+            tips: tuning.tips,
+            ..self.calibration.vision.clone()
+        }
     }
 }
 

@@ -3,6 +3,7 @@ import type { Calibration } from "./Calibration";
 import type { MachineStatus } from "./MachineStatus";
 import type { MockState } from "./MockState";
 import type { Mode } from "./Mode";
+import type { Orientation } from "./Orientation";
 import type { Reading } from "./Reading";
 import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
@@ -14,6 +15,10 @@ import type { WaitingAction } from "./WaitingAction";
  */
 export type State = { mode: Mode, machine: MachineStatus, 
 /**
- * The last known cube. `None` until one has been read.
+ * The last known cube, relative to the machine. `None` until one has been read.
  */
-cube: string | null, run: RunProgress | null, waiting: WaitingAction | null, last_run: RunSummary | null, reading: Reading | null, settings: Settings, calibration: Calibration, mock: MockState | null, };
+cube: string | null, 
+/**
+ * Which way round the cube is in the machine. `None` while unknown.
+ */
+orientation: Orientation | null, run: RunProgress | null, waiting: WaitingAction | null, last_run: RunSummary | null, reading: Reading | null, settings: Settings, calibration: Calibration, mock: MockState | null, };

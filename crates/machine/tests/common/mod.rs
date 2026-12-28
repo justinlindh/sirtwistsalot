@@ -51,13 +51,18 @@ impl Bench {
 
     pub async fn armed(cube: Cube) -> Bench {
         let mut b = Bench::ready(cube).await;
-        b.rig.status(|s| {
+        b.arm().await;
+        b.events = b.machine.subscribe().1;
+        b
+    }
+
+    /// As if Start had been pressed not long ago.
+    pub async fn arm(&self) {
+        self.rig.status(|s| {
             s.safety = twist_types::SafetyState::Armed;
             s.armed_ms_left = 300_000;
         });
-        wait(60).await;
-        b.events = b.machine.subscribe().1;
-        b
+        wait(100).await;
     }
 
     pub async fn load(&self, cube: Cube) {

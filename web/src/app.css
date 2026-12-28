@@ -60,6 +60,12 @@ html {
   scroll-padding: 160px 0 110px;
 }
 
+@media (max-width: 860px) {
+  html:has(#mock) {
+    scroll-padding-bottom: calc(80px + 50dvh);
+  }
+}
+
 *,
 *::before,
 *::after {

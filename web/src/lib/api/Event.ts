@@ -3,6 +3,7 @@ import type { Calibration } from "./Calibration";
 import type { LogLine } from "./LogLine";
 import type { MachineStatus } from "./MachineStatus";
 import type { MockState } from "./MockState";
+import type { Orientation } from "./Orientation";
 import type { Reading } from "./Reading";
 import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
@@ -13,4 +14,4 @@ import type { WaitingAction } from "./WaitingAction";
 /**
  * Sent over the WebSocket.
  */
-export type Event = { "event": "state", "data": State } | { "event": "machine", "data": MachineStatus } | { "event": "waiting", "data": WaitingAction | null } | { "event": "run", "data": RunProgress } | { "event": "step_done", "data": { run: number, step: number, cube: string, } } | { "event": "run_ended", "data": RunSummary } | { "event": "cube", "data": string | null } | { "event": "reading", "data": Reading } | { "event": "settings", "data": Settings } | { "event": "calibration", "data": Calibration } | { "event": "mock", "data": MockState } | { "event": "log", "data": LogLine };
+export type Event = { "event": "state", "data": State } | { "event": "machine", "data": MachineStatus } | { "event": "waiting", "data": WaitingAction | null } | { "event": "run", "data": RunProgress } | { "event": "step_done", "data": { run: number, step: number, cube: string, } } | { "event": "run_ended", "data": RunSummary } | { "event": "cube", "data": string | null } | { "event": "orientation", "data": Orientation | null } | { "event": "reading", "data": Reading } | { "event": "settings", "data": Settings } | { "event": "calibration", "data": Calibration } | { "event": "mock", "data": MockState } | { "event": "log", "data": LogLine };

@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import type { Problem } from '../lib/api/Problem';
   import type { RunDetail } from '../lib/api/RunDetail';
   import { client, problemOf } from '../lib/client.ts';
+  import { schemeOf, toMachine } from '../lib/cube/scheme.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { actionTitle, OUTCOMES, seconds, verdict, whenInText } from '../lib/state/describe.ts';
+  import { actionTitle, lasting, OUTCOMES, seconds, verdict, whenInText } from '../lib/state/describe.ts';
   import Log from '../lib/ui/Log.svelte';
   import Net from '../lib/ui/Net.svelte';
   import Replay from '../lib/ui/Replay.svelte';
@@ -19,9 +20,13 @@
   let at = $state(0);
   let gone = $state.raw<string[]>([]);
 
-  onMount(() => {
+  $effect(() => {
+    if (!app.live || untrack(() => run)) return;
     client.run(id).then(
-      (r) => (run = r),
+      (r) => {
+        run = r;
+        missing = null;
+      },
       (e: unknown) => (missing = problemOf(e)),
     );
   });
@@ -30,6 +35,8 @@
     return name[0]!.toUpperCase() + name.slice(1);
   };
   const took = (r: RunDetail, i: number) => r.step_ms[i]! - (i > 0 ? r.step_ms[i - 1]! : 0);
+  /** The turns are the machine's own, so the replay shows the cube the way it was in there. */
+  const scheme = $derived(schemeOf(run?.orientation));
   const settings = $derived(Object.entries(run?.settings ?? {}).sort(([a], [b]) => a.localeCompare(b)));
 </script>
 
@@ -46,14 +53,14 @@
     <div class="stack">
       <h1>{actionTitle(s.action)}</h1>
       <p><strong>{s.outcome === 'done' ? verdict(s) : OUTCOMES[s.outcome]}</strong><span class="muted">, {whenInText(s.started_at)}, with {s.profile}</span></p>
-      {#if s.problem}<Trouble problem={s.problem} tone={s.outcome === 'done' ? 'note' : 'wrong'} />{/if}
+      {#if s.problem}<Trouble problem={lasting(s.problem, s.outcome)} tone={s.outcome === 'done' ? 'note' : 'wrong'} />{/if}
       {#if s.part_of !== null}<p>Part of <a href="#/history/{s.part_of}">an endurance run</a>.</p>{/if}
     </div>
 
     <div class="layout">
       <div class="stack">
         {#if run.start !== null && run.steps.length > 0}
-          <Replay start={run.start} steps={run.steps} times={run.step_ms} bind:at />
+          <Replay start={toMachine(run.start, scheme)} {scheme} steps={run.steps} times={run.step_ms} bind:at />
           <TurnList steps={run.steps} done={at} active />
         {:else}
           <p class="muted">Nothing turned in this run, so there is nothing to replay.</p>

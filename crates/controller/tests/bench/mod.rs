@@ -13,7 +13,8 @@ use twist_types::{Amount, Face, Inputs, Ring, SafetyState, Step, StopReason, Tip
 /// The phase at which each tip is square, a fact about how it sits on its shaft.
 pub const PHASES: [i32; 6] = [20, 96, 4, 64, 120, 36];
 
-pub const FAST: Speed = Speed { speed: 2400.0, accel: 60_000.0, settle_ms: 15, backoff_deg: 0.0 };
+pub const FAST: Speed =
+    Speed { speed: 2400.0, accel: 60_000.0, settle_ms: 15, overshoot_deg: 0.0, return_deg: 0.0 };
 
 #[derive(Clone, Copy, Default)]
 pub struct Motor {

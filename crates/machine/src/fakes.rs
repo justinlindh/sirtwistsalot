@@ -7,20 +7,21 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
-use twist_api::{CalibrationStep, CameraId, Reading, RunDetail, Settings};
+use twist_api::{CameraId, Reading, RunDetail, Settings};
 use twist_cube::check::Impossible;
 use twist_cube::notation::{NotationError, Parsed};
 use twist_cube::patterns::Pattern;
 use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico};
 use twist_solver::{Options, Plan, SolveError};
-use twist_types::{Activity, Amount, Face, Inputs, Press, Ring, SafetyState, StopReason, Turn};
-use twist_vision::{Calibration, Loading, Picture, ReadingFrames, Shots, Sticker, Unreadable};
+use twist_types::{Activity, Amount, Face, Inputs, Press, Ring, SafetyState, StopReason, Tips, Turn};
+use twist_vision::{Calibration, Picture, ReadingFrames, Shots, Sticker, Unreadable};
 
-use crate::brains::{Planner, Reader};
-use crate::calibration::{CalibrationData, STEPS};
+use crate::brains::{Angles, Planner, Reader, Seen, Watch};
+use crate::calibration::{CalibrationData, PROVEN, STEPS, Slack};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
-use crate::settings::{Tuning, estimate};
+use crate::orientation::Orientation;
+use crate::settings::{Pace, estimate};
 use crate::store::{Result as Stored, Saved, Store};
 use crate::{Clock, Machine, Parts};
 
@@ -29,8 +30,10 @@ use crate::{Clock, Machine, Parts};
 pub enum Trouble {
     /// Reports the turns as done, but this step didn't move the cube.
     Slip(usize),
-    /// This step got stuck between two positions.
+    /// This step got stuck between two positions, and its motor lost its place.
     Jam(usize),
+    /// The face of this step stops this many degrees from square.
+    Lag(usize, f32),
     /// Stops after this many steps.
     Stop(usize, StopReason),
     /// Waits after this many steps until something else happens.
@@ -40,16 +43,63 @@ pub enum Trouble {
     Refuse(Refusal),
 }
 
+/// One motor with its tip and face. Angles are clockwise from square, in degrees.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shaft {
+    pub motor: f32,
+    pub tip: f32,
+    pub face: f32,
+}
+
+/// How far a motor turns before its tip follows, and a tip before its face does, each way.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Looseness {
+    pub hub: f32,
+    pub finger: f32,
+    /// The tip turns along with its motor until the face holds it back.
+    pub ring: bool,
+}
+
+impl Shaft {
+    fn go(&mut self, degrees: f32, loose: Looseness) {
+        self.motor += degrees;
+        if loose.ring {
+            self.tip = (self.tip + degrees).clamp(self.face - loose.finger, self.face + loose.finger);
+        }
+        self.tip = self.tip.clamp(self.motor - loose.hub, self.motor + loose.hub);
+        self.face = self.face.clamp(self.tip - loose.finger, self.tip + loose.finger);
+    }
+
+    /// Counts from the nearest square position. Every quarter turn looks alike.
+    fn settle(&mut self) {
+        let quarter = (self.tip / 90.0).round() * 90.0;
+        self.motor -= quarter;
+        self.tip -= quarter;
+        self.face -= quarter;
+    }
+}
+
 pub struct Truth {
+    /// As it stands in the machine.
     pub cube: Option<Cube>,
-    pub tip_error: [f32; 6],
+    /// Which way round it lies there.
+    pub way: Orientation,
+    /// In `Face::MOTORS` order.
+    pub shafts: [Shaft; 6],
+    pub loose: Looseness,
     /// How the loading photos look.
-    pub loading: Loading,
+    pub loading: Seen,
     pub lit: bool,
+    /// The lights, each time a picture was taken or a step was done.
+    pub light_log: Vec<bool>,
+    /// The cameras can measure how the faces stand.
+    pub shows_faces: bool,
+    /// How far this cube's colors are from the learned ones, in hundredths.
+    pub oddness: u8,
     /// Stickers that can't be made out, for the coming readings.
     pub unclear: VecDeque<Vec<usize>>,
     pub troubles: VecDeque<Trouble>,
-    /// Degrees per second above which every step slips and leaves its tip crooked.
+    /// Degrees per second above which every motor loses its place.
     pub slips_above: f32,
     pub status: Status,
     pub config: Option<Config>,
@@ -61,6 +111,56 @@ pub struct Truth {
     /// The motors have held the tips since the lid was closed.
     held: bool,
     clock_us: u64,
+}
+
+impl Truth {
+    /// Turns a motor and all that hangs on it out of square.
+    pub fn twist(&mut self, face: Face, degrees: f32) {
+        self.shafts[face.motor()] = Shaft { motor: degrees, tip: degrees, face: degrees };
+    }
+
+    /// The cube as somebody holds it with white up and green in front.
+    pub fn in_hand(&self) -> Option<Cube> {
+        self.cube.map(|c| self.way.unload(&c))
+    }
+
+    /// Whether this face can turn, or runs into a neighbor that isn't square.
+    fn is_free(&self, face: Face) -> bool {
+        let neighbors = Face::MOTORS.into_iter().filter(|f| *f != face && *f != face.opposite());
+        neighbors.map(|f| self.shafts[f.motor()]).all(|s| s.tip.abs() < 2.5 && s.face.abs() < 5.0)
+    }
+
+    fn step(&mut self, step: Step, speed: &Speed, trouble: Option<Trouble>, n: usize) {
+        self.light_log.push(self.lit);
+        let hits = |i: usize| i == n;
+        for turn in step.turns() {
+            let slips = speed.speed > self.slips_above;
+            let i = turn.face.motor();
+            if matches!(trouble, Some(Trouble::Jam(j)) if hits(j)) || slips || !self.is_free(turn.face) {
+                self.twist(turn.face, 14.4);
+                continue;
+            }
+            let quarters = f32::from(turn.amount.quarters());
+            let past = speed.overshoot_deg * quarters.signum();
+            let back = speed.return_deg.max(speed.overshoot_deg) * quarters.signum();
+            let loose = self.loose;
+            for part in [90.0 * quarters + past, -back, back - past] {
+                self.shafts[i].go(part, loose);
+            }
+            self.shafts[i].settle();
+            if let Some(Trouble::Lag(j, degrees)) = trouble
+                && hits(j)
+            {
+                self.shafts[i].face = degrees;
+            }
+            let slipped = matches!(trouble, Some(Trouble::Slip(j)) if hits(j));
+            if let Some(cube) = &mut self.cube
+                && !slipped
+            {
+                cube.turn(turn);
+            }
+        }
+    }
 }
 
 /// The pretend machine. Tests play the user's hands through it.
@@ -80,9 +180,14 @@ impl Default for Rig {
         let inputs = Inputs { loop_closed: false, motor_mv: 0, fault: true, start_pressed: false };
         let truth = Truth {
             cube: None,
-            tip_error: [0.0; 6],
-            loading: Loading::Empty,
+            way: Orientation::default(),
+            shafts: [Shaft::default(); 6],
+            loose: Looseness::default(),
+            loading: Seen::Empty,
             lit: false,
+            light_log: Vec::new(),
+            shows_faces: true,
+            oddness: 1,
             unclear: VecDeque::new(),
             troubles: VecDeque::new(),
             slips_above: f32::MAX,
@@ -156,10 +261,18 @@ impl Rig {
         self.emit(FromPico::Status(status));
     }
 
+    /// Puts in a cube with white up and green in front.
     pub fn put_cube(&self, cube: Cube) {
+        self.put_cube_as(cube, Orientation::default());
+    }
+
+    /// Puts in a cube, given as it looks with white up and green in front, some other way round.
+    pub fn put_cube_as(&self, usual: Cube, way: Orientation) {
         let mut t = self.truth();
-        t.cube = Some(cube);
-        t.loading = Loading::Right;
+        (t.cube, t.way) = (Some(way.load(&usual)), way);
+        t.loading = Seen::Cube(way);
+        // Putting it in aligns every face with its tip.
+        t.shafts.iter_mut().for_each(|s| s.face = s.tip);
     }
 
     pub fn close(&self) {
@@ -269,22 +382,14 @@ impl Rig {
             }
             let at_us = {
                 let mut t = self.truth();
-                let too_fast = speed.speed > t.slips_above;
-                if too_fast && let Some(turn) = step.turns().next() {
-                    t.tip_error[turn.face.motor()] = 20.0;
-                }
-                if matches!(trouble, Some(Trouble::Jam(n)) if n == i)
-                    && let Some(turn) = step.turns().next()
-                {
-                    t.tip_error[turn.face.motor()] = 40.0;
-                }
-                if !matches!(trouble, Some(Trouble::Slip(n) | Trouble::Jam(n)) if n == i)
-                    && !too_fast
-                    && let Some(cube) = &mut t.cube
-                {
-                    cube.step(*step);
-                }
-                t.clock_us += estimate(&[*step], &speed).as_micros() as u64;
+                t.step(*step, &speed, trouble, i);
+                let pace = Pace {
+                    speed: speed.speed,
+                    accel: speed.accel,
+                    settle_ms: speed.settle_ms,
+                    slack: Slack { overshoot_deg: speed.overshoot_deg, return_deg: speed.return_deg },
+                };
+                t.clock_us += estimate(&[*step], &pace).as_micros() as u64;
                 t.clock_us
             };
             self.emit(FromPico::StepDone { run, step: i as u8, at_us });
@@ -322,9 +427,18 @@ impl Rig {
                     }
                     t.held = true;
                     let per_step = 1.8 / f32::from(t.config.as_ref().map_or(8, |c| c.microsteps));
-                    let error = &mut t.tip_error[face.motor()];
-                    // Every quarter turn looks alike.
-                    *error = (*error + microsteps as f32 * per_step + 45.0).rem_euclid(90.0) - 45.0;
+                    let loose = t.loose;
+                    let shaft = &mut t.shafts[face.motor()];
+                    shaft.go(microsteps as f32 * per_step, loose);
+                    let before = shaft.face;
+                    shaft.settle();
+                    // A slow quarter turn moves the cube as well.
+                    let quarters = ((before - shaft.face) / 90.0).round() as i32;
+                    if let Some(cube) = &mut t.cube {
+                        for _ in 0..quarters.rem_euclid(4) {
+                            cube.turn(Turn::new(face, Amount::Cw));
+                        }
+                    }
                 }
                 self.emit(FromPico::JogDone { face });
             }
@@ -369,12 +483,26 @@ impl MotionLink for Rig {
     }
 }
 
-// Pictures: one byte for light, one for the loading, six tips, then 54 stickers.
+// Pictures: light, loading, the colors up and in front, six tips and six faces as hundredths of a
+// degree, then 54 stickers by their own color.
 
-const CODED: usize = 63;
+/// In the spare bytes at the end.
+const ODDNESS: usize = STICKERS + 54;
+const TIPS: usize = 4;
+const FACES: usize = TIPS + 12;
+const STICKERS: usize = FACES + 12;
+const CODED: usize = 84;
+const UNKNOWN: i16 = i16::MAX;
 
 fn picture(bytes: &[u8]) -> Picture {
     Picture { width: (CODED / 3) as u32, height: 1, rgb: bytes.into() }
+}
+
+fn angles_at(bytes: &[u8], start: usize) -> [Option<f32>; 6] {
+    std::array::from_fn(|i| {
+        let coded = i16::from_le_bytes([bytes[start + 2 * i], bytes[start + 2 * i + 1]]);
+        (bytes[0] == 1 && coded != UNKNOWN).then(|| f32::from(coded) / 100.0)
+    })
 }
 
 #[async_trait]
@@ -392,31 +520,42 @@ impl CameraSource for Rig {
             }
         }
         let mut t = self.truth();
+        let lit = t.lit;
+        t.light_log.push(lit);
         let mut bytes = vec![0u8; CODED];
         if t.lit {
             bytes[0] = 1;
+            bytes[ODDNESS] = t.oddness;
+            let way = t.way.to_api();
+            (bytes[2], bytes[3]) = (way.up.index() as u8, way.front.index() as u8);
             bytes[1] = match t.loading {
-                Loading::Empty => 0,
-                Loading::Unclear => 1,
-                Loading::Right => 2,
-                Loading::Wrong { at, found } => 10 + (at.index() * 6 + found.index()) as u8,
+                Seen::Empty => 0,
+                Seen::Unclear => 1,
+                Seen::Cube(_) => 2,
+                Seen::SameCaps => 3,
             };
-            for (b, e) in bytes[2..8].iter_mut().zip(t.tip_error) {
-                *b = (e * 2.0).round() as i8 as u8;
+            for (i, shaft) in t.shafts.into_iter().enumerate() {
+                let code = |degrees: f32| ((degrees * 100.0).round() as i16).to_le_bytes();
+                let seen = t.shows_faces && t.cube.is_some() && shaft.face.abs() <= 10.0;
+                let face = if seen { code(shaft.face) } else { UNKNOWN.to_le_bytes() };
+                // Close to halfway, a tip can't be told from the next square position.
+                let tip = if shaft.tip.abs() < 29.0 { code(shaft.tip) } else { UNKNOWN.to_le_bytes() };
+                bytes[TIPS + 2 * i..][..2].copy_from_slice(&tip);
+                bytes[FACES + 2 * i..][..2].copy_from_slice(&face);
             }
             if let Some(cube) = t.cube {
-                for (b, s) in bytes[8..62].iter_mut().zip(cube.0) {
-                    *b = s.letter() as u8;
+                for (b, side) in bytes[STICKERS..STICKERS + 54].iter_mut().zip(cube.0) {
+                    *b = t.way.color_at(side).letter() as u8;
                 }
             }
             // A face between two positions can't be read.
-            for (face, _) in Face::MOTORS.iter().zip(t.tip_error).filter(|(_, e)| e.abs() > 15.0) {
-                bytes[8 + face.index() * 9] = b'?';
+            for (face, _) in Face::MOTORS.iter().zip(t.shafts).filter(|(_, s)| s.face.abs() > 5.0) {
+                bytes[STICKERS + face.index() * 9] = b'?';
             }
             // Loading photos don't use up the unclear readings.
             if t.status.inputs.loop_closed {
                 for i in t.unclear.pop_front().unwrap_or_default() {
-                    bytes[8 + i] = b'?';
+                    bytes[STICKERS + i] = b'?';
                 }
             }
         }
@@ -435,51 +574,72 @@ impl CameraSource for Rig {
 
 pub struct FakeReader;
 
-impl Reader for FakeReader {
-    fn read(&self, frames: &ReadingFrames, _: &Calibration, min_confidence: f32) -> twist_vision::Reading {
+/// Goes by the latest photo alone.
+struct FakeWatch(Seen);
+
+impl Watch for FakeWatch {
+    fn add(&mut self, frames: &ReadingFrames, _: &Calibration) {
         let bytes = &frames.top.long.rgb;
-        let color = |i: usize| Face::from_letter(char::from(bytes[8 + i]));
+        let face = |code: u8| Face::ALL[usize::from(code)];
+        self.0 = match bytes[1] {
+            _ if bytes[0] == 0 => Seen::Unclear,
+            0 => Seen::Empty,
+            2 => Orientation::new(face(bytes[2]), face(bytes[3])).map_or(Seen::Unclear, Seen::Cube),
+            3 => Seen::SameCaps,
+            _ => Seen::Unclear,
+        };
+    }
+
+    fn result(&self) -> Seen {
+        self.0
+    }
+}
+
+impl Reader for FakeReader {
+    fn read(
+        &self,
+        frames: &ReadingFrames,
+        _: &Calibration,
+        way: &Orientation,
+        min_confidence: f32,
+    ) -> twist_vision::Reading {
+        let bytes = &frames.top.long.rgb;
+        let color = |i: usize| Face::from_letter(char::from(bytes[STICKERS + i]));
         let stickers: Vec<Sticker> = (0..54)
             .map(|i| Sticker {
                 color: color(i),
                 rgb: [0.5; 3],
-                distances: [1.0; 6],
+                // How far the colors are from the learned ones.
+                distances: [f32::from(bytes[ODDNESS]) / 100.0; 6],
                 confidence: if color(i).is_some() { 0.95 } else { min_confidence / 2.0 },
                 hidden: false,
                 outline: [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]],
             })
             .collect();
-        let colors: Vec<Face> = stickers.iter().filter_map(|s| s.color).collect();
-        let cube = match <[Face; 54]>::try_from(colors) {
+        let sides: Vec<Face> = stickers.iter().filter_map(|s| s.color.map(|c| way.side_of(c))).collect();
+        let cube = match <[Face; 54]>::try_from(sides) {
             _ if bytes[0] == 0 => Err(Unreadable::TooDark),
-            Ok(colors) => {
-                FakePlanner.check(&Cube(colors)).map(|()| Cube(colors)).map_err(Unreadable::Impossible)
+            Ok(sides) => {
+                FakePlanner.check(&Cube(sides)).map(|()| Cube(sides)).map_err(Unreadable::Impossible)
             }
             Err(_) => Err(Unreadable::Unsure),
         };
         twist_vision::Reading { stickers, cube }
     }
 
-    fn check_loading(&self, top: &Picture, _: &Picture, _: &Calibration) -> Loading {
-        match top.rgb[1] {
-            _ if top.rgb[0] == 0 => Loading::Unclear,
-            0 => Loading::Empty,
-            1 => Loading::Unclear,
-            2 => Loading::Right,
-            n => {
-                let face = |i: u8| Face::ALL[usize::from(i)];
-                Loading::Wrong { at: face((n - 10) / 6), found: face((n - 10) % 6) }
-            }
-        }
+    fn watch(&self) -> Box<dyn Watch> {
+        Box::new(FakeWatch(Seen::Unclear))
     }
 
-    fn tip_errors(&self, frames: &ReadingFrames, _: &Calibration) -> [Option<f32>; 6] {
+    fn angles(&self, frames: &ReadingFrames, _: &Calibration) -> Angles {
         let bytes = &frames.top.long.rgb;
-        std::array::from_fn(|i| (bytes[0] == 1).then(|| f32::from(bytes[2 + i] as i8) / 2.0))
+        Angles { tips: angles_at(bytes, TIPS), faces: angles_at(bytes, FACES) }
     }
 
     fn learn_colors(&self, frames: &ReadingFrames, old: &Calibration) -> Result<Calibration, Unreadable> {
-        self.read(frames, old, 0.5).cube.map(|_| old.clone())
+        let stickers = &frames.top.long.rgb[STICKERS..STICKERS + 54];
+        let solved = stickers.chunks(9).all(|face| face.iter().all(|s| *s == face[0] && *s != 0));
+        if solved { Ok(old.clone()) } else { Err(Unreadable::Unsure) }
     }
 }
 
@@ -514,10 +674,16 @@ fn around(cube: &Cube) -> HashMap<Cube, Vec<Turn>> {
 }
 
 impl Planner for FakePlanner {
-    /// Counts colors, which is enough to tell tests' good cubes from their bad ones.
+    /// Counts colors and looks at the centers, which is enough for the cubes in tests.
     fn check(&self, cube: &Cube) -> Result<(), Impossible> {
         let nine = |f: Face| cube.0.iter().filter(|s| **s == f).count() == 9;
-        if Face::ALL.into_iter().all(nine) { Ok(()) } else { Err(Impossible::ColorCount) }
+        if !Face::ALL.into_iter().all(nine) {
+            Err(Impossible::ColorCount)
+        } else if Face::ALL.into_iter().any(|f| cube.sticker(f, 4) != f) {
+            Err(Impossible::Centers)
+        } else {
+            Ok(())
+        }
     }
 
     /// Three turns from solved.
@@ -560,13 +726,13 @@ impl Planner for FakePlanner {
             Some(way.iter().copied().chain(back).map(Step::single).collect::<Vec<_>>())
         });
         let steps = ways.min_by_key(Vec::len).expect("tests use cubes within six turns");
-        let speed = Speed {
+        let pace = Pace {
             speed: options.speed,
             accel: options.accel,
             settle_ms: options.settle.as_millis() as u16,
-            backoff_deg: 0.0,
+            slack: Slack { overshoot_deg: 0.0, return_deg: 0.0 },
         };
-        Ok(Plan { time: estimate(&steps, &speed), steps })
+        Ok(Plan { time: estimate(&steps, &pace), steps })
     }
 }
 
@@ -585,29 +751,39 @@ pub struct Memory {
 }
 
 impl MemoryStore {
-    /// As after all six guided steps, with the speed set to Careful.
-    pub fn calibrated() -> Self {
+    /// As after all six guided steps with the fitted tips, which have proven themselves.
+    fn set_up(tips: Tips, profile: &str) -> Self {
         let mut data = CalibrationData::default();
         for step in STEPS {
-            data.finish(step, 1, "Done.".into());
+            data.finish(step, tips, 1, "Done.".into());
         }
-        let store = MemoryStore::default();
-        store.memory().calibration = Some(data);
+        data.set_mut(tips).good_runs = PROVEN;
+        // Without slack, turns end exactly square.
+        data.set_mut(tips).slack = Some(Slack { overshoot_deg: 0.0, return_deg: 0.0 });
         let mut settings = crate::settings::defaults();
-        settings.values.insert("motion.profile".into(), "Careful".into());
-        store.memory().settings.push(settings);
+        settings.values.insert("motion.profile".into(), profile.into());
+        settings.values.insert("tips".into(), if tips == Tips::Claw { "claw" } else { "corner" }.into());
+        let store = MemoryStore::default();
+        {
+            let mut memory = store.memory();
+            memory.calibration = Some(data);
+            memory.settings.push(settings);
+        }
         store
+    }
+
+    /// Set up with claw tips, and with the speed set to Careful.
+    pub fn calibrated() -> Self {
+        Self::set_up(Tips::Claw, "Careful")
+    }
+
+    /// Set up with corner tips.
+    pub fn with_corner_tips() -> Self {
+        Self::set_up(Tips::Corner, crate::settings::CORNER_TIPS)
     }
 
     pub fn memory(&self) -> MutexGuard<'_, Memory> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// The settings a machine on this store would use.
-    pub fn tuning(&self) -> Tuning {
-        let m = self.memory();
-        let settings = m.settings.last().cloned().unwrap_or_else(crate::settings::defaults);
-        Tuning::new(&settings, m.calibration.as_ref().is_some_and(|c| c.is_done(CalibrationStep::Square)))
     }
 }
 

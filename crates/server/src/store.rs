@@ -209,6 +209,7 @@ impl SqliteStore {
             Some(text) => serde_json::from_str(&text).map_err(failed)?,
             None => RunDetail {
                 summary: summary.clone(),
+                orientation: None,
                 start: None,
                 goal: None,
                 steps: Vec::new(),
@@ -246,6 +247,26 @@ impl SqliteStore {
     pub fn picture(&self, run: i64, name: &str) -> Option<Vec<u8>> {
         let known = self.picture_names(run).into_iter().find(|n| n == name)?;
         fs::read(self.pictures.join(run.to_string()).join(known)).ok()
+    }
+
+    /// Both exposures of one camera from the last reading in any run that still has them.
+    pub fn last_pictures(&self, camera: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+        let mut runs = self.runs_with_pictures().ok()?;
+        runs.sort_unstable_by(|a, b| b.cmp(a));
+        runs.into_iter().find_map(|run| {
+            let names = self.picture_names(run);
+            let ending = format!("-{camera}-long.jpg");
+            // The readings are in order, so the last one comes last.
+            names.iter().rev().filter_map(|n| n.strip_suffix(&ending)).find_map(|reading| {
+                let of = |kind| self.picture(run, &format!("{reading}-{camera}-{kind}.jpg"));
+                Some((of("short")?, of("long")?))
+            })
+        })
+    }
+
+    fn runs_with_pictures(&self) -> std::io::Result<Vec<i64>> {
+        let entries = fs::read_dir(&self.pictures)?.flatten();
+        Ok(entries.filter_map(|e| e.file_name().to_str().and_then(|n| n.parse().ok())).collect())
     }
 
     pub fn statistics(&self) -> Result<Statistics> {
@@ -450,11 +471,7 @@ impl Store for SqliteStore {
     }
 
     fn prune_pictures(&self, keep: u32) -> Result<()> {
-        let mut runs: Vec<i64> = fs::read_dir(&self.pictures)
-            .map_err(failed)?
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse().ok()))
-            .collect();
+        let mut runs = self.runs_with_pictures().map_err(failed)?;
         runs.sort_unstable_by(|a, b| b.cmp(a));
         for run in runs.into_iter().skip(keep as usize) {
             fs::remove_dir_all(self.pictures.join(run.to_string())).map_err(failed)?;

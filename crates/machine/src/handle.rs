@@ -18,6 +18,7 @@ use crate::actions;
 use crate::brains::{Planner, Reader};
 use crate::calibration::CalibrationData;
 use crate::hardware::{CameraSource, MotionLink};
+use crate::orientation::Orientation;
 use crate::problem;
 use crate::settings::{self, Tuning};
 use crate::store::Store;
@@ -46,6 +47,7 @@ pub fn wall_clock() -> Clock {
 pub struct Snapshot {
     pub machine: MachineStatus,
     pub cube: Option<String>,
+    pub orientation: Option<twist_api::Orientation>,
     pub run: Option<RunProgress>,
     pub waiting: Option<WaitingAction>,
     pub last_run: Option<RunSummary>,
@@ -89,6 +91,8 @@ pub(crate) struct Shared {
     pub health: Mutex<Health>,
     /// The pictures of the last reading.
     pub frames: Mutex<Option<Arc<ReadingFrames>>>,
+    /// The settings in use, together with what was calibrated.
+    pub tuning: Mutex<Tuning>,
 }
 
 struct Inner {
@@ -103,12 +107,13 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
-    pub fn new(snapshot: Snapshot) -> Self {
+    pub fn new(snapshot: Snapshot, tuning: Tuning) -> Self {
         let (events, _) = broadcast::channel(1024);
         Shared {
             inner: Mutex::new(Inner { snapshot, waiting_until: Instant::now(), events }),
             health: Mutex::default(),
             frames: Mutex::default(),
+            tuning: Mutex::new(tuning),
         }
     }
 
@@ -131,6 +136,10 @@ impl Shared {
                 snapshot.last_run = Some(summary);
             }
             Event::Cube(cube) => snapshot.cube = cube,
+            Event::Orientation(orientation) => {
+                snapshot.orientation = orientation;
+                snapshot.reading = None;
+            }
             Event::Reading(reading) => snapshot.reading = Some(reading),
             Event::Settings(settings) => snapshot.settings = settings,
             Event::Calibration(calibration) => snapshot.calibration = calibration,
@@ -194,24 +203,24 @@ impl Machine {
         answer.await.map_err(|_| problem::internal())?
     }
 
-    fn tuning(&self) -> Tuning {
-        let s = self.shared.snapshot();
-        Tuning::new(&s.settings, actions::may_run(&s.calibration))
+    /// Which way round the cube is, or the usual way while that's unknown.
+    fn way(&self) -> Orientation {
+        self.shared.snapshot().orientation.and_then(Orientation::from_api).unwrap_or_default()
     }
 
     /// Starts a run, or lets it wait for a press of Start, in which case it says how long.
     pub async fn act(&self, action: Action) -> Result<Option<WaitingAction>, Problem> {
-        let prepared = actions::prepare(action, &*self.planner, &self.tuning())?;
+        let prepared = actions::prepare(action, &*self.planner, &self.way())?;
         self.ask(|reply| Command::Act(prepared, reply)).await
     }
 
     /// Plans the action from the last known cube, without moving.
     pub async fn preview(&self, action: Action) -> Result<Plan, Problem> {
-        let tuning = self.tuning();
-        let prepared = actions::prepare(action, &*self.planner, &tuning)?;
+        let (tuning, way) = (lock(&self.shared.tuning).clone(), self.way());
+        let prepared = actions::prepare(action, &*self.planner, &way)?;
         let cube = self.shared.snapshot().cube.and_then(|c| c.parse().ok());
         let planner = self.planner.clone();
-        tokio::task::spawn_blocking(move || actions::preview(prepared, cube, &*planner, &tuning))
+        tokio::task::spawn_blocking(move || actions::preview(prepared, cube, &way, &*planner, &tuning))
             .await
             .map_err(|_| problem::internal())?
     }
@@ -255,7 +264,7 @@ impl Machine {
 
     pub fn schema(&self) -> Vec<SettingDef> {
         let settings = self.shared.snapshot().settings;
-        settings::schema(&settings.profiles, Tuning::new(&settings, true).tips)
+        settings::schema(&settings.profiles, settings::tips(&settings))
     }
 
     pub async fn save_settings(&self, new: Settings) -> Result<Settings, Problem> {

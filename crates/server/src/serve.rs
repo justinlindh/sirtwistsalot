@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use clap::{Args, ValueEnum};
 use tokio::net::TcpListener;
-use twist_api::{CalibrationStep, Mode};
+use twist_api::{CalibrationStep, Mode, Tips};
 use twist_machine::brains::{RealPlanner, RealReader};
-use twist_machine::calibration::{CalibrationData, STEPS};
+use twist_machine::calibration::{CalibrationData, PROVEN, STEPS};
 use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, settings, wall_clock};
 
@@ -74,10 +74,13 @@ fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras: Half) -> a
     for step in STEPS {
         let of_cameras = matches!(step, CalibrationStep::Cameras | CalibrationStep::Colors);
         if (if of_cameras { cameras } else { motion }) == Half::Mock {
-            data.finish(step, at, "Set up for the mock machine.".into());
+            for tips in [Tips::Claw, Tips::Corner] {
+                data.finish(step, tips, at, "Set up for the mock machine.".into());
+                data.set_mut(tips).good_runs = PROVEN;
+            }
         }
     }
-    if saved.settings.is_none() && data.may_run() {
+    if saved.settings.is_none() && data.may_run(Tips::Claw) {
         let mut first = settings::defaults();
         first.values.insert("motion.profile".into(), "Careful".into());
         store.save_settings(&first, at, &[])?;

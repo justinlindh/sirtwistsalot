@@ -2,6 +2,13 @@
 //!
 //! Cubes travel as 54 letters in the order U R F D L B. Turns travel as text, such as `R2`.
 //! Times are milliseconds, and moments are Unix milliseconds.
+//!
+//! A cube may be put in any way round, so its letters can mean two things. Each field says which:
+//!
+//! - *The usual way*: held with white on top and green in front. U is white, R red, F green, D yellow,
+//!   L orange and B blue.
+//! - *Relative to the machine*: U is whatever color the upper center has, and so on. [`Orientation`]
+//!   says which color that is.
 
 use std::collections::BTreeMap;
 
@@ -24,8 +31,10 @@ api! {
     pub struct State {
         pub mode: Mode,
         pub machine: MachineStatus,
-        /// The last known cube. `None` until one has been read.
+        /// The last known cube, relative to the machine. `None` until one has been read.
         pub cube: Option<String>,
+        /// Which way round the cube is in the machine. `None` while unknown.
+        pub orientation: Option<Orientation>,
         pub run: Option<RunProgress>,
         pub waiting: Option<WaitingAction>,
         pub last_run: Option<RunSummary>,
@@ -33,6 +42,14 @@ api! {
         pub settings: Settings,
         pub calibration: Calibration,
         pub mock: Option<MockState>,
+    }
+
+    /// Which way round a cube is in the machine: the colors that point up and to the front, by their
+    /// usual letters.
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct Orientation {
+        pub up: Face,
+        pub front: Face,
     }
 
     pub struct Mode {
@@ -54,6 +71,8 @@ api! {
         pub square_known: bool,
         /// Why no run can start now. `None` when one can.
         pub blocked: Option<Problem>,
+        /// Something the user should know that doesn't stop a run.
+        pub notice: Option<Problem>,
         /// True until the red button has been tested today.
         pub stop_test_due: bool,
     }
@@ -69,26 +88,31 @@ api! {
     #[serde(tag = "kind", rename_all = "snake_case")]
     pub enum Action {
         Solve,
-        /// `cube` repeats a scramble that was previewed. Without it, a new one is picked.
+        /// `cube` is the picked scramble, the usual way. Leave it out to have one picked. To run one that
+        /// was previewed, send back the action of its plan.
         Scramble { cube: Option<String> },
         /// The result is a solved cube with `text` applied, whatever the cube looks like now.
         SetScramble { text: String },
+        /// `cube` is the usual way.
         SetState { cube: String },
         Pattern { id: String },
-        /// Do exactly these turns.
+        /// Do exactly these turns. `R` turns the motor on the machine's right, whatever its color.
         Turns { text: String },
         /// Read, solve and check in a loop. Stops at the first limit reached.
         Endurance { rounds: Option<u32>, minutes: Option<u32> },
     }
 
     pub struct Plan {
+        /// As it was asked for, and with the picked scramble filled in. Send it back to run this plan.
         pub action: Action,
-        /// The cube the plan starts from. `None` if it must be read first.
+        /// The cube the plan starts from, the usual way. `None` if it must be read first.
         pub start: Option<String>,
+        /// The result, the usual way.
         pub goal: Option<String>,
-        /// Turns grouped by what moves at the same time. Empty until the cube has been read.
+        /// Turns grouped by what moves at the same time, relative to the machine. Empty until the cube
+        /// has been read.
         pub steps: Vec<Vec<String>>,
-        /// The typical sequence from solved to the goal, for scrambles.
+        /// The typical sequence from solved to the goal, for scrambles. For a cube held the usual way.
         pub scramble: Option<String>,
         pub estimated_ms: Option<u32>,
         /// Such as how to hold the cube, if the typed turns rotated it.
@@ -98,6 +122,7 @@ api! {
     pub struct Pattern {
         pub id: String,
         pub name: String,
+        /// The usual way.
         pub cube: String,
     }
 
@@ -168,8 +193,13 @@ api! {
 
     pub struct RunDetail {
         pub summary: RunSummary,
+        /// Which way round the cube was in the machine. `None` if it wasn't known.
+        pub orientation: Option<Orientation>,
+        /// The usual way.
         pub start: Option<String>,
+        /// The usual way.
         pub goal: Option<String>,
+        /// Relative to the machine.
         pub steps: Vec<Vec<String>>,
         /// When each step finished, measured from the first movement.
         pub step_ms: Vec<u32>,
@@ -202,18 +232,19 @@ api! {
         pub id: i64,
         #[ts(type = "number")]
         pub at: i64,
-        /// All 54, in the same order as a cube's letters.
+        /// All 54, by their place in the machine, in the same order as a cube's letters.
         pub stickers: Vec<StickerReading>,
-        /// `None` if the stickers don't make a possible cube.
+        /// Relative to the machine. `None` if the stickers don't make a possible cube.
         pub cube: Option<String>,
         pub problem: Option<Problem>,
     }
 
     pub struct StickerReading {
+        /// The color itself by its usual letter, however the cube was put in.
         pub color: Option<Face>,
         /// Measured color after correction, 0 to 1.
         pub rgb: [f32; 3],
-        /// Distance to the reference colors U R F D L B.
+        /// Distance to white, red, green, yellow, orange and blue, however the cube was put in.
         pub distances: [f32; 6],
         pub confidence: f32,
         /// Behind a tip, and worked out from the rest of its corner.
@@ -233,7 +264,9 @@ api! {
     }
 
     pub struct StickerCorrection {
+        /// Place in the machine, like in [`Reading`].
         pub index: u8,
+        /// The color itself by its usual letter, like in [`StickerReading`].
         pub color: Face,
     }
 
@@ -262,7 +295,13 @@ api! {
         pub speed: f32,
         pub accel: f32,
         pub settle_ms: u16,
-        pub backoff_deg: f32,
+        /// How far to turn past square, because the face lags behind the motor. With zero here and in
+        /// `return_deg`, the values measured for the fitted tips are used.
+        #[serde(default)]
+        pub overshoot_deg: f32,
+        /// How far to come back after that, so that the tip stands square.
+        #[serde(default)]
+        pub return_deg: f32,
     }
 
     pub struct SettingDef {
@@ -303,6 +342,16 @@ api! {
     pub struct Calibration {
         pub steps: Vec<CalibrationStatus>,
         pub active: Option<CalibrationSession>,
+        /// What a profile uses whose own overshoot and return are both zero: the values measured for the
+        /// fitted tips, or the usual ones until they have been measured.
+        pub slack: Slack,
+    }
+
+    #[derive(Copy, PartialEq)]
+    pub struct Slack {
+        pub overshoot_deg: f32,
+        pub return_deg: f32,
+        pub measured: bool,
     }
 
     pub struct CalibrationStatus {
@@ -368,9 +417,14 @@ api! {
         pub heat_tripped: bool,
         pub stop_pressed: bool,
         pub power_on: bool,
-        /// The true cube in the machine, which the software never sees. `None` when empty.
+        /// The true cube in the machine, which the software never sees. `None` when empty. As in the rest of
+        /// the program, a letter stands for the face of the machine whose center has that color.
         pub cube: Option<String>,
-        pub loaded_wrong: bool,
+        /// The cube's own faces that lie up and in front, U for white and F for green.
+        pub up: Face,
+        pub front: Face,
+        /// The tips that are really on the motors.
+        pub tips: Tips,
         pub faults: Vec<MockFault>,
         pub speed: f32,
         pub scenario: Option<String>,
@@ -400,8 +454,12 @@ api! {
         /// Down and up are separate, so that holding works.
         Start { pressed: bool },
         TakeCube,
-        PutCube { scrambled: bool, wrong_way: bool },
+        /// `up` and `front` are the cube's own faces, U for white and F for green. What is left out is
+        /// picked at random.
+        PutCube { scrambled: bool, up: Option<Face>, front: Option<Face> },
         TurnByHand { text: String },
+        /// Swap the tips on all six motors. Doesn't change what the software believes is fitted.
+        FitTips { tips: Tips },
         Fault { fault: MockFault, on: bool },
         Speed { factor: f32 },
         Scenario { id: String },
@@ -423,9 +481,14 @@ api! {
         Machine(MachineStatus),
         Waiting(Option<WaitingAction>),
         Run(RunProgress),
+        /// `step` counts the finished steps. `cube` is relative to the machine, and empty while unknown.
         StepDone { #[ts(type = "number")] run: i64, step: u32, cube: String },
         RunEnded(RunSummary),
+        /// Relative to the machine.
         Cube(Option<String>),
+        /// Comes before any `reading` or `cube` that depends on it, and never during a run. A reading from
+        /// before no longer applies.
+        Orientation(Option<Orientation>),
         Reading(Reading),
         Settings(Settings),
         Calibration(Calibration),

@@ -10,6 +10,10 @@ export type MachineStatus = { link_up: boolean, top_camera_up: boolean, lower_ca
  */
 blocked: Problem | null, 
 /**
+ * Something the user should know that doesn't stop a run.
+ */
+notice: Problem | null, 
+/**
  * True until the red button has been tested today.
  */
 stop_test_due: boolean, };

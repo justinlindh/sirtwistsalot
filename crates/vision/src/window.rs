@@ -1,9 +1,10 @@
 //! Works out which part of each sticker its camera can see past the tips and motors.
 
 use twist_cube::Face;
+use twist_types::Tips;
 
-use crate::design;
-use crate::map::{Axes, Projection, seen_from_top};
+use crate::design::{self, TipShape};
+use crate::map::{Axes, Pose, Projection, moved, seen_from_top};
 
 /// Four corners on a face, in millimeters across and down from its middle.
 pub type Window = [[f32; 2]; 4];
@@ -16,33 +17,82 @@ const REACH: f32 = 6.6;
 /// Kept clear around everything that covers a face.
 const MARGIN: f32 = 1.0;
 /// Tips may stand this far off square.
-const TIP_TURN: f32 = 6.0;
+const TIP_TURN: f32 = 12.0;
 /// Smaller parts, in square millimeters, aren't worth reading.
 const SMALLEST: f32 = 12.0;
 
-/// The usable part of each of a face's nine stickers. `None` where too little can be seen, and for the
-/// center.
-///
-/// `lift` is how much further out the tip and motor stand than when they hold the cube.
-pub fn windows(face: Face, camera: &Projection, lift: f32) -> [Option<Window>; 9] {
-    let axes = Axes::of(face);
-    let eye = axes.locate(camera.position);
-    let shadows = [tip_shadow(eye, lift), mount_shadow(eye, lift)];
-    let opening = if seen_from_top(face) { Vec::new() } else { opening(&axes, eye) };
-    std::array::from_fn(|i| {
-        if i == 4 {
-            return None;
+/// What keeps a camera from seeing all of a face.
+pub struct Covers {
+    axes: Axes,
+    eye: [f32; 3],
+    /// Outlines on the face of what the tip and the motor hide.
+    shadows: [Polygon; 2],
+    /// Lines around what can be seen through the machine's opening.
+    opening: Vec<Line>,
+}
+
+impl Covers {
+    /// `lift` is how much further out the tip and motor stand than when they hold the cube.
+    pub fn new(face: Face, camera: &Projection, tips: Tips, lift: f32) -> Self {
+        let axes = Axes::of(face);
+        let eye = axes.locate(camera.position);
+        Covers {
+            shadows: [tip_shadow(eye, &design::tip(tips), lift), mount_shadow(eye, lift)],
+            opening: if seen_from_top(face) { Vec::new() } else { opening(&axes, eye) },
+            axes,
+            eye,
         }
-        let middle = [i % 3, i / 3].map(|n| (n as f32 - 1.0) * PITCH);
-        let mut seen = square(middle, REACH).to_vec();
-        for line in &opening {
-            seen = clip(&seen, *line);
-        }
-        for shadow in &shadows {
-            seen = outside(&seen, shadow);
-        }
-        (area(&seen) >= SMALLEST).then(|| four_corners(seen))
-    })
+    }
+
+    /// Where the line of sight to a place crosses the plane of the square face.
+    fn on_face(&self, place: [f32; 3]) -> [f32; 2] {
+        let [u, v, height] = self.axes.locate(place);
+        let k = self.eye[2] / (self.eye[2] - height);
+        [self.eye[0] + (u - self.eye[0]) * k, self.eye[1] + (v - self.eye[1]) * k]
+    }
+
+    /// Whether the camera sees a place on or near the face.
+    pub fn leave(&self, place: [f32; 3]) -> bool {
+        let at = self.on_face(place);
+        self.opening.iter().all(|line| side(*line, at) >= 0.0)
+            && self.shadows.iter().all(|shadow| !inside(shadow, at))
+    }
+
+    /// The usable part of each of the face's nine stickers, as places on the plane of the square face.
+    /// `None` where too little can be seen, and for the center.
+    pub fn windows(&self, face: Face, pose: &Pose) -> [Option<Window>; 9] {
+        std::array::from_fn(|i| {
+            if i == 4 {
+                return None;
+            }
+            let middle = [i % 3, i / 3].map(|n| (n as f32 - 1.0) * PITCH);
+            let corner = |[u, v]: [f32; 2]| {
+                self.on_face(moved(face.index() * 9 + i, self.axes.place(u, v, 0.0), pose))
+            };
+            let mut seen: Polygon = square(middle, REACH).map(corner).to_vec();
+            for line in &self.opening {
+                seen = clip(&seen, *line);
+            }
+            for shadow in &self.shadows {
+                seen = outside(&seen, shadow);
+            }
+            (area(&seen) >= SMALLEST).then(|| four_corners(seen))
+        })
+    }
+}
+
+fn side(line: Line, p: [f32; 2]) -> f32 {
+    line[0] * p[0] + line[1] * p[1] + line[2]
+}
+
+/// The line through two places, with its positive side to the right as drawn.
+fn through(a: [f32; 2], b: [f32; 2]) -> Line {
+    let (du, dv) = (b[0] - a[0], b[1] - a[1]);
+    [-dv, du, dv * a[0] - du * a[1]]
+}
+
+fn inside(shape: &[[f32; 2]], p: [f32; 2]) -> bool {
+    shape.iter().enumerate().all(|(i, a)| side(through(*a, shape[(i + 1) % shape.len()]), p) >= 0.0)
 }
 
 /// All of a sticker.
@@ -59,11 +109,10 @@ pub fn square([u, v]: [f32; 2], reach: f32) -> Window {
 type Line = [f32; 3];
 
 fn clip(shape: &[[f32; 2]], line: Line) -> Polygon {
-    let side = |p: [f32; 2]| line[0] * p[0] + line[1] * p[1] + line[2];
     let mut out = Vec::with_capacity(shape.len() + 1);
     for (i, a) in shape.iter().enumerate() {
         let b = shape[(i + 1) % shape.len()];
-        let (x, y) = (side(*a), side(b));
+        let (x, y) = (side(line, *a), side(line, b));
         if x >= 0.0 {
             out.push(*a);
         }
@@ -84,11 +133,10 @@ pub fn area(shape: &[[f32; 2]]) -> f32 {
 /// The largest part of a shape that lies beyond one edge of a shadow, and so surely outside all of it.
 fn outside(shape: &[[f32; 2]], shadow: &[[f32; 2]]) -> Polygon {
     // Shadows run clockwise as drawn, with down positive, so their inside is on the positive side.
-    let edges = shadow.iter().enumerate().map(|(i, a)| {
-        let b = shadow[(i + 1) % shadow.len()];
-        let (du, dv) = (b[0] - a[0], b[1] - a[1]);
-        clip(shape, [dv, -du, du * a[1] - dv * a[0]])
-    });
+    let edges = shadow
+        .iter()
+        .enumerate()
+        .map(|(i, a)| clip(shape, through(*a, shadow[(i + 1) % shadow.len()]).map(|c| -c)));
     edges.max_by(|a, b| area(a).total_cmp(&area(b))).unwrap_or_default()
 }
 
@@ -122,8 +170,8 @@ fn shadow(eye: [f32; 3], corners: &[[f32; 2]], heights: [f32; 2]) -> Polygon {
     hull(heights.iter().flat_map(|h| corners.iter().map(move |c| cast(*c, *h))).collect())
 }
 
-fn tip_shadow(eye: [f32; 3], lift: f32) -> Polygon {
-    let middle = design::TIP_HALF - design::TIP_RADIUS;
+fn tip_shadow(eye: [f32; 3], tip: &TipShape, lift: f32) -> Polygon {
+    let middle = tip.half - tip.radius;
     let mut corners = Vec::new();
     for turn in [-TIP_TURN, 0.0, TIP_TURN] {
         let (sin, cos) = turn.to_radians().sin_cos();
@@ -132,7 +180,7 @@ fn tip_shadow(eye: [f32; 3], lift: f32) -> Polygon {
             // The round edge, with the margin around it.
             for n in 0..16 {
                 let (sin, cos) = (n as f32 / 16.0 * std::f32::consts::TAU).sin_cos();
-                let radius = (design::TIP_RADIUS + MARGIN) * 1.02;
+                let radius = (tip.radius + MARGIN) * 1.02;
                 corners.push([u + radius * cos, v + radius * sin]);
             }
         }
@@ -217,11 +265,13 @@ mod tests {
     #[test]
     fn all_but_the_six_far_corners_have_a_window() {
         let cameras = cameras();
-        for face in Face::ALL {
-            let found = windows(face, &cameras[usize::from(seen_from_top(face))], 0.0);
+        for (face, tips) in Face::ALL.into_iter().flat_map(|f| [(f, Tips::Claw), (f, Tips::Corner)]) {
+            let camera = &cameras[usize::from(seen_from_top(face))];
+            let found = Covers::new(face, camera, tips, 0.0).windows(face, &[0.0; 6]);
             for (i, window) in found.iter().enumerate().filter(|(i, _)| *i != 4) {
                 let hidden = HIDDEN.contains(&(face.index() * 9 + i));
-                assert_eq!(window.is_none(), hidden, "{face:?} {i} {window:?}");
+
+                assert_eq!(window.is_none(), hidden, "{tips:?} {face:?} {i} {window:?}");
             }
         }
     }

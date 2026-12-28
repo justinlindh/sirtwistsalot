@@ -26,7 +26,8 @@ fn some_speed(rng: &mut StdRng) -> Speed {
         speed: rng.random_range(700.0..9000.0),
         accel: rng.random_range(8000.0..300_000.0),
         settle_ms: rng.random_range(0..40),
-        backoff_deg: if rng.random_bool(0.3) { rng.random_range(0.0..5.0) } else { 0.0 },
+        overshoot_deg: if rng.random_bool(0.3) { rng.random_range(0.0..15.0) } else { 0.0 },
+        return_deg: if rng.random_bool(0.3) { rng.random_range(0.0..15.0) } else { 0.0 },
     }
 }
 

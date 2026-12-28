@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { applyTurns, FACES, inverse, SOLVED, type Turn } from '../src/lib/cube/cube';
 import { checkCube, CORNERS, EDGES } from '../src/lib/cube/check';
 import { parseNotation, pretty, writeTurns } from '../src/lib/cube/notation';
-import { readScheme, USUAL } from '../src/lib/cube/scheme';
+import { schemeOf, toMachine, toUsual, USUAL, WAYS } from '../src/lib/cube/scheme';
 
 function turns(text: string): Turn[] {
   const p = parseNotation(text);
@@ -116,11 +116,34 @@ describe('possible cubes', () => {
   });
 });
 
-describe('color scheme', () => {
-  it('follows how the cube is loaded', () => {
-    expect(readScheme('white_green')).toEqual(USUAL);
-    expect(readScheme('UF')).toEqual(USUAL);
-    expect(readScheme(undefined)).toEqual(USUAL);
-    expect(readScheme('Yellow up, green front')).toEqual({ U: 'D', F: 'F', R: 'L', D: 'U', B: 'B', L: 'R' });
+describe('a cube held another way', () => {
+  const scramble = "R U2 F' L D B2 R' U L2";
+  it('has every color once, for all 24 ways', () => {
+    expect(new Set(WAYS.map((w) => w.up + w.front)).size).toBe(24);
+    for (const way of WAYS) expect(Object.values(schemeOf(way)).sort()).toEqual([...FACES].sort());
+    expect(schemeOf({ up: 'U', front: 'F' })).toEqual(USUAL);
+    expect(schemeOf({ up: 'D', front: 'F' })).toEqual({ U: 'D', F: 'F', R: 'L', D: 'U', B: 'B', L: 'R' });
+    // Unknown, or no real way to hold a cube.
+    expect(schemeOf(null)).toBe(USUAL);
+    expect(schemeOf({ up: 'U', front: 'D' })).toBe(USUAL);
+  });
+  it('converts there and back', () => {
+    const cube = after(scramble);
+    for (const way of WAYS) {
+      const s = schemeOf(way);
+      expect(toMachine(SOLVED, s)).toBe(SOLVED);
+      expect(checkCube(toMachine(cube, s))).toBeNull();
+      expect(toUsual(toMachine(cube, s), s)).toBe(cube);
+    }
+    expect(toUsual(cube, USUAL)).toBe(cube);
+  });
+  it('does the same turns by color as by side', () => {
+    // A turn of the machine's right motor is a turn of whichever color sits there.
+    for (const way of WAYS) {
+      const s = schemeOf(way);
+      const sides = turns(scramble);
+      const colors = sides.map((t) => ({ ...t, face: s[t.face] }));
+      expect(toUsual(applyTurns(SOLVED, sides), s), way.up + way.front).toBe(applyTurns(SOLVED, colors));
+    }
   });
 });

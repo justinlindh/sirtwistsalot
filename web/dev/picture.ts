@@ -3,6 +3,7 @@ import jpeg from 'jpeg-js';
 import type { CameraId } from '../src/lib/api/CameraId';
 import type { Face } from '../src/lib/api/Face';
 import { COLORS } from '../src/lib/cube/colors.ts';
+import { type Scheme, USUAL } from '../src/lib/cube/scheme.ts';
 import { AXES, faceOf, NORMALS, PLACES, type Vec } from '../src/lib/cube/cube.ts';
 
 export const WIDTH = 768;
@@ -76,7 +77,8 @@ export interface Look {
   noise: number;
 }
 
-export function draw(id: CameraId, cube: string | null, look: Look): Buffer {
+/** `cube` is relative to the machine, and `scheme` has the colors of its sides. */
+export function draw(id: CameraId, cube: string | null, look: Look, scheme: Scheme = USUAL): Buffer {
   const data = Buffer.alloc(WIDTH * HEIGHT * 4);
   const paint = (points: readonly Point[], color: Rgb, light: number) => {
     const px = points.map(([x, y]) => [x * WIDTH, y * HEIGHT] as const);
@@ -109,7 +111,7 @@ export function draw(id: CameraId, cube: string | null, look: Look): Buffer {
       paint(faceCorners(face), [22, 22, 22], LIGHT[face]);
       PLACES.forEach((_, i) => {
         if (faceOf(i) !== face) return;
-        const color = STICKER_RGB[cube[i] as Face];
+        const color = STICKER_RGB[scheme[cube[i] as Face]];
         paint(outline(i, 0.43), color, LIGHT[face]);
         if (HIDDEN.includes(i)) paint(outline(i, 0.56), [62, 62, 60], 1);
       });

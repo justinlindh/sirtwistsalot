@@ -9,14 +9,16 @@ import type { CalibrationStep } from '../src/lib/api/CalibrationStep';
 import type { CameraId } from '../src/lib/api/CameraId';
 import type { Statistics } from '../src/lib/api/Statistics';
 import { Machine, PATTERNS, Refusal, SCENARIOS, type Options } from './machine.ts';
+import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
 import { draw } from './picture.ts';
-import { SCHEMA } from './schema.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
   '.woff2': 'font/woff2',
 };
 
@@ -25,6 +27,8 @@ export interface StandIn {
   machine: Machine;
   /** How often each `POST` path was called, for tests. */
   posts: Map<string, number>;
+  /** Video streams that are open now. */
+  streams(): number;
   /** Cuts every connection and refuses new ones, as if the machine lost power. */
   setDown(down: boolean): void;
   close(): Promise<void>;
@@ -33,6 +37,7 @@ export interface StandIn {
 export async function serve(options: Options & { port?: number; pages?: string } = {}): Promise<StandIn> {
   const machine = new Machine(options);
   const posts = new Map<string, number>();
+  let streams = 0;
   let down = false;
   const http = createServer((req, res) => {
     if (down) {
@@ -78,20 +83,22 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if (is('GET', '/api/patterns')) return json(res, PATTERNS);
     if (is('POST', '/api/lights')) return done(res, () => machine.lights(body.seconds), await read(req));
 
-    if ((m = at(/^\/api\/cameras\/(top|lower)\/stream$/))) return stream(req, res, m[1] as CameraId);
+    if ((m = at(/^\/api\/cameras\/(top|lower)\/stream$/))) return stream(res, m[1] as CameraId);
     if ((m = at(/^\/api\/cameras\/(top|lower)\/last\/(short|long|merged)$/))) {
       const id = m[1] as CameraId;
-      if (machine.state().reading === null) throw new Refusal(404, 'no_reading', 'Nothing has been read yet.', 'Press Read now first.');
-      return picture(res, draw(id, machine.trueCube, exposure(m[2]!)));
+      const photo = machine.lastPhoto;
+      if (photo === null) throw new Refusal(404, 'no_reading', 'Nothing has been read yet.', 'Press Read now first.');
+      return picture(res, draw(id, photo.cube, exposure(m[2]!), schemeOf(photo.held)));
     }
     if ((m = at(/^\/api\/runs\/(\d+)\/pictures\/(top|lower)-(short|long)\.jpg$/))) {
       const run = machine.runs.find((r) => r.summary.id === Number(m![1]));
-      return picture(res, draw(m[2] as CameraId, run?.start ?? null, exposure(m[3]!)));
+      const scheme = schemeOf(run?.orientation);
+      return picture(res, draw(m[2] as CameraId, run?.start ? toMachine(run.start, scheme) : null, exposure(m[3]!), scheme));
     }
 
     if (is('GET', '/api/settings')) return json(res, machine.getSettings());
     if (is('PUT', '/api/settings')) return json(res, machine.saveSettings(JSON.parse(await read(req))));
-    if (is('GET', '/api/settings/schema')) return json(res, SCHEMA);
+    if (is('GET', '/api/settings/schema')) return json(res, machine.getSchema());
     if (is('GET', '/api/settings/versions')) return json(res, machine.versions.map(({ settings: _, ...v }) => v));
     if ((m = at(/^\/api\/settings\/versions\/(\d+)\/restore$/, 'POST'))) return json(res, machine.restoreSettings(Number(m[1])));
 
@@ -149,7 +156,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
 
   const exposure = (which: string) => ({ exposure: which === 'short' ? 0.45 : which === 'long' ? 1.7 : 1, noise: which === 'short' ? 22 : 10 });
 
-  function stream(req: IncomingMessage, res: ServerResponse, id: CameraId): void {
+  function stream(res: ServerResponse, id: CameraId): void {
     if (!machine.cameraUp(id)) throw new Refusal(503, 'camera_down', `The ${id} camera isn't answering.`, 'Check its cable.');
     res.writeHead(200, { 'content-type': 'multipart/x-mixed-replace; boundary=frame', 'cache-control': 'no-store' });
     const frame = () => {
@@ -157,8 +164,9 @@ export async function serve(options: Options & { port?: number; pages?: string }
         res.destroy();
         return;
       }
-      const bright = machine.has('dim_lights') ? 0.25 : machine.lightsOn ? 1 : 0.62;
-      const jpg = draw(id, machine.trueCube, { exposure: bright, noise: 14 });
+      // With the lights off, next to nothing can be seen.
+      const bright = !machine.lightsOn ? 0.05 : machine.has('dim_lights') ? 0.25 : 1;
+      const jpg = draw(id, machine.trueCube, { exposure: bright, noise: 14 }, machine.trueScheme);
       res.write(`--frame\r\ncontent-type: image/jpeg\r\ncontent-length: ${jpg.length}\r\n\r\n`);
       res.write(jpg);
       res.write('\r\n');
@@ -167,8 +175,11 @@ export async function serve(options: Options & { port?: number; pages?: string }
     // The browser shows a picture only once the next one begins.
     frame();
     const timer = setInterval(frame, 250);
-    req.on('close', () => clearInterval(timer));
-    res.on('close', () => clearInterval(timer));
+    streams++;
+    res.once('close', () => {
+      clearInterval(timer);
+      streams--;
+    });
   }
 
   function statistics(): Statistics {
@@ -210,6 +221,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
     machine,
     posts,
+    streams: () => streams,
     setDown(now) {
       down = now;
       if (down) cut();

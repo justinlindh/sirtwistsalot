@@ -24,6 +24,9 @@ export function reduce(state: State | null, event: Event): State | null {
       return { ...state, last_run: event.data, run: state.run?.id === event.data.id ? null : state.run };
     case 'cube':
       return { ...state, cube: event.data };
+    case 'orientation':
+      // What was read before belongs to a cube held another way.
+      return { ...state, orientation: event.data, reading: null };
     case 'reading':
       return { ...state, reading: event.data };
     case 'settings':

@@ -29,6 +29,64 @@ pub fn seen_from_top(face: Face) -> bool {
     matches!(face, Face::U | Face::L | Face::B)
 }
 
+/// How far each face stands from square, clockwise in degrees, in the order U R F D L B.
+pub type Pose = [f32; 6];
+
+/// A face further off square than this is between two positions, and not just loose.
+pub const FAR_OFF: f32 = 10.0;
+
+fn axis(face: Face) -> [i8; 3] {
+    twist_cube::place(face.index() * 9 + 4).normal
+}
+
+/// Whether a sticker's piece turns with a face.
+pub fn turns_with(sticker: usize, face: Face) -> bool {
+    let cubie = twist_cube::place(sticker).cubie;
+    let axis = axis(face);
+    (0..3).map(|i| cubie[i] * axis[i]).sum::<i8>() == 1
+}
+
+/// Turns a place clockwise around an axis, as seen from its tip. The axis must be of unit length.
+fn turned(place: V3, axis: V3, degrees: f32) -> V3 {
+    // That is backwards around the outward axis.
+    let (sin, cos) = (-degrees).to_radians().sin_cos();
+    let (across, along) = (cross(axis, place), dot(axis, place) * (1.0 - cos));
+    std::array::from_fn(|i| place[i] * cos + across[i] * sin + axis[i] * along)
+}
+
+/// Where a place on a sticker's piece is once the faces stand like this.
+///
+/// A piece that belongs to several loose faces turns a little with each of them, all at once.
+pub fn moved(sticker: usize, place: V3, pose: &Pose) -> V3 {
+    let mut loose = [0.0f32; 3];
+    let mut far = None;
+    for (face, degrees) in Face::ALL.into_iter().zip(pose).filter(|(f, _)| turns_with(sticker, *f)) {
+        if degrees.abs() > FAR_OFF {
+            far = Some((face, *degrees));
+        } else {
+            (0..3).for_each(|i| loose[i] += f32::from(axis(face)[i]) * degrees);
+        }
+    }
+    let total = dot(loose, loose).sqrt();
+    let place = if total > 0.0 { turned(place, loose.map(|c| c / total), total) } else { place };
+    // A face that is far off carries along the ones that are only loose.
+    far.map_or(place, |(face, degrees)| turned(place, axis(face).map(f32::from), degrees))
+}
+
+/// Whether the corners of a face that is far off stick out between a place and the camera.
+pub fn behind_corners(place: V3, eye: V3, pose: &Pose) -> bool {
+    Face::ALL.into_iter().zip(pose).filter(|(_, degrees)| degrees.abs() > FAR_OFF).any(|(face, degrees)| {
+        // Seen from the turned layer itself, which is a flat box then.
+        let axis = axis(face).map(f32::from);
+        let (from, to) = (turned(place, axis, -degrees), turned(eye, axis, -degrees));
+        (1..60).any(|n| {
+            let share = n as f32 / 60.0 * 0.4;
+            let p: V3 = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * share);
+            dot(p, axis) > CUBE_HALF / 3.0 && p.iter().all(|c| c.abs() < CUBE_HALF - 0.1)
+        })
+    })
+}
+
 /// Across, down and outward from the middle of a face, as seen from outside the cube.
 #[derive(Clone, Copy, Debug)]
 pub struct Axes {
@@ -211,6 +269,7 @@ pub mod tests {
             brightness: vec![1.0; 54],
             hidden: vec![],
             exposure_ratio: 8.0,
+            tips: Default::default(),
         }
     }
 
@@ -223,6 +282,7 @@ pub mod tests {
                 brightness: vec![],
                 hidden: vec![],
                 exposure_ratio: 8.0,
+                tips: Default::default(),
             };
             let aspect = 16.0 / 9.0;
             let mut camera = Projection::new(&any, top, &picture());

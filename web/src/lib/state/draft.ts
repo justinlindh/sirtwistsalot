@@ -26,6 +26,14 @@ export function toConfirm(defs: readonly SettingDef[], changed: readonly string[
   return defs.flatMap((d) => (d.confirm !== null && changed.includes(d.key) ? [{ label: d.label, reason: d.confirm }] : []));
 }
 
+/** Names of the saved profiles that the fitted tips can't use. */
+export function unusable(defs: readonly SettingDef[], saved: Settings): string[] {
+  const kind = defs.find((d) => d.key === 'motion.profile')?.kind;
+  if (kind?.type !== 'choice') return [];
+  const usable = kind.options.map((o) => o.value);
+  return saved.profiles.map((p) => p.name).filter((n) => !usable.includes(n) && n !== saved.values['motion.profile']);
+}
+
 /** A name that no profile has yet, such as `Careful 2`. */
 export function freeName(profiles: readonly Profile[], base: string): string {
   const stem = base.replace(/ \d+$/, '');

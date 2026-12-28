@@ -67,7 +67,8 @@ const BLINK_US: u64 = 250_000;
 const MAX_LIGHTS_MS: u32 = 120_000;
 const MAX_ARM_MS: u32 = 30 * 60 * 1000;
 const MAX_SETTLE_MS: u16 = 1_000;
-const MAX_BACKOFF_DEG: f32 = 10.0;
+/// For the overshoot and the return. Enough for all the slack that the tips can have.
+const MAX_OVERSHOOT_DEG: f32 = 20.0;
 
 /// The levels of the output pins. All false is safe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -337,6 +338,11 @@ impl Controller {
         self.shown = Some(shown);
         self.status_at = self.now;
         Some(FromPico::Status(status))
+    }
+
+    /// What the Pi has set. `None` since the last restart.
+    pub fn config(&self) -> Option<&Config> {
+        self.config.as_ref()
     }
 
     pub fn status(&self) -> Status {
@@ -636,11 +642,13 @@ impl Controller {
                 if self.link_lost {
                     return self.stop(StopReason::LinkLost);
                 }
-                let Speed { speed, accel, settle_ms, backoff_deg } = run.speed;
-                let backoff = if backoff_deg > 0.0 { backoff_deg.min(MAX_BACKOFF_DEG) } else { 0.0 };
+                let Speed { speed, accel, settle_ms, overshoot_deg, return_deg } = run.speed;
+                // Written so that NaN becomes zero.
+                let hold = |degrees: f32| if degrees > 0.0 { degrees.min(MAX_OVERSHOOT_DEG) } else { 0.0 };
+                let (overshoot, back) = (hold(overshoot_deg), hold(return_deg));
                 let drives = step.turns().map(|t| {
                     let quarters = i32::from(t.amount.quarters()) * forward(t.face);
-                    Drive::quarters(t.face.motor(), quarters, microsteps, backoff)
+                    Drive::quarters(t.face.motor(), quarters, microsteps).past(microsteps, overshoot, back)
                 });
                 let drives: heapless::Vec<Drive, 2> = drives.collect();
                 let settle_ms = settle_ms.min(MAX_SETTLE_MS);
@@ -649,7 +657,7 @@ impl Controller {
             }
             Some(Job::Jog { face, microsteps: far }) => {
                 let far = far * forward(*face);
-                let drive = Drive { motor: face.motor(), microsteps: far, backoff: 0 };
+                let drive = Drive { motor: face.motor(), microsteps: far, overshoot: 0, back: 0 };
                 (Movement::turn(microsteps, &[drive], Rate::SLOWEST, 0), None)
             }
         };

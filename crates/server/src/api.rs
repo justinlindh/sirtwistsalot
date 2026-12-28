@@ -18,7 +18,7 @@ use twist_machine::Backup;
 use twist_machine::problem::{busy, internal, problem};
 
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
-use crate::pictures::{Kind, jpeg};
+use crate::pictures::{Kind, from_files, jpeg};
 use crate::system::Order;
 use crate::{App, live, origin, report, web};
 
@@ -130,15 +130,18 @@ fn picture(bytes: Vec<u8>, keep: &'static str) -> Response {
 async fn last_picture(Shared(app): Ours, At((camera, kind)): At<(CameraId, Kind)>) -> Answer<Response> {
     let nothing =
         || problem("not_found", "The machine hasn't taken any pictures yet.", "Press Read now first.");
-    let frames = app.machine.frames().ok_or_else(nothing)?;
-    let bytes = blocking(move || {
-        let shots = match camera {
-            CameraId::Top => &frames.top,
-            CameraId::Lower => &frames.lower,
-        };
-        jpeg(shots, kind)
+    let bytes = blocking(move || match app.machine.frames() {
+        Some(frames) => {
+            let shots = if camera == CameraId::Top { &frames.top } else { &frames.lower };
+            jpeg(shots, kind).ok()
+        }
+        // Since a restart there were none, but the last run may have left some.
+        None => {
+            let name = if camera == CameraId::Top { "top" } else { "lower" };
+            app.store.last_pictures(name).and_then(|(short, long)| from_files(short, long, kind))
+        }
     });
-    Ok(picture(bytes.await?.map_err(|_| internal())?, "no-store"))
+    Ok(picture(bytes.await?.ok_or_else(nothing)?, "no-store"))
 }
 
 #[derive(Deserialize)]

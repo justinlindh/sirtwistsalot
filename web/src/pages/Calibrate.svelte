@@ -28,10 +28,10 @@
   async function send(f: () => Promise<void>) {
     if (busy) return;
     busy = true;
-    await app.try(f);
+    await app.act(f);
     busy = false;
   }
-  const corners = new Latest((c: Quads) => app.try(() => client.answerCalibration('cameras', { kind: 'corners', corners: c })));
+  const corners = new Latest((c: Quads) => app.act(() => client.answerCalibration('cameras', { kind: 'corners', corners: c })));
   const answer = (input: CalibrationInput) =>
     active &&
     send(async () => {

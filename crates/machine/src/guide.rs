@@ -8,25 +8,25 @@ use tokio::time::Instant;
 use twist_api::{
     CalibrationCheck, CalibrationInput, CalibrationSession, CalibrationStep, ChoiceOption, Profile, Settings,
 };
-use twist_cube::{Amount, Step, Turn};
+use twist_cube::{Amount, Cube, Step, Turn};
 use twist_motion::Limits;
-use twist_protocol::{LogLevel, Speed, ToPico};
-use twist_types::{Activity, Face};
-use twist_vision::{Picture, ReadingFrames};
+use twist_protocol::{LogLevel, ToPico};
+use twist_types::{Activity, Face, Tips};
+use twist_vision::{Picture, ReadingFrames, Unreadable};
 
+use crate::brains::Seen;
 use crate::calibration::{name, quad_is_sound};
 use crate::owner::{Halt, Owner, POWER_OFF_MV, POWER_ON_MV};
 use crate::problem::{self, problem, side};
-use crate::run::crooked;
+use crate::settings::Pace;
+use crate::square::{Verdict, judge};
 
 /// A step that nobody goes on with ends by itself, so that the machine can be used again.
 const PATIENCE: Duration = Duration::from_secs(600);
-/// Within this many degrees a tip counts as square while calibrating.
-const SQUARE: f32 = 1.0;
-const SQUARE_AFTER_A_TURN: f32 = 2.0;
 /// Lens positions to try, in dioptres.
 const FOCUS: std::ops::RangeInclusive<u32> = 3..=14;
-pub const MEASURED: &str = "Measured";
+const MEASURED: &str = "Measured";
+const MEASURED_CORNER: &str = "Measured, corner tips";
 
 type Guided = Result<String, Halt>;
 
@@ -81,7 +81,8 @@ impl Owner {
             Ok(text) => {
                 self.note(LogLevel::Info, format!("Calibration: {} done. {text}", name(step)));
                 let at = (self.clock)();
-                self.calibration.finish(step, at, text);
+                let tips = self.tips();
+                self.calibration.finish(step, tips, at, text);
             }
             Err(halt) => {
                 // Whatever was moving must not go on without a guide.
@@ -117,7 +118,7 @@ impl Owner {
         self.publish_calibration();
     }
 
-    fn say(&mut self, prompt: impl Into<String>, choices: Vec<ChoiceOption>) {
+    pub fn say(&mut self, prompt: impl Into<String>, choices: Vec<ChoiceOption>) {
         self.answers.clear();
         self.session(|s| (s.prompt, s.choices) = (prompt.into(), choices));
     }
@@ -163,7 +164,7 @@ impl Owner {
     }
 
     /// Asks until one of the offered choices comes back.
-    async fn choose(
+    pub async fn choose(
         &mut self,
         prompt: impl Into<String>,
         choices: Vec<ChoiceOption>,
@@ -181,7 +182,7 @@ impl Owner {
     }
 
     /// Makes sure that motors may move. Asks for a press of Start if needed.
-    async fn arm(&mut self, prompt: &str) -> Result<(), Halt> {
+    pub async fn arm(&mut self, prompt: &str) -> Result<(), Halt> {
         if self.tuning().arm_minutes == 0 {
             return Err(failed(
                 "arm_too_short",
@@ -255,7 +256,7 @@ impl Owner {
             loop {
                 self.arm("Take the cube out and close the lid. Then press Start on the machine.").await?;
                 self.say(format!("Watch the {} motor.", side(face)), Vec::new());
-                self.jog(face, 90.0).await?;
+                self.jog(face, self.microsteps(90.0)).await?;
                 let question = format!(
                     "Which way did the {} motor turn, looking at it from the cube's outside on that side?",
                     side(face)
@@ -294,61 +295,53 @@ impl Owner {
 
     // 3. Square
 
-    async fn error_of(&mut self, face: Face) -> Result<f32, Halt> {
-        let frames = self.photograph().await?;
-        self.tip_errors(&frames).await?[face.motor()].ok_or_else(|| {
-            failed(
-                "tip_not_seen",
-                format!("The cameras can't see the {} tip.", side(face)),
-                "Check that the lights come on and nothing is in the way.",
-            )
-        })
+    async fn guide_square(&mut self) -> Guided {
+        let tips = self.tips();
+        // What was measured before may no longer be true, so begin with the usual values.
+        let before = self.calibration.set_mut(tips).slack.take();
+        let result = self.find_every_square(tips).await;
+        if result.is_err() {
+            self.calibration.set_mut(tips).slack = before;
+        }
+        result
     }
 
-    async fn guide_square(&mut self) -> Guided {
-        self.list_checks(Face::MOTORS.map(|f| capital(&format!("{} tip", side(f)))));
-        let mut worst: f32 = 0.0;
+    /// With the cube inside, since only the cube pushes a tip over on its motor, and that is what shows
+    /// where the motor stands.
+    async fn find_every_square(&mut self, tips: Tips) -> Guided {
+        let labels = Face::MOTORS.map(|f| capital(&format!("{} tip", side(f))));
+        self.list_checks(labels.into_iter().chain(["Slack".into()]));
+        self.watch_stops = false;
+        let prompt = format!(
+            "Put in {}, any way round. Push the lever in and close the lid.",
+            problem::matching_cube(tips)
+        );
+        self.say(prompt, Vec::new());
+        self.until(|o| o.blocked().is_none()).await?;
+        self.arm("Press Start on the machine.").await?;
+        // First roughly, so that no face blocks its neighbors.
+        self.jog(Face::U, 0).await?;
+        for face in Face::MOTORS {
+            let tip = self.tip_of(face).await?;
+            self.jog(face, self.microsteps(-tip)).await?;
+        }
         for (i, face) in Face::MOTORS.into_iter().enumerate() {
-            self.arm("Take the cube out and close the lid. Then press Start on the machine.").await?;
+            self.arm("Press Start on the machine to go on.").await?;
             self.say(format!("Bringing the {} tip to square.", side(face)), Vec::new());
-            // Only a tip that its motor holds can be judged.
-            self.jog(face, 0.0).await?;
-            let mut error = self.error_of(face).await?;
-            for _ in 0..8 {
-                if error.abs() <= SQUARE {
-                    break;
-                }
-                self.jog(face, -error).await?;
-                error = self.error_of(face).await?;
-            }
-            if error.abs() > SQUARE {
-                return Err(failed(
-                    "square_not_found",
-                    format!("The {} tip doesn't come to square.", side(face)),
-                    "Check that the tip sits tight on the motor.",
-                ));
-            }
+            self.center_exactly(face).await?;
             self.send(ToPico::SetSquare { face }).await?;
-            for quarter in [90.0, -90.0] {
-                self.jog(face, quarter).await?;
-                let error = self.error_of(face).await?;
-                worst = worst.max(error.abs());
-                if error.abs() > SQUARE_AFTER_A_TURN {
-                    return Err(failed(
-                        "tip_not_square",
-                        format!(
-                            "After a quarter turn, the {} tip is {:.1}° from square.",
-                            side(face),
-                            error.abs()
-                        ),
-                        "Check that the tip sits tight, and that the motor current is set to 0.75 V.",
-                    ));
-                }
-            }
+            self.settle(face).await?;
             self.passed(i);
         }
-        self.send(ToPico::ConfirmSquare).await?;
-        Ok(format!("All six are square, within {worst:.1}°."))
+        self.confirm_square().await?;
+        let slack = if self.calibration.can_see() {
+            self.measure_slack(tips).await?
+        } else {
+            let usual = self.try_usual_slack().await?;
+            format!("{usual} Do this step again after the Cameras and Colors steps to measure it.")
+        };
+        self.passed(Face::MOTORS.len());
+        Ok(format!("All six are square. {slack}"))
     }
 
     // 4. Cameras
@@ -424,36 +417,39 @@ impl Owner {
     // 5. Colors
 
     async fn guide_colors(&mut self) -> Guided {
-        let orientation = self.tuning().orientation;
-        let color = |face| crate::orientation::color_name(orientation.color_at(face));
-        let prompt = format!(
-            "Put in a solved cube with {} up and {} to the front. Push the lever in and close the lid.",
-            color(Face::U),
-            color(Face::F)
-        );
+        let prompt = "Put in a solved cube, any way round. Push the lever in and close the lid.";
         self.choose(prompt, vec![option("ready", "Ready")]).await?;
         self.say("Learning the colors.", Vec::new());
         self.progress(0.3);
         let frames = self.photograph().await?;
-        let (reader, vision) = (self.reader.clone(), self.vision());
-        let (confidence, taken) = (self.tuning().min_confidence, frames.clone());
+        let (reader, vision, confidence) = (self.reader.clone(), self.vision(), self.tuning().min_confidence);
         let learned = self.think(move || {
-            let learned = reader.learn_colors(&taken, &vision)?;
-            let cube = reader.read(&taken, &learned, confidence).cube?;
-            Ok::<_, twist_vision::Unreadable>((learned, cube))
+            let learned = reader.learn_colors(&frames, &vision)?;
+            let mut watch = reader.watch();
+            watch.add(&frames, &learned);
+            let Seen::Cube(way) = watch.result() else { return Ok((learned, None)) };
+            let cube = reader.read(&frames, &learned, &way, confidence).cube?;
+            Ok::<_, Unreadable>((learned, Some((way, cube))))
         });
-        let (learned, cube) = learned.await?.map_err(|why| Halt::Failed(problem::unreadable(why, 1)))?;
-        if !cube.is_solved() {
-            return Err(failed(
+        let unsolved = || {
+            failed(
                 "not_solved",
                 "The cube in the machine doesn't look solved.",
-                "Put in a solved cube, the right way round, and start again.",
-            ));
+                "Put in a solved cube and start again.",
+            )
+        };
+        let (learned, seen) = learned.await?.map_err(|why| match why {
+            Unreadable::TooDark => Halt::Failed(problem::unreadable(why, 1)),
+            _ => unsolved(),
+        })?;
+        if seen.is_some_and(|(_, cube)| !cube.is_solved()) {
+            return Err(unsolved());
         }
-        self.calibration.learn(learned, &orientation);
-        self.set_cube(Some(cube));
-        if self.loop_closed() {
-            self.seen_loaded();
+        self.calibration.vision = learned;
+        self.odd_colors = false;
+        if let Some((way, cube)) = seen.filter(|_| self.loop_closed()) {
+            self.seen_loaded(way);
+            self.set_cube(Some(cube));
         }
         Ok("Six colors learned.".into())
     }
@@ -464,7 +460,11 @@ impl Owner {
         let tuning = self.tuning();
         let limits = Limits::for_tips(tuning.tips);
         self.watch_stops = false;
-        self.say("Put a cube in, push the lever in and close the lid.", Vec::new());
+        let prompt = format!(
+            "Put in {}, any way round. Push the lever in and close the lid.",
+            problem::matching_cube(tuning.tips)
+        );
+        self.say(prompt, Vec::new());
         self.until(|o| o.blocked().is_none()).await?;
         self.arm("Press Start on the machine. The cube will turn faster and faster.").await?;
         if self.status.is_some_and(|s| !s.square_known) {
@@ -486,22 +486,26 @@ impl Owner {
             self.arm("Press Start on the machine to go on.").await?;
             self.say(format!("Testing {speed:.0} °/s."), Vec::new());
             self.progress(i as f32 / rungs.len() as f32);
-            let asked = Speed {
+            let pace = Pace {
                 speed,
-                accel: accel_for(speed).min(limits.accel),
-                settle_ms: settle_for(speed),
-                backoff_deg: 0.0,
+                accel: accel_for(speed).clamp(200.0, limits.accel),
+                settle_ms: settle_for(speed, tuning.tips),
+                slack: tuning.pace().slack,
             };
-            let moved = self.perform_steps(&test, 0, asked).await;
-            self.motion = None;
-            moved?;
-            let (after, tips) = self.look_until_clear(None).await?;
-            if after.is_none() || after != before || crooked(&tips).is_some() {
-                self.note(LogLevel::Info, format!("The first miss came at {speed:.0} °/s."));
-                self.find_square().await?;
-                break;
+            match self.is_good_speed(&test, pace, before, tuning.tips).await {
+                Ok(true) => good = Some(speed),
+                Ok(false) => {
+                    self.note(LogLevel::Info, format!("The first miss came at {speed:.0} °/s."));
+                    self.find_square().await?;
+                    break;
+                }
+                // It showed what the limit is, so what was good before still counts.
+                Err(Halt::Failed(p)) if good.is_some() && matches!(&*p.code, "jam" | "tip_not_square") => {
+                    self.note(LogLevel::Warn, p.message);
+                    break;
+                }
+                Err(halt) => return Err(halt),
             }
-            good = Some(speed);
         }
         let Some(good) = good else {
             return Err(failed(
@@ -511,17 +515,22 @@ impl Owner {
             ));
         };
         let speed = (good * 0.7 / 10.0).round() * 10.0;
+        let name = match tuning.tips {
+            Tips::Claw => MEASURED,
+            Tips::Corner => MEASURED_CORNER,
+        };
         let profile = Profile {
-            name: MEASURED.into(),
+            name: name.into(),
             builtin: false,
             speed,
             accel: (accel_for(speed).clamp(200.0, limits.accel) / 100.0).round() * 100.0,
-            settle_ms: settle_for(speed),
-            backoff_deg: 0.0,
+            settle_ms: settle_for(speed, tuning.tips),
+            overshoot_deg: 0.0,
+            return_deg: 0.0,
         };
         self.watch_stops = false;
         let prompt = format!(
-            "The motors were good up to {good:.0} °/s. With a margin, that makes a profile of {speed:.0} °/s, called “{MEASURED}”."
+            "The motors were good up to {good:.0} °/s. With a margin, that makes a profile of {speed:.0} °/s, called “{name}”."
         );
         let choices = vec![
             option("use", "Save and use it"),
@@ -531,10 +540,10 @@ impl Owner {
         let choice = self.choose(prompt, choices).await?;
         if choice != "discard" {
             let mut new = Settings { version: self.settings.version + 1, ..self.settings.clone() };
-            new.profiles.retain(|p| p.name != MEASURED);
+            new.profiles.retain(|p| p.name != name);
             new.profiles.push(profile);
             if choice == "use" {
-                new.values.insert("motion.profile".into(), MEASURED.into());
+                new.values.insert("motion.profile".into(), name.into());
             }
             let (reply, saved) = oneshot::channel();
             self.use_settings(new, reply);
@@ -544,10 +553,33 @@ impl Owner {
         }
         Ok(format!("Good up to {good:.0} °/s."))
     }
+
+    /// Turns every face there and back, and looks if everything ended where it should.
+    async fn is_good_speed(
+        &mut self,
+        test: &[Step],
+        pace: Pace,
+        before: Option<Cube>,
+        tips: Tips,
+    ) -> Result<bool, Halt> {
+        // A jammed face can break a finger of a corner tip, so look after each turn.
+        let size = if tips == Tips::Corner { 1 } else { test.len() };
+        for part in test.chunks(size) {
+            let moved = self.perform_steps(part, 0, pace).await;
+            self.motion = None;
+            moved?;
+            if tips == Tips::Corner && self.check_step(&part[0]).await?.is_some() {
+                return Ok(false);
+            }
+        }
+        let (after, angles) = self.look_until_clear(None).await?;
+        Ok(after.is_some() && after == before && matches!(judge(&angles, None), Verdict::Fine))
+    }
 }
 
-fn settle_for(speed: f32) -> u16 {
-    (43_000.0 / speed).clamp(8.0, 350.0) as u16
+fn settle_for(speed: f32, tips: Tips) -> u16 {
+    let most = if tips == Tips::Corner { 80.0 } else { 350.0 };
+    (43_000.0 / speed).clamp(8.0, most) as u16
 }
 
 fn capital(text: &str) -> String {

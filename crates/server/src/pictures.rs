@@ -61,6 +61,23 @@ fn merge(shots: &Shots) -> Picture {
     Picture { width: shots.long.width, height: shots.long.height, rgb: rgb.into() }
 }
 
+/// The picture that was once written by [`jpeg`]. `None` if the file is damaged.
+fn decode(bytes: &[u8]) -> Option<Picture> {
+    let mut decoder = jpeg_decoder::Decoder::new(bytes);
+    let rgb = decoder.decode().ok()?;
+    let info = decoder.info().filter(|i| i.pixel_format == jpeg_decoder::PixelFormat::RGB24)?;
+    Some(Picture { width: info.width.into(), height: info.height.into(), rgb: rgb.into() })
+}
+
+/// One picture from the two that were stored.
+pub fn from_files(short: Vec<u8>, long: Vec<u8>, kind: Kind) -> Option<Vec<u8>> {
+    match kind {
+        Kind::Short => Some(short),
+        Kind::Long => Some(long),
+        Kind::Merged => jpeg(&Shots { short: decode(&short)?, long: decode(&long)? }, kind).ok(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

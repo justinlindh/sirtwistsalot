@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { Face } from '../api/Face';
   import type { MockFault } from '../api/MockFault';
   import type { MockScenario } from '../api/MockScenario';
   import type { MockState } from '../api/MockState';
   import { client } from '../client.ts';
+  import { COLOR_NAMES } from '../cube/colors.ts';
+  import { WAYS } from '../cube/scheme.ts';
   import { app } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
   import { hold } from './hold.ts';
@@ -26,6 +29,17 @@
     );
   });
 
+  /** Every way to put a cube in, by its colors. The empty one lets the mock pick. */
+  const ways = WAYS.map((w) => ({ key: w.up + w.front, ...w }));
+  let way = $state('');
+  const colors = (w: { up: Face; front: Face }) => `${COLOR_NAMES[w.up].toLowerCase()} up, ${COLOR_NAMES[w.front].toLowerCase()} in front`;
+  function put(scrambled: boolean) {
+    const w = ways.find((w) => w.key === way);
+    void app.mock({ kind: 'put_cube', scrambled, up: w?.up ?? null, front: w?.front ?? null });
+  }
+
+  const tipsInReach = $derived(mock.cube === null && !mock.lid_closed && !mock.lever_closed);
+
   const FAULTS: { label: string; fault: MockFault }[] = [
     { label: 'Stall Right', fault: { kind: 'stall_motor', face: 'R' } },
     { label: 'Trip driver', fault: { kind: 'driver_fault' } },
@@ -38,10 +52,20 @@
   const isOn = (fault: MockFault) =>
     mock.faults.some((f) => f.kind === fault.kind && (f.kind !== 'stall_motor' || fault.kind !== 'stall_motor' || f.face === fault.face));
 
-  const press = hold(
-    () => void app.mock({ kind: 'start', pressed: true }),
+  // The Pico takes a very short press for a bouncing contact, and a key can be that quick.
+  const SHORTEST_PRESS_MS = 100;
+  let pressedAt = 0;
+  async function letGo() {
+    await new Promise((resolve) => setTimeout(resolve, pressedAt + SHORTEST_PRESS_MS - performance.now()));
     // A lost release would leave the button down for good, so it is worth repeating.
-    () => void app.mock({ kind: 'start', pressed: false }).then((ok) => ok || app.mock({ kind: 'start', pressed: false })),
+    if (!(await app.mock({ kind: 'start', pressed: false }))) await app.mock({ kind: 'start', pressed: false });
+  }
+  const press = hold(
+    () => {
+      pressedAt = performance.now();
+      void app.mock({ kind: 'start', pressed: true });
+    },
+    () => void letGo(),
   );
 </script>
 
@@ -54,7 +78,8 @@
 
   <div class="body">
     <div class="start">
-      <button class={['press', { blink: app.state?.machine.ring.endsWith('_blink') }]} style:--color="var(--ring-{(app.state?.machine.ring ?? 'dark').replace('_blink', '')})" {@attach press}>
+      <!-- The click comes with letting go, after the press has had its answer. -->
+      <button data-keeps-message class={['press', { blink: app.state?.machine.ring.endsWith('_blink') }]} style:--color="var(--ring-{(app.state?.machine.ring ?? 'dark').replace('_blink', '')})" {@attach press}>
         START
       </button>
       <p class="muted small-text">Tap to solve.<br />Hold to scramble.</p>
@@ -78,16 +103,23 @@
         <button class="button small" aria-pressed={mock.power_on} onclick={() => app.mock({ kind: 'power', on: !mock.power_on })}>
           Power <b>{mock.power_on ? 'on' : 'off'}</b>
         </button>
+        <button class="button small" disabled={!tipsInReach} aria-describedby="tips-reach" onclick={() => app.mock({ kind: 'fit_tips', tips: mock.tips === 'claw' ? 'corner' : 'claw' })}>
+          Swap tips <b>{mock.tips}</b>
+        </button>
       </div>
+      {#if !tipsInReach}<p id="tips-reach" class="muted small-text">To swap the tips, take the cube out and leave everything open.</p>{/if}
     </fieldset>
 
     <fieldset>
-      <legend>Cube {mock.cube === null ? '(none)' : mock.loaded_wrong ? '(rotated)' : ''}</legend>
+      <legend>Cube: {mock.cube === null ? 'none' : colors(mock)}</legend>
       <div class="set">
         <button class="button small" disabled={mock.cube === null} onclick={() => app.mock({ kind: 'take_cube' })}>Take out</button>
-        <button class="button small" onclick={() => app.mock({ kind: 'put_cube', scrambled: false, wrong_way: false })}>Put in solved</button>
-        <button class="button small" onclick={() => app.mock({ kind: 'put_cube', scrambled: true, wrong_way: false })}>Put in scrambled</button>
-        <button class="button small" onclick={() => app.mock({ kind: 'put_cube', scrambled: true, wrong_way: true })}>Put in rotated</button>
+        <button class="button small" onclick={() => put(false)}>Put in solved</button>
+        <button class="button small" onclick={() => put(true)}>Put in scrambled</button>
+        <select aria-label="Which way round to put it in" bind:value={way}>
+          <option value="">Any way round</option>
+          {#each ways as w (w.key)}<option value={w.key}>{colors(w)}</option>{/each}
+        </select>
       </div>
       <form
         class="set"

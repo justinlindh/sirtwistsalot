@@ -76,7 +76,18 @@ impl Rate {
 
 /// Seconds to turn by `amount` from standstill to standstill, without the wait afterwards.
 pub fn turn_seconds(speed: f32, accel: f32, amount: Amount) -> f32 {
+    travel_seconds(speed, accel, 90.0 * f32::from(amount.quarters().unsigned_abs()))
+}
+
+/// The same with an overshoot and a return, as the Pico does it.
+pub fn full_turn_seconds(speed: f32, accel: f32, amount: Amount, overshoot_deg: f32, return_deg: f32) -> f32 {
     let degrees = 90.0 * f32::from(amount.quarters().unsigned_abs());
+    let back = return_deg.max(overshoot_deg);
+    let part = |degrees| travel_seconds(speed, accel, degrees);
+    part(degrees + overshoot_deg) + part(back) + part(back - overshoot_deg)
+}
+
+fn travel_seconds(speed: f32, accel: f32, degrees: f32) -> f32 {
     if speed * speed / accel <= degrees {
         degrees / speed + speed / accel
     } else {

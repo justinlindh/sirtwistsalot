@@ -13,6 +13,7 @@ import type { MockAction } from '../src/lib/api/MockAction';
 import type { MockFault } from '../src/lib/api/MockFault';
 import type { MockScenario } from '../src/lib/api/MockScenario';
 import type { MockState } from '../src/lib/api/MockState';
+import type { Orientation } from '../src/lib/api/Orientation';
 import type { Pattern } from '../src/lib/api/Pattern';
 import type { Plan } from '../src/lib/api/Plan';
 import type { Problem } from '../src/lib/api/Problem';
@@ -29,11 +30,12 @@ import type { State } from '../src/lib/api/State';
 import type { StickerCorrection } from '../src/lib/api/StickerCorrection';
 import type { StopReason } from '../src/lib/api/StopReason';
 import { checkCube } from '../src/lib/cube/check.ts';
+import { type Held, schemeOf, toMachine, toUsual, WAYS } from '../src/lib/cube/scheme.ts';
 import { COLOR_NAMES } from '../src/lib/cube/colors.ts';
 import { applyTurn, applyTurns, faceOf, FACES, inverse, isFace, OPPOSITE, SOLVED, writeTurn, type Turn } from '../src/lib/cube/cube.ts';
 import { parseNotation, writeTurns } from '../src/lib/cube/notation.ts';
 import { cameraOf, faceCorners, HIDDEN, outline, STICKER_RGB } from './picture.ts';
-import { defaults, PROFILES, SCHEMA, turnMs } from './schema.ts';
+import { CORNER, defaults, PROFILES, schema, SCHEMA, SLACK, turnMs } from './schema.ts';
 import { between, randomCube, solve } from './solver.ts';
 
 export class Refusal extends Error {
@@ -45,6 +47,8 @@ export class Refusal extends Error {
     this.problem = at === undefined ? { code, message, fix } : { code, message, fix, at };
   }
 }
+
+const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!;
 
 const problem = (code: string, message: string, fix: string | null = null): Problem => ({ code, message, fix });
 
@@ -107,6 +111,9 @@ export interface Options {
   /** Begins open and empty, with nothing calibrated. */
   fresh?: boolean;
   profile?: string;
+  /** How the first cube sits in the machine. White up and green in front if left out. */
+  held?: Held;
+  notice?: Problem;
 }
 
 export class Machine {
@@ -134,6 +141,18 @@ export class Machine {
   private startDownAt = 0;
   private holdReached = false;
   private stopTestDue = true;
+  /** How the cube really sits in the machine, and what the cameras made of it. */
+  private get held(): Held {
+    return { up: this.mockState.up, front: this.mockState.front };
+  }
+  private hold({ up, front }: Held): void {
+    this.mockState = { ...this.mockState, up, front };
+  }
+  private seen: Orientation | null = null;
+  /** What the last reading's pictures show. */
+  private photo: { cube: string; held: Held } | null = null;
+  private readonly lastProfile: Record<string, string> = { claw: 'Careful', corner: CORNER };
+  private readonly notice: Problem | null;
   private nextId = 1;
   private sentStatus = '';
 
@@ -146,11 +165,14 @@ export class Machine {
       stop_pressed: false,
       power_on: true,
       cube: fresh ? null : randomCube(),
-      loaded_wrong: false,
+      ...(options.held ?? WAYS[0]!),
+      tips: 'claw',
       faults: [],
       speed: options.speed ?? 1,
       scenario: null,
     };
+    this.seen = fresh ? null : this.held;
+    this.notice = options.notice ?? null;
     this.settings = {
       version: 1,
       values: { ...defaults(), 'motion.profile': options.profile ?? (fresh ? 'First run' : 'Careful') },
@@ -213,6 +235,7 @@ export class Machine {
       mode: { mock_motion: true, mock_cameras: true, version: '0.1.0' },
       machine: this.status(),
       cube: this.cube,
+      orientation: this.seen,
       run: this.active?.progress ?? null,
       waiting: this.waitingAction(),
       last_run: this.runs.find((r) => r.summary.part_of === null)?.summary ?? null,
@@ -228,8 +251,17 @@ export class Machine {
     return this.mockState.cube;
   }
 
+  /** The colors on the machine's sides, as they really are. */
+  get trueScheme() {
+    return schemeOf(this.held);
+  }
+
+  get lastPhoto() {
+    return this.reading && this.photo;
+  }
+
   get lightsOn(): boolean {
-    return this.lightsUntil > Date.now() || this.active?.progress.stage === 'read' || this.active?.progress.stage === 'check';
+    return this.lightsUntil > Date.now() || this.active !== null || this.session !== null;
   }
 
   has(kind: MockFault['kind']): boolean {
@@ -282,7 +314,6 @@ export class Machine {
     if (m.cube === null && !this.loop) return problem('empty', 'The machine is empty.', 'Put a cube in, then close the lever and the lid.');
     if (!this.loop) return problem('loop_open', 'The lid or lever is open.', 'Close both to start.');
     if (m.cube === null) return problem('empty', 'No cube was seen going in.', 'Open the lid and put one in.');
-    if (m.loaded_wrong) return problem('wrong_way', 'Red is up, but white should be.', 'Take the cube out and put it in with white up and green in front.');
     if (this.stopped?.needs_lid) {
       const why = STOPS[this.stopped.reason];
       if (this.stopped.reason === 'power_lost' && this.motorMv === 0) return problem('no_power', 'The motors have no power.', 'Release the red button, then open and close the lid.');
@@ -311,6 +342,7 @@ export class Machine {
       square_known: true,
       blocked: this.blocked(),
       stop_test_due: this.stopTestDue,
+      notice: this.notice,
     };
   }
 
@@ -323,6 +355,7 @@ export class Machine {
   }
 
   private mockChanged(): void {
+    this.lookAtCaps();
     this.emit({ event: 'mock', data: this.mockState });
     this.update();
     this.watchCutoffs();
@@ -427,6 +460,7 @@ export class Machine {
     }
   }
 
+  /** The result, the usual way. `start` is relative to the machine. */
   private goal(action: Action, start: string | null): string | null {
     switch (action.kind) {
       case 'solve':
@@ -441,7 +475,7 @@ export class Machine {
       case 'pattern':
         return PATTERNS.find((p) => p.id === action.id)!.cube;
       case 'turns':
-        return start && applyTurns(start, notation(action.text));
+        return start && toUsual(applyTurns(start, notation(action.text)), this.scheme);
     }
   }
 
@@ -461,13 +495,19 @@ export class Machine {
   }
 
   private stepMs(step: readonly Turn[], slower = 1): number {
-    return Math.max(...step.map((t) => turnMs(this.profile(), t.quarters, slower)));
+    return Math.max(...step.map((t) => turnMs(this.profile(), t.quarters, slower, this.slack)));
   }
 
+  /** The colors on the machine's sides, as far as the cameras have seen them. */
+  private get scheme() {
+    return schemeOf(this.seen);
+  }
+
+  /** `start` is relative to the machine, and `goal` the usual way. */
   private plan(action: Action, start: string | null, goal = this.goal(action, start)): Plan {
     let steps: Turn[][] = [];
     if (action.kind === 'turns') steps = this.group(notation(action.text));
-    else if (start !== null && goal !== null) steps = this.group(between(start, goal));
+    else if (start !== null && goal !== null) steps = this.group(between(start, toMachine(goal, this.scheme)));
     const scrambled = action.kind === 'scramble' || action.kind === 'set_state' || action.kind === 'pattern';
     let note: string | null = null;
     if (action.kind === 'set_scramble' || action.kind === 'turns') {
@@ -476,7 +516,7 @@ export class Machine {
     }
     return {
       action: action.kind === 'scramble' ? { kind: 'scramble', cube: goal } : action,
-      start,
+      start: start && toUsual(start, this.scheme),
       goal,
       steps: steps.map((s) => s.map(writeTurn)),
       scramble: scrambled && goal ? writeTurns(solve(goal).reverse().map(inverse)) : null,
@@ -569,6 +609,7 @@ export class Machine {
     };
     this.runs.unshift({
       summary,
+      orientation: this.seen,
       start: total.start,
       goal: total.goal,
       steps: total.steps,
@@ -627,7 +668,7 @@ export class Machine {
 
       stage('plan');
       goal ??= this.goal(action, known);
-      total.start ??= known;
+      total.start ??= toUsual(known, this.scheme);
       total.goal = goal;
       // After a wrong result, literal turns can't be repeated. The goal is what counts then.
       const plan = attempt === 1 ? this.plan(action, known, goal) : { ...this.plan({ kind: 'set_state', cube: goal! }, known, goal), action };
@@ -657,7 +698,7 @@ export class Machine {
       await this.pause(260, abort);
       this.takeReading();
       p.times.check_ms = Math.round(real() - t);
-      if (this.mockState.cube === goal) return;
+      if (goal !== null && this.mockState.cube === toMachine(goal, this.scheme)) return;
       if (attempt > Number(this.settings.values['run.retries'])) {
         throw new RunEnd('wrong', problem('wrong_result', `The cube still wasn't right after ${attempt} tries.`, 'Check that every tip grips its cap, then try a slower profile.'));
       }
@@ -678,11 +719,12 @@ export class Machine {
   private takeReading(): void {
     const cube = this.mockState.cube;
     if (cube === null) return;
+    this.photo = { cube, held: this.held };
     const dim = this.has('dim_lights');
     const wrong = new Set(this.mockState.faults.flatMap((f) => (f.kind === 'misread_sticker' ? [f.index] : [])));
     const misread = (f: Face): Face => (f === 'R' ? 'L' : f === 'L' ? 'R' : FACES[(FACES.indexOf(f) + 1) % 6]!);
     const stickers = [...cube].map((letter, i) => {
-      const real = letter as Face;
+      const real = this.trueScheme[letter as Face];
       const color = wrong.has(i) ? misread(real) : real;
       const base = STICKER_RGB[color];
       const rgb = base.map((v) => Math.min(1, Math.max(0, v / 255 + (Math.random() - 0.5) * 0.06))) as [number, number, number];
@@ -707,7 +749,8 @@ export class Machine {
   }
 
   private fileReading(reading: Reading): void {
-    const letters = reading.stickers.map((s) => s.color ?? '?').join('');
+    const side = Object.fromEntries(FACES.map((f) => [this.scheme[f], f])) as Record<Face, Face>;
+    const letters = reading.stickers.map((s) => (s.color ? side[s.color] : '?')).join('');
     const least = Number(this.settings.values['vision.min_confidence']);
     const unsure = reading.stickers.some((s) => !s.corrected && s.confidence < least);
     const impossible = letters.includes('?') ? null : checkCube(letters);
@@ -769,6 +812,10 @@ export class Machine {
     this.versions.unshift({ version: this.settings.version, saved_at: at, changed, settings: structuredClone(this.settings) });
   }
 
+  getSchema() {
+    return schema(this.settings);
+  }
+
   getSettings(): Settings {
     return this.settings;
   }
@@ -787,6 +834,12 @@ export class Machine {
     const old = this.settings;
     const changed = Object.keys(next.values).filter((k) => next.values[k] !== old.values[k]);
     if (JSON.stringify(next.profiles) !== JSON.stringify(old.profiles)) changed.push('profiles');
+    if (changed.includes('tips') && !changed.includes('motion.profile')) {
+      // Each kind of tip comes back with the profile last used with it.
+      this.lastProfile[String(old.values['tips'])] = String(old.values['motion.profile']);
+      next = { ...next, values: { ...next.values, 'motion.profile': this.lastProfile[String(next.values['tips'])]! } };
+      changed.push('motion.profile');
+    }
     this.settings = { ...next, version: old.version + 1 };
     this.saveVersion(changed);
     this.emit({ event: 'settings', data: this.settings });
@@ -805,6 +858,10 @@ export class Machine {
 
   // ---- Calibration ---------------------------------------------------------------------------
 
+  private get slack() {
+    return SLACK[String(this.settings.values['tips'])]!;
+  }
+
   calibration(): State['calibration'] {
     const done = (step: CalibrationStep) => this.steps.find((s) => s.step === step)!.done_at !== null;
     return {
@@ -817,6 +874,7 @@ export class Machine {
         return { ...s, blocked };
       }),
       active: this.session,
+      slack: this.slack,
     };
   }
 
@@ -843,7 +901,7 @@ export class Machine {
         this.watchCutoffs();
         break;
       case 'directions':
-        this.showSession({ ...base, prompt: `The ${MOTORS[0]} motor is turning slowly. Which way does it go, seen from outside the cube?`, choices: WAYS });
+        this.showSession({ ...base, prompt: `The ${MOTORS[0]} motor is turning slowly. Which way does it go, seen from outside the cube?`, choices: SENSES });
         break;
       case 'square':
         this.showSession({ ...base, prompt: 'Finding square for each motor. Keep the lid closed.', checks: MOTORS.map((m) => ({ label: m, passed: null })) });
@@ -916,7 +974,7 @@ export class Machine {
     }
     if (step === 'speed') {
       if (input.value === 'save') {
-        const profiles = [...this.settings.profiles.filter((p) => p.name !== 'Measured'), { name: 'Measured', builtin: false, speed: 1900, accel: 40_000, settle_ms: 20, backoff_deg: 0 }];
+        const profiles = [...this.settings.profiles.filter((p) => p.name !== 'Measured'), { name: 'Measured', builtin: false, speed: 1900, accel: 40_000, settle_ms: 20, overshoot_deg: 0, return_deg: 0 }];
         this.saveSettings({ ...this.settings, profiles });
       }
       this.finish('speed', input.value === 'save' ? 'Saved as “Measured”, 1900 °/s' : 'Suggested 1900 °/s');
@@ -948,16 +1006,23 @@ export class Machine {
       case 'start':
         return this.press(action.pressed);
       case 'take_cube':
-        this.open();
-        this.mockState = { ...this.mockState, cube: null, loaded_wrong: false };
+        this.reach();
+        this.mockState = { ...this.mockState, cube: null };
         this.forgetCube();
         break;
       case 'put_cube':
-        this.open();
-        this.mockState = { ...this.mockState, cube: action.scrambled ? randomCube() : SOLVED, loaded_wrong: action.wrong_way };
+        this.reach();
+        this.hold(pick(WAYS.filter((w) => (action.up ?? w.up) === w.up && (action.front ?? w.front) === w.front)));
+        this.mockState = { ...this.mockState, cube: action.scrambled ? randomCube() : SOLVED };
         this.forgetCube();
         break;
+      case 'fit_tips':
+        this.reach();
+        if (m.cube !== null) throw new Refusal(409, 'cube_inside', 'The cube is in the way of the tips.', 'Take it out first.');
+        this.mockState = { ...m, tips: action.tips };
+        break;
       case 'turn_by_hand':
+        this.reach();
         this.validate({ kind: 'turns', text: action.text });
         if (m.cube === null) throw new Refusal(409, 'empty', "There's no cube to turn.", 'Put one in first.');
         this.mockState = { ...m, cube: applyTurns(m.cube, notation(action.text)) };
@@ -987,6 +1052,12 @@ export class Machine {
     this.mockChanged();
   }
 
+  /** Hands get to the cube only with everything open. */
+  private reach(): void {
+    if (this.mockState.lid_closed) throw new Refusal(409, 'lid_closed', 'The lid is closed.', 'Open it to reach the cube.');
+    if (this.mockState.lever_closed) throw new Refusal(409, 'lever_closed', 'The lever holds the cube.', 'Pull it out first.');
+  }
+
   private open(): void {
     if (this.active) this.stop('loop_opened');
     this.cancelWaiting();
@@ -998,8 +1069,22 @@ export class Machine {
 
   private forgetCube(): void {
     this.reading = null;
+    this.setSeen(null);
     this.setCube(null);
     this.emit({ event: 'state', data: this.state() });
+    this.lookAtCaps();
+  }
+
+  private setSeen(seen: Orientation | null): void {
+    if (JSON.stringify(seen) === JSON.stringify(this.seen)) return;
+    this.seen = seen;
+    this.reading = null;
+    this.emit({ event: 'orientation', data: seen });
+  }
+
+  /** The cameras see how the cube sits once everything is closed. */
+  private lookAtCaps(): void {
+    if (this.loop && this.mockState.cube !== null) this.setSeen(this.held);
   }
 
   private setFault(fault: MockFault, on: boolean): void {
@@ -1017,8 +1102,9 @@ export class Machine {
     this.session = null;
     this.mockState = {
       ...this.mockState, lid_closed: true, lever_closed: true, heat_tripped: false, stop_pressed: false, power_on: true,
-      cube: randomCube(), loaded_wrong: false, faults: [],
+      cube: randomCube(), faults: [],
     };
+    this.hold(pick(WAYS));
     this.stopped = null;
     this.shown = null;
     this.forgetCube();
@@ -1070,7 +1156,9 @@ export class Machine {
       const action: Action = n % 3 === 1 ? { kind: 'scramble', cube: null } : n === 12 ? { kind: 'pattern', id: 'checkerboard' } : { kind: 'solve' };
       const start = randomCube();
       const goal = action.kind === 'solve' ? SOLVED : action.kind === 'pattern' ? PATTERNS[0]!.cube : randomCube();
-      const steps = this.group(between(start, goal, 2));
+      const orientation = n % 4 === 2 ? WAYS[9]! : WAYS[0]!;
+      const scheme = schemeOf(orientation);
+      const steps = this.group(between(toMachine(start, scheme), toMachine(goal, scheme), 2));
       const profile = PROFILES[n < 12 ? 0 : 1]!;
       let at = 0;
       const step_ms = steps.map((s) => Math.round((at += Math.max(...s.map((t) => turnMs(profile, t.quarters))) * (0.97 + Math.random() * 0.06))));
@@ -1088,6 +1176,7 @@ export class Machine {
           problem: bad ? (n % 2 ? STOPS.loop_opened : problem('wrong_result', "The cube still wasn't right after 3 tries.", 'Check that every tip grips its cap, then try a slower profile.')) : null,
           part_of: null,
         },
+        orientation,
         start,
         goal,
         steps: steps.slice(0, cut).map((s) => s.map(writeTurn)),
@@ -1105,7 +1194,7 @@ export class Machine {
 }
 
 const MOTORS = ['Right', 'Back', 'Left', 'Front', 'Up', 'Down'];
-const WAYS = [{ value: 'clockwise', label: 'Clockwise' }, { value: 'counterclockwise', label: 'Counterclockwise' }];
+const SENSES = [{ value: 'clockwise', label: 'Clockwise' }, { value: 'counterclockwise', label: 'Counterclockwise' }];
 
 const CUTOFFS: { label: string; prompt: string; seen: (now: { loop: boolean; mv: number }) => boolean }[] = [
   { label: 'Everything closed', prompt: 'Take the cube out. Then close the lever and the lid.', seen: (n) => n.loop && n.mv > 22_000 },

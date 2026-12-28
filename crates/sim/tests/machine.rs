@@ -1,8 +1,10 @@
 //! The mock's panel and scenarios, with the simplest possible program on the Pi.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::watch;
 use tokio::time::{Instant, sleep};
 use twist_api::{MockAction, MockFault};
 use twist_cube::{Amount, Cube, Step, Turn};
@@ -20,6 +22,8 @@ struct Mock {
     pico: Arc<MockPico>,
     machine: Arc<MockMachine>,
     log: Log,
+    /// The software's setting.
+    tips: watch::Sender<Tips>,
 }
 
 fn mock() -> Mock {
@@ -27,12 +31,20 @@ fn mock() -> Mock {
     let pico = MockPico::start(world.clone());
     let machine = MockMachine::start(world.clone(), pico.clone());
     let log = Log::default();
-    tokio::spawn(program(pico.clone(), log.clone()));
-    Mock { world, pico, machine, log }
+    let (tips, setting) = watch::channel(Tips::Claw);
+    tokio::spawn(program(pico.clone(), log.clone(), setting));
+    Mock { world, pico, machine, log, tips }
 }
 
+const TURNS: [Turn; 4] = [
+    Turn::new(Face::R, Amount::Cw),
+    Turn::new(Face::U, Amount::Cw),
+    Turn::new(Face::F, Amount::Cw),
+    Turn::new(Face::D, Amount::Cw),
+];
+
 /// Answers a press of Start with a few turns, and calls the result solved after a tap.
-async fn program(pico: Arc<MockPico>, log: Log) {
+async fn program(pico: Arc<MockPico>, log: Log, mut tips: watch::Receiver<Tips>) {
     let mut events = pico.events();
     let beat = pico.clone();
     tokio::spawn(async move {
@@ -41,10 +53,10 @@ async fn program(pico: Arc<MockPico>, log: Log) {
             sleep(Duration::from_millis(100)).await;
         }
     });
-    let greet = || async {
+    let greet = async |tips: Tips| {
         let _ = pico.send(ToPico::Hello { protocol: PROTOCOL_VERSION }).await;
         let config = Config {
-            tips: Tips::Claw,
+            tips,
             microsteps: 8,
             reversed: [false; 6],
             arm_ms: 300_000,
@@ -53,16 +65,28 @@ async fn program(pico: Arc<MockPico>, log: Log) {
         };
         let _ = pico.send(ToPico::Configure(config)).await;
     };
-    greet().await;
+    greet(Tips::Claw).await;
     let mut goal = Activity::Idle;
-    while let Ok(event) = events.recv().await {
+    loop {
+        let event = tokio::select! {
+            Ok(event) = events.recv() => event,
+            Ok(()) = tips.changed() => {
+                let new = *tips.borrow_and_update();
+                greet(new).await;
+                continue;
+            }
+        };
         match &event {
-            FromPico::HelloAck { .. } if pico.send(ToPico::Lights { ms: 0 }).await.is_err() => greet().await,
+            FromPico::HelloAck { .. } if pico.send(ToPico::Lights { ms: 0 }).await.is_err() => {
+                let set = *tips.borrow();
+                greet(set).await;
+            }
             FromPico::StartButton(press @ (Press::Tap | Press::Hold)) => {
                 goal = if *press == Press::Tap { Activity::Solved } else { Activity::Idle };
-                let speed = Speed { speed: 720.0, accel: 8000.0, settle_ms: 60, backoff_deg: 0.0 };
-                let steps =
-                    [Face::R, Face::U, Face::F, Face::D].map(|f| Step::single(Turn::new(f, Amount::Cw)));
+                let (overshoot_deg, return_deg) =
+                    if *tips.borrow() == Tips::Corner { (8.0, 11.5) } else { (3.5, 3.5) };
+                let speed = Speed { speed: 720.0, accel: 8000.0, settle_ms: 60, overshoot_deg, return_deg };
+                let steps = TURNS.map(Step::single);
                 let _ = pico.send(ToPico::Activity(Activity::Reading)).await;
                 let _ =
                     pico.send(ToPico::LoadRun { run: 1, speed, steps: steps.into_iter().collect() }).await;
@@ -154,7 +178,7 @@ async fn every_scenario_ends_as_it_says() {
         assert_eq!(mock.stop_reason(), reason, "{id}");
         assert_eq!((mock.safety(), mock.square_known()), (safety, known), "{id}");
     }
-    assert_eq!(MockMachine::scenarios().len(), 9);
+    assert_eq!(MockMachine::scenarios().len(), 10);
 }
 
 #[tokio::test(start_paused = true)]
@@ -182,17 +206,17 @@ async fn a_hand_on_the_panel_ends_a_scenario() {
 async fn every_control_changes_the_world() {
     let Mock { machine, world, pico, log, .. } = mock();
     let act = |a| machine.act(a).unwrap();
-    act(MockAction::PutCube { scrambled: false, wrong_way: true });
+    let put = |scrambled, up, front| MockAction::PutCube { scrambled, up, front };
+    act(put(false, Some(Face::R), Some(Face::D)));
     let loaded = world.snapshot();
-    assert_eq!((loaded.cube, loaded.loaded_wrong), (Some(Cube::solved()), true));
-    act(MockAction::PutCube { scrambled: true, wrong_way: false });
+    assert_eq!((loaded.cube, loaded.up, loaded.front), (Some(Cube::solved()), Face::R, Face::D));
+    act(put(true, None, None));
     assert!(world.lock().cube.is_some_and(|c| !c.is_solved()));
-    assert!(!world.lock().loaded_wrong);
     act(MockAction::TakeCube);
     assert_eq!(world.lock().cube, None);
 
     act(MockAction::Lid { closed: true });
-    let refused = machine.act(MockAction::PutCube { scrambled: false, wrong_way: false }).unwrap_err();
+    let refused = machine.act(put(false, None, None)).unwrap_err();
     assert_eq!(refused.code, "lid_closed");
     act(MockAction::Lever { closed: true });
     act(MockAction::Heat { tripped: true });
@@ -243,4 +267,89 @@ async fn the_page_hears_of_turns_as_they_happen() {
     }
     // Empty or loaded, then one more after each of the four turns.
     assert!(cubes.len() >= 5, "{}", cubes.len());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cube_goes_in_any_way_round() {
+    let mock = mock();
+    let put = |up, front| mock.machine.act(MockAction::PutCube { scrambled: true, up, front });
+    let mut seen = HashSet::new();
+    for _ in 0..1000 {
+        put(None, None).unwrap();
+        let world = mock.world.snapshot();
+        assert!(world.up != world.front && world.up != world.front.opposite());
+        seen.insert((world.up, world.front));
+    }
+    assert_eq!(seen.len(), 24);
+    for _ in 0..50 {
+        put(Some(Face::B), None).unwrap();
+        assert_eq!(mock.world.snapshot().up, Face::B);
+    }
+    assert_eq!(mock.machine.state().borrow().up, Face::B);
+    for front in [Face::U, Face::D] {
+        assert_eq!(put(Some(Face::U), Some(front)).unwrap_err().code, "bad_orientation");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn tips_are_swapped_only_in_an_open_and_empty_machine() {
+    let Mock { machine, world, .. } = mock();
+    let act = |a| machine.act(a).unwrap();
+    let fit = |tips| machine.act(MockAction::FitTips { tips });
+    let fitted = || (world.snapshot().tips, world.snapshot().play);
+    act(MockAction::PutCube { scrambled: false, up: None, front: None });
+    assert_eq!(fit(Tips::Corner).unwrap_err().code, "cube_inside");
+    act(MockAction::TakeCube);
+    act(MockAction::Lever { closed: true });
+    assert_eq!(fit(Tips::Corner).unwrap_err().code, "lever_closed");
+    act(MockAction::Lid { closed: true });
+    assert_eq!(fit(Tips::Corner).unwrap_err().code, "lid_closed");
+    assert_eq!(fitted(), (Tips::Claw, 7.0));
+    act(MockAction::Lid { closed: false });
+    act(MockAction::Lever { closed: false });
+    fit(Tips::Corner).unwrap();
+    assert_eq!(fitted(), (Tips::Corner, 11.0));
+    assert_eq!(machine.state().borrow().tips, Tips::Corner);
+    fit(Tips::Claw).unwrap();
+    assert_eq!(fitted(), (Tips::Claw, 7.0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn corner_tips_solve_an_ordinary_cube_once_the_software_knows() {
+    let mock = mock();
+    mock.machine.act(MockAction::Scenario { id: "corner_tips".into() }).unwrap();
+    sleep(Duration::from_secs(5)).await;
+    let waiting = mock.world.snapshot();
+    assert_eq!((waiting.tips, waiting.cube), (Tips::Corner, None), "it waits for the setting");
+    mock.tips.send(Tips::Corner).unwrap();
+    sleep(Duration::from_secs(1)).await;
+    let before = mock.world.snapshot().cube.expect("a cube goes in");
+    while mock.machine.state().borrow().scenario.is_some() {
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(mock.finished(), 1);
+    assert_eq!(mock.pico.status().unwrap().ring, Ring::Green);
+    let world = mock.world.snapshot();
+    assert_eq!((world.cube, world.jams), (Some(before.turned(TURNS)), 0));
+
+    // Whatever is on the motors, a demo starts with the tips that the software believes in.
+    mock.play("demo").await;
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!((mock.finished(), mock.world.snapshot().jams), (2, 0));
+    mock.tips.send(Tips::Claw).unwrap();
+    sleep(Duration::from_secs(1)).await;
+    mock.play("demo").await;
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!((mock.finished(), mock.world.snapshot().tips), (3, Tips::Claw));
+}
+
+#[tokio::test(start_paused = true)]
+async fn turning_by_hand_reads_turns_as_people_write_them() {
+    let Mock { machine, world, .. } = mock();
+    let turn = |text: &str| machine.act(MockAction::TurnByHand { text: text.into() });
+    assert_eq!(turn("R").unwrap_err().code, "no_cube");
+    machine.act(MockAction::PutCube { scrambled: false, up: None, front: None }).unwrap();
+    turn("R U F D").unwrap();
+    assert_eq!(world.snapshot().cube, Some(Cube::solved().turned(TURNS)));
+    assert_eq!(turn("R Q").unwrap_err().code, "bad_turns");
 }

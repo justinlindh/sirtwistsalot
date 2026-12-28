@@ -33,7 +33,7 @@ const DISCHARGE_OFF_S: f64 = 10.0;
 /// A driver forgets its phase below this.
 const DRIVER_RESET_V: f64 = 6.0;
 
-/// How long a tip takes to answer when the motors go on.
+/// How long a motor takes to answer when the motors go on.
 const INERTIA_US: u64 = 300;
 const FLASH_WRITE_US: u64 = 3_000;
 
@@ -42,19 +42,34 @@ const TICK_OFF_US: u64 = 500;
 
 const DEGREES_PER_UNIT: f32 = STEP_DEGREES / UNITS_PER_STEP as f32;
 /// A face closer to a quarter turn than this counts as turned.
-const TURNED_DEGREES: f32 = 10.0;
+const TURNED: i32 = degrees(10.0);
 
-/// The driver phase at which each tip is square. A matter of how the tip was fitted to its shaft.
-const SQUARE_PHASES: [i32; 6] = [20, 96, 4, 64, 120, 36];
+/// A finger of a corner tip that stands further from square than this touches the layers beside its own.
+const FINGER_REACH: i32 = degrees(2.5);
+/// A layer that is off by this much still comes into line when a face beside it turns, since the pieces have
+/// rounded edges. Beyond that they catch.
+const LINING_UP: i32 = degrees(5.0);
+/// Fingers jump off their corners when they are pushed harder than this, in degrees per second squared.
+const CORNER_TIP_ACCEL: f32 = 12_000.0;
+
+/// The driver phase at which each tip is square. Every tip sits a little differently on its shaft.
+const fn square_phases(tips: Tips) -> [i32; 6] {
+    match tips {
+        Tips::Claw => [20, 96, 4, 64, 120, 36],
+        Tips::Corner => [48, 60, 20, 100, 104, 0],
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Motor {
     /// The driver's place in the electrical cycle. Zero is home.
     driver: i32,
-    /// Where the tip stands, in units, positive with DIR high. Square is at every quarter turn.
-    tip: i32,
+    /// Where the hub stands, in units, positive with DIR high. Square is at every quarter turn.
+    hub: i32,
     /// Lost its place in this movement.
     lost: bool,
+    /// Ran into a neighbor in this movement.
+    jammed: bool,
 }
 
 struct Playing {
@@ -82,6 +97,8 @@ pub struct Board {
     now: u64,
     volts: f64,
     motors: [Motor; 6],
+    /// The tips that the angles in `motors` belong to.
+    fitted: Tips,
     flash: Option<[u8; Saved::BYTES]>,
     /// `None` while unplugged.
     chip: Option<Chip>,
@@ -96,15 +113,17 @@ impl Board {
             now: 0,
             volts: 0.0,
             motors: [Motor::default(); 6],
+            fitted: Tips::default(),
             flash: None,
             chip: None,
             to_pi: Vec::new(),
         };
         let world = board.world.snapshot();
         for (i, m) in board.motors.iter_mut().enumerate() {
-            m.tip = (tip_degrees(&world, i) / DEGREES_PER_UNIT).round() as i32 * way(&world, i);
+            m.hub = units(world.turning[i] + world.tip_error[i]) * way(&world, i);
         }
-        board.store_square(Tips::default());
+        board.fitted = world.tips;
+        board.store_square(world.tips);
         board.advance(0);
         board
     }
@@ -119,6 +138,13 @@ impl Board {
         self.chip.as_ref().map(|c| c.controller.status())
     }
 
+    /// The tips that the software believes are fitted, or did before the plug was pulled.
+    pub fn believed_tips(&self) -> Tips {
+        let told = self.chip.as_ref().and_then(|c| c.controller.config()).map(|c| c.tips);
+        let saved = || self.flash.and_then(|f| Saved::from_bytes(&f)).map(|s| s.tips);
+        told.or_else(saved).unwrap_or_default()
+    }
+
     /// Flash as it leaves the factory. Takes effect at the next power-up.
     pub fn erase_flash(&mut self) {
         self.flash = None;
@@ -126,18 +152,19 @@ impl Board {
 
     /// Puts every tip square and stores its phase, as after calibration. Takes effect at the next power-up.
     pub fn set_up_again(&mut self) {
-        let tips = self.flash.and_then(|f| Saved::from_bytes(&f)).map_or(Tips::default(), |s| s.tips);
-        self.motors.iter_mut().for_each(|m| m.tip = 0);
+        self.motors.iter_mut().for_each(|m| m.hub = 0);
         let mut world = self.world.lock();
         world.turning = [0.0; 6];
         world.tip_error = [0.0; 6];
+        let tips = world.tips;
         drop(world);
+        self.fitted = tips;
         self.store_square(tips);
     }
 
     fn store_square(&mut self, tips: Tips) {
         let saved = Saved {
-            phase: SQUARE_PHASES.map(|p| p as u8),
+            phase: square_phases(tips).map(|p| p as u8),
             stored: [true; 6],
             odd: [false; 6],
             square: true,
@@ -183,6 +210,7 @@ impl Board {
 
     fn tick(&mut self, world: &mut World, us: u64) {
         self.now += us;
+        self.fit(world);
         self.power(world, us as f64 / 1e6);
         if !world.power_on {
             self.unplug(world);
@@ -222,6 +250,20 @@ impl Board {
         {
             self.flash = Some(saved.to_bytes());
             self.with_chip(world, |c| c.controller.saved(now, true));
+        }
+    }
+
+    /// Other tips on the same shafts. Each goes on as near to square as its shaft allows.
+    fn fit(&mut self, world: &mut World) {
+        if self.fitted == world.tips {
+            return;
+        }
+        let (old, new) = (square_phases(self.fitted), square_phases(world.tips));
+        self.fitted = world.tips;
+        for (i, m) in self.motors.iter_mut().enumerate() {
+            m.hub += old[i] - new[i];
+            world.tip_error[i] = 0.0;
+            world.turning[i] = from_square(m.hub * way(world, i)) as f32 * DEGREES_PER_UNIT;
         }
     }
 
@@ -307,15 +349,12 @@ impl Board {
 
     /// Finds motors that won't be able to follow.
     fn judge(&mut self, world: &World, movement: &Movement) {
-        for (i, face) in Face::MOTORS.into_iter().enumerate() {
-            let too_fast = movement.rate().is_some_and(|r| r.accel() > world.slip_accel);
-            // A layer that isn't square blocks every face next to it.
-            let blocked = world.cube.is_some()
-                && Face::MOTORS.into_iter().enumerate().any(|(j, other)| {
-                    other != face && other != face.opposite() && world.turning[j].abs() > TURNED_DEGREES
-                });
-            self.motors[i].lost = movement.rate().is_some() && (too_fast || blocked);
-        }
+        let most = match world.tips {
+            Tips::Claw => world.slip_accel,
+            Tips::Corner => world.slip_accel.min(CORNER_TIP_ACCEL),
+        };
+        let too_fast = movement.rate().is_some_and(|r| r.accel() > most);
+        self.motors.iter_mut().for_each(|m| (m.lost, m.jammed) = (too_fast, false));
     }
 
     /// The pulses up to now.
@@ -325,14 +364,13 @@ impl Board {
         if let Some(p) = &mut chip.playing {
             let units = UNITS_PER_STEP / i32::from(p.movement.microsteps());
             for (i, track) in p.tracks.iter_mut().enumerate() {
-                let m = &mut self.motors[i];
-                m.lost |= world.has(&MockFault::StallMotor { face: Face::MOTORS[i] });
+                self.motors[i].lost |= world.has(&MockFault::StallMotor { face: Face::MOTORS[i] });
                 while let Some(pulse) = track.next_if(|x| p.began + x.at_ns / 1000 <= now) {
                     p.pulses[i] += 1;
                     let by = if pulse.dir_high { units } else { -units };
-                    m.driver = (m.driver + by).rem_euclid(CYCLE_UNITS);
-                    if chip.settled && !m.lost {
-                        turn_tip(world, m, i, by);
+                    self.motors[i].driver = (self.motors[i].driver + by).rem_euclid(CYCLE_UNITS);
+                    if chip.settled && !self.motors[i].lost {
+                        turn_hub(world, &mut self.motors, i, by);
                     }
                 }
             }
@@ -343,50 +381,41 @@ impl Board {
         }
     }
 
-    /// Each tip goes to the nearest place where its driver's field holds it.
+    /// Each hub goes to the nearest place where its driver's field holds it.
     fn settle(&mut self, world: &mut World) {
-        for (i, m) in self.motors.iter_mut().enumerate() {
+        let square = square_phases(self.fitted);
+        for i in 0..6 {
+            let m = self.motors[i];
             let half = CYCLE_UNITS / 2;
-            let away = (m.driver - SQUARE_PHASES[i] - m.tip + half).rem_euclid(CYCLE_UNITS) - half;
+            let away = (m.driver - square[i] - m.hub + half).rem_euclid(CYCLE_UNITS) - half;
             if away != 0 && !world.has(&MockFault::StallMotor { face: Face::MOTORS[i] }) {
-                turn_tip(world, m, i, away);
+                turn_hub(world, &mut self.motors, i, away);
             }
-            m.lost = false;
+            self.motors[i].lost = false;
         }
         self.commit(world);
     }
 
     /// Applies faces that have arrived at a quarter turn to the cube.
     fn commit(&self, world: &mut World) {
-        for (i, m) in self.motors.iter().enumerate() {
-            // Taken from the motor, since the sum of many small angles isn't exact. The tip looks the same
-            // after every quarter turn, so the sum only says how many there were.
-            let tip = (m.tip * way(world, i)).rem_euclid(QUARTER_UNITS) as f32 * DEGREES_PER_UNIT;
-            let face = tip - world.tip_error[i];
-            let angle = face + ((world.turning[i] - face) / 90.0).round() * 90.0;
-            let quarters = (angle / 90.0).round();
-            let off = angle - quarters * 90.0;
-            if off.abs() > TURNED_DEGREES {
-                world.turning[i] = angle;
+        for (i, face) in Face::MOTORS.into_iter().enumerate() {
+            let turned = units(world.turning[i]);
+            let off = from_square(turned);
+            if off.abs() > TURNED {
                 continue;
             }
-            world.turning[i] = off;
-            let amount = match (quarters as i32).rem_euclid(4) {
+            world.turning[i] = off as f32 * DEGREES_PER_UNIT;
+            let amount = match ((turned - off) / QUARTER_UNITS).rem_euclid(4) {
                 1 => Amount::Cw,
                 2 => Amount::Half,
                 3 => Amount::Ccw,
                 _ => continue,
             };
             if let Some(cube) = &mut world.cube {
-                cube.turn(Turn::new(Face::MOTORS[i], amount));
+                cube.turn(Turn::new(face, amount));
             }
         }
     }
-}
-
-/// Clockwise from square, of the tip itself.
-fn tip_degrees(world: &World, motor: usize) -> f32 {
-    world.turning[motor] + world.tip_error[motor]
 }
 
 /// 1 if DIR high turns this motor clockwise.
@@ -394,9 +423,93 @@ fn way(world: &World, motor: usize) -> i32 {
     if world.wired_backwards[motor] { -1 } else { 1 }
 }
 
-fn turn_tip(world: &mut World, motor: &mut Motor, i: usize, units: i32) {
-    motor.tip += units;
-    world.turning[i] += (units * way(world, i)) as f32 * DEGREES_PER_UNIT;
+const fn degrees(degrees: f32) -> i32 {
+    (degrees / DEGREES_PER_UNIT) as i32
+}
+
+/// The world's angles are always whole units, so sums of them stay exact.
+fn units(degrees: f32) -> i32 {
+    (degrees / DEGREES_PER_UNIT).round() as i32
+}
+
+/// From the nearest quarter turn, in units.
+fn from_square(units: i32) -> i32 {
+    let half = QUARTER_UNITS / 2;
+    (units + half).rem_euclid(QUARTER_UNITS) - half
+}
+
+/// Keeps `it` within half the `play` of what it sits in. If it got further off by other means, as a cube may
+/// when it's put in, it stays at most that far off.
+fn within(it: i32, base: i32, was_off: i32, play: i32) -> i32 {
+    let half = play / 2;
+    it.clamp(base + was_off.min(-half), base + was_off.max(half))
+}
+
+/// Turns a motor's hub. The hub takes the tip along once the slack between them is used up, or before if the
+/// ring carries it, and the tip does the same with the face. Friction holds whatever isn't pushed.
+///
+/// A motor that pushes against a blocked face stops there and loses its place.
+fn turn_hub(world: &mut World, motors: &mut [Motor; 6], i: usize, by: i32) {
+    let way = way(world, i);
+    let by = by * way;
+    let (play, hub_play) = (units(world.play), units(world.hub_play));
+    let face = units(world.turning[i]);
+    let on_face = units(world.tip_error[i]);
+    let tip = face + on_face;
+    let on_hub = from_square(tip - motors[i].hub * way);
+    // On the same turn as the tip.
+    let mut hub = tip - on_hub + by;
+
+    let mut new_tip = tip;
+    if world.ring_carries {
+        new_tip += by;
+        if world.cube.is_some() {
+            new_tip = within(new_tip, face, on_face, play);
+        }
+    }
+    new_tip = within(new_tip, hub, on_hub, hub_play);
+    let mut new_face = new_tip;
+    if world.cube.is_some() {
+        new_face = within(face, new_tip, -on_face, play);
+        if new_face != face && !clear_the_way(world, motors, i) {
+            new_face = face;
+            new_tip = within(new_tip, face, on_face, play);
+            hub = within(hub, new_tip, -on_hub, hub_play);
+        }
+    }
+    motors[i].hub += (hub - (tip - on_hub)) * way;
+    world.turning[i] = new_face as f32 * DEGREES_PER_UNIT;
+    world.tip_error[i] = (new_tip - new_face) as f32 * DEGREES_PER_UNIT;
+}
+
+/// Brings the layers beside a face into line as it starts to turn. False if one of them catches.
+fn clear_the_way(world: &mut World, motors: &mut [Motor; 6], i: usize) -> bool {
+    let turning = Face::MOTORS[i];
+    for face in Face::MOTORS.into_iter().filter(|f| *f != turning && *f != turning.opposite()) {
+        let j = face.motor();
+        let layer = units(world.turning[j]);
+        let tip = from_square(layer + units(world.tip_error[j]));
+        // Claws only touch the cap in the middle of their face.
+        let finger_catches = world.tips == Tips::Corner && tip.abs() > FINGER_REACH;
+        // A layer may push its tip along on the hub, but it can't turn the motor.
+        let play = units(world.play);
+        let slack = (play + units(world.hub_play)) / 2;
+        let holds_layer = layer != 0 && from_square(motors[j].hub).abs() > slack;
+        if finger_catches || layer.abs() > LINING_UP || holds_layer {
+            if !motors[i].jammed {
+                let what = if finger_catches { "tip" } else { "layer" };
+                tracing::warn!("Mock: the {turning:?} face jams, because the {face:?} {what} isn't square.");
+                world.jams += 1;
+            }
+            (motors[i].jammed, motors[i].lost) = (true, true);
+            return false;
+        }
+        if layer != 0 {
+            world.turning[j] = 0.0;
+            world.tip_error[j] = within(tip, 0, 0, play) as f32 * DEGREES_PER_UNIT;
+        }
+    }
+    true
 }
 
 const WAKE: Duration = Duration::from_millis(2);

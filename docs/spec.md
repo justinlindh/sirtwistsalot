@@ -67,7 +67,9 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 
 ### 3.2 Faces, cameras and motors
 
-Faces are named from the front of the machine: Up, Right, Front, Down, Left, Back. White is Up and green is Front by default (setting `load_orientation`).
+Faces are named from the front of the machine: Up, Right, Front, Down, Left, Back.
+
+A cube may be put in any way round. The cameras watch it go in and see which colors end up on top and in front. The solver, the motors and the known cube are relative to the machine, so there `U` means whatever color the upper center has. Everything a person types, paints or picks is the usual way, with white on top and green in front, and is converted by color. The API sends the orientation, so the page can draw the real colors.
 
 | Camera | Sits at | Sees |
 |---|---|---|
@@ -75,6 +77,8 @@ Faces are named from the front of the machine: Up, Right, Front, Down, Left, Bac
 | `lower` | Front right column, looking up | Down, Right, Front |
 
 Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
+
+There are two sets of tips. Orange claws hold robot caps, and yellow corner tips hold the center pieces of an ordinary cube. The software has to know which are fitted, since they hide different places and have the color of a sticker.
 
 The tips also cover part of the two edge stickers beside each hidden corner, and the rim of the deck's opening covers the lower camera's view of the corner `URF`. What is left of each sticker follows from the camera's position and the sizes in `crates/vision/src/design.rs`, which come from the 3D design.
 
@@ -91,12 +95,13 @@ A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12
                                           └── slower, if wrong ───┘
 ```
 
-1. **Loading.** While the loop is open, photograph the cube about twice a second. Keep the last picture that shows all four side caps. Refuse to run without one, or if a cap is on the wrong side. Say which.
-2. **Ready.** Every condition in rule S1 holds. The ring is blue. The loading photo stays good while the loop stays closed, so runs can follow each other with the lid shut.
+1. **Loading.** While the loop is open, photograph the cube about twice a second, and work out from the four side caps which way round it is. If the photos leave a doubt when the lid closes, take one more. If that doesn't help, refuse to run, and ask the user to open the lid and the lever and take their hands out for a moment.
+   Some robot caps all look the same and show nothing. Then go by the setting `load_orientation`, run anyway, and show a calm notice that says which color must be on top and which in front.
+2. **Ready.** Every condition in rule S1 holds. The ring is blue. The orientation stays good while the loop stays closed, so runs can follow each other with the lid shut.
 3. **Start.** The physical button (section 5.2), or the web page while armed (section 5.3).
-4. **Read.** Lights on, a short and a long exposure from both cameras, lights off. Turn the pictures into 54 stickers.
+4. **Read.** Lights on and steady, then a short and a long exposure from both cameras. Turn the pictures into 54 stickers. The lights stay on until the check is done, so that people can watch the cube turn. They go out when the run ends, however it ends, and in the rests of an endurance run. The Pi renews them every few seconds, so they also go out if it hangs.
 5. **Plan.** Find a turn list from the detected state to the goal state.
-6. **Turn.** Send the whole list to the Pico, which runs it and reports each finished turn.
+6. **Turn.** Send the whole list to the Pico, which runs it and reports each finished turn. While a set of tips is new, or after a problem, send one step at a time and look at every tip and face in between (section 4.3).
 7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half speed, twice at most.
 
 Every kind of run is the same pipeline with a different goal:
@@ -131,7 +136,28 @@ Targets, on the Pi:
 
 Accept face turns (`R`, `R'`, `R2`), wide turns (`Rw`, `r`), slices (`M E S`), rotations (`x y z`), brackets with repeats (`(R U R' U')3`), and curly quotes or `i` for prime. The machine can't rotate the cube or turn slices, so convert everything to face turns. If that leaves the cube rotated relative to what the user typed, say how to hold it.
 
-A typed scramble follows the usual convention of white on top and green in front. If the machine loads the cube another way, convert by color, so the result matches what the user would get by hand.
+A typed scramble follows the usual convention of white on top and green in front, and so do patterns and painted states. Convert them by color to the way the cube lies in the machine, so the result in the hand is what the user asked for, whichever way it was put in. Only *Just do these turns* is literal: `R` is the motor on the machine's right.
+
+### 4.3 Slack, and keeping square
+
+There is slack between a motor, its tip and its face. So a turn goes past square by the *overshoot*, which brings the face to square. Then the motor comes back by the *return*, which brings the tip to square, and goes on to its own square. The Square step measures both numbers for each set of tips.
+
+| | Overshoot | Return |
+|---|---|---|
+| Claw tips, until measured | 3.5° | 3.5° |
+| Corner tips, until measured | 8° | 13° |
+
+A tip or face that isn't square blocks its neighbors. So the machine looks before the first turn. It also looks after every step until a set of tips has done 3 runs of 6 turns or more without a problem. A problem starts that count again.
+
+| After a step | Then |
+|---|---|
+| Tip within 1.5°, face within 3° | Go on |
+| Face 3 to 5° off | Push it to square first |
+| Face more than 5° off | Find square again, read the cube, and plan afresh |
+| Tip 1.5 to 5° off | End the run and ask for the Square step |
+| Tip more than 5° off, or out of sight | A jam. Stop at once, and let nothing move until the lid has been opened. Ask the user to look for loose pieces, since a jam can break a finger of a corner tip |
+
+To find square after a stop, look at the tip of each face that may have been cut short, then approach from both sides. The motor stands halfway between the two results, because the tip lags by the same amount either way.
 
 ## 5. Safety
 
@@ -197,6 +223,7 @@ The web page uses the same colors for the same states.
 ### 5.5 Where this differs from the build guide
 
 - **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving.
+- **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
 - **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, for at most 2 minutes.
 
 ## 6. Web page
@@ -264,6 +291,7 @@ For choosing a goal state.
 - An unfolded cube to paint, with a palette. It says at once if a state is impossible, and why: wrong color count, twisted corner, flipped edge, or two swapped pieces.
 - A box to paste or copy the state as 54 letters.
 - Patterns, each with a picture.
+- Everything here is for a cube held with white on top and green in front, whichever way it lies in the machine.
 - A 3D preview of the result, the planned turns, and the estimated time. Then *Go*.
 
 ### 6.5 Tune
@@ -284,13 +312,15 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 |---|---|
 | 1. Cutoffs | Walks through lid, lever, heat plug and stop button with no cube, and confirms each one from the Pico's inputs |
 | 2. Directions | Turns each motor slowly, asks which way it went, and stores a flip if needed |
-| 3. Square | Steps each motor until the camera sees its tip square, then checks a quarter turn on and back |
+| 3. Square | With a cube inside, brings each motor to square from both sides. Then turns each face slowly by a quarter and back, and measures the overshoot from when the face starts to move, and the return that leaves the tip square in the end. If the cameras can't measure that, offers the usual values |
 | 4. Cameras | Sets focus, and lets the user drag the corners of each face over the picture |
-| 5. Colors | With a solved cube loaded, stores the six reference colors and each region's brightness |
+| 5. Colors | With a solved cube loaded any way round, stores the six reference colors and each region's brightness |
 | 6. Speed | Raises speed in small steps, checking square after each, and stops at the first miss. Suggests a profile with a margin |
 
 - Until steps 1 to 3 are done, only the *First run* profile and single turns are available.
-- Swapping tips clears steps 3 and 6.
+- Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so choosing the other tips switches to what was saved for them.
+- Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The page says to do it again afterwards.
+- After choosing other tips, nothing runs until the machine has been opened and closed. The page says which tips to fit and which cube to load: one with robot caps for claws, and an ordinary one for corner tips.
 - The stop button needs a test on each day of use. The page shows a reminder until it sees the motor voltage fall and return.
 
 ### 6.7 History
@@ -320,16 +350,17 @@ Every setting is defined once, in Rust, with its type, unit, range, default and 
 
 | Setting | Default | Range | Meaning |
 |---|---|---|---|
-| `load_orientation` | White up, green front | 24 | How the cube is loaded |
+| `load_orientation` | White up, green front | 24 | How a cube is put in whose caps all look the same. Not used for any other cube |
 | `tips` | Claw | Claw, corner | Which tips are fitted |
 | `safety.arm_minutes` | 5 | 0–30 | How long one press allows web starts |
-| `motion.profile` | First run | – | Speed profile in use |
+| `motion.profile` | First run | – | Speed profile in use. Each set of tips remembers its own |
 | `motion.pair_opposite` | Off | – | Turn opposite faces together |
 | `motion.microsteps` | 8 | 1–32 | Microsteps per full step |
 | `profile.speed` | 180 °/s | 45–9000 | Top speed |
 | `profile.accel` | 1000 °/s² | 200–300 000 | Acceleration |
 | `profile.settle_ms` | 350 | 0–1000 | Wait after a turn |
-| `profile.backoff_deg` | 0 | 0–10 | Overshoot and return, for tips with play |
+| `profile.overshoot_deg` | 0 | 0–20 | How far to turn past square. With 0 here and in the return, the measured values are used |
+| `profile.return_deg` | 0 | 0–20 | How far to come back after that |
 | `solver.budget_ms` | 80 | 10–5000 | Search time |
 | `vision.short_us`, `vision.long_us` | 4000, 32 000 | 50–200 000 | Exposure times |
 | `vision.gain` | 1.0 | 1–16 | Sensor gain |
@@ -345,11 +376,14 @@ Built-in profiles. The numbers are starting points from the design's estimate, t
 | Profile | Speed | Acceleration | Settle | Quarter turn |
 |---|---|---|---|---|
 | First run | 180 °/s | 1000 °/s² | 350 ms | 0.68 s |
+| Corner tips | 200 °/s | 800 °/s² | 80 ms | 0.70 s |
 | Careful | 720 °/s | 8000 °/s² | 60 ms | 0.22 s |
 | Fast | 2400 °/s | 60 000 °/s² | 15 ms | 0.08 s |
 | Full | 4500 °/s | 220 000 °/s² | 8 ms | 0.04 s |
 
-With corner tips the firmware limits speed to 360 °/s, and always turns one face at a time.
+The times are for the quarter turn alone, without overshoot, return and settling. With them, *Corner tips* does a little less than one quarter turn per second.
+
+With corner tips the firmware limits speed to 360 °/s, and always turns one face at a time. Only profiles within the limits of the fitted tips can be chosen.
 
 Motor current is set by hand on the drivers. The page shows the target of 0.75 V as a reminder, and has no control for it.
 
@@ -415,6 +449,13 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | GP22 | in | Loop. High when lid, lever and heat are all closed |
 | GP26 | analog in | Motor voltage divided by 13 |
 
+**Overshoot and return.** A face lags behind its motor by half of the slack between them. So a run has an overshoot, by which each turn goes too far, and a return, by which it comes back. The motor then goes on to its own square, so its electrical phase stays right. `Drive` in `crates/motion` lists where motor, tip and face end. Both are at most 20°, which covers all the slack that the parts allow.
+
+| Tips | Overshoot | Return | Why |
+|---|---|---|---|
+| Claw | 3.5° | 3.5° | Half of the slack. Without it every face ends short |
+| Corner | 8° | 13° | Leaves the tip square if a ring carries it, and within 2° if not, with the slack as drawn. The Square step finds the right value |
+
 STEP pulses are at least 1.9 µs high and 1.9 µs low. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
 
 ### 8.3 Browser to Pi
@@ -464,8 +505,11 @@ The two halves can be mixed: `--motion mock --cameras real`, and the reverse. Th
 
 - It holds a cube with true sticker positions, and turns it at the speed that the profile implies. `--mock-speed` scales time.
 - A cube comes scrambled. Its true state is hidden from the software, which has to read it from the pictures.
+- The cube is either stickerless, of solid colored plastic with thin gaps between the pieces, or black with stickers. The mock starts with the stickerless one.
 - Cameras render the cube in perspective from the two real viewpoints. The pictures include tips and motors that hide what they really hide, uneven light with the bottom at about an eighth of the front, sensor noise, slight blur, and glossy highlights. Both exposures behave as on the machine: too bright in one, too dark in the other.
 - Motors have an electrical phase, so the square logic is exercised. Acceleration above a set limit makes a motor slip.
+- Either kind of tips can be fitted, whatever the software believes. Both have slack, from side to side: 7° between tip and face for claws, and for corner tips 11° there plus 4° between the motor's hub and the tip. A rubber ring may carry the tip along with the hub. The mock can be set to any of this.
+- A corner tip more than 2.5° from square catches the layers beside it. A layer up to 5° from square is pulled into line when a face beside it turns, if its own motor leaves it room. Beyond either limit the motor slips instead, and the mock says so in its log.
 
 ### 9.3 Mock panel
 
@@ -476,7 +520,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Lid [open|closed]   Lever [out|in]   Heat [ok|tripped]  (START)      │
 │ Red button [released|pressed]    Power [on|off]    Ring ●            │
 │ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
-│ Load it  [right way] [rotated]                                       │
+│ Load it  Up [any ▼]  Front [any ▼]     Tips [claw|corner]            │
 │ Faults  [Stall Right] [Trip driver] [Stick motor switch]             │
 │         [Unplug top camera] [Dim lights] [Misread sticker]           │
 │         [Freeze Pi link] [Cut power now]                             │
@@ -486,7 +530,9 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 
 - START works like the real one: click to tap, press and hold to scramble.
 - A **MOCK** badge is always visible in the top bar.
-- *Demo* closes the lid and lever, loads a scrambled cube and presses Start, so a visitor sees a solve with one click.
+- A cube goes in any way round. What isn't chosen is picked at random.
+- The tips can be swapped only while the lid and lever are open and there is no cube inside.
+- *Demo* loads a scrambled cube any way round, closes the lever and lid and presses Start, so a visitor sees a solve with one click.
 - Scenarios are scripts of these same actions. The automated tests use them too.
 
 ### 9.4 Mock mode is done when
@@ -499,19 +545,23 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 
 ## 10. Vision
 
+Letters mean two things here. A **color** is named by its usual face, so white is U and green is F. A **place** is named by the machine's face. Colors come out of the pictures, but the cube that goes to the solver is made of places: each sticker is named by the machine's face whose center has its color.
+
+**How the cube lies.** The four side caps show it while the lever is open. Every loading photo counts, since hands get in the way, but photos are only combined while the stickers around the caps show that the cube hasn't moved. All caps that can be seen must agree. If all four look the same, the setting `load_orientation` decides.
+
 1. **Regions.** Four corners per face, from calibration, give the position of each camera. From that and the design's sizes follows the part of each sticker that no tip, motor or rim covers, with a margin for tips a few degrees off square and corners a few pixels off. Only that part is sampled, and shown on the page.
 2. **Combine exposures.** Work in linear light. Ignore clipped pixels, and take each region from the exposure that suits it. Glare adds white light, so go by the darker part of a region, and allow for glare where the brightness varies.
 3. **Correct.** Divide by the region's brightness from calibration, which removes the uneven light.
-4. **Compare.** Measure the distance to the six reference colors, mostly by hue and saturation. Red against orange is the hard pair, so test it on its own.
-5. **Assign together.** Centers are known from the loading. Choose the best overall assignment in which every edge and corner is a real piece used once, instead of taking the nearest color sticker by sticker.
+4. **Compare.** Measure the distance to the six reference colors, mostly by hue and saturation. Red against orange is the hard pair, so test it on its own. Other cubes have other shades. When the measured stickers are more than 0.05 from their own colors on average, the page should suggest learning the colors again.
+5. **Assign together.** Centers are known from the loading photos, which show which way round the cube is. Choose the best overall assignment in which every edge and corner is a real piece used once, instead of taking the nearest color sticker by sticker.
 6. **Fill in** the six hidden stickers from their corners.
 7. **Check** that the state is possible, and give each sticker a confidence from the gap between its best and second-best color.
 
 If the state is impossible or a confidence is below `vision.min_confidence`, take new pictures once. If that fails too, don't move. Show the doubtful stickers and let the user correct them.
 
-A cube loaded half a turn round still looks possible, because the centers are taken as known. Only the loading photos can catch that, so no run starts without them.
+The tips cover the centers during a run, so a reading can't tell which way round the cube is. A wrong orientation could still look possible. Only the loading photos show it, so no run starts without them.
 
-Tips are checked with the same pictures: the way brightness changes around each tip's rounded edge gives how far it is from square.
+Tips are checked with the same pictures: the way brightness changes around each tip's edge gives how far it is from square. Tips have play, so the faces are measured on their own, from the dark borders or gaps between the pieces. A reading allows for faces up to 5° and tips up to 10° off square.
 
 ## 11. On the Raspberry Pi
 

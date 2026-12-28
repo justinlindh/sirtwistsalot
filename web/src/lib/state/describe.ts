@@ -6,7 +6,9 @@ import type { Ring } from '../api/Ring';
 import type { RunProgress } from '../api/RunProgress';
 import type { RunSummary } from '../api/RunSummary';
 import type { Stage } from '../api/Stage';
+import type { Settings } from '../api/Settings';
 import type { State } from '../api/State';
+import type { Tips } from '../api/Tips';
 import type { Link } from './connection.ts';
 
 export interface Status {
@@ -96,6 +98,21 @@ export const OUTCOMES: Readonly<Record<Outcome, string>> = {
   stopped: 'Stopped',
   failed: 'Failed',
 };
+
+/** The fitted tips, in words for someone who has never seen them. */
+export const TIPS: Readonly<Record<Tips, { name: string; use: string }>> = {
+  claw: { name: 'Claw tips', use: 'for a cube with robot caps' },
+  corner: { name: 'Corner tips', use: 'for ordinary cubes' },
+};
+
+export const tipsOf = (settings: Settings): Tips => (settings.values['tips'] === 'corner' ? 'corner' : 'claw');
+
+/**
+ * What is still true of a run's problem. What to do after a stop depends on how the machine stands
+ * now, and it says that itself.
+ */
+export const lasting = (problem: Problem, outcome: Outcome): Problem =>
+  outcome === 'stopped' ? { ...problem, fix: null } : problem;
 
 /** One line for a run that has ended. */
 export function verdict(run: RunSummary): string {

@@ -121,7 +121,13 @@ mod tests {
         let step = Step::pair(Turn::new(Face::B, Amount::Ccw), Turn::new(Face::F, Amount::Ccw)).unwrap();
         ToPico::LoadRun {
             run: u32::MAX,
-            speed: Speed { speed: 9000.0, accel: 3e5, settle_ms: u16::MAX, backoff_deg: 9.9 },
+            speed: Speed {
+                speed: 9000.0,
+                accel: 3e5,
+                settle_ms: u16::MAX,
+                overshoot_deg: 9.9,
+                return_deg: 9.9,
+            },
             steps: core::iter::repeat_n(step, MAX_STEPS).collect(),
         }
     }

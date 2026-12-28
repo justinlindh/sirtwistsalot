@@ -23,6 +23,13 @@ const press = (s: StandIn) => {
 
 const SHOTS: Shot[] = [
   ['machine-ready', {}, async () => {}],
+  ['machine-photo', { held: { up: 'D', front: 'R' } }, async (page, s) => {
+    s.machine.read();
+    await page.waitForTimeout(500);
+  }],
+  ['machine-notice', { notice: { code: 'alike', message: 'All the caps look alike, so the cameras can\'t tell how the cube sits.', fix: 'Put white up and green in front.' } }, async (_, s) => {
+    s.machine.lights(30);
+  }],
   ['machine-empty', { fresh: true }, async () => {}],
   ['machine-waiting', {}, async (page) => {
     await page.getByRole('button', { name: 'Solve', exact: true }).click();
@@ -74,6 +81,10 @@ const SHOTS: Shot[] = [
     await page.waitForTimeout(300);
   }],
   ['cameras-empty', {}, open('#/cameras')],
+  ['cameras-lit', {}, async (page, s) => {
+    s.machine.lights(30);
+    await open('#/cameras')(page);
+  }],
   ['cameras-read', {}, async (page, s) => {
     s.machine.mock({ kind: 'fault', fault: { kind: 'misread_sticker', index: 2 }, on: true });
     await open('#/cameras')(page);
@@ -115,6 +126,11 @@ const SHOTS: Shot[] = [
   ['tune-confirm', {}, async (page) => {
     await open('#/tune')(page);
     await page.getByLabel('Turn opposite faces together').check();
+    await page.getByRole('button', { name: 'Save' }).click();
+  }],
+  ['tune-tips', {}, async (page) => {
+    await open('#/tune')(page);
+    await page.getByLabel('Tips', { exact: true }).selectOption('corner');
     await page.getByRole('button', { name: 'Save' }).click();
   }],
   ['calibrate', {}, open('#/calibrate')],
