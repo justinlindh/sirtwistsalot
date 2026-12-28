@@ -1,0 +1,339 @@
+//! The routes of the web page's API.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, State as Shared};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::{get, post, put};
+use serde::{Deserialize, Serialize};
+use twist_api::{
+    Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, LogLine, MockAction,
+    MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading, RunDetail, RunPage, SettingDef,
+    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo, WaitingAction,
+};
+use twist_machine::Backup;
+use twist_machine::problem::{busy, internal, problem};
+
+use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
+use crate::pictures::{Kind, jpeg};
+use crate::system::Order;
+use crate::{App, live, origin, report, web};
+
+type Ours = Shared<Arc<App>>;
+
+const LARGEST_BODY: usize = 1024 * 1024;
+
+pub fn router(app: Arc<App>) -> Router {
+    let mut api = Router::new()
+        .route("/state", get(state))
+        .route("/ws", get(live::events))
+        .route("/actions", post(act))
+        .route("/actions/preview", post(preview))
+        .route("/stop", post(stop))
+        .route("/read", post(read))
+        .route("/reading/stickers", put(correct))
+        .route("/patterns", get(patterns))
+        .route("/cameras/{camera}/stream", get(live::stream))
+        .route("/cameras/{camera}/last/{kind}", get(last_picture))
+        .route("/lights", post(lights))
+        .route("/settings", get(settings).put(save_settings))
+        .route("/settings/schema", get(schema))
+        .route("/settings/versions", get(versions))
+        .route("/settings/versions/{version}/restore", post(restore_version))
+        .route("/calibration", get(calibration))
+        .route("/calibration/{step}", get(calibration_step))
+        .route("/calibration/{step}/start", post(calibrate))
+        .route("/calibration/{step}/input", post(calibration_input))
+        .route("/runs", get(runs))
+        .route("/runs/statistics", get(statistics))
+        .route("/runs/{id}", get(run))
+        .route("/runs/{id}/pictures/{name}", get(run_picture))
+        .route("/system", get(system))
+        .route("/system/log", get(log))
+        .route("/system/report", get(bug_report))
+        .route("/system/backup", get(backup).post(restore))
+        .route("/system/{order}", post(order));
+    if app.panel.is_some() {
+        api = api
+            .route("/mock", get(mock_state))
+            .route("/mock/scenarios", get(mock_scenarios))
+            .route("/mock/actions", post(mock_act));
+    }
+    Router::new()
+        .nest("/api", api)
+        .fallback(web::page)
+        .method_not_allowed_fallback(wrong_method)
+        .layer(DefaultBodyLimit::max(LARGEST_BODY))
+        .layer(axum::middleware::from_fn(origin::guard))
+        .with_state(app)
+}
+
+async fn wrong_method() -> Refusal {
+    problem("method_not_allowed", "That can't be done with this address.", "Reload the page.").into()
+}
+
+async fn state(Shared(app): Ours) -> Json<State> {
+    Json(app.state_of(app.machine.snapshot()))
+}
+
+// Runs.
+
+/// Adds the spot of a typing mistake to the problem.
+fn refuse(app: &App, action: &Action, p: Problem) -> Refusal {
+    let at = match action {
+        Action::SetScramble { text } | Action::Turns { text } if p.code == "bad_notation" => {
+            app.machine.mistake(text)
+        }
+        _ => None,
+    };
+    Refusal::at(p, at)
+}
+
+async fn act(
+    Shared(app): Ours,
+    Body(action): Body<Action>,
+) -> Answer<(StatusCode, Json<Option<WaitingAction>>)> {
+    let waiting = app.machine.act(action.clone()).await.map_err(|p| refuse(&app, &action, p))?;
+    Ok((StatusCode::ACCEPTED, Json(waiting)))
+}
+
+async fn preview(Shared(app): Ours, Body(action): Body<Action>) -> Answer<Json<Plan>> {
+    app.machine.preview(action.clone()).await.map(Json).map_err(|p| refuse(&app, &action, p))
+}
+
+async fn stop(Shared(app): Ours) -> StatusCode {
+    app.machine.stop().await;
+    StatusCode::NO_CONTENT
+}
+
+async fn patterns(Shared(app): Ours) -> Json<Vec<Pattern>> {
+    Json(app.machine.patterns())
+}
+
+// Cameras.
+
+async fn read(Shared(app): Ours) -> Answer<Json<Reading>> {
+    Ok(Json(app.machine.read().await?))
+}
+
+async fn correct(Shared(app): Ours, Body(stickers): Body<Vec<StickerCorrection>>) -> Answer<Json<Reading>> {
+    Ok(Json(app.machine.correct(stickers).await?))
+}
+
+fn picture(bytes: Vec<u8>, keep: &'static str) -> Response {
+    ([(header::CONTENT_TYPE, "image/jpeg"), (header::CACHE_CONTROL, keep)], bytes).into_response()
+}
+
+async fn last_picture(Shared(app): Ours, At((camera, kind)): At<(CameraId, Kind)>) -> Answer<Response> {
+    let nothing =
+        || problem("not_found", "The machine hasn't taken any pictures yet.", "Press Read now first.");
+    let frames = app.machine.frames().ok_or_else(nothing)?;
+    let bytes = blocking(move || {
+        let shots = match camera {
+            CameraId::Top => &frames.top,
+            CameraId::Lower => &frames.lower,
+        };
+        jpeg(shots, kind)
+    });
+    Ok(picture(bytes.await?.map_err(|_| internal())?, "no-store"))
+}
+
+#[derive(Deserialize)]
+struct LightsOn {
+    seconds: u32,
+}
+
+async fn lights(Shared(app): Ours, Body(on): Body<LightsOn>) -> Answer<StatusCode> {
+    // The Pico allows no more than two minutes.
+    app.machine.lights(Duration::from_secs(on.seconds.min(120).into())).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// Settings and calibration.
+
+async fn settings(Shared(app): Ours) -> Json<Settings> {
+    Json(app.machine.snapshot().settings)
+}
+
+async fn save_settings(Shared(app): Ours, Body(new): Body<Settings>) -> Answer<Json<Settings>> {
+    Ok(Json(app.machine.save_settings(new).await?))
+}
+
+async fn schema(Shared(app): Ours) -> Json<Vec<SettingDef>> {
+    Json(app.machine.schema())
+}
+
+async fn versions(Shared(app): Ours) -> Answer<Json<Vec<SettingsVersion>>> {
+    Ok(Json(blocking(move || app.store.settings_versions()).await??))
+}
+
+async fn restore_version(Shared(app): Ours, At(version): At<i64>) -> Answer<Json<Settings>> {
+    Ok(Json(app.machine.restore_settings(version).await?))
+}
+
+async fn calibration(Shared(app): Ours) -> Json<Calibration> {
+    Json(app.machine.snapshot().calibration)
+}
+
+async fn calibration_step(
+    Shared(app): Ours,
+    At(step): At<CalibrationStep>,
+) -> Answer<Json<CalibrationStatus>> {
+    let steps = app.machine.snapshot().calibration.steps;
+    steps.into_iter().find(|s| s.step == step).map(Json).ok_or_else(|| Refusal::not_found("step"))
+}
+
+async fn calibrate(Shared(app): Ours, At(step): At<CalibrationStep>) -> Answer<StatusCode> {
+    app.machine.calibrate(step).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn calibration_input(
+    Shared(app): Ours,
+    At(step): At<CalibrationStep>,
+    Body(input): Body<CalibrationInput>,
+) -> Answer<StatusCode> {
+    app.machine.calibration_input(step, input).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+// History.
+
+#[derive(Deserialize)]
+struct Which {
+    before: Option<i64>,
+    outcome: Option<Outcome>,
+    limit: Option<u32>,
+}
+
+async fn runs(Shared(app): Ours, Asked(which): Asked<Which>) -> Answer<Json<RunPage>> {
+    let limit = which.limit.unwrap_or(50).clamp(1, 500);
+    Ok(Json(blocking(move || app.store.runs(which.before, which.outcome, limit)).await??))
+}
+
+async fn statistics(Shared(app): Ours) -> Answer<Json<Statistics>> {
+    Ok(Json(blocking(move || app.store.statistics()).await??))
+}
+
+async fn run(Shared(app): Ours, At(id): At<i64>) -> Answer<Json<RunDetail>> {
+    blocking(move || app.store.run(id)).await??.map(Json).ok_or_else(|| Refusal::not_found("run"))
+}
+
+async fn run_picture(Shared(app): Ours, At((id, name)): At<(i64, String)>) -> Answer<Response> {
+    let bytes = blocking(move || app.store.picture(id, &name)).await?;
+    let gone = || {
+        problem("not_found", "This picture has been deleted.", "On the Tune page you can keep more of them.")
+    };
+    Ok(picture(bytes.ok_or_else(gone)?, "private, max-age=86400"))
+}
+
+// System.
+
+fn info(app: &App) -> SystemInfo {
+    let health = app.machine.health();
+    SystemInfo {
+        version: app.mode.version.clone(),
+        firmware: health.firmware,
+        firmware_matches: health.firmware_matches,
+        uptime_s: app.vitals.uptime_s(),
+        temperature_c: app.vitals.temperature_c(),
+        power_warning: app.vitals.power_warning(),
+        free_bytes: app.vitals.free_bytes(&app.data),
+        link_errors: health.link_errors,
+        camera_restarts: health.camera_restarts,
+    }
+}
+
+async fn system(Shared(app): Ours) -> Answer<Json<SystemInfo>> {
+    Ok(Json(blocking(move || info(&app)).await?))
+}
+
+async fn log(Shared(app): Ours) -> Json<Vec<LogLine>> {
+    Json(app.logs.recent())
+}
+
+fn download(name: &str, kind: &'static str, bytes: Vec<u8>) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, kind.to_string()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        (header::CACHE_CONTROL, "no-store".into()),
+    ];
+    (headers, bytes).into_response()
+}
+
+fn failed(e: impl std::fmt::Display) -> Refusal {
+    tracing::error!("making a download failed: {e}");
+    internal().into()
+}
+
+async fn bug_report(Shared(app): Ours) -> Answer<Response> {
+    let backup = serde_json::to_string_pretty(&app.machine.backup().await?).map_err(failed)?;
+    let bytes = blocking(move || {
+        let system = serde_json::to_string_pretty(&info(&app))?;
+        report::write(&app, &[("system.json", system), ("backup.json", backup)])
+    });
+    Ok(download("sirtwist-report.zip", "application/zip", bytes.await?.map_err(failed)?))
+}
+
+/// A backup of a mock would tell a real machine that it's calibrated, so the file says which it is.
+#[derive(Serialize, Deserialize)]
+struct BackupFile {
+    machine: String,
+    #[serde(flatten)]
+    backup: Backup,
+}
+
+async fn backup(Shared(app): Ours) -> Answer<Response> {
+    let file = BackupFile { machine: app.store.mode().into(), backup: app.machine.backup().await? };
+    let bytes = serde_json::to_vec_pretty(&file).map_err(failed)?;
+    Ok(download("sirtwist-backup.json", "application/json", bytes))
+}
+
+async fn restore(Shared(app): Ours, Body(file): Body<serde_json::Value>) -> Answer<Json<Settings>> {
+    let file: BackupFile = serde_json::from_value(file).map_err(|e| {
+        tracing::warn!("a backup couldn't be read: {e}");
+        problem(
+            "bad_request",
+            "That file isn't a backup of this machine.",
+            "Choose a file named sirtwist-backup.json.",
+        )
+    })?;
+    if file.machine != app.store.mode() {
+        let message = format!("That backup is from a machine with {}.", file.machine);
+        return Err(problem("wrong_backup", message, "Choose a backup of this machine.").into());
+    }
+    Ok(Json(app.machine.restore(file.backup).await?))
+}
+
+async fn order(Shared(app): Ours, At(order): At<Order>) -> Answer<StatusCode> {
+    let now = app.machine.snapshot();
+    if now.run.is_some() || now.calibration.active.is_some() {
+        return Err(busy().into());
+    }
+    tracing::warn!("{order:?} was asked for from the web page");
+    app.machine.flush().await;
+    blocking(move || app.control.order(order)).await??;
+    Ok(StatusCode::ACCEPTED)
+}
+
+// The mock machine.
+
+fn panel(app: &App) -> Answer<&Arc<dyn crate::Panel>> {
+    app.panel.as_ref().ok_or_else(|| Refusal::not_found("address"))
+}
+
+async fn mock_state(Shared(app): Ours) -> Answer<Json<MockState>> {
+    Ok(Json(panel(&app)?.state().borrow().clone()))
+}
+
+async fn mock_scenarios(Shared(app): Ours) -> Answer<Json<Vec<MockScenario>>> {
+    Ok(Json(panel(&app)?.scenarios()))
+}
+
+async fn mock_act(Shared(app): Ours, Body(action): Body<MockAction>) -> Answer<StatusCode> {
+    panel(&app)?.act(action).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -1,0 +1,322 @@
+//! What the rest of the program sees of the machine: a handle that sends commands to the one
+//! task that owns it, and a picture of its state that is always complete.
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::time::Instant;
+use twist_api::{
+    Action, Calibration, CalibrationInput, CalibrationStep, CameraId, Event, MachineStatus, Pattern, Plan,
+    Problem, Reading, RunProgress, RunSummary, SettingDef, Settings, StickerCorrection, WaitingAction,
+};
+use twist_protocol::ToPico;
+use twist_vision::ReadingFrames;
+
+use crate::actions;
+use crate::brains::{Planner, Reader};
+use crate::calibration::CalibrationData;
+use crate::hardware::{CameraSource, MotionLink};
+use crate::problem;
+use crate::settings::{self, Tuning};
+use crate::store::Store;
+use crate::writer::Writer;
+
+/// Everything the machine is made of.
+pub struct Parts {
+    pub link: Arc<dyn MotionLink>,
+    pub cameras: Arc<dyn CameraSource>,
+    pub planner: Arc<dyn Planner>,
+    pub reader: Arc<dyn Reader>,
+    pub store: Arc<dyn Store>,
+    /// The time of day, in Unix milliseconds.
+    pub clock: Clock,
+}
+
+pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+/// The clock of this computer.
+pub fn wall_clock() -> Clock {
+    Arc::new(|| chrono::Utc::now().timestamp_millis())
+}
+
+/// The state of the machine at one moment.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    pub machine: MachineStatus,
+    pub cube: Option<String>,
+    pub run: Option<RunProgress>,
+    pub waiting: Option<WaitingAction>,
+    pub last_run: Option<RunSummary>,
+    pub reading: Option<Reading>,
+    pub settings: Settings,
+    pub calibration: Calibration,
+}
+
+/// Numbers for the System page.
+#[derive(Clone, Debug, Default)]
+pub struct Health {
+    pub firmware: Option<String>,
+    pub firmware_matches: bool,
+    pub link_errors: u32,
+    pub camera_restarts: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Backup {
+    pub settings: Settings,
+    pub calibration: CalibrationData,
+}
+
+pub(crate) enum Command {
+    Act(actions::Prepared, Reply<Option<WaitingAction>>),
+    Stop(oneshot::Sender<()>),
+    Read(Reply<Reading>),
+    Correct(Vec<StickerCorrection>, Reply<Reading>),
+    Lights(Duration, Reply<()>),
+    Settings(Settings, Reply<Settings>),
+    Restore(Box<Backup>, Reply<Settings>),
+    Backup(oneshot::Sender<Backup>),
+    Calibrate(CalibrationStep, Reply<()>),
+    CalibrationInput(CalibrationStep, CalibrationInput, Reply<()>),
+}
+
+pub(crate) type Reply<T> = oneshot::Sender<Result<T, Problem>>;
+
+pub(crate) struct Shared {
+    inner: Mutex<Inner>,
+    pub health: Mutex<Health>,
+    /// The pictures of the last reading.
+    pub frames: Mutex<Option<Arc<ReadingFrames>>>,
+}
+
+struct Inner {
+    snapshot: Snapshot,
+    waiting_until: Instant,
+    events: broadcast::Sender<Event>,
+}
+
+/// A panic elsewhere doesn't make plain data unusable.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Shared {
+    pub fn new(snapshot: Snapshot) -> Self {
+        let (events, _) = broadcast::channel(1024);
+        Shared {
+            inner: Mutex::new(Inner { snapshot, waiting_until: Instant::now(), events }),
+            health: Mutex::default(),
+            frames: Mutex::default(),
+        }
+    }
+
+    /// Updates the snapshot and tells everybody, as one step. Whoever subscribes sees each
+    /// change exactly once, in the snapshot or as an event.
+    pub fn publish(&self, event: Event) {
+        let mut inner = lock(&self.inner);
+        let snapshot = &mut inner.snapshot;
+        match event.clone() {
+            Event::Machine(m) => snapshot.machine = m,
+            Event::Run(run) => snapshot.run = Some(run),
+            Event::StepDone { step, cube, .. } => {
+                snapshot.cube = (!cube.is_empty()).then_some(cube);
+                if let Some(run) = &mut snapshot.run {
+                    run.steps_done = step;
+                }
+            }
+            Event::RunEnded(summary) => {
+                snapshot.run = None;
+                snapshot.last_run = Some(summary);
+            }
+            Event::Cube(cube) => snapshot.cube = cube,
+            Event::Reading(reading) => snapshot.reading = Some(reading),
+            Event::Settings(settings) => snapshot.settings = settings,
+            Event::Calibration(calibration) => snapshot.calibration = calibration,
+            Event::Waiting(waiting) => {
+                let left = waiting.as_ref().map_or(0, |w| w.ms_left);
+                snapshot.waiting = waiting;
+                inner.waiting_until = Instant::now() + Duration::from_millis(left.into());
+            }
+            Event::State(_) | Event::Mock(_) | Event::Log(_) => {}
+        }
+        // Nobody listening is fine.
+        let _ = inner.events.send(event);
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        lock(&self.inner).snapshot()
+    }
+}
+
+impl Inner {
+    fn snapshot(&self) -> Snapshot {
+        let mut s = self.snapshot.clone();
+        if let Some(w) = &mut s.waiting {
+            w.ms_left = self.waiting_until.saturating_duration_since(Instant::now()).as_millis() as u32;
+        }
+        s
+    }
+}
+
+#[derive(Clone)]
+pub struct Machine {
+    pub(crate) commands: mpsc::Sender<Command>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) link: Arc<dyn MotionLink>,
+    pub(crate) cameras: Arc<dyn CameraSource>,
+    pub(crate) planner: Arc<dyn Planner>,
+    pub(crate) store: Arc<dyn Store>,
+    pub(crate) writer: Writer,
+    pub(crate) picture_writer: Writer,
+    pub(crate) clock: Clock,
+}
+
+impl Machine {
+    pub fn snapshot(&self) -> Snapshot {
+        self.shared.snapshot()
+    }
+
+    /// The state now, and every change from now on.
+    pub fn subscribe(&self) -> (Snapshot, broadcast::Receiver<Event>) {
+        let inner = lock(&self.shared.inner);
+        (inner.snapshot(), inner.events.subscribe())
+    }
+
+    pub fn health(&self) -> Health {
+        lock(&self.shared.health).clone()
+    }
+
+    async fn ask<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T, Problem> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(command(reply)).await.map_err(|_| problem::internal())?;
+        answer.await.map_err(|_| problem::internal())?
+    }
+
+    fn tuning(&self) -> Tuning {
+        let s = self.shared.snapshot();
+        Tuning::new(&s.settings, actions::may_run(&s.calibration))
+    }
+
+    /// Starts a run, or lets it wait for a press of Start, in which case it says how long.
+    pub async fn act(&self, action: Action) -> Result<Option<WaitingAction>, Problem> {
+        let prepared = actions::prepare(action, &*self.planner, &self.tuning())?;
+        self.ask(|reply| Command::Act(prepared, reply)).await
+    }
+
+    /// Plans the action from the last known cube, without moving.
+    pub async fn preview(&self, action: Action) -> Result<Plan, Problem> {
+        let tuning = self.tuning();
+        let prepared = actions::prepare(action, &*self.planner, &tuning)?;
+        let cube = self.shared.snapshot().cube.and_then(|c| c.parse().ok());
+        let planner = self.planner.clone();
+        tokio::task::spawn_blocking(move || actions::preview(prepared, cube, &*planner, &tuning))
+            .await
+            .map_err(|_| problem::internal())?
+    }
+
+    /// Where the typed turns stop making sense, in characters from the start.
+    pub fn mistake(&self, text: &str) -> Option<usize> {
+        self.planner.parse(text).err().map(|e| e.at)
+    }
+
+    pub fn patterns(&self) -> Vec<Pattern> {
+        let to_api = |p: twist_cube::patterns::Pattern| Pattern {
+            id: p.id.into(),
+            name: p.name.into(),
+            cube: p.cube.to_string(),
+        };
+        self.planner.patterns().into_iter().map(to_api).collect()
+    }
+
+    /// Goes to the Pico at once, without waiting for the machine's own task.
+    pub async fn stop(&self) {
+        let (done, stopped) = oneshot::channel();
+        let (sent, _) = tokio::join!(self.link.send(ToPico::Stop), self.commands.send(Command::Stop(done)));
+        if let Err(e) = sent {
+            tracing::warn!("Stop wasn't confirmed: {e}");
+        }
+        let _ = stopped.await;
+    }
+
+    /// Reads the cube without moving anything.
+    pub async fn read(&self) -> Result<Reading, Problem> {
+        self.ask(Command::Read).await
+    }
+
+    pub async fn correct(&self, stickers: Vec<StickerCorrection>) -> Result<Reading, Problem> {
+        self.ask(|reply| Command::Correct(stickers, reply)).await
+    }
+
+    pub async fn lights(&self, time: Duration) -> Result<(), Problem> {
+        self.ask(|reply| Command::Lights(time, reply)).await
+    }
+
+    pub fn schema(&self) -> Vec<SettingDef> {
+        let settings = self.shared.snapshot().settings;
+        settings::schema(&settings.profiles, Tuning::new(&settings, true).tips)
+    }
+
+    pub async fn save_settings(&self, new: Settings) -> Result<Settings, Problem> {
+        self.ask(|reply| Command::Settings(new, reply)).await
+    }
+
+    /// Brings back earlier settings, as a new version.
+    pub async fn restore_settings(&self, version: i64) -> Result<Settings, Problem> {
+        let store = self.store.clone();
+        let old = tokio::task::spawn_blocking(move || store.settings_version(version))
+            .await
+            .map_err(|_| problem::internal())?
+            .map_err(|e| {
+                tracing::error!("reading settings failed: {e}");
+                problem::storage()
+            })?
+            .ok_or_else(|| {
+                problem::problem("not_found", "There is no such version of the settings.", "Reload the page.")
+            })?;
+        let current = self.shared.snapshot().settings.version;
+        self.save_settings(Settings { version: current, ..settings::repair(old) }).await
+    }
+
+    pub async fn calibrate(&self, step: CalibrationStep) -> Result<(), Problem> {
+        self.ask(|reply| Command::Calibrate(step, reply)).await
+    }
+
+    pub async fn calibration_input(
+        &self,
+        step: CalibrationStep,
+        input: CalibrationInput,
+    ) -> Result<(), Problem> {
+        self.ask(|reply| Command::CalibrationInput(step, input, reply)).await
+    }
+
+    pub async fn backup(&self) -> Result<Backup, Problem> {
+        let (reply, answer) = oneshot::channel();
+        self.commands.send(Command::Backup(reply)).await.map_err(|_| problem::internal())?;
+        answer.await.map_err(|_| problem::internal())
+    }
+
+    pub async fn restore(&self, backup: Backup) -> Result<Settings, Problem> {
+        self.ask(|reply| Command::Restore(Box::new(backup), reply)).await
+    }
+
+    /// The pictures of the last reading.
+    pub fn frames(&self) -> Option<Arc<ReadingFrames>> {
+        lock(&self.shared.frames).clone()
+    }
+
+    pub fn camera(&self, camera: CameraId) -> tokio::sync::watch::Receiver<Option<Arc<[u8]>>> {
+        self.cameras.preview(camera)
+    }
+
+    pub fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// Returns when everything decided so far is on disk.
+    pub async fn flush(&self) {
+        self.picture_writer.flush().await;
+        self.writer.flush().await;
+    }
+}

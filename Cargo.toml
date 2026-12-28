@@ -23,19 +23,31 @@ twist-sim = { path = "crates/sim" }
 
 anyhow = "1"
 async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
 cobs = { version = "0.3", default-features = false }
 crc = "3"
+futures-util = "0.3"
 heapless = { version = "0.8", features = ["serde"] }
-postcard = { version = "1", default-features = false }
 jpeg-encoder = "0.7"
 png = "0.18"
+postcard = { version = "1", default-features = false }
 rand = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
+rust-embed = { version = "8", features = ["mime-guess"] }
+rustix = { version = "1", features = ["fs"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.30"
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ts-rs = { version = "11", features = ["serde-compat", "serde-json-impl"] }
+zip = { version = "9", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "warn"
