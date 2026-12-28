@@ -2,7 +2,10 @@
 
 mod common;
 
-use common::{Bench, code, scrambled, turns, wait};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use common::{Bench, code, kind, scrambled, turns, wait};
 use tokio::time::Instant;
 use twist_api::{
     Action, CameraId, Event, Outcome, Press, Ring, SafetyState, Stage, StickerCorrection, StopReason,
@@ -647,6 +650,159 @@ async fn opening_the_lid_or_stop_cancels_what_was_waiting() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_choice_from_the_touchscreen_waits_for_start_even_while_armed() {
+    let mut b = Bench::armed(scrambled("R")).await;
+    b.machine.choose(Action::Solve).await.unwrap();
+    wait(5000).await;
+    let now = b.machine.snapshot();
+    assert!(now.run.is_none() && now.last_run.is_none(), "it started by itself");
+    assert!((24_000..=25_000).contains(&now.waiting.unwrap().ms_left));
+    assert_eq!(b.rig.truth().activities.last(), Some(&Activity::WaitingForStart));
+    assert!(!b.truth().is_solved());
+
+    let run = b.press(Press::Tap).await;
+    assert_eq!((kind(&run.action), run.outcome), ("solve", Outcome::Done));
+    assert!(b.truth().is_solved() && b.machine.snapshot().waiting.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_choice_from_the_touchscreen_lapses_after_30_seconds() {
+    let mut b = Bench::armed(scrambled("F")).await;
+    b.machine.choose(turns("R")).await.unwrap();
+    wait(29_800).await;
+    assert!(b.machine.snapshot().waiting.is_some());
+    wait(400).await;
+    assert!(b.machine.snapshot().waiting.is_none());
+    assert_eq!(kind(&b.press(Press::Tap).await.action), "solve");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_choice_lapses_when_the_lid_opens() {
+    let b = Bench::armed(Cube::solved()).await;
+    b.machine.choose(turns("R")).await.unwrap();
+    b.rig.open();
+    wait(60).await;
+    assert!(b.machine.snapshot().waiting.is_none());
+}
+
+/// Reading the cube without a run keeps the machine busy, but a lid is a lid.
+#[tokio::test(start_paused = true)]
+async fn a_choice_lapses_when_the_lid_opens_and_closes_during_a_reading() {
+    let b = Bench::armed(Cube::solved()).await;
+    b.machine.choose(turns("R")).await.unwrap();
+    let machine = b.machine.clone();
+    let reading = tokio::spawn(async move { machine.read().await });
+    wait(5).await;
+    assert!(b.machine.snapshot().waiting.is_some());
+    b.rig.open();
+    b.rig.close();
+    let _ = reading.await.unwrap();
+    wait(100).await;
+    assert!(b.machine.snapshot().waiting.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_choice_lapses_after_any_stop() {
+    let reasons =
+        [StopReason::LoopOpened, StopReason::PowerLost, StopReason::DriverFault, StopReason::Requested];
+    for reason in reasons {
+        let b = Bench::armed(Cube::solved()).await;
+        b.machine.choose(turns("R")).await.unwrap();
+        // Over before the next regular status, so only the stop itself shows it.
+        b.rig.stop(reason);
+        wait(100).await;
+        assert!(b.machine.snapshot().waiting.is_none(), "{reason:?}");
+    }
+    let b = Bench::armed(Cube::solved()).await;
+    b.machine.choose(turns("R")).await.unwrap();
+    b.machine.stop().await;
+    assert!(b.machine.snapshot().waiting.is_none());
+    let b = Bench::armed(Cube::solved()).await;
+    b.machine.choose(turns("R")).await.unwrap();
+    b.rig.link(false);
+    wait(100).await;
+    assert!(b.machine.snapshot().waiting.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_choice_can_wait_for_the_press_that_clears_a_stop() {
+    let mut b = Bench::armed(scrambled("R")).await;
+    b.rig.stop(StopReason::Requested);
+    wait(100).await;
+    b.machine.choose(Action::Solve).await.unwrap();
+    wait(5000).await;
+    assert!(b.machine.snapshot().waiting.is_some());
+    assert_eq!(b.press(Press::Tap).await.outcome, Outcome::Done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_latest_choice_counts_wherever_it_was_made() {
+    let mut b = Bench::ready(scrambled("R")).await;
+    b.machine.act(turns("U")).await.unwrap();
+    b.machine.choose(Action::Solve).await.unwrap();
+    assert_eq!(kind(&b.machine.snapshot().waiting.unwrap().action), "solve");
+    b.machine.act(turns("U")).await.unwrap();
+    assert_eq!(kind(&b.machine.snapshot().waiting.unwrap().action), "turns");
+
+    // While armed, one from the web page starts at once, and nothing waits any more.
+    b.arm().await;
+    b.machine.choose(Action::Solve).await.unwrap();
+    assert_eq!(kind(&b.run(turns("U")).await.action), "turns");
+    assert!(b.machine.snapshot().waiting.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_drops_what_waits_and_leaves_a_run_alone() {
+    let mut b = Bench::armed(scrambled("R U F")).await;
+    b.machine.choose(turns("R")).await.unwrap();
+    b.machine.cancel().await;
+    assert!(b.machine.snapshot().waiting.is_none());
+    assert_eq!(b.rig.truth().activities.last(), Some(&Activity::Idle));
+
+    b.machine.act(Action::Solve).await.unwrap();
+    wait(1500).await;
+    b.machine.cancel().await;
+    assert_eq!(b.ended().await.outcome, Outcome::Done);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_result_shows_until_the_lid_opens() {
+    let mut b = Bench::armed(scrambled("R")).await;
+    b.machine.act(Action::Solve).await.unwrap();
+    wait(500).await;
+    let during = b.machine.snapshot();
+    assert!((400..=500).contains(&during.run_ms.unwrap()) && !during.just_ended);
+    b.ended().await;
+    let after = b.machine.snapshot();
+    assert!(after.run_ms.is_none() && after.just_ended);
+    b.rig.open();
+    wait(100).await;
+    b.rig.close();
+    wait(100).await;
+    assert!(!b.machine.snapshot().just_ended);
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_setting_changes_only_while_nothing_goes_on() {
+    let mut b = Bench::armed(scrambled("R U F")).await;
+    let set = |b: &Bench, key, value: &str| {
+        let (machine, value) = (b.machine.clone(), serde_json::json!(value));
+        async move { machine.set(key, value).await.map(|s| s.version).map_err(|p| p.code) }
+    };
+    let before = b.machine.snapshot().settings.version;
+    assert_eq!(set(&b, "motion.profile", "Fast").await, Ok(before + 1));
+    assert_eq!(set(&b, "motion.profile", "Warp").await, Err("invalid_setting".into()));
+
+    b.machine.act(Action::Solve).await.unwrap();
+    wait(100).await;
+    assert_eq!(set(&b, "motion.profile", "Careful").await, Err("busy".into()));
+    assert_eq!(set(&b, "tips", "corner").await, Err("busy".into()));
+    let run = b.ended().await;
+    assert_eq!((run.outcome, run.profile.as_str()), (Outcome::Done, "Fast"));
+    assert_eq!(set(&b, "tips", "corner").await, Ok(before + 2));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_web_start_warns_for_a_second_and_a_press_does_not() {
     let mut b = Bench::armed(scrambled("R")).await;
     let started = Instant::now();
@@ -840,4 +996,32 @@ async fn previews_show_the_plan_and_mistakes() {
     assert_eq!(b.machine.preview(Action::SetState { cube: "UU".into() }).await.unwrap_err().code, "bad_cube");
     assert_eq!(b.machine.preview(Action::Pattern { id: "x".into() }).await.unwrap_err().code, "not_found");
     assert_eq!(b.machine.preview(turns(" ")).await.unwrap_err().code, "no_turns");
+}
+
+/// The cameras report from threads of their own, while the machine's task looks at them.
+#[test]
+fn cameras_that_report_all_the_time_never_block_the_machine() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build();
+        runtime.unwrap().block_on(async {
+            let b = Bench::ready(Cube::solved()).await;
+            let (rig, stop) = (b.rig.clone(), Arc::new(AtomicBool::new(false)));
+            let stopped = stop.clone();
+            let camera = std::thread::spawn(move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    rig.camera(CameraId::Top, true);
+                }
+            });
+            for _ in 0..3000 {
+                b.rig.status(|_| {});
+                tokio::task::yield_now().await;
+            }
+            stop.store(true, Ordering::Relaxed);
+            camera.join().unwrap();
+        });
+        done.send(()).unwrap();
+    });
+    let limit = std::time::Duration::from_secs(60);
+    finished.recv_timeout(limit).expect("the machine's task hangs");
 }

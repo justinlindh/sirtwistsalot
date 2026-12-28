@@ -70,6 +70,7 @@ in_box systemctl is-enabled sirtwist
 in_box id sirtwist
 in_box ls -l /var/lib/sirtwist /var/lib/sirtwist/tables
 in_box grep -qx 'dtparam=uart0=on' /boot/firmware/config.txt
+in_box grep -qx 'dtoverlay=uart4-pi5' /boot/firmware/config.txt
 no in_box grep -q serial0 /boot/firmware/cmdline.txt
 
 step "The web page, on port 80 and by name"
@@ -77,6 +78,10 @@ in_box curl --silent http://localhost/ | grep -i '<title>'
 sent=(--request POST --header 'Host: sirtwist.local' http://localhost/api/stop)
 test "$(api --header 'Origin: http://sirtwist.local' "${sent[@]}")" = 204
 test "$(api --header 'Origin: http://evil.example' "${sent[@]}")" = 403
+
+if [ -e "$here/../screen/build.sh" ]; then
+    test "$(api http://localhost/screen/screen.js)" = 200
+fi
 
 step "Shipped tables are used"
 test -z "$(in_box find /var/lib/sirtwist/tables -type f -newer /var/lib/dpkg/info/sirtwist.list)"
@@ -131,6 +136,15 @@ in_box journalctl --unit sirtwist --no-pager --lines 30 | grep 'Error:' | tail -
 in_box systemctl show --property NRestarts,SubState sirtwist
 in_box sed -i 's/=real$/=mock/' /etc/sirtwist.conf
 in_box systemctl restart sirtwist
+
+step "A missing touchscreen holds nothing up"
+in_box sed -i 's/^SCREEN=.*/SCREEN=real/' /etc/sirtwist.conf
+in_box systemctl restart sirtwist
+sleep 5
+test "$(api http://localhost/api/state)" = 200
+in_box curl --silent http://localhost/api/system | grep '"screen":null'
+said=$(in_box journalctl --unit sirtwist --no-pager "_PID=$(process)" | grep -c 'No touchscreen: /dev/ttyAMA4')
+test "$said" = 1
 
 step "Remove, then purge"
 in_box apt-get remove --yes sirtwist > /dev/null

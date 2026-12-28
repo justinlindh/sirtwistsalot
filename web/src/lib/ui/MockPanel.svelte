@@ -11,6 +11,7 @@
   import { view } from '../state/view.svelte.ts';
   import { hold } from './hold.ts';
   import Ring from './Ring.svelte';
+  import Touchscreen from './Touchscreen.svelte';
 
   let { mock }: { mock: MockState } = $props();
 
@@ -160,6 +161,8 @@
         {/each}
       </div>
     </fieldset>
+
+    {#if app.state?.mode.mock_screen}<Touchscreen />{/if}
   </div>
   <p class="sr" role="status"><Ring ring={app.state?.machine.ring ?? null} /> Ring: {(app.state?.machine.ring ?? 'unknown').replace('_', ' ')}</p>
 </section>

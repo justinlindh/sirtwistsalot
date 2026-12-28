@@ -9,6 +9,7 @@ mod origin;
 mod pictures;
 mod real;
 mod report;
+pub mod screen;
 pub mod serve;
 pub mod store;
 pub mod system;
@@ -20,7 +21,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::watch;
-use twist_api::{MockAction, MockScenario, MockState, Mode, Problem, State};
+use twist_api::{MockAction, MockScenario, MockState, Mode, Problem, ScreenInfo, State};
 use twist_machine::Machine;
 
 pub use api::router;
@@ -44,6 +45,10 @@ pub struct App {
     /// Where the data is, for the free space.
     pub data: PathBuf,
     pub panel: Option<Arc<dyn Panel>>,
+    /// The touchscreen, while one is connected.
+    pub screen: watch::Receiver<Option<ScreenInfo>>,
+    /// Where the one in the mock panel plugs in.
+    pub mock_screen: Option<Arc<screen::socket::SocketPort>>,
 }
 
 impl App {

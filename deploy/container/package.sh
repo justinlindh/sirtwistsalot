@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the package. Runs inside the container, with the project in /src and a folder to keep
-# between builds in /work. VERSION is the package's version.
+# between builds in /work. VERSION is the package's version. With SCREEN_BOARD=yes, the programs for the
+# touchscreen are in target/screen-board.
 set -euo pipefail
 
 export HOME=/work/home CARGO_HOME=/work/cargo CARGO_TARGET_DIR=/work/target
@@ -15,6 +16,7 @@ cd "$src/web"
 npm ci --no-audit --no-fund
 npm run build
 test -s dist/index.html
+[ ! -e ../screen/build.sh ] || test -s dist/screen/screen.js
 
 cd "$src"
 touch crates/server/src/web.rs # Picks up the new page.
@@ -30,6 +32,11 @@ cd /work/package/sirtwist
 cp -r "$src/deploy/debian" debian
 cp "$src/deploy/files/"* "$CARGO_TARGET_DIR/$arm/release/sirtwist" /work/tables/solver-tables.bin .
 cp "$src/LICENSE" debian/copyright
+if [ "$SCREEN_BOARD" = yes ]; then
+    cp /src/target/screen-board/{screen-rev1.bin,screen-rev3.bin,screen-licenses.txt} .
+    printf '%s\n' "screen-rev1.bin screen-rev3.bin usr/lib/sirtwist" \
+        "screen-licenses.txt usr/share/doc/sirtwist" >> debian/install
+fi
 cat > debian/changelog <<EOF
 sirtwist ($VERSION) trixie; urgency=medium
 

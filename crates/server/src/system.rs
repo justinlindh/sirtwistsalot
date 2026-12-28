@@ -2,6 +2,7 @@
 
 use std::fmt::Display;
 use std::fs;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
@@ -42,6 +43,19 @@ impl Control for NoControl {
 const PICO_PROGRAM: &str = "/usr/lib/sirtwist/pico.elf";
 /// Tells OpenOCD which of the Pi's pins the debug wires are on.
 const PICO_WIRES: &str = "/usr/lib/sirtwist/pico.cfg";
+
+/// Where the package keeps the programs for the touchscreen.
+pub const SCREEN_PROGRAMS: &str = "/usr/lib/sirtwist";
+
+/// Where a browser in the same network finds this computer, if it listens at `at`.
+pub fn url(at: SocketAddr) -> String {
+    let host = match rustix::system::uname().nodename().to_string_lossy().split('.').next() {
+        Some(name) if !at.ip().is_loopback() && !name.is_empty() => format!("{name}.local"),
+        _ if at.is_ipv6() => format!("[{}]", at.ip()),
+        _ => at.ip().to_string(),
+    };
+    if at.port() == 80 { format!("http://{host}") } else { format!("http://{host}:{}", at.port()) }
+}
 
 /// The Raspberry Pi in the machine.
 pub struct PiControl(());
@@ -121,5 +135,19 @@ impl Vitals {
 
     pub fn free_bytes(&self, folder: &Path) -> u64 {
         rustix::fs::statvfs(folder).map_or(0, |s| s.f_bavail * s.f_frsize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_address_is_one_that_a_browser_can_open() {
+        assert_eq!(url("127.0.0.1:8080".parse().unwrap()), "http://127.0.0.1:8080");
+        assert_eq!(url("[::1]:80".parse().unwrap()), "http://[::1]");
+        let all = url("0.0.0.0:80".parse().unwrap());
+        assert!(all.starts_with("http://") && all.ends_with(".local"), "{all}");
+        assert!(url("0.0.0.0:8080".parse().unwrap()).ends_with(".local:8080"));
     }
 }

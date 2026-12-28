@@ -1,8 +1,9 @@
-//! The two traits that the real machine and the mock both implement.
+//! The three traits that the real machine and the mock both implement.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{broadcast, watch};
 pub use twist_api::CameraId;
 use twist_protocol::{FromPico, Refusal, ToPico};
@@ -55,4 +56,17 @@ pub trait CameraSource: Send + Sync {
     fn preview(&self, camera: CameraId) -> watch::Receiver<Option<Arc<[u8]>>>;
     /// False while this camera is missing.
     fn is_up(&self, camera: CameraId) -> watch::Receiver<bool>;
+}
+
+/// A wire to the touchscreen, for the bytes of the frames that `twist-screen` describes.
+pub trait Wire: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Wire for T {}
+
+/// Where the touchscreen is plugged in, if there is one.
+#[async_trait]
+pub trait ScreenPort: Send + Sync {
+    /// Waits until there is a wire, for as long as that takes. It is gone once reading ends or fails, or
+    /// writing fails, and then this gives the next one.
+    async fn open(&self) -> Box<dyn Wire>;
 }
