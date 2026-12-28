@@ -658,11 +658,11 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 |---|---|---|
 | `crates/screen-core` | Rust, `no_std` | Frames, greeting, timeouts, which page is due, and what each touch sends. Offered to C as a small library |
 | `screen/ui` | C, with LVGL 9 | Draws the pages. No logic beyond that |
-| `screen/board` | C, with ESP-IDF | Panel, touch, serial port, backlight and updates. Waveshare's board package does the first two |
+| `screen/board` | C, with ESP-IDF | Panel, touch, serial port, backlight and updates |
 | `screen/web` | C, with Emscripten | The same core and pages on a canvas |
 
 - C for the drawing, since LVGL is what the board's maker supports, and Slint's free license doesn't cover devices.
-- **Updates.** The first program goes in over the screen's USB socket. After that the package for the Pi carries the program, and the Pi sends it over the wire when the versions differ and the machine is idle. The screen checks the whole of it before it changes over, and goes back to the old one if the new one can't reach the Pi. Chips before and after revision 3 need different builds, so the package carries both and `Hello` says which.
+- **Updates.** The first program goes in over the screen's USB socket. After that the package for the Pi carries the program, and the Pi sends it over the wire when the versions differ and the machine is idle. The screen checks the whole of it before it changes over, and goes back to the old one if the new one crashes, loses power or hasn't met the Pi within 90 s. Chips before and after revision 3 need different builds, so the package carries both and `Hello` says which.
 
 ### 13.5 In mock mode
 

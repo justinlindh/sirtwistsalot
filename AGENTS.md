@@ -15,6 +15,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `make demo` | Builds the page and starts the whole program with no hardware |
 | `make deb`, `make deb-test` | Builds the package for the Pi in a container, and tries it out there |
 | `make screen`, `make screen-test` | Builds the touchscreen for the browser in a container, and drives it through every page |
+| `make screen-board`, `make screen-board-test` | Builds the touchscreen's program for its board in a container, and tries it in an emulator |
 | `make screen-header` | Writes the C header of `crates/screen-core` anew |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
