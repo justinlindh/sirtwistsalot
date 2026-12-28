@@ -1,5 +1,5 @@
 u sirtwist - "Sir Twists-a-Lot" /var/lib/sirtwist
-# Serial port, cameras, and the pins that the Pico is flashed over
+# Serial ports, cameras, and the pins that the Pico is flashed over
 m sirtwist dialout
 m sirtwist video
 m sirtwist gpio

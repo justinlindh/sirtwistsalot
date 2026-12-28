@@ -38,7 +38,8 @@ pub struct Options {
     /// Where the pictures come from
     #[arg(long, value_enum, default_value = "real")]
     cameras: Half,
-    /// Which touchscreen to look for: the real one, or the one in the page's mock panel. It may be missing
+    /// Which touchscreen to look for. The mock one is in the page's mock panel, so without any other mock
+    /// it's always the real one. Either may be missing
     #[arg(long, value_enum, default_value = "real")]
     screen: Half,
     /// How many times faster than real time the mock machine runs
@@ -101,8 +102,8 @@ pub(crate) fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras:
 
 pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
     let (motion, cameras) = options.halves();
-    let mock_screen = options.mock || options.screen == Half::Mock;
     let any_mock = motion == Half::Mock || cameras == Half::Mock;
+    let mock_screen = options.mock || (any_mock && options.screen == Half::Mock);
     let data = options.data.unwrap_or_else(|| if any_mock { "data" } else { "/var/lib/sirtwist" }.into());
     let listen = options.listen.unwrap_or_else(|| {
         if any_mock { SocketAddr::from(([127, 0, 0, 1], 8080)) } else { SocketAddr::from(([0, 0, 0, 0], 80)) }
