@@ -1,0 +1,232 @@
+// A stand-in for the Pi, and a browser that runs the built touchscreen.
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { extname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
+
+const PROTOCOL = 1;
+const BUILT = join(root, 'web/public/screen');
+export const SHOTS = join(root, 'target/screen/shots');
+const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
+
+export const PATTERNS = [
+  'Checkerboard', 'Six spots', 'Four spots', 'Cube in a cube', 'Cube in a cube in a cube', 'Six crosses',
+  'Superflip', 'Stripes', 'Gift box', 'Anaconda', 'Python', 'Tetris',
+];
+export const SPEEDS = ['First run', 'Careful', 'Normal', 'Fast', 'Größe Zwölf, my own fast one!'];
+const SOLVED = [...'URFDLB'].flatMap((face) => Array(9).fill(face));
+/** A cube with every color on most sides. */
+export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i * 23 + 7) % 54]);
+
+export const READY = {
+  mode: 'Ready', ring: 'blue', title: 'Ready', detail: 'Tap Start on the machine, or choose here.',
+  cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, waiting_ms: 0, tips: 'claw',
+  speed: 2, solves: 0, best_ms: null, average_of_5_ms: null, mock: false,
+};
+
+/** Speaks the wire's language with the project's own code. */
+class Wire {
+  #coder = spawn(join(root, 'target/debug/examples/stand_in'), { stdio: ['pipe', 'pipe', 'inherit'] });
+  onframe = () => {};
+  onmessage = () => {};
+  onfail = () => {};
+
+  constructor() {
+    this.#coder.on('exit', (code) => code && this.onfail(`stand_in ended with ${code}`));
+    this.#coder.stdin.on('error', () => {});
+    createInterface({ input: this.#coder.stdout }).on('line', (line) => {
+      if (line.startsWith('>')) {
+        this.open--;
+        this.onframe(Buffer.from(line.slice(1), 'hex'));
+      } else this.onmessage(JSON.parse(line));
+    });
+  }
+  /** Messages that haven't come back as a frame yet. */
+  open = 0;
+  encode(message) {
+    this.open++;
+    this.#coder.stdin.write(`${JSON.stringify(message)}\n`);
+  }
+  decode(bytes) {
+    this.#coder.stdin.write(`<${Buffer.from(bytes).toString('hex')}\n`);
+  }
+  close() {
+    this.#coder.stdin.end();
+  }
+}
+
+/** One browser tab with the touchscreen, and the Pi at the other end of its wire. */
+export class Desk {
+  view = READY;
+  lists = { Patterns: PATTERNS, Speeds: SPEEDS };
+  revision = 40;
+  address = 'http://sirtwist.local';
+  protocol = PROTOCOL;
+  /** What a request gets: `null` for yes, a refusal, or `undefined` for no answer at all. */
+  answer = null;
+  /** All that the screen has asked for, without greetings and heartbeats. */
+  asked = [];
+  hellos = 0;
+  heartbeats = 0;
+  errors = [];
+  #speaking = true;
+  #shownAt = Date.now();
+  #wire = new Wire();
+  #sending = Promise.resolve();
+
+  static async open(browser, address, { width = 800, clock = false } = {}) {
+    const desk = new Desk();
+    desk.page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
+    desk.page.on('pageerror', (error) => desk.errors.push(error.message));
+    desk.page.on('console', (line) => line.type() === 'error' && desk.errors.push(line.text()));
+    if (clock) await desk.page.clock.install();
+    desk.width = width;
+    desk.#wire.onframe = (bytes) => {
+      const data = [...bytes];
+      desk.#sending = desk.#sending.then(() => desk.page.evaluate((b) => globalThis.screenPart?.receive(new Uint8Array(b)), data)).catch(() => {});
+    };
+    desk.#wire.onmessage = ({ seq, message, error }) => {
+      if (error) desk.errors.push(error);
+      else desk.#hear(seq, message);
+    };
+    desk.#wire.onfail = (text) => desk.errors.push(text);
+    await desk.page.exposeFunction('toPi', (bytes) => desk.#speaking && desk.#wire.decode(bytes));
+    await desk.page.goto(address);
+    await desk.page.evaluate(async (w) => {
+      const canvas = document.querySelector('canvas');
+      canvas.style.width = `${w}px`;
+      const { default: createScreen } = await import('/screen.js');
+      const begun = performance.now();
+      globalThis.screenPart = await createScreen({ canvas, send: (b) => globalThis.toPi([...b]) });
+      globalThis.loadMs = performance.now() - begun;
+    }, width);
+    desk.timer = setInterval(() => desk.#speaking && desk.hellos > 0 && desk.repeat(), 1000);
+    return desk;
+  }
+
+  #hear(seq, message) {
+    if (message === 'Heartbeat') {
+      this.heartbeats++;
+    } else if (message.Hello) {
+      this.hellos++;
+      this.hello = message.Hello;
+      this.greet();
+    } else {
+      this.asked.push(message);
+      const wants = ['Choose', 'SetTips', 'SetSpeed'].some((k) => k in Object(message));
+      if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
+      this.onrequest?.(message);
+    }
+  }
+  greet() {
+    this.say({ Hello: { protocol: this.protocol, version: 'test' } });
+    if (this.protocol !== PROTOCOL) return;
+    this.say({ Address: { url: this.address } });
+    for (const list of ['Patterns', 'Speeds']) this.sendList(list);
+    this.show({});
+  }
+  sendList(list) {
+    const names = this.lists[list];
+    names.forEach((name, index) => this.say({ Entry: { list, revision: this.revision, index, count: names.length, name } }));
+  }
+  say(message) {
+    if (this.#speaking) this.#wire.encode(message);
+  }
+  /** Changes the view, and sends all of it. */
+  show(change) {
+    this.view = { ...this.view, ...change };
+    this.#shownAt = Date.now();
+    this.say({ View: this.view });
+  }
+  /** The same view again, with its times moved on. */
+  repeat() {
+    const gone = Date.now() - this.#shownAt;
+    const { waiting_ms, time_ms, counting } = this.view;
+    this.show({ waiting_ms: Math.max(0, waiting_ms - gone), time_ms: counting ? time_ms + gone : time_ms });
+  }
+  /** Unplugs the screen, or plugs it in again. */
+  plug(on) {
+    this.#speaking = on;
+  }
+  async noise() {
+    await this.page.evaluate(() => globalThis.screenPart.receive(crypto.getRandomValues(new Uint8Array(3000))));
+  }
+
+  async #at(x, y) {
+    const box = await this.page.locator('canvas').boundingBox();
+    return [box.x + (x * box.width) / 800, box.y + (y * box.height) / 480];
+  }
+  /** Touches a point, given in the screen's own pixels. */
+  async tap(x, y) {
+    const [px, py] = await this.#at(x, y);
+    await this.page.mouse.move(px, py);
+    await this.page.mouse.down();
+    await this.page.mouse.up();
+    await this.settle();
+  }
+  async drag([x1, y1], [x2, y2]) {
+    await this.page.mouse.move(...(await this.#at(x1, y1)));
+    await this.page.mouse.down();
+    await this.page.mouse.move(...(await this.#at(x2, y2)), { steps: 12 });
+    await this.page.waitForTimeout(150);
+    await this.page.mouse.up();
+    await this.page.waitForTimeout(700);
+  }
+  /** Waits until the page has all that the Pi has said, and then some. */
+  async settle(ms = 150) {
+    for (let i = 0; i < 500 && this.#wire.open > 0; i++) await new Promise((done) => setTimeout(done, 10));
+    await this.#sending;
+    await this.page.waitForTimeout(ms);
+  }
+
+  /** The canvas as raw pixels, `[r, g, b, a, …]`. */
+  async pixels() {
+    const text = await this.page.evaluate(() => {
+      const { data } = document.querySelector('canvas').getContext('2d').getImageData(0, 0, 800, 480);
+      let out = '';
+      for (let i = 0; i < data.length; i += 8192) out += String.fromCharCode(...data.subarray(i, i + 8192));
+      return btoa(out);
+    });
+    return Buffer.from(text, 'base64');
+  }
+  /** Saves a picture of the page as the panel would show it. */
+  async shot(name) {
+    await this.settle(200);
+    const url = await this.page.evaluate(() => document.querySelector('canvas').toDataURL());
+    mkdirSync(SHOTS, { recursive: true });
+    writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(url.split(',')[1], 'base64'));
+  }
+
+  async close() {
+    clearInterval(this.timer);
+    await this.page.close();
+    this.#wire.close();
+  }
+}
+
+/** Serves the built files, and starts a browser. */
+export async function start() {
+  const server = createServer(async (request, response) => {
+    const name = request.url === '/' ? 'index.html' : request.url.slice(1);
+    const page = '<!doctype html><title>Screen</title><link rel="icon" href="data:,"><body style="margin:20px;background:#444"><canvas></canvas>';
+    const body = name === 'index.html' ? page : await readFile(join(BUILT, name)).catch(() => null);
+    response.writeHead(body === null ? 404 : 200, { 'content-type': TYPES[extname(name)] ?? 'text/plain' });
+    response.end(body);
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const browser = await chromium.launch();
+  return {
+    open: (options) => Desk.open(browser, `http://127.0.0.1:${server.address().port}/`, options),
+    async close() {
+      await browser.close();
+      server.close();
+    },
+  };
+}

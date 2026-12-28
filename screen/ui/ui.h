@@ -1,0 +1,29 @@
+/* The touchscreen's pages. The board and the browser each bring a display, and pass on touches and time.
+ *
+ * Everything here runs in one task, which also calls the core in screen_core.h. `now` is in milliseconds and
+ * must not go back. */
+#ifndef UI_H
+#define UI_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define UI_WIDTH 800
+#define UI_HEIGHT 480
+
+/* Call this once, after lv_init and after creating the display. See screen_start for the rest. */
+void ui_start(uint64_t now, const char *version, uint16_t chip);
+
+/* Call this often, about as often as pictures are to change. It runs the core and LVGL. */
+void ui_run(uint64_t now);
+
+/* Whenever a finger comes down, moves or lifts, in pixels of the page as it is read. */
+void ui_touch(uint64_t now, bool down, int32_t x, int32_t y);
+
+/* The finger is gone without having lifted, so nothing counts as tapped. */
+void ui_touch_lost(uint64_t now);
+
+/* Whether the light should be turned down. */
+bool ui_dimmed(void);
+
+#endif
