@@ -1,0 +1,60 @@
+[Unit]
+Description=Sir Twists-a-Lot, a machine that solves Rubik's cubes
+Documentation=https://github.com/justinlindh/sirtwistsalot
+# Never gives up. The machine has no screen, and nobody could tell it to try again.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+Environment=MOTION=mock CAMERAS=mock
+EnvironmentFile=-/etc/sirtwist.conf
+# Each kind of machine has a folder of its own, because the program refuses to mix their data.
+ExecStart=/usr/bin/sirtwist serve --motion ${MOTION} --cameras ${CAMERAS} \
+    --listen 0.0.0.0:80 --control-pi \
+    --data /var/lib/sirtwist/motion-${MOTION}-cameras-${CAMERAS} \
+    --tables /var/lib/sirtwist/tables
+# Creating missing solver tables takes a while.
+TimeoutStartSec=15min
+TimeoutStopSec=10
+# Lets a command that the program has given, such as shutting down, finish.
+KillMode=mixed
+WatchdogSec=30
+Restart=always
+RestartSec=3
+
+User=sirtwist
+StateDirectory=sirtwist
+# For port 80
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+DevicePolicy=closed
+# Serial port to the Pico
+DeviceAllow=char-ttyAMA rw
+# Cameras, and the memory that their pictures go to
+DeviceAllow=char-video4linux rw
+DeviceAllow=char-media rw
+DeviceAllow=char-dma_heap rw
+# The pins that the Pico is flashed over
+DeviceAllow=char-gpiochip rw
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+# Netlink is how the camera library hears about devices.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

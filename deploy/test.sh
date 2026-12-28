@@ -1,0 +1,148 @@
+#!/bin/bash
+# Installs, updates, runs and removes the package in a container, with the real systemd.
+# Usage: test.sh <package>. Needs Podman, whose containers can run systemd.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+deb=$(realpath "$1")
+podman build --quiet --tag localhost/sirtwist-test "$here/test"
+
+folder=$(mktemp -d)
+box=
+end() {
+    code=$?
+    [ $code = 0 ] || in_box journalctl --unit sirtwist --no-pager --lines 40 || true
+    [ -z "$box" ] || podman rm --force --time 0 "$box" > /dev/null
+    rm -rf "$folder"
+    if [ $code = 0 ]; then echo "Everything passed."; else echo "FAILED"; fi
+}
+trap end EXIT
+in_box() { podman exec "$box" "$@"; }
+step() { echo "== $*"; }
+no() { if "$@"; then echo "this should have been refused: $*" >&2; exit 1; fi; }
+
+cp "$deb" "$folder/first.deb"
+cp "$here/on-pi.sh" "$folder/"
+# A newer version of the same package, for the update.
+podman run --rm --volume "$folder:/test" localhost/sirtwist-test sh -ec '
+    dpkg-deb --raw-extract /test/first.deb /newer
+    sed -i "s/^Version: .*/&.newer/" /newer/DEBIAN/control
+    dpkg-deb --root-owner-group -Zzstd --build /newer /test/newer.deb
+    cp /newer/usr/lib/systemd/system/sirtwist.service /test/'
+
+# Runs the Arm program through the emulator, which also makes it believe that it's on a Pi.
+{
+    printf '[Service]\nExecStart=\n'
+    sed -n '/^ExecStart=/,/[^\\]$/p' "$folder/sirtwist.service" |
+        sed 's|^ExecStart=|&/usr/bin/qemu-aarch64 -L /pretend |'
+} > "$folder/emulate.conf"
+
+box=$(podman run --detach --systemd=always --cap-add SYS_ADMIN --volume "$folder:/test:ro" \
+    localhost/sirtwist-test)
+in_box sh -c 'until systemctl is-system-running 2> /dev/null | grep -Eq "running|degraded"; do sleep 0.2; done'
+in_box sh -c '
+    mkdir -p /pretend/proc/device-tree /etc/systemd/system/sirtwist.service.d /boot/firmware
+    printf "Raspberry Pi 5 Model B" > /pretend/proc/device-tree/model
+    cp /test/emulate.conf /etc/systemd/system/sirtwist.service.d/
+    echo "arm_boost=1" > /boot/firmware/config.txt
+    echo "console=serial0,115200 console=tty1 root=x rootwait" > /boot/firmware/cmdline.txt'
+
+# shellcheck disable=SC2016
+version() { in_box dpkg-query --show --showformat='${Version}' sirtwist; }
+process() { in_box systemctl show --property MainPID --value sirtwist; }
+api() { in_box curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' "$@"; }
+new_process() {
+    for _ in {1..120}; do
+        now=$(process)
+        if [ "$now" != 0 ] && [ "$now" != "$1" ] && in_box systemctl is-active --quiet sirtwist; then return; fi
+        sleep 0.5
+    done
+    echo "the program didn't start again" >&2
+    return 1
+}
+
+step "Install"
+in_box bash /test/on-pi.sh install /test/first.deb
+first=$(version)
+no in_box bash /test/on-pi.sh rollback
+in_box systemd-analyze verify sirtwist.service
+in_box systemctl is-enabled sirtwist
+in_box id sirtwist
+in_box ls -l /var/lib/sirtwist /var/lib/sirtwist/tables
+in_box grep -qx 'dtparam=uart0=on' /boot/firmware/config.txt
+no in_box grep -q serial0 /boot/firmware/cmdline.txt
+
+step "The web page, on port 80 and by name"
+in_box curl --silent http://localhost/ | grep -i '<title>'
+sent=(--request POST --header 'Host: sirtwist.local' http://localhost/api/stop)
+test "$(api --header 'Origin: http://sirtwist.local' "${sent[@]}")" = 204
+test "$(api --header 'Origin: http://evil.example' "${sent[@]}")" = 403
+
+step "Shipped tables are used"
+test -z "$(in_box find /var/lib/sirtwist/tables -type f -newer /var/lib/dpkg/info/sirtwist.list)"
+
+step "Restart from the page"
+old=$(process)
+test "$(api --request POST http://localhost/api/system/restart)" = 202
+new_process "$old"
+
+step "Restart after a crash, and after getting stuck"
+old=$(process)
+in_box kill -ABRT "$old"
+new_process "$old"
+old=$(process)
+in_box kill -STOP "$old"
+new_process "$old"
+in_box journalctl --unit sirtwist --no-pager | grep -i 'watchdog timeout'
+
+step "The program's user can do nothing else to the system"
+as_user() { in_box systemd-run --quiet --wait --pipe -p User=sirtwist -p NoNewPrivileges=yes "$@"; }
+no as_user systemctl stop sirtwist.service
+no as_user systemctl restart sirtwist.service
+no as_user systemctl restart dbus.service
+no as_user systemctl halt
+may() { in_box pkcheck --action-id "org.freedesktop.$1" --process "$(process)"; }
+for order in reboot power-off; do
+    may login1.$order
+    may login1.$order-multiple-sessions
+    no may login1.$order-ignore-inhibit
+done
+no may systemd1.manage-units
+
+step "Update, keeping the choice of hardware"
+in_box sed -i 's/^# The two cameras.*/&, kept/' /etc/sirtwist.conf
+in_box bash /test/on-pi.sh install /test/newer.deb
+test "$(version)" = "$first.newer"
+in_box grep -q ', kept' /etc/sirtwist.conf
+
+step "Installing the same again keeps the earlier package. Then back, and forth"
+in_box bash /test/on-pi.sh install /test/newer.deb
+in_box bash /test/on-pi.sh rollback
+test "$(version)" = "$first"
+in_box grep -q ', kept' /etc/sirtwist.conf
+in_box bash /test/on-pi.sh rollback
+test "$(version)" = "$first.newer"
+
+step "Real hardware says what's wrong, and keeps trying"
+in_box sed -i 's/=mock$/=real/' /etc/sirtwist.conf
+no in_box systemctl restart sirtwist
+sleep 8
+in_box journalctl --unit sirtwist --no-pager --lines 30 | grep 'Error:' | tail -n 2
+in_box systemctl show --property NRestarts,SubState sirtwist
+in_box sed -i 's/=real$/=mock/' /etc/sirtwist.conf
+in_box systemctl restart sirtwist
+
+step "Remove, then purge"
+in_box apt-get remove --yes sirtwist > /dev/null
+no in_box test -e /usr/bin/sirtwist
+in_box test -e /etc/sirtwist.conf
+in_box sh -c 'ls /var/lib/sirtwist/*/sirtwist.db'
+in_box apt-get purge --yes sirtwist > /dev/null
+no in_box test -e /etc/sirtwist.conf
+no in_box test -e /var/lib/sirtwist
+
+step "Shut down from the page"
+in_box apt-get install --yes /test/first.deb > /dev/null
+in_box systemctl is-active sirtwist
+test "$(api --request POST http://localhost/api/system/shutdown)" = 202
+timeout 60 podman wait "$box"

@@ -1,0 +1,11 @@
+# A computer like the Pi, as far as a package can tell: Debian with systemd, and an emulator for the
+# 64-bit Arm program.
+# Without policy-rc.d, packages may start their services here, as on a real computer.
+FROM docker.io/library/debian:trixie-slim
+RUN dpkg --add-architecture arm64 \
+ && apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      systemd systemd-sysv dbus polkitd curl procps qemu-user libc6:arm64 libgcc-s1:arm64 \
+ && rm -f /usr/sbin/policy-rc.d \
+ && echo 'APT::Install-Recommends "false";' > /etc/apt/apt.conf.d/small
+CMD ["/sbin/init"]

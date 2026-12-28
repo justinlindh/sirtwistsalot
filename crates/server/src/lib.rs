@@ -12,6 +12,7 @@ mod report;
 pub mod serve;
 pub mod store;
 pub mod system;
+mod systemd;
 mod web;
 
 use std::path::PathBuf;

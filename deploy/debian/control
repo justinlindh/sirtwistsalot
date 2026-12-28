@@ -1,0 +1,15 @@
+Source: sirtwist
+Section: misc
+Priority: optional
+Maintainer: Sir Twists-a-Lot <sirtwist@localhost>
+Build-Depends: debhelper-compat (= 13)
+Rules-Requires-Root: no
+Homepage: https://github.com/justinlindh/sirtwistsalot
+
+Package: sirtwist
+Architecture: arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}, polkitd
+Recommends: avahi-daemon, openocd
+Description: Software of a machine that solves Rubik's cubes
+ Reads a cube with two cameras and turns it with six motors. Operated with a
+ button on the machine and a web page.

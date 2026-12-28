@@ -565,9 +565,11 @@ Tips are checked with the same pictures: the way brightness changes around each 
 
 ## 11. On the Raspberry Pi
 
-- **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port and cameras only.
+- **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port, the cameras and the pins that the Pico is flashed over. Beyond that it may only restart and shut down the Pi.
 - **Address.** `http://sirtwist.local`, on port 80.
-- **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures, solver tables and backups.
+- **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures, solver tables and backups. The mock and the real machine keep separate databases and pictures there.
+- **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors and for the cameras. Updates leave the file alone.
+- **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, and lets the Pi find both cameras.
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
 - **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back.

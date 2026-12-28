@@ -1,7 +1,7 @@
 PICO := thumbv8m.main-none-eabihf
 PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller
 
-.PHONY: check rust pico web types demo
+.PHONY: check rust pico web types demo deb deb-test
 
 # The whole program with no hardware, on http://127.0.0.1:8080
 demo:
@@ -27,3 +27,11 @@ web:
 # Regenerates the TypeScript types.
 types:
 	cargo test -p twist-api -p twist-types --features twist-types/ts
+
+# The package for the Raspberry Pi. deploy/install.sh builds and installs it.
+deb:
+	deploy/build.sh
+
+# Tries the package out in a container.
+deb-test:
+	package=$$(deploy/build.sh | tee /dev/stderr | tail -n 1) && deploy/test.sh "$$package"
