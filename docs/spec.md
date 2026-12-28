@@ -234,6 +234,8 @@ Whoever switches the machine on with a cube inside and the lid closed can start 
 
 Nobody tells the machine which tips are on its motors, and nobody has to do anything before or after a swap. Every picture that is taken anyway is also asked for that: the loading photos, one more photo right after the lid was closed, and every look in a run.
 
+Until a picture has shown them, the limits of corner tips count, since claw speed on corner tips can break their fingers or a cube. If the stored settings are lost, the slowest speed counts until somebody picks one.
+
 - **How.** Between its two outlines a claw is 21.9 mm wide as its camera sees it, and a corner tip 24.6 mm. The pictures are parted into tip and background once at each width, and the better one counts. Color plays no part. A corner tip more than 14° off square looks as narrow as a claw, so there the answer is "can't tell".
 - **All six count together.** At least four must be seen, and all of them alike. In doubt the last known ones stay in use, and the next picture is asked again.
 - **Then** the speed last used with these tips, their slack, their calibration and their kind of cube are in use at once. It goes to the log, and the page and the touchscreen name the tips. There is no message.
@@ -426,7 +428,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 | 5. Colors | With a solved cube loaded any way round, stores the six reference colors and each region's brightness |
 | 6. Speed | Raises speed in small steps, checking square after each, and stops at the first miss. Suggests a profile with a margin |
 
-- Until steps 1 to 3 are done, only the *First run* profile and single turns are available.
+- Until steps 1 to 3 are done, the machine turns nothing except in these steps. That also holds after the calibration was lost.
 - Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so a swap switches to what was saved for them.
 - Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The machine does that by itself once the usual values don't fit.
 - Which tips are fitted shows in the pictures, even before step 4. So no step asks for it.
@@ -445,7 +447,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Live log with a level filter, and a download of everything needed for a bug report.
 - Flash the Pico with the program built into this version. The page warns if the versions don't match.
 - Back up and restore settings and calibration.
-- *Restart program*, *Restart Pi* and *Shut down Pi*. Shut down before unplugging protects the memory card.
+- *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
 
 ### 6.9 Access
 
@@ -688,13 +690,18 @@ Tips are checked with the same pictures: the way brightness changes around each 
 
 - **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port, the cameras and the pins that the Pico is flashed over. Beyond that it may only restart and shut down the Pi.
 - **Address.** `http://sirtwist.local`, on port 80.
-- **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures, solver tables and backups. The mock and the real machine keep separate databases and pictures there.
+- **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures and copies of the settings. The mock and the real machine keep separate databases and pictures there. The solver tables belong to the program, in `/usr/lib/sirtwist`.
 - **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Updates leave the file alone.
 - **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, switches on the one on pins 32 and 33 for the touchscreen, and lets the Pi find both cameras.
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
-- **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back.
-- **Power cuts** are normal, since the machine has no switch. The database runs with full sync, and files are written to a temporary name and then renamed.
+- **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back. What is to be installed is noted first, so an update that a power cut interrupts is finished at the next start.
+- **Power cuts** are normal. The rocker switch in the back wall cuts everything at once, the touchscreen included, and nobody shuts the Pi down first.
+  - The boot and root partitions are never written, except by an update or after `sirtwist-card open`. An overlay in memory lies over the root, so every service of Raspberry Pi OS works unchanged.
+  - Everything that must last is on an ext4 data partition: the database, pictures, `/etc/sirtwist.conf` and the packages. The database runs with full sync. Files are written to a temporary name, synced and renamed, and then the folder is synced.
+  - The machine always starts. A damaged data partition is repaired, or else made anew. A damaged database is set aside for a new one. Settings and calibration then come back from their copy, one next to the database and two outside of any file system. The page tells the user.
+  - Without a network the Pi doesn't know the time. The program goes on from the latest time it has stored, so the history stays in order.
+  - The installation makes the data partition, by shrinking the root before it's mounted. That happens in a snapshot, which is checked and then merged, so a power cut at any point leaves a card that starts. A card with an unexpected layout isn't touched.
 - **Pico.** Flashed from the Pi over the debug wires with OpenOCD.
 
 ## 12. Building it

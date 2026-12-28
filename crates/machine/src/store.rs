@@ -1,6 +1,6 @@
 //! What must survive a power cut, kept by whoever starts the machine.
 
-use twist_api::{Reading, RunDetail, RunSummary, Settings};
+use twist_api::{Problem, Reading, RunDetail, RunSummary, Settings};
 use twist_vision::ReadingFrames;
 
 use crate::calibration::CalibrationData;
@@ -22,6 +22,8 @@ pub struct Saved {
     /// Numbers that haven't been used yet.
     pub next_run: i64,
     pub next_reading: i64,
+    /// What the user should know about the stored data, such as that a part of it was lost.
+    pub notice: Option<Problem>,
 }
 
 /// These block, and are called away from the machine's own task.

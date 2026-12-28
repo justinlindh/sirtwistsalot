@@ -194,9 +194,10 @@ fn is_per_set(step: CalibrationStep) -> bool {
 }
 
 impl CalibrationData {
-    /// The tips on the motors, as far as anybody knows.
+    /// The tips on the motors, as far as anybody knows. Until a picture has shown them, the slow ones count,
+    /// since claw speed on corner tips can break fingers or the cube.
     pub fn fitted(&self) -> Tips {
-        self.tips.unwrap_or_default()
+        self.tips.unwrap_or(Tips::Corner)
     }
 
     pub fn set(&self, tips: Tips) -> &TipSet {
@@ -247,8 +248,8 @@ impl CalibrationData {
         self.done(step, tips).is_some()
     }
 
-    /// The first three steps, without which only slow single turns are allowed. Once the cameras are set up,
-    /// the machine finds the square of a second set by itself.
+    /// The first three steps, without which nothing turns except in the steps themselves. Once the cameras
+    /// are set up, the machine finds the square of a second set by itself.
     pub fn may_run(&self, tips: Tips) -> bool {
         let square = |tips| self.is_done(CalibrationStep::Square, tips);
         let any = self.can_see() && [Tips::Claw, Tips::Corner].into_iter().any(square);

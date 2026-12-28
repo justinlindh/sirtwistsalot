@@ -259,6 +259,8 @@ pub(crate) struct Owner {
     pub suspects: Option<BTreeSet<Face>>,
     /// What to tell the user while square is being looked for.
     pub finding_square: Option<Problem>,
+    /// About the stored data. Shown when there's nothing more pressing.
+    stored: Option<Problem>,
     pub self_test: SelfTest,
     pub seen_tips: TipsSeen,
     /// How far each motor was moved from the place that the Pico has stored for it, in microsteps and in
@@ -395,6 +397,7 @@ impl Machine {
             jogged: None,
             suspects: None,
             finding_square: None,
+            stored: saved.notice,
             self_test: SelfTest::new(),
             seen_tips: TipsSeen::default(),
             moved: None,
@@ -883,6 +886,8 @@ impl Owner {
     }
 
     pub fn use_settings(&mut self, new: Settings, reply: Reply<Settings>) {
+        // Somebody has picked new ones.
+        self.stored.take_if(|p| p.code == problem::SETTINGS_LOST);
         let answer = new.clone();
         let written = self.adopt_settings(new);
         self.helpers.spawn(async move {
@@ -1012,7 +1017,7 @@ impl Owner {
             let name = |side| color_name(way.color_at(side));
             return Some(problem::same_caps(name(Face::U), name(Face::F)));
         }
-        None
+        self.stored.clone()
     }
 
     /// Which way round the cube is, as far as anybody knows.
@@ -1041,7 +1046,7 @@ impl Owner {
         if let Some(p) = self.blocked() {
             return Some(p);
         }
-        if !self.calibration.may_run(self.tips()) && !prepared.is_single_turn() {
+        if !self.calibration.may_run(self.tips()) {
             return Some(problem::not_calibrated());
         }
         if !self.calibration.can_see() && !matches!(prepared.aim, Aim::Turns(_)) {

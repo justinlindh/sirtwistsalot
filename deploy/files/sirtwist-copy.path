@@ -1,0 +1,14 @@
+[Unit]
+Description=Changes of the settings of Sir Twists-a-Lot
+# Path units usually start earlier than the data partition is there.
+DefaultDependencies=no
+After=sirtwist-data.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Path]
+TriggerLimitIntervalSec=0
+PathChanged=/var/lib/sirtwist/motion-mock-cameras-mock/settings-copy
+PathChanged=/var/lib/sirtwist/motion-mock-cameras-real/settings-copy
+PathChanged=/var/lib/sirtwist/motion-real-cameras-mock/settings-copy
+PathChanged=/var/lib/sirtwist/motion-real-cameras-real/settings-copy

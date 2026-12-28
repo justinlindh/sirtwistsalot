@@ -66,9 +66,11 @@ in_box bash /test/on-pi.sh install /test/first.deb
 first=$(version)
 no in_box bash /test/on-pi.sh rollback
 in_box systemd-analyze verify sirtwist.service
+no in_box sh -c 'journalctl --boot | grep "ordering cycle"'
 in_box systemctl is-enabled sirtwist
 in_box id sirtwist
-in_box ls -l /var/lib/sirtwist /var/lib/sirtwist/tables
+in_box ls -l /var/lib/sirtwist
+in_box sirtwist-card status | grep 'Not protected' # A container has no memory card.
 in_box grep -qx 'dtparam=uart0=on' /boot/firmware/config.txt
 in_box grep -qx 'dtoverlay=uart4-pi5' /boot/firmware/config.txt
 no in_box grep -q serial0 /boot/firmware/cmdline.txt
@@ -84,7 +86,7 @@ if [ -e "$here/../screen/build.sh" ]; then
 fi
 
 step "Shipped tables are used"
-test -z "$(in_box find /var/lib/sirtwist/tables -type f -newer /var/lib/dpkg/info/sirtwist.list)"
+no in_box sh -c 'ls /var/lib/sirtwist/*/tables'
 
 step "Restart from the page"
 old=$(process)

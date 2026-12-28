@@ -1,0 +1,26 @@
+#!/bin/sh
+# Makes the root partition read-only as a device before it's mounted. A file system that is only
+# mounted read-only still gets a note about the mount written into it.
+if [ "$1" = prereqs ]; then
+    echo sirtwist-make-room
+    exit 0
+fi
+
+. /scripts/functions
+. /scripts/local
+
+local_device_setup "$ROOT" "root file system" false || exit 0
+root=$(readlink -f "$DEV")
+[ "$(cat "/sys/class/block/${root##*/}/partition" 2> /dev/null)" = 2 ] || exit 0
+[ -b "${root%2}3" ] || exit 0
+
+# After a power cut while it was open for changes, it has to be repaired first.
+field() { dd if="$root" bs=1 skip=$((1024 + $1)) count="$2" 2> /dev/null | od -An -tu"$2" | tr -d ' '; }
+state=$(field 58 2)
+features=$(field 96 4)
+if [ "$state" = 1 ] && [ $((features & 4)) = 0 ]; then
+    blockdev --setro "$root"
+    # It needs no check, which would want to write and then wait five seconds after failing.
+    echo fastboot=y >> /conf/param.conf
+fi
+exit 0

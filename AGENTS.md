@@ -17,6 +17,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `make screen`, `make screen-test` | Builds the touchscreen for the browser in a container, and drives it through every page |
 | `make screen-board`, `make screen-board-test` | Builds the touchscreen's program for its board in a container, and tries it in an emulator |
 | `make screen-header` | Writes the C header of `crates/screen-core` anew |
+| `deploy/test-power.sh` | Takes the power away from the real Raspberry Pi OS in an emulator. Run it after changing how the card or the data is written. Takes hours |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
 ## Where things live
@@ -57,6 +58,8 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 
 ## Easy to get wrong
 
+- On the machine, only `/var/lib/sirtwist` and `/etc/sirtwist.conf` outlast a restart. The power can go at any moment, so a file is written to a temporary name, synced and renamed, and then its folder is synced.
+- Until a picture has shown the tips, the corner tips count as fitted. Without calibration nothing turns.
 - Messages to the Pico are encoded with `postcard`, which can't read enums tagged with `#[serde(tag = ...)]`. That form is fine in `api`, but never in `types` or `protocol`.
 - `ts-rs` turns 64-bit numbers into `bigint`, but JSON delivers plain numbers. Mark such fields `#[ts(type = "number")]`.
 - There are two face orders: `Face::ALL` for stickers, and `Face::MOTORS` for pins and per-motor arrays. Use `index()` and `motor()`, never a cast.

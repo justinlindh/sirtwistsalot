@@ -2,15 +2,17 @@
 
 mod common;
 
-use common::{Bench, code, scrambled, turns, wait};
+use common::{Bench, scrambled, turns, wait};
 use serde_json::json;
-use twist_api::{Action, Outcome, Profile, SettingKind, Settings, Tips};
+use twist_api::{Action, Profile, SettingKind, Settings, Tips};
 use twist_cube::Cube;
 use twist_machine::calibration::{CalibrationData, STEPS};
 use twist_machine::fakes::MemoryStore;
 use twist_machine::settings::{
-    built_in_profiles, change_tips, changed, defaults, edit, named_tips, repair, schema,
+    Tuning, after_a_loss, built_in_profiles, change_tips, changed, defaults, edit, named_tips, repair,
+    schema, suits_tips,
 };
+use twist_protocol::ToPico;
 
 /// Every step done with either set of tips, and claws on the motors.
 fn set_up() -> CalibrationData {
@@ -287,16 +289,44 @@ async fn messages_name_the_cube_that_fits_the_tips() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn before_calibration_only_slow_single_turns_work() {
-    let mut b = Bench::open(MemoryStore::default()).await;
+async fn before_calibration_nothing_turns() {
+    let b = Bench::open(MemoryStore::default()).await;
     b.rig.close();
     wait(60).await;
-    assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "not_calibrated");
-    assert_eq!(b.machine.act(turns("R U")).await.unwrap_err().code, "not_calibrated");
+    for action in [Action::Solve, Action::Scramble { cube: None }, turns("R U"), turns("R")] {
+        let refusal = b.machine.act(action.clone()).await.unwrap_err();
+        assert_eq!(refusal.code, "not_calibrated", "{action:?}");
+        assert!(refusal.fix.unwrap().contains("Calibrate page"));
+    }
     assert_eq!(b.machine.read().await.unwrap_err().code, "cameras_not_calibrated");
-    assert_eq!(b.set("motion.profile", "Fast".into()).await.unwrap_err().code, "not_calibrated");
-    b.machine.act(turns("R")).await.unwrap();
-    let run = b.press(twist_api::Press::Tap).await;
-    assert_eq!((run.outcome, run.turns, code(&run.problem)), (Outcome::Done, 1, ""));
-    assert_eq!(run.profile, "First run");
+    wait(2000).await;
+    let moves =
+        |c: &ToPico| matches!(c, ToPico::LoadRun { .. } | ToPico::StartRun { .. } | ToPico::Jog { .. });
+    assert!(!b.rig.truth().commands.iter().any(moves));
+}
+
+/// Claw speed on corner tips can break fingers or a cube, so nobody may assume claws.
+#[tokio::test(start_paused = true)]
+async fn with_nothing_stored_the_limits_are_those_of_corner_tips() {
+    let b = Bench::open(MemoryStore::default()).await;
+    assert_eq!(b.rig.truth().config.as_ref().unwrap().tips, Tips::Corner);
+    // Not even if the settings ask for more, and every step was done once.
+    let mut settings = defaults();
+    settings.values.insert("motion.profile".into(), json!("Full"));
+    let mut data = set_up();
+    data.tips = None;
+    let (tuning, limits) = (Tuning::new(&settings, &data), twist_motion::Limits::for_tips(Tips::Corner));
+    assert!(tuning.profile.speed <= limits.speed && tuning.profile.accel <= limits.accel);
+    assert!(!tuning.pair_opposite);
+}
+
+#[test]
+fn after_a_loss_the_speed_suits_any_tips() {
+    let mut earlier = defaults();
+    earlier.values.insert("tips".into(), json!("claw"));
+    earlier.values.insert("motion.profile".into(), json!("Full"));
+    earlier.values.insert("run.keep".into(), json!(74));
+    let s = after_a_loss(earlier);
+    assert_eq!((named_tips(&s), &s.values["run.keep"]), (None, &json!(74)));
+    assert!(suits_tips(&s, Tips::Claw) && suits_tips(&s, Tips::Corner));
 }

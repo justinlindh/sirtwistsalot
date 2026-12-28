@@ -32,13 +32,6 @@ pub struct Prepared {
     pub note: Option<String>,
 }
 
-impl Prepared {
-    /// One turn of one face, which is allowed before calibration.
-    pub fn is_single_turn(&self) -> bool {
-        matches!(&self.aim, Aim::Turns(steps) if steps.len() == 1)
-    }
-}
-
 fn turns(text: &str, planner: &dyn Planner) -> Result<(Vec<Turn>, Option<Hold>), Problem> {
     if text.chars().count() > LONGEST_TEXT {
         return Err(problem(

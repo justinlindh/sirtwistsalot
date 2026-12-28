@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = remove ]; then
+    # These lie over the package's own on the data partition, which keeps them.
+    for place in /etc/sirtwist.conf /var/lib/sirtwist; do
+        ! mountpoint --quiet $place || umount --lazy $place
+    done
+    # Nobody could open the root any more.
+    rm -f /var/lib/sirtwist-card/protected
+fi
+
+#DEBHELPER#

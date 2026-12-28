@@ -30,7 +30,7 @@ rm -rf /work/package
 mkdir -p /work/package/sirtwist
 cd /work/package/sirtwist
 cp -r "$src/deploy/debian" debian
-cp "$src/deploy/files/"* "$CARGO_TARGET_DIR/$arm/release/sirtwist" /work/tables/solver-tables.bin .
+cp "$src/deploy/files/"* "$src/deploy/initramfs/"* "$src/deploy/on-pi.sh" "$CARGO_TARGET_DIR/$arm/release/sirtwist" /work/tables/solver-tables.bin .
 cp "$src/LICENSE" debian/copyright
 if [ "$SCREEN_BOARD" = yes ]; then
     cp /src/target/screen-board/{screen-rev1.bin,screen-rev3.bin,screen-licenses.txt} .

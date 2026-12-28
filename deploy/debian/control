@@ -8,7 +8,8 @@ Homepage: https://github.com/justinlindh/sirtwistsalot
 
 Package: sirtwist
 Architecture: arm64
-Depends: ${shlibs:Depends}, ${misc:Depends}, polkitd
+Depends: ${shlibs:Depends}, ${misc:Depends}, polkitd,
+ busybox, dmsetup, e2fsprogs, fdisk, initramfs-tools, tar
 Recommends: avahi-daemon, openocd
 Description: Software of a machine that solves Rubik's cubes
  Reads a cube with two cameras and turns it with six motors. Operated with a

@@ -2,6 +2,7 @@
 
 mod answer;
 mod api;
+mod clock;
 mod live;
 pub mod logs;
 pub mod mock;
@@ -11,6 +12,7 @@ mod real;
 mod report;
 pub mod screen;
 pub mod serve;
+pub mod storage;
 pub mod store;
 pub mod system;
 mod systemd;
@@ -42,6 +44,7 @@ pub struct App {
     pub mode: Mode,
     pub control: Arc<dyn system::Control>,
     pub vitals: system::Vitals,
+    pub storage: storage::Storage,
     /// Where the data is, for the free space.
     pub data: PathBuf,
     pub panel: Option<Arc<dyn Panel>>,
