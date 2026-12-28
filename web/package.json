@@ -1,0 +1,32 @@
+{
+  "name": "sirtwist-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "mock": "node dev/main.ts",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "vitest run",
+    "e2e": "vite build && playwright test",
+    "shots": "vite build --logLevel warn && node dev/shots.ts"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@fontsource-variable/archivo": "^6.0.1",
+    "@playwright/test": "^1.66.1",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "@types/ws": "^8.18.2",
+    "jpeg-js": "^0.4.4",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "three": "^0.188.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4"
+  }
+}

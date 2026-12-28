@@ -12,7 +12,8 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `make rust`, `make pico`, `make web` | Each part of it alone |
 | `make types` | Regenerates the TypeScript types. Run it after changing `crates/api` or `crates/types` |
 | `cargo test -p twist-cube` | The tests of one crate |
-| `cargo run --bin sirtwist -- serve --mock` | The whole program with no hardware |
+| `make demo` | Builds the page and starts the whole program with no hardware |
+| `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
 ## Where things live
 

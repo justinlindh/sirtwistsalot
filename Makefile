@@ -1,7 +1,13 @@
 PICO := thumbv8m.main-none-eabihf
 PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller
 
-.PHONY: check rust pico web types
+.PHONY: check rust pico web types demo
+
+# The whole program with no hardware, on http://127.0.0.1:8080
+demo:
+	cd web && npm ci --no-audit --no-fund && npm run build
+	@touch crates/server/src/web.rs # Picks up the new page.
+	cargo run --release --bin sirtwist -- serve --mock
 
 # Everything that must pass before a merge.
 check: rust pico web

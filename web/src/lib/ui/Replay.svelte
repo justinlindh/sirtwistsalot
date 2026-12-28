@@ -1,0 +1,90 @@
+<script lang="ts">
+  import { applyTurns, readSteps } from '../cube/cube.ts';
+  import { TurnPlayer } from '../cube3d/player.ts';
+  import { view } from '../state/view.svelte.ts';
+  import CubeView from './CubeView.svelte';
+
+  interface Props {
+    start: string;
+    steps: readonly (readonly string[])[];
+    /** When each step finished, in milliseconds from the first movement. */
+    times: readonly number[];
+    at?: number;
+  }
+  let { start, steps, times, at = $bindable(0) }: Props = $props();
+
+  const player = new TurnPlayer();
+  let draw = () => {};
+  const turns = $derived(readSteps(steps));
+  const cubes = $derived.by(() => {
+    const out = [start];
+    for (const t of turns) out.push(applyTurns(out.at(-1)!, t));
+    return out;
+  });
+  // svelte-ignore state_referenced_locally
+  player.set(start);
+
+  let playing = $state(false);
+  let slow = $state(false);
+  $effect(() => {
+    if (!playing || view.hidden) return;
+    if (at >= steps.length) {
+      playing = false;
+      return;
+    }
+    const took = (times[at] ?? 0) - (at > 0 ? (times[at - 1] ?? 0) : 0);
+    const timer = setTimeout(() => {
+      player.push(turns[at]!, cubes[at + 1]!, performance.now());
+      at++;
+      draw();
+    }, Math.max(20, took) * (slow ? 4 : 1));
+    return () => clearTimeout(timer);
+  });
+  function go(to: number) {
+    playing = false;
+    at = Math.min(steps.length, Math.max(0, to));
+    player.set(cubes[at]!);
+    draw();
+  }
+  function step() {
+    if (at >= steps.length) return;
+    playing = false;
+    player.push(turns[at]!, cubes[at + 1]!, performance.now());
+    at++;
+    draw();
+  }
+  function play() {
+    if (at >= steps.length) go(0);
+    playing = !playing;
+  }
+</script>
+
+<div class="replay">
+  <div class="cube"><CubeView {player} label="Replay" onready={(f) => { draw = f; f(); }} /></div>
+  <input type="range" min="0" max={steps.length} value={at} aria-label="Place in the run" aria-valuetext="{at} of {steps.length} turns" oninput={(e) => go(Number(e.currentTarget.value))} />
+  <div class="row">
+    <button class="button main" onclick={play}>{playing ? 'Pause' : 'Replay'}</button>
+    <button class="button" disabled={at === 0} onclick={() => go(at - 1)}>Back</button>
+    <button class="button" disabled={at >= steps.length} onclick={step}>Next</button>
+    <label class="check"><input type="checkbox" bind:checked={slow} />Slowly</label>
+  </div>
+</div>
+
+<style>
+  .replay {
+    display: grid;
+    gap: 12px;
+  }
+  .cube {
+    height: clamp(300px, 48dvh, 460px);
+  }
+  input[type='range'] {
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .row {
+    justify-content: center;
+  }
+</style>

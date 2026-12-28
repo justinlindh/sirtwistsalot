@@ -68,8 +68,18 @@ A mock mode runs all of it with no hardware. A simulated Pico runs the real safe
 | [`web/`](web) | The web page |
 | [`AGENTS.md`](AGENTS.md) | How to work on the code, for people and coding agents |
 
-You need a current stable Rust, and Node.js for the web page. `make check` runs every check.
+### Try it without the machine
+
+You need a current stable Rust, and Node.js.
+
+```
+make demo
+```
+
+Then open <http://127.0.0.1:8080> and press **Play the demo**. The **MOCK** button opens a panel for everything you would do by hand: open the lid, put in a cube, press the red button, or cut the power in the middle of a turn.
+
+`make check` runs every check.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The web page includes the Archivo font under the SIL Open Font License, and three.js and Svelte under MIT. Their notices are in [`web/public/licenses`](web/public/licenses).
