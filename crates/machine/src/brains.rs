@@ -5,7 +5,9 @@ use std::path::Path;
 
 use twist_cube::{Cube, check::Impossible, notation, notation::NotationError, patterns};
 use twist_solver::{Options, Plan, SolveError, Solver};
-use twist_vision::{Calibration, Loading, Picture, Reading, ReadingFrames, Unreadable};
+use twist_vision::{Calibration, Loading, LoadingWatch, Reading, ReadingFrames, Unreadable};
+
+use crate::orientation::Orientation;
 
 pub trait Planner: Send + Sync {
     fn check(&self, cube: &Cube) -> Result<(), Impossible>;
@@ -16,11 +18,45 @@ pub trait Planner: Send + Sync {
     fn plan(&self, start: &Cube, goal: &Cube, options: &Options) -> Result<Plan, SolveError>;
 }
 
+/// What the loading photos show, taken together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    Empty,
+    /// It isn't sure that the cube is still the way it was last seen.
+    Unclear,
+    /// A cube, this way round.
+    Cube(Orientation),
+    /// A cube whose caps all look the same, so they don't show which way round it is.
+    SameCaps,
+}
+
+/// Watches a cube go in, from one opening of the lid until the lid is closed again.
+pub trait Watch: Send {
+    fn add(&mut self, frames: &ReadingFrames, calibration: &Calibration);
+    fn result(&self) -> Seen;
+}
+
+/// How far each tip and each face stands from square, clockwise in degrees, in `Face::MOTORS` order.
+/// `None` where it can't be measured.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Angles {
+    pub tips: [Option<f32>; 6],
+    pub faces: [Option<f32>; 6],
+}
+
 /// Everything here takes long enough to need its own thread.
 pub trait Reader: Send + Sync {
-    fn read(&self, frames: &ReadingFrames, calibration: &Calibration, min_confidence: f32) -> Reading;
-    fn check_loading(&self, top: &Picture, lower: &Picture, calibration: &Calibration) -> Loading;
-    fn tip_errors(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6];
+    /// Stickers by their own color. The cube is relative to the machine.
+    fn read(
+        &self,
+        frames: &ReadingFrames,
+        calibration: &Calibration,
+        way: &Orientation,
+        min_confidence: f32,
+    ) -> Reading;
+    fn watch(&self) -> Box<dyn Watch>;
+    fn angles(&self, frames: &ReadingFrames, calibration: &Calibration) -> Angles;
+    /// From pictures of a solved cube, any way round.
     fn learn_colors(
         &self,
         frames: &ReadingFrames,
@@ -62,17 +98,42 @@ impl Planner for RealPlanner {
 /// The color reader from `twist-vision`.
 pub struct RealReader;
 
+impl Watch for LoadingWatch {
+    fn add(&mut self, frames: &ReadingFrames, calibration: &Calibration) {
+        LoadingWatch::add(self, frames, calibration);
+    }
+
+    fn result(&self) -> Seen {
+        match LoadingWatch::result(self) {
+            Loading::Empty => Seen::Empty,
+            Loading::Unclear => Seen::Unclear,
+            Loading::Seen { up, front } => Orientation::new(up, front).map_or(Seen::Unclear, Seen::Cube),
+            Loading::SameCaps => Seen::SameCaps,
+        }
+    }
+}
+
 impl Reader for RealReader {
-    fn read(&self, frames: &ReadingFrames, calibration: &Calibration, min_confidence: f32) -> Reading {
-        twist_vision::read(frames, calibration, min_confidence)
+    fn read(
+        &self,
+        frames: &ReadingFrames,
+        calibration: &Calibration,
+        way: &Orientation,
+        min_confidence: f32,
+    ) -> Reading {
+        let twist_api::Orientation { up, front } = way.to_api();
+        twist_vision::read(frames, calibration, up, front, min_confidence)
     }
 
-    fn check_loading(&self, top: &Picture, lower: &Picture, calibration: &Calibration) -> Loading {
-        twist_vision::check_loading(top, lower, calibration)
+    fn watch(&self) -> Box<dyn Watch> {
+        Box::new(LoadingWatch::new())
     }
 
-    fn tip_errors(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {
-        twist_vision::tip_errors(frames, calibration)
+    fn angles(&self, frames: &ReadingFrames, calibration: &Calibration) -> Angles {
+        Angles {
+            tips: twist_vision::tip_errors(frames, calibration),
+            faces: twist_vision::face_errors(frames, calibration),
+        }
     }
 
     fn learn_colors(

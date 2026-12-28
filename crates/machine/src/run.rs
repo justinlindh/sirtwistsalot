@@ -9,24 +9,27 @@ use twist_api::{
     StageTimes, StickerReading,
 };
 use twist_cube::{Cube, Step};
-use twist_protocol::{LogLevel, MAX_STEPS, Speed, ToPico};
+use twist_protocol::{LogLevel, MAX_STEPS, ToPico};
 use twist_types::{Activity, Face};
 use twist_vision::{ReadingFrames, Unreadable};
 
 use crate::actions::{self, Aim, Prepared, step_text};
+use crate::brains::Angles;
+use crate::calibration::PROVEN;
 use crate::handle::lock;
-use crate::owner::{Halt, Motion, Owner};
+use crate::owner::{Halt, LIGHT_RISE, Motion, Owner};
 use crate::problem::{self, problem};
-use crate::settings::{Tuning, estimate};
+use crate::settings::{Pace, Tuning, estimate};
+use crate::square::{Verdict, judge};
 
 /// The ring blinks this long before a run from the web page moves anything.
 const WARNING: Duration = Duration::from_secs(1);
 /// Longer than any picture takes. The Pico turns the lights off by itself after this.
 const LIGHTS_FOR_PICTURE: u32 = 5000;
-/// A tip further from square than this can't be trusted to turn its face cleanly.
-pub(crate) const TIP_TOLERANCE: f32 = 3.0;
-
-pub(crate) type TipErrors = [Option<f32>; 6];
+/// Colors this far from the learned ones on average are still read well, but not much further.
+const ODD_COLORS: f32 = 0.05;
+/// Shorter runs prove nothing.
+const TURNS_TO_PROVE: u32 = 6;
 
 /// One run as it will be stored.
 struct Record {
@@ -35,6 +38,8 @@ struct Record {
     /// Nothing may move before this.
     not_before: Option<Instant>,
     turning: Duration,
+    /// Something went wrong on the way, even if the run ended well.
+    troubled: bool,
     tuning: Tuning,
 }
 
@@ -44,12 +49,6 @@ fn ms(time: Duration) -> u32 {
 
 fn add(total: &mut Option<u32>, time: Duration) {
     *total = Some(total.unwrap_or(0).saturating_add(ms(time)));
-}
-
-/// The first tip that stands too far from square, and by how much.
-pub(crate) fn crooked(errors: &TipErrors) -> Option<(Face, f32)> {
-    let known = Face::MOTORS.into_iter().zip(errors).filter_map(|(f, e)| e.map(|e| (f, e)));
-    known.filter(|(_, e)| e.abs() > TIP_TOLERANCE).max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
 }
 
 fn camera_of(face: Face) -> CameraId {
@@ -85,6 +84,7 @@ impl Owner {
                 problem: None,
                 part_of,
             },
+            orientation: None,
             start: None,
             goal: None,
             steps: Vec::new(),
@@ -96,7 +96,14 @@ impl Owner {
         };
         let started = detail.clone();
         self.writer.write(move |store| store.begin_run(&started));
-        Record { detail, began: Instant::now(), not_before: None, turning: Duration::ZERO, tuning }
+        Record {
+            detail,
+            began: Instant::now(),
+            not_before: None,
+            turning: Duration::ZERO,
+            troubled: false,
+            tuning,
+        }
     }
 
     /// Stores the run, then hands over what happened.
@@ -148,7 +155,10 @@ impl Owner {
             if let Some(p) = &mut self.progress {
                 p.round = Some(done + 1);
             }
-            if let Err(halt) = self.round(&mut rec, web || done > 0).await {
+            self.light_run(true);
+            let round = self.round(&mut rec, web || done > 0).await;
+            self.light_run(false);
+            if let Err(halt) = round {
                 break Err(halt);
             }
             done += 1;
@@ -175,7 +185,7 @@ impl Owner {
     /// Scrambles and solves once, as two runs of their own.
     async fn round(&mut self, parent: &mut Record, warn: bool) -> Result<(), Halt> {
         for (action, warn) in [(Action::Scramble { cube: None }, warn), (Action::Solve, true)] {
-            let prepared = actions::prepare(action, &*self.planner, &parent.tuning).map_err(Halt::Failed)?;
+            let prepared = actions::prepare(action, &*self.planner, &self.way()).map_err(Halt::Failed)?;
             let id = parent.detail.summary.id;
             let run = self.one_run(prepared, Some(id), warn).await;
             parent.detail.summary.turns += run.turns;
@@ -200,8 +210,36 @@ impl Owner {
         } else {
             self.post(ToPico::Activity(Activity::Reading));
         }
+        if part_of.is_none() {
+            self.light_run(true);
+        }
         let result = self.pipeline(&mut rec, &prepared).await;
+        if part_of.is_none() {
+            self.light_run(false);
+        }
+        self.count_good_runs(&rec, &result);
         self.finish(rec, result).await
+    }
+
+    /// Keeps track of how far the fitted tips can be trusted.
+    fn count_good_runs(&mut self, rec: &Record, result: &Result<Option<Problem>, Halt>) {
+        let tips = self.tips();
+        let good = self.calibration.set(tips).good_runs;
+        let trouble = match result {
+            Ok(notice) => notice.is_some() || rec.troubled,
+            Err(Halt::Failed(p)) => matches!(&*p.code, "jam" | "tip_not_square" | "wrong_result"),
+            // Somebody stopped it, which says nothing about the tips.
+            Err(_) => false,
+        };
+        let new = match result {
+            _ if trouble => 0,
+            Ok(_) if rec.detail.summary.turns >= TURNS_TO_PROVE => (good + 1).min(PROVEN),
+            _ => good,
+        };
+        if new != good {
+            self.calibration.set_mut(tips).good_runs = new;
+            self.store_calibration();
+        }
     }
 
     /// Returns something the user should know, if there is anything.
@@ -210,22 +248,26 @@ impl Owner {
         if !self.calibration.can_see() {
             return self.turn_blind(rec, prepared).await;
         }
+        let way = self.way();
+        rec.detail.orientation = Some(way.to_api());
         let mut goal = match prepared.aim {
-            Aim::Goal(goal) => Some(goal),
+            Aim::Goal(goal) => Some(way.load(&goal)),
             _ => None,
         };
+        let proven = self.calibration.set(self.tips()).good_runs >= PROVEN;
         let attempts = tuning.retries + 1;
         for attempt in 1..=attempts {
             if let Some(p) = &mut self.progress {
                 (p.attempt, p.plan, p.steps_done) = (attempt, None, 0);
             }
+            rec.troubled = attempt > 1;
             self.stage(rec, Stage::Read);
             let began = Instant::now();
             let read = self.starting_cube(rec, attempt == 1).await;
             add(&mut rec.detail.summary.times.read_ms, began.elapsed());
             let start = read?;
             if attempt == 1 {
-                rec.detail.start = Some(start.to_string());
+                rec.detail.start = Some(way.unload(&start).to_string());
                 rec.detail.reading = self.reading.clone();
             }
 
@@ -235,33 +277,38 @@ impl Owner {
             };
             let goal = *goal
                 .get_or_insert_with(|| start.turned(literal.iter().flatten().flat_map(|step| step.turns())));
-            rec.detail.goal = Some(goal.to_string());
+            rec.detail.goal = Some(way.unload(&goal).to_string());
 
-            let speed = if attempt == 1 { tuning.speed() } else { tuning.half_speed() };
+            let pace = if attempt == 1 { tuning.pace() } else { tuning.pace().halved() };
             self.stage(rec, Stage::Plan);
             let began = Instant::now();
-            let (steps, time) = match literal {
-                Some(steps) => {
-                    let time = estimate(&steps, &speed);
-                    (steps, time)
-                }
-                None => self.plan(start, goal, &tuning, &speed).await?,
+            let steps = match literal {
+                Some(steps) => steps,
+                None => self.plan(start, goal, &tuning, &pace).await?,
             };
             add(&mut rec.detail.summary.times.plan_ms, began.elapsed());
             if steps.is_empty() {
                 rec.detail.summary.times.total_ms = Some(ms(rec.began.elapsed()));
                 return Ok(None);
             }
-            self.show_plan(rec, prepared, Some(start), Some(goal), &steps, time);
+            let ends = (way.unload(&start).to_string(), way.unload(&goal).to_string());
+            self.show_plan(rec, prepared, Some(ends), &steps, estimate(&steps, &pace));
 
             self.stage(rec, Stage::Turn);
-            self.turn(rec, &steps, speed).await?;
+            // Tips that are new, or have just made trouble, get a look after every step.
+            let watched = attempt > 1 || !proven;
+            if let Some(face) = self.turn(rec, &steps, pace, watched).await? {
+                let side = problem::side(face);
+                self.note(LogLevel::Warn, format!("The {side} face fell behind. Finding square again."));
+                self.find_square().await?;
+                continue;
+            }
 
             self.stage(rec, Stage::Check);
             let began = Instant::now();
             let seen = self.look_until_clear(Some(rec.detail.summary.id)).await;
             add(&mut rec.detail.summary.times.check_ms, began.elapsed());
-            let (cube, tips) = seen.map_err(|halt| match halt {
+            let (cube, angles) = seen.map_err(|halt| match halt {
                 Halt::Failed(p) => Halt::Failed(problem(
                     &p.code,
                     format!("The turns are done, but the result couldn't be checked. {}", p.message),
@@ -269,18 +316,23 @@ impl Owner {
                 )),
                 other => other,
             })?;
+            let verdict = judge(&angles, steps.last());
+            if let Verdict::Jam(face) = verdict {
+                return Err(self.jam(face));
+            }
             if cube == Some(goal) {
-                return Ok(crooked(&tips).map(|(face, error)| {
-                    problem(
+                return Ok(match verdict {
+                    Verdict::Crooked(face, error) => Some(problem(
                         "tip_not_square",
                         format!(
-                            "The cube is right, but the {} tip stopped {:.0}° away from square.",
+                            "The cube is right, but the {} tip stopped {:.1}° away from square.",
                             problem::side(face),
                             error.abs()
                         ),
                         "Choose a slower speed. If it happens there too, check that the tip sits tight.",
-                    )
-                }));
+                    )),
+                    _ => None,
+                });
             }
             self.note(LogLevel::Warn, format!("The result of try {attempt} is wrong."));
         }
@@ -293,10 +345,10 @@ impl Owner {
         if self.status.is_some_and(|s| !s.square_known) {
             self.find_square().await?;
         }
-        let speed = rec.tuning.speed();
-        self.show_plan(rec, prepared, None, None, steps, estimate(steps, &speed));
+        let pace = rec.tuning.pace();
+        self.show_plan(rec, prepared, None, steps, estimate(steps, &pace));
         self.stage(rec, Stage::Turn);
-        self.turn(rec, steps, speed).await?;
+        self.turn(rec, steps, pace, false).await?;
         Ok(None)
     }
 
@@ -304,17 +356,17 @@ impl Owner {
         &mut self,
         rec: &mut Record,
         prepared: &Prepared,
-        start: Option<Cube>,
-        goal: Option<Cube>,
+        ends: Option<(String, String)>,
         steps: &[Step],
         time: Duration,
     ) {
         let text = step_text(steps);
+        let (start, goal) = ends.unzip();
         rec.detail.steps.extend(text.iter().cloned());
         let plan = Plan {
             action: prepared.action.clone(),
-            start: start.map(|c| c.to_string()),
-            goal: goal.map(|c| c.to_string()),
+            start,
+            goal,
             steps: text,
             scramble: None,
             estimated_ms: Some(ms(time)),
@@ -341,19 +393,19 @@ impl Owner {
             return Ok(cube);
         }
         if !square_known {
-            self.note(LogLevel::Info, "Looking for square after the last stop.");
             self.find_square().await?;
         }
         let run = Some(rec.detail.summary.id);
-        let (cube, tips) = self.look_until_clear(run).await?;
-        let cube = match crooked(&tips) {
-            None => cube,
-            Some((face, error)) => {
+        let (cube, angles) = self.look_until_clear(run).await?;
+        let cube = match judge(&angles, None) {
+            Verdict::Fine => cube,
+            Verdict::Nudge(face, error) => {
+                self.nudge(face, error).await?;
+                cube
+            }
+            Verdict::Crooked(face, _) | Verdict::Lost(face) | Verdict::Jam(face) => {
                 let side = problem::side(face);
-                self.note(
-                    LogLevel::Warn,
-                    format!("The {side} tip stands {error:.1}° from square. Correcting it."),
-                );
+                self.note(LogLevel::Warn, format!("The {side} side isn't square. Correcting it."));
                 self.find_square().await?;
                 self.look_until_clear(run).await?.0
             }
@@ -366,25 +418,32 @@ impl Owner {
         start: Cube,
         goal: Cube,
         tuning: &Tuning,
-        speed: &Speed,
-    ) -> Result<(Vec<Step>, Duration), Halt> {
-        let (planner, options) = (self.planner.clone(), actions::options(tuning, speed));
+        pace: &Pace,
+    ) -> Result<Vec<Step>, Halt> {
+        let (planner, options) = (self.planner.clone(), actions::options(tuning, pace));
         let plan = self.think(move || planner.plan(&start, &goal, &options)).await?;
-        let plan = plan.map_err(|e| {
+        plan.map(|p| p.steps).map_err(|e| {
             tracing::error!("planning failed: {e}");
             Halt::Failed(problem::internal())
-        })?;
-        Ok((plan.steps, plan.time))
+        })
     }
 
-    /// Sends the turns to the Pico and waits until it has done them all.
-    async fn turn(&mut self, rec: &mut Record, steps: &[Step], speed: Speed) -> Result<(), Halt> {
+    /// Sends the turns to the Pico and waits until it has done them all. When `watched`, it looks after
+    /// every step, and returns a face that fell too far behind to go on.
+    async fn turn(
+        &mut self,
+        rec: &mut Record,
+        steps: &[Step],
+        pace: Pace,
+        watched: bool,
+    ) -> Result<Option<Face>, Halt> {
         if let Some(until) = rec.not_before.take() {
             self.during(tokio::time::sleep_until(until)).await?;
         }
         self.post(ToPico::Activity(Activity::Reading));
-        for (n, part) in steps.chunks(MAX_STEPS).enumerate() {
-            let result = self.perform_steps(part, (n * MAX_STEPS) as u32, speed).await;
+        let size = if watched { 1 } else { MAX_STEPS };
+        for (n, part) in steps.chunks(size).enumerate() {
+            let result = self.perform_steps(part, (n * size) as u32, pace).await;
             let motion = self.motion.take();
             if result.is_err() {
                 self.post(ToPico::Stop);
@@ -400,12 +459,19 @@ impl Owner {
             rec.detail.summary.times.turn_ms = Some(ms(rec.turning));
             rec.detail.summary.times.total_ms = Some(ms(rec.began.elapsed()));
             result?;
+            let more = (n + 1) * size < steps.len();
+            if watched
+                && more
+                && let Some(face) = self.check_step(&part[0]).await?
+            {
+                return Ok(Some(face));
+            }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// The Pico's word is final: this returns well only if it says that the run finished.
-    pub async fn perform_steps(&mut self, steps: &[Step], offset: u32, speed: Speed) -> Result<(), Halt> {
+    pub async fn perform_steps(&mut self, steps: &[Step], offset: u32, pace: Pace) -> Result<(), Halt> {
         self.next_pico_run = self.next_pico_run.wrapping_add(1);
         let run = self.next_pico_run;
         self.motion = Some(Motion {
@@ -419,11 +485,15 @@ impl Owner {
             ended_us: 0,
         });
         let steps = steps.iter().copied().take(MAX_STEPS).collect();
-        self.send(ToPico::LoadRun { run, speed, steps }).await?;
+        self.send(ToPico::LoadRun { run, speed: pace.for_pico(), steps }).await?;
         self.send(ToPico::StartRun { run }).await?;
         self.started_moving();
         while !self.motion.as_ref().is_some_and(|m| m.finished) {
-            self.pump().await?;
+            if let Err(halt) = self.pump().await {
+                let cut = self.motion.as_ref().and_then(|m| m.steps.get(m.done_us.len()).copied());
+                self.suspect(cut.iter().flat_map(|step| step.turns()).map(|turn| turn.face));
+                return Err(halt);
+            }
         }
         Ok(())
     }
@@ -433,28 +503,26 @@ impl Owner {
     /// Takes one set of pictures with the lights on.
     pub async fn photograph(&mut self) -> Result<Arc<ReadingFrames>, Halt> {
         self.send(ToPico::Lights { ms: LIGHTS_FOR_PICTURE }).await?;
+        if self.lit_since.is_none_or(|t| t.elapsed() < LIGHT_RISE) {
+            self.during(tokio::time::sleep(LIGHT_RISE)).await?;
+        }
         let cameras = self.cameras.clone();
         let frames = self.during(async move { cameras.read().await }).await;
         self.set_lights();
         Ok(Arc::new(frames??))
     }
 
-    pub async fn tip_errors(&mut self, frames: &Arc<ReadingFrames>) -> Result<TipErrors, Halt> {
-        let (reader, frames, calibration) = (self.reader.clone(), frames.clone(), self.vision());
-        self.think(move || reader.tip_errors(&frames, &calibration)).await
-    }
-
     /// Takes one reading, stores it and shows it.
-    async fn look(&mut self, run: Option<i64>) -> Result<(Reading, TipErrors), Halt> {
+    async fn look(&mut self, run: Option<i64>) -> Result<(Reading, Angles), Halt> {
         let frames = self.photograph().await?;
         let (reader, taken, calibration) = (self.reader.clone(), frames.clone(), self.vision());
-        let confidence = self.tuning().min_confidence;
-        let tips = {
+        let (confidence, way) = (self.tuning().min_confidence, self.way());
+        let angles = {
             let (reader, taken, calibration) = (reader.clone(), taken.clone(), calibration.clone());
-            tokio::task::spawn_blocking(move || reader.tip_errors(&taken, &calibration))
+            tokio::task::spawn_blocking(move || reader.angles(&taken, &calibration))
         };
-        let seen = self.think(move || reader.read(&taken, &calibration, confidence)).await?;
-        let tips = self.during(tips).await?.map_err(|_| Halt::Failed(problem::internal()))?;
+        let seen = self.think(move || reader.read(&taken, &calibration, &way, confidence)).await?;
+        let angles = self.during(angles).await?.map_err(|_| Halt::Failed(problem::internal()))?;
 
         let id = self.next_reading;
         self.next_reading += 1;
@@ -465,6 +533,7 @@ impl Owner {
         *lock(&self.shared.frames) = Some(frames.clone());
         self.shared.publish(Event::Reading(reading.clone()));
         if let Ok(cube) = seen.cube {
+            self.odd_colors = color_distance(&reading).is_some_and(|d| d > ODD_COLORS);
             self.set_cube(Some(cube));
         }
         let stored = reading.clone();
@@ -472,18 +541,19 @@ impl Owner {
         if let Some(run) = run {
             self.picture_writer.write(move |store| store.save_pictures(run, id, &frames));
         }
-        Ok((reading, tips))
+        Ok((reading, angles))
     }
 
     /// Reads the cube, with new pictures once if the first ones aren't clear. There is no cube only if
-    /// a tip is so far from square that its face stands between two positions.
-    pub async fn look_until_clear(&mut self, run: Option<i64>) -> Result<(Option<Cube>, TipErrors), Halt> {
+    /// something is so far from square that a face stands between two positions.
+    pub async fn look_until_clear(&mut self, run: Option<i64>) -> Result<(Option<Cube>, Angles), Halt> {
         let mut again = true;
         loop {
-            let (reading, tips) = self.look(run).await?;
+            let (reading, angles) = self.look(run).await?;
             let cube = reading.cube.as_deref().and_then(|c| c.parse().ok());
-            if cube.is_some() || crooked(&tips).is_some() {
-                return Ok((cube, tips));
+            let square = matches!(judge(&angles, None), Verdict::Fine | Verdict::Nudge(..));
+            if cube.is_some() || !square {
+                return Ok((cube, angles));
             }
             if !std::mem::take(&mut again) {
                 return Err(Halt::Failed(reading.problem.unwrap_or_else(problem::internal)));
@@ -495,13 +565,23 @@ impl Owner {
     /// Reads for the web page. An unclear reading is an answer too, since it can be corrected.
     pub async fn read_only(&mut self) -> Result<Reading, Problem> {
         self.post(ToPico::Activity(Activity::Reading));
-        let result = self.look(None).await;
+        let result = match self.take_cameras().await {
+            Ok(()) => self.look(None).await,
+            Err(halt) => Err(halt),
+        };
         self.post(ToPico::Activity(Activity::Idle));
         result.map(|(reading, _)| reading).map_err(|halt| match halt {
             Halt::Stopped(p) | Halt::Failed(p) => p,
             Halt::Cancelled => problem::stopped_by_user(),
         })
     }
+}
+
+/// How far the stickers are on average from the learned colors.
+fn color_distance(reading: &Reading) -> Option<f32> {
+    let measured = reading.stickers.iter().enumerate().filter(|(i, s)| i % 9 != 4 && !s.hidden);
+    let distances: Vec<f32> = measured.filter_map(|(_, s)| Some(s.distances[s.color?.index()])).collect();
+    (!distances.is_empty()).then(|| distances.iter().sum::<f32>() / distances.len() as f32)
 }
 
 fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {

@@ -7,7 +7,7 @@ use rand::Rng;
 use rand::seq::IndexedRandom;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use twist_api::{Face, MockAction, MockFault, MockScenario, MockState, Problem, Ring, SafetyState};
+use twist_api::{Face, MockAction, MockFault, MockScenario, MockState, Problem, Ring, SafetyState, Tips};
 use twist_cube::{Amount, Cube, Turn, notation};
 
 use crate::pico::MockPico;
@@ -88,10 +88,19 @@ impl MockMachine {
                 within_reach(&world)?;
                 take_cube(&mut world);
             }
-            MockAction::PutCube { scrambled, wrong_way } => {
+            MockAction::PutCube { scrambled, up, front } => {
                 within_reach(&world)?;
+                let (up, front) = orientation(*up, *front)?;
                 put_cube(&mut world, if *scrambled { scrambled_cube() } else { Cube::solved() });
-                world.loaded_wrong = *wrong_way;
+                (world.up, world.front) = (up, front);
+            }
+            MockAction::FitTips { tips } => {
+                within_reach(&world)?;
+                if world.cube.is_some() {
+                    let message = "The cube is in the way of the tips.";
+                    return Err(problem("cube_inside", message, "Take it out first."));
+                }
+                world.fit(*tips);
             }
             MockAction::TurnByHand { text } => {
                 within_reach(&world)?;
@@ -171,7 +180,12 @@ impl MockMachine {
 
     /// Someone who sets up a machine that works, whatever state it was left in, and opens it.
     fn tidy_up(&self) {
+        let believed = self.pico.board(|b| b.believed_tips());
         let mut world = self.world.lock();
+        if world.tips != believed {
+            take_cube(&mut world);
+            world.fit(believed);
+        }
         world.faults.clear();
         world.lid_closed = false;
         world.lever_closed = false;
@@ -185,6 +199,7 @@ impl MockMachine {
         match sight {
             Sight::Ready => matches!(status.safety, SafetyState::Ready | SafetyState::Armed),
             Sight::Turning => status.motors_on && self.world.lock().turning.iter().any(|t| t.abs() > 20.0),
+            Sight::ToldOfCornerTips => self.pico.board(|b| b.believed_tips()) == Tips::Corner,
             Sight::Still => status.safety != SafetyState::Moving,
             Sight::Green => status.ring == Ring::Green,
             Sight::Red => status.ring == Ring::Red,
@@ -259,7 +274,9 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
         stop_pressed: world.stop_pressed,
         power_on: world.power_on,
         cube: world.cube.map(|c| c.to_string()),
-        loaded_wrong: world.loaded_wrong,
+        up: world.up,
+        front: world.front,
+        tips: world.tips,
         faults: world.faults.clone(),
         speed: world.speed,
         scenario,
@@ -269,7 +286,7 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
 /// Everything in a state, to compare two of them.
 fn key(s: &MockState) -> impl PartialEq + '_ {
     let switches = (s.lid_closed, s.lever_closed, s.heat_tripped, s.stop_pressed, s.power_on);
-    (switches, &s.cube, s.loaded_wrong, &s.faults, s.speed, &s.scenario)
+    (switches, &s.cube, (s.up, s.front, s.tips), &s.faults, s.speed, &s.scenario)
 }
 
 fn problem(code: &str, message: &str, fix: &str) -> Problem {
@@ -286,15 +303,33 @@ fn within_reach(world: &World) -> Result<(), Problem> {
     Ok(())
 }
 
-/// The nearest angle to square, since the tips look the same after every quarter turn.
+/// The angle to the nearest quarter turn, since the tips look the same after each.
 fn from_square(degrees: f32) -> f32 {
     degrees - (degrees / 90.0).round() * 90.0
+}
+
+/// Which faces of the cube lie up and in front. Picks what isn't given.
+fn orientation(up: Option<Face>, front: Option<Face>) -> Result<(Face, Face), Problem> {
+    let mut fitting = Vec::new();
+    for u in Face::ALL.into_iter().filter(|u| up.is_none_or(|up| up == *u)) {
+        for f in Face::ALL.into_iter().filter(|f| front.is_none_or(|front| front == *f)) {
+            if u != f && u != f.opposite() {
+                fitting.push((u, f));
+            }
+        }
+    }
+    fitting.choose(&mut rand::rng()).copied().ok_or_else(|| {
+        problem(
+            "bad_orientation",
+            "Those two faces aren't next to each other.",
+            "Choose two that share an edge, such as white and green.",
+        )
+    })
 }
 
 /// The tips stay as they are. Without a face, `turning` is the angle of the bare tip.
 fn take_cube(world: &mut World) {
     world.cube = None;
-    world.loaded_wrong = false;
     for i in 0..6 {
         world.turning[i] = from_square(world.turning[i] + world.tip_error[i]);
         world.tip_error[i] = 0.0;
@@ -329,7 +364,8 @@ struct Scenario {
 
 enum Line {
     Do(MockAction),
-    /// Clears every fault, opens lid and lever, and makes sure that square is known.
+    /// Clears every fault, opens lid and lever, fits the tips that the software believes in, and makes sure
+    /// that square is known.
     TidyUp,
     EraseFlash,
     /// Milliseconds on the machine's clock.
@@ -342,6 +378,8 @@ enum Line {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sight {
     Ready,
+    /// The software has been set to corner tips.
+    ToldOfCornerTips,
     /// A face is on its way.
     Turning,
     Still,
@@ -351,18 +389,18 @@ enum Sight {
 }
 
 use Line::{Do, EraseFlash, TidyUp, Until, Wait};
-use MockAction::{Fault, Lever, Lid, Power, PutCube, Start, StopButton};
+use MockAction::{Fault, FitTips, Lever, Lid, Power, PutCube, Start, StopButton, TakeCube};
 
 const DEMO: &str = "demo";
 const OPEN: Line = Do(Lid { closed: false });
 const CLOSE: Line = Do(Lid { closed: true });
 const LEVER_IN: Line = Do(Lever { closed: true });
-const SCRAMBLED: Line = Do(PutCube { scrambled: true, wrong_way: false });
+const SCRAMBLED: Line = Do(PutCube { scrambled: true, up: None, front: None });
 const PRESS: Line = Do(Start { pressed: true });
 const RELEASE: Line = Do(Start { pressed: false });
 const GO_ON: u32 = 60_000;
 
-/// Loads a scrambled cube, and leaves enough time for the loading photos.
+/// Loads a scrambled cube any way round, and leaves enough time for the loading photos.
 const LOAD: &[Line] = &[TidyUp, SCRAMBLED, Wait(1500), LEVER_IN, CLOSE, Until(Sight::Ready, 5000), Wait(300)];
 const TAP: &[Line] = &[PRESS, Wait(150), RELEASE];
 const HOLD: &[Line] = &[PRESS, Wait(1500), RELEASE];
@@ -370,11 +408,11 @@ const HOLD: &[Line] = &[PRESS, Wait(1500), RELEASE];
 const TURNING: &[Line] = &[Until(Sight::Turning, GO_ON)];
 const OPEN_AND_CLOSE: &[Line] = &[OPEN, Wait(2000), CLOSE];
 
-static SCENARIOS: [Scenario; 9] = [
+static SCENARIOS: [Scenario; 10] = [
     Scenario {
         id: DEMO,
         name: "Demo",
-        about: "Loads a scrambled cube, closes everything and presses Start.",
+        about: "Loads a scrambled cube any way round, closes everything and presses Start.",
         script: &[&[Until(Sight::Still, GO_ON)], LOAD, TAP],
     },
     Scenario {
@@ -385,7 +423,7 @@ static SCENARIOS: [Scenario; 9] = [
             Do(Power { on: false }),
             OPEN,
             Do(Lever { closed: false }),
-            Do(MockAction::TakeCube),
+            Do(TakeCube),
             Wait(500),
             EraseFlash,
             Wait(1000),
@@ -403,6 +441,25 @@ static SCENARIOS: [Scenario; 9] = [
             HOLD,
             TURNING,
             &[Until(Sight::Blue, GO_ON), Wait(1500)],
+            TAP,
+            TURNING,
+            &[Until(Sight::Green, GO_ON)],
+        ],
+    },
+    Scenario {
+        id: "corner_tips",
+        name: "Corner tips and an ordinary cube",
+        about: "Swaps the tips and solves a cube without robot caps, slowly. First choose corner tips on the \
+                Tune page, and find their square on the Calibrate page.",
+        script: &[
+            &[
+                Until(Sight::Still, GO_ON),
+                TidyUp,
+                Do(TakeCube),
+                Do(FitTips { tips: Tips::Corner }),
+                Until(Sight::ToldOfCornerTips, GO_ON),
+            ],
+            LOAD,
             TAP,
             TURNING,
             &[Until(Sight::Green, GO_ON)],

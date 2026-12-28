@@ -1,9 +1,10 @@
-//! How the cube is loaded: which colors point up and to the front.
+//! Which way round the cube is in the machine: which colors point up and to the front.
 //!
-//! Inside the program a face letter means a side of the machine. People, typed scrambles and the
-//! stored reference colors use the usual scheme instead, where U is white and F is green.
+//! The solver, the motors and the known cube are relative to the machine, where a face letter means a
+//! side. People and stickers' colors use the usual scheme instead, where U is white and F is green.
 
 use twist_api::ChoiceOption;
+use twist_cube::{Cube, Place, place};
 use twist_types::{Face, Turn};
 
 use Face::{B, D, F, L, R, U};
@@ -73,6 +74,39 @@ impl Orientation {
             .collect()
     }
 
+    pub fn from_api(o: twist_api::Orientation) -> Option<Self> {
+        Self::new(o.up, o.front)
+    }
+
+    pub fn to_api(self) -> twist_api::Orientation {
+        twist_api::Orientation { up: self.color_at(U), front: self.color_at(F) }
+    }
+
+    /// A cube given the usual way, relative to the machine.
+    pub fn load(&self, usual: &Cube) -> Cube {
+        let mut out = *usual;
+        for (sticker, color) in usual.0.iter().enumerate() {
+            out.0[self.moved(sticker)] = self.side_of(*color);
+        }
+        out
+    }
+
+    /// A cube given relative to the machine, the usual way.
+    pub fn unload(&self, loaded: &Cube) -> Cube {
+        Cube(std::array::from_fn(|sticker| self.color_at(loaded.0[self.moved(sticker)])))
+    }
+
+    /// Where a sticker of a cube held the usual way ends up in the machine.
+    fn moved(&self, sticker: usize) -> usize {
+        let axis = |f: Face| place(f.index() * 9 + 4).normal;
+        // Where the right, upper and front sides go.
+        let [x, y, z] = [R, U, F].map(|f| axis(self.side_of(f)));
+        let turn = |v: [i8; 3]| std::array::from_fn(|i| v[0] * x[i] + v[1] * y[i] + v[2] * z[i]);
+        let from = place(sticker);
+        let to = Place { cubie: turn(from.cubie), normal: turn(from.normal) };
+        (0..54).find(|s| place(*s) == to).unwrap_or(sticker)
+    }
+
     /// The usual letter of the color on this side of the machine.
     pub fn color_at(&self, side: Face) -> Face {
         self.colors[side.index()]
@@ -87,11 +121,6 @@ impl Orientation {
     pub fn motors_for(&self, turns: &[Turn]) -> Vec<Turn> {
         turns.iter().map(|t| Turn::new(self.side_of(t.face), t.amount)).collect()
     }
-
-    /// Turns of the motors, as somebody holding the cube the usual way would write them.
-    pub fn usual_for(&self, turn: Turn) -> Turn {
-        Turn::new(self.color_at(turn.face), turn.amount)
-    }
 }
 
 impl Default for Orientation {
@@ -103,7 +132,6 @@ impl Default for Orientation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use twist_cube::place;
     use twist_types::Amount;
 
     #[test]
@@ -127,11 +155,23 @@ mod tests {
     }
 
     #[test]
+    fn a_loaded_cube_is_the_same_cube_turned_as_a_whole() {
+        let typed = [Turn::new(R, Amount::Cw), Turn::new(U, Amount::Half), Turn::new(B, Amount::Ccw)];
+        let usual = Cube::solved().turned(typed);
+        for (up, front) in Orientation::all() {
+            let o = Orientation::new(up, front).unwrap();
+            assert_eq!(o.load(&Cube::solved()), Cube::solved());
+            assert_eq!(o.load(&usual), Cube::solved().turned(o.motors_for(&typed)), "{up:?} {front:?}");
+            assert_eq!(o.unload(&o.load(&usual)), usual);
+            assert_eq!(Orientation::from_api(o.to_api()), Some(o));
+        }
+    }
+
+    #[test]
     fn turns_follow_their_color() {
         let o = Orientation::new(D, F).unwrap();
         let typed = [Turn::new(R, Amount::Cw), Turn::new(U, Amount::Half)];
         let motors = o.motors_for(&typed);
         assert_eq!(motors, [Turn::new(L, Amount::Cw), Turn::new(D, Amount::Half)]);
-        assert_eq!(motors.iter().map(|t| o.usual_for(*t)).collect::<Vec<_>>(), typed);
     }
 }

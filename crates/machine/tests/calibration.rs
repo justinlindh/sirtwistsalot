@@ -3,12 +3,12 @@
 mod common;
 
 use common::{Bench, scrambled, wait};
-use twist_api::{CalibrationInput, CalibrationSession, CalibrationStep, Press};
+use twist_api::{CalibrationInput, CalibrationSession, CalibrationStep, Press, Tips};
 use twist_cube::{Cube, Face};
-use twist_machine::calibration::STEPS;
-use twist_machine::fakes::MemoryStore;
+use twist_machine::brains::Seen;
+use twist_machine::calibration::{STEPS, Slack};
+use twist_machine::fakes::{Looseness, MemoryStore};
 use twist_protocol::ToPico;
-use twist_vision::Loading;
 
 use CalibrationStep::{Cameras, Colors, Cutoffs, Directions, Speed, Square};
 
@@ -43,6 +43,12 @@ async fn choose(b: &Bench, step: CalibrationStep, value: &str) {
 fn after(steps: &[CalibrationStep]) -> MemoryStore {
     let store = MemoryStore::calibrated();
     store.memory().calibration.as_mut().unwrap().done.retain(|s, _| steps.contains(s));
+    {
+        let mut m = store.memory();
+        let set = &mut m.calibration.as_mut().unwrap().sets.claw;
+        set.square.take_if(|_| !steps.contains(&Square));
+        set.speed.take_if(|_| !steps.contains(&Speed));
+    }
     store
 }
 
@@ -87,7 +93,7 @@ async fn cutoffs_follow_the_users_hands() {
     wait(100).await;
     assert!(b.machine.snapshot().machine.stop_test_due);
     b.machine.flush().await;
-    assert!(b.store.memory().calibration.as_ref().unwrap().is_done(Cutoffs));
+    assert!(b.store.memory().calibration.as_ref().unwrap().is_done(Cutoffs, Tips::Claw));
 }
 
 #[tokio::test(start_paused = true)]
@@ -144,13 +150,20 @@ async fn square_is_found_for_every_tip() {
     let b = Bench::open(after(&[Cutoffs, Directions])).await;
     b.rig.close();
     b.rig.press(Press::Tap);
-    b.rig.truth().tip_error = [3.0, -20.0, 0.0, 44.0, 1.0, -7.5];
+    for (face, degrees) in Face::MOTORS.into_iter().zip([3.0, -3.5, 0.0, 2.0, 1.0, -2.5]) {
+        b.rig.truth().twist(face, degrees);
+    }
+    // The tip follows its motor with some slack, so where the tip stands isn't where the motor is.
+    b.rig.truth().loose.hub = 3.5;
     b.rig.status(|s| s.square_known = false);
     wait(100).await;
     b.machine.calibrate(Square).await.unwrap();
-    wait(2000).await;
+    wait(300).await;
+    b.rig.press(Press::Tap);
+    wait(60_000).await;
     assert_eq!(done(&b), [Cutoffs, Directions, Square], "{}", result(&b, Square));
-    assert!(b.rig.truth().tip_error.iter().all(|e| e.abs() <= 1.0));
+    assert!(b.rig.truth().shafts.iter().all(|s| s.motor.abs() <= 1.0), "{:?}", b.rig.truth().shafts);
+    assert!(result(&b, Square).contains("again after the Cameras and Colors steps"));
     assert!(b.machine.snapshot().machine.square_known);
     let stored: Vec<Face> = b
         .rig
@@ -163,6 +176,73 @@ async fn square_is_found_for_every_tip() {
         })
         .collect();
     assert_eq!(stored, Face::MOTORS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_square_step_measures_the_slack() {
+    let sets = [
+        (Tips::Corner, Looseness { hub: 2.0, finger: 5.5, ring: true }),
+        (Tips::Corner, Looseness { hub: 3.5, finger: 4.5, ring: false }),
+        (Tips::Corner, Looseness { hub: 4.0, finger: 6.0, ring: true }),
+        (Tips::Claw, Looseness { hub: 0.0, finger: 3.5, ring: false }),
+        (Tips::Claw, Looseness { hub: 2.0, finger: 1.0, ring: true }),
+    ];
+    for (tips, loose) in sets {
+        let store =
+            if tips == Tips::Claw { MemoryStore::calibrated() } else { MemoryStore::with_corner_tips() };
+        let b = Bench::open(store).await;
+        b.rig.truth().loose = loose;
+        // With the lid open, the tips hang loose.
+        for (face, degrees) in Face::MOTORS.into_iter().zip([2.0, -3.0, 0.0, 1.0, -1.0, 3.0]) {
+            b.rig.truth().twist(face, degrees);
+        }
+        b.machine.calibrate(Square).await.unwrap();
+        wait(100).await;
+        let cube = if tips == Tips::Claw { "with robot caps" } else { "an ordinary cube" };
+        assert!(session(&b).prompt.contains(cube), "{}", session(&b).prompt);
+        let start = scrambled("R U F");
+        b.load(start).await;
+        wait(200).await;
+        b.rig.press(Press::Tap);
+        while b.machine.snapshot().calibration.active.is_some() {
+            wait(50).await;
+        }
+        b.machine.flush().await;
+        let slack = b.store.memory().calibration.as_ref().unwrap().set(tips).slack.expect("measured");
+        assert!((slack.overshoot_deg - (loose.hub + loose.finger)).abs() < 0.5, "{loose:?}: {slack:?}");
+        // With a ring, the return uses up the slack of the fingers and half of the hub's.
+        if loose.ring {
+            let right = 2.0 * loose.finger + loose.hub;
+            assert!((slack.return_deg - right).abs() < 0.8, "{loose:?}: {slack:?}");
+        }
+        assert!(result(&b, Square).contains("Overshoot"), "{}", result(&b, Square));
+        let t = b.rig.truth();
+        assert_eq!(t.cube, Some(start));
+        assert!(t.shafts.iter().all(|s| s.motor.abs() < 0.7 && s.face.abs() < 1.5), "{:?}", t.shafts);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn slack_that_cannot_be_measured_gets_the_usual_values() {
+    let b = Bench::open(MemoryStore::with_corner_tips()).await;
+    b.rig.truth().shows_faces = false;
+    b.rig.truth().loose = Looseness { hub: 2.0, finger: 6.0, ring: true };
+    b.machine.calibrate(Square).await.unwrap();
+    b.load(Cube::solved()).await;
+    wait(200).await;
+    b.rig.press(Press::Tap);
+    while session(&b).choices.is_empty() {
+        wait(50).await;
+    }
+    assert!(session(&b).prompt.contains("overshoot of 8.0° and a return of 13.0°"));
+    choose(&b, Square, "usual").await;
+    while b.machine.snapshot().calibration.active.is_some() {
+        wait(50).await;
+    }
+    b.machine.flush().await;
+    let set = b.store.memory().calibration.as_ref().unwrap().set(Tips::Corner).clone();
+    assert!(set.slack.is_none() && set.square.is_some());
+    assert_eq!(Slack::usual(Tips::Corner).overshoot_deg, 8.0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -197,7 +277,7 @@ async fn colors_need_a_solved_cube() {
     choose(&b, Colors, "ready").await;
     wait(100).await;
     assert_eq!(done(&b), [Cameras, Colors]);
-    // The cube was just seen the right way round, so the lid needn't be opened again.
+    // The cube was just seen, so the lid needn't be opened again.
     assert_eq!(b.blocked(), None);
 }
 
@@ -256,13 +336,13 @@ async fn a_forgotten_step_ends_by_itself() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn changing_tips_clears_square_and_speed() {
+async fn each_set_of_tips_keeps_its_steps() {
     let b = Bench::ready(Cube::solved()).await;
     assert_eq!(done(&b), STEPS);
     b.set("tips", "corner".into()).await.unwrap();
     assert_eq!(done(&b), [Cutoffs, Directions, Cameras, Colors]);
-    b.machine.flush().await;
-    assert!(!b.store.memory().calibration.as_ref().unwrap().may_run());
+    b.set("tips", "claw".into()).await.unwrap();
+    assert_eq!(done(&b), STEPS);
 }
 
 #[tokio::test(start_paused = true)]
@@ -285,7 +365,7 @@ async fn the_daily_test_needs_the_red_button_and_not_the_lid() {
 async fn loading_photos_wait_for_the_cameras_to_be_calibrated() {
     let b = Bench::open(after(&STEPS[..3])).await;
     b.rig.put_cube(Cube::solved());
-    b.rig.truth().loading = Loading::Wrong { at: Face::R, found: Face::B };
+    b.rig.truth().loading = Seen::Unclear;
     wait(2000).await;
     b.rig.close();
     wait(60).await;

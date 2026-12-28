@@ -7,7 +7,7 @@
   import { FACES, writeTurn } from '../lib/cube/cube.ts';
   import { pretty, spoken } from '../lib/cube/notation.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { actionTitle, clock, isCalibrated, runTitle, seconds, STAGES, verdict } from '../lib/state/describe.ts';
+  import { actionTitle, clock, isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, tipsOf, verdict } from '../lib/state/describe.ts';
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
@@ -32,7 +32,7 @@
   const notice = $derived(!run && last?.outcome === 'done' && last.problem && last.id !== dismissed ? last : null);
   const why = $derived(app.whyNot ? app.whyNot.message : null);
   const calibrated = $derived(isCalibrated(machine));
-  const tips = $derived(machine.settings.values['tips'] === 'corner' ? 'Corner' : 'Claw');
+  const tips = $derived(TIPS[tipsOf(machine.settings)]);
 
   /** Steps of the last finished run stay in view until the next one starts. */
   let lastSteps = $state.raw<string[][]>([]);
@@ -53,13 +53,13 @@
 
   async function another() {
     picking = true;
-    await app.try(async () => (scramble = await client.preview({ kind: 'scramble', cube: null })));
+    await app.act(async () => (scramble = await client.preview({ kind: 'scramble', cube: null })));
     picking = false;
   }
   function open(next: Panel) {
     panel = next;
     if (next === 'scramble') void another();
-    if (next === 'pattern' && patterns.length === 0) void app.try(async () => (patterns = await client.patterns()));
+    if (next === 'pattern' && patterns.length === 0) void app.act(async () => (patterns = await client.patterns()));
   }
   async function go(action: Parameters<typeof app.run>[0]) {
     if (await app.run(action)) panel = null;
@@ -107,8 +107,9 @@
             <p class="muted">You'll be asked to press Start on the machine.</p>
           {/if}
         </div>
+        {#if machine.machine.notice}<Trouble problem={machine.machine.notice} tone="note" />{/if}
         {#if cutShort?.problem && cutShort.problem.message !== blocked?.message}
-          <Trouble problem={cutShort.problem} title={verdict(cutShort)} ondismiss={() => (dismissed = cutShort.id)}>
+          <Trouble problem={lasting(cutShort.problem, cutShort.outcome)} title={verdict(cutShort)} ondismiss={() => (dismissed = cutShort.id)}>
             {#if machine.reading?.problem}<a href="#/cameras">Look at the stickers</a>{/if}
           </Trouble>
         {:else if notice?.problem}
@@ -140,7 +141,7 @@
           </div>
           <div class="row">
             <button class="button" disabled={picking} onclick={another}>Another</button>
-            <button class="button main grow" disabled={!app.canStart || picking || !scramble?.goal} onclick={() => go({ kind: 'scramble', cube: scramble?.goal ?? null })}>Go</button>
+            <button class="button main grow" disabled={!app.canStart || picking || !scramble} onclick={() => scramble && go(scramble.action)}>Go</button>
           </div>
         {:else if panel === 'pattern'}
           <ul class="patterns">
@@ -171,8 +172,8 @@
 
     <div class="row setup">
       <SpeedPicker settings={machine.settings} disabled={run !== null} onlyFirst={!calibrated} />
-      <p><span class="muted tips">Tips</span><a href="#/tune">{tips}</a></p>
     </div>
+    <p class="tips"><a href="#/tune">{tips.name}</a>, {tips.use}</p>
     {#if run}<p class="small-text muted">The speed can change again after the run.</p>{/if}
     {#if !calibrated}
       <p class="small-text muted">Faster speeds come after steps 1 to 3 of calibration. <a href="#/calibrate">Calibrate</a></p>
@@ -394,11 +395,8 @@
     flex-wrap: nowrap;
     gap: 28px;
   }
-  .setup p {
-    white-space: nowrap;
-  }
   .tips {
-    margin-right: 10px;
+    margin-top: -8px;
   }
   .verdict {
     font-size: 1.15rem;

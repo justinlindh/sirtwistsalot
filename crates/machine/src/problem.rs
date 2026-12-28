@@ -3,7 +3,7 @@
 
 use twist_api::{CameraId, Problem};
 use twist_protocol::Refusal;
-use twist_types::{Face, StopReason};
+use twist_types::{Face, StopReason, Tips};
 use twist_vision::Unreadable;
 
 use crate::hardware::{CameraError, LinkError};
@@ -116,26 +116,82 @@ pub fn not_seen() -> Problem {
     problem(
         "loading_not_seen",
         "The machine hasn't seen how the cube was put in.",
-        "Open the lid and the lever for two seconds with your hands out of the way, then close them.",
+        "Open the lid and the lever, take your hands out for two seconds, then close them.",
     )
 }
 
-pub fn empty() -> Problem {
+pub fn looking() -> Problem {
+    problem("still_looking", "The cameras are still looking at the cube.", "Wait a second.")
+}
+
+/// The cube that goes with these tips.
+pub fn matching_cube(tips: Tips) -> &'static str {
+    match tips {
+        Tips::Claw => "a cube with robot caps",
+        Tips::Corner => "an ordinary cube, without robot caps",
+    }
+}
+
+fn tips_name(tips: Tips) -> &'static str {
+    match tips {
+        Tips::Claw => "claw",
+        Tips::Corner => "corner",
+    }
+}
+
+pub fn empty(tips: Tips) -> Problem {
+    let cube = matching_cube(tips);
     problem(
         "no_cube",
         "The machine sees no cube inside.",
-        "Open the lid and the lever, put one in, and close them after two seconds.",
+        format!("Open the lid and the lever and put in {cube}, any way round. Close them after two seconds."),
     )
 }
 
-pub fn loaded_wrong(at: Face, found: &str, expected: &str) -> Problem {
+pub fn same_caps(up: &str, front: &str) -> Problem {
     problem(
-        "loaded_wrong",
+        "same_caps",
+        "All caps of this cube look the same, so the machine can't see which way round it is.",
+        format!("Make sure that {up} is on top and {front} in front."),
+    )
+}
+
+pub fn swap_tips(tips: Tips) -> Problem {
+    let name = tips_name(tips);
+    problem(
+        "swap_tips",
+        format!("You chose {name} tips. The machine hasn't been opened and closed since."),
+        format!("Put {name} tips on all six motors and load {}. Then close the lid.", matching_cube(tips)),
+    )
+}
+
+/// A motor that lost its place because its face didn't turn.
+pub fn jam(face: Face) -> Problem {
+    problem(
+        "jam",
+        format!("The {} face jammed, so the machine stopped at once.", side(face)),
+        "Open the lid and the lever. Take the cube out, and look for loose pieces of a tip or the cube.",
+    )
+}
+
+pub fn look_inside() -> Problem {
+    problem(
+        "jam",
+        "A face jammed in the last run.",
+        "Open the lid and the lever. Take the cube out, and look for loose pieces of a tip or the cube.",
+    )
+}
+
+/// A tip that would block the faces next to it.
+pub fn tip_in_the_way(face: Face, error: f32) -> Problem {
+    problem(
+        "tip_not_square",
         format!(
-            "The cube is the wrong way round. The {} side is {found} and should be {expected}.",
-            side(at)
+            "The {} tip stopped {:.1}° from square, which would block the next face.",
+            side(face),
+            error.abs()
         ),
-        "Take the cube out and put it in the other way.",
+        "Check that the tip sits tight. Then do the Square step on the Calibrate page again.",
     )
 }
 
@@ -250,6 +306,25 @@ pub fn wrong_result(attempts: u32) -> Problem {
         format!("The cube didn't end up as planned after {tries}."),
         "Choose a slower speed on the Machine page and try again.",
     )
+}
+
+pub fn odd_colors() -> Problem {
+    problem(
+        "odd_colors",
+        "The colors of this cube are a little different from the ones that were learned.",
+        "It was read well this time. If that stops working, do the Colors step on the Calibrate page with this cube.",
+    )
+}
+
+pub fn finding_square(all: bool) -> Problem {
+    if all {
+        let message =
+            "The machine is finding square for all six motors, as after a swap of tips or a power cut.";
+        problem("finding_square", message, "This takes about half a minute. Nothing is wrong.")
+    } else {
+        let message = "The machine is finding square again after a stop.";
+        problem("finding_square", message, "This takes a few seconds.")
+    }
 }
 
 pub fn square_not_found() -> Problem {

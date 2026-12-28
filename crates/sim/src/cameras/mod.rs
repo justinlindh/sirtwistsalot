@@ -16,12 +16,14 @@ use tokio::sync::watch;
 use twist_api::MockFault;
 use twist_cube::{Cube, Face};
 use twist_machine::hardware::{CameraConfig, CameraError, CameraId, CameraSource};
+use twist_types::Tips;
 use twist_vision::{Calibration, Picture, Quad, ReadingFrames, Shots};
 
 use crate::world::{SharedWorld, World};
 use draw::View;
 use geometry::{Camera, Frame, HALF, camera_of};
 use scene::Scene;
+pub use scene::{Caps, Make, Shades};
 use sensor::Exposure;
 
 /// Size of the pictures used for reading.
@@ -30,6 +32,8 @@ pub const HEIGHT: usize = 648;
 const PREVIEW_WIDTH: usize = 640;
 const PREVIEW_HEIGHT: usize = 360;
 const PREVIEW_EVERY: Duration = Duration::from_millis(100);
+/// The longest exposure of a live picture, in microseconds.
+const LONGEST_PREVIEW: f32 = 60_000.0;
 const PREVIEW_QUALITY: u8 = 82;
 
 /// The time a real camera needs to deliver each frame, besides its exposure.
@@ -130,7 +134,7 @@ fn run_previews(cameras: &Weak<Shared>) {
             shared.notice_faults(&world);
             for i in watched {
                 if plugged_in(&world, CAMERAS[i]) {
-                    let jpeg = draw_preview(&world, CAMERAS[i], &shared.config(), shared.next_seed());
+                    let jpeg = draw_preview(&world, CAMERAS[i], shared.next_seed());
                     if jpeg.is_some() {
                         shared.previews[i].send_replace(jpeg);
                     }
@@ -184,9 +188,14 @@ impl CameraSource for MockCameras {
 
 /// Both exposures from both cameras, as they are at this moment. The seed decides the noise.
 pub fn draw(world: &World, config: &CameraConfig, seed: u64) -> ReadingFrames {
+    draw_cube(world, &Make::of(world), config, seed)
+}
+
+/// The same for a cube of another make.
+pub fn draw_cube(world: &World, make: &Make, config: &CameraConfig, seed: u64) -> ReadingFrames {
     let micros = [config.short_us as f32, config.long_us as f32];
     let take = |id: CameraId| {
-        let light = Linear::draw(world, id, WIDTH, HEIGHT);
+        let light = Linear::draw(world, make, id, WIDTH, HEIGHT);
         let seed = seed.wrapping_mul(4).wrapping_add(2 * id as u64);
         let [short, long] = light.develop(micros, config.gain, seed);
         Shots { short, long }
@@ -200,10 +209,10 @@ pub fn draw(world: &World, config: &CameraConfig, seed: u64) -> ReadingFrames {
 }
 
 /// The live picture as JPEG, with the exposure chosen from the picture as a camera would.
-fn draw_preview(world: &World, id: CameraId, config: &CameraConfig, seed: u64) -> Option<Arc<[u8]>> {
-    let light = Linear::draw(world, id, PREVIEW_WIDTH, PREVIEW_HEIGHT);
-    let micros = light.metered();
-    let [picture] = light.develop([micros], config.gain, seed);
+fn draw_preview(world: &World, id: CameraId, seed: u64) -> Option<Arc<[u8]>> {
+    let light = Linear::draw(world, &Make::of(world), id, PREVIEW_WIDTH, PREVIEW_HEIGHT);
+    let (micros, gain) = light.metered(id);
+    let [picture] = light.develop([micros], gain, seed);
     let mut jpeg = Vec::with_capacity(64 * 1024);
     jpeg_encoder::Encoder::new(&mut jpeg, PREVIEW_QUALITY)
         .encode(&picture.rgb, PREVIEW_WIDTH as u16, PREVIEW_HEIGHT as u16, jpeg_encoder::ColorType::Rgb)
@@ -219,9 +228,9 @@ struct Linear {
 }
 
 impl Linear {
-    fn draw(world: &World, id: CameraId, width: usize, height: usize) -> Self {
+    fn draw(world: &World, make: &Make, id: CameraId, width: usize, height: usize) -> Self {
         let camera = Camera::new(id, width, height);
-        let scene = Scene::new(world, &camera, id);
+        let scene = Scene::new(world, make, &camera, id);
         let view = View::new(camera, &scene.shapes, &scene.light);
         let mut light = vec![[0.0; 3]; width * height];
         // Whole tiles, so that no tile is shared between threads.
@@ -278,12 +287,25 @@ impl Linear {
         }
     }
 
-    /// The exposure time that leaves only the brightest few percent of the picture clipped.
-    fn metered(&self) -> f32 {
-        let mut levels: Vec<f32> = self.light.iter().step_by(37).map(|c| c[0].max(c[1]).max(c[2])).collect();
-        let at = levels.len() * 95 / 100;
+    /// The exposure time and gain that show the cube well, whatever is around it.
+    fn metered(&self, id: CameraId) -> (f32, f32) {
+        let camera = Camera::new(id, self.width, self.height);
+        let steps = || (0..12).map(|n| (n as f32 + 0.5) / 6.0 * HALF - HALF);
+        let mut levels: Vec<f32> = Vec::with_capacity(3 * 144);
+        for frame in Face::ALL.into_iter().filter(|f| camera_of(*f) == id).map(Frame::of) {
+            for [x, y] in steps()
+                .flat_map(|u| steps().map(move |v| [u, v]))
+                .map(|[u, v]| camera.project(frame.at(u, v, 0.0)))
+            {
+                let c = self.light[y as usize * self.width + x as usize];
+                levels.push(c[0].max(c[1]).max(c[2]));
+            }
+        }
+        let at = levels.len() * 60 / 100;
         let (_, bright, _) = levels.select_nth_unstable_by(at, f32::total_cmp);
-        (0.75e6 / (*bright * sensor::SENSITIVITY)).clamp(500.0, 60_000.0)
+        let wanted = 0.8e6 / (bright.max(1e-6) * sensor::SENSITIVITY);
+        // In the dark a camera turns up its gain, and the picture gets noisy.
+        (wanted.clamp(500.0, LONGEST_PREVIEW), (wanted / LONGEST_PREVIEW).clamp(1.0, 8.0))
     }
 }
 
@@ -297,13 +319,13 @@ fn quad(face: Face) -> Quad {
     })
 }
 
-/// The calibration that fits the mock cameras with their default settings.
+/// The calibration that fits the mock cameras with their default settings and these tips.
 ///
 /// The corners come from the cameras' positions. The colors and the light are learned from pictures of
-/// a solved cube, as on the real machine. It is worked out once and then kept.
-pub fn calibration() -> Calibration {
-    static KNOWN: OnceLock<Calibration> = OnceLock::new();
-    KNOWN
+/// a solved cube, as on the real machine. Each is worked out once and then kept.
+pub fn calibration(tips: Tips) -> Calibration {
+    static KNOWN: [OnceLock<Calibration>; 2] = [const { OnceLock::new() }; 2];
+    KNOWN[usize::from(tips == Tips::Corner)]
         .get_or_init(|| {
             let config = default_config();
             let corners = Calibration {
@@ -312,9 +334,11 @@ pub fn calibration() -> Calibration {
                 brightness: vec![1.0; 54],
                 hidden: HIDDEN.to_vec(),
                 exposure_ratio: config.long_us as f32 / config.short_us as f32,
+                tips,
             };
             let world = World {
                 cube: Some(Cube::solved()),
+                tips,
                 lid_closed: true,
                 lever_closed: true,
                 lights_on: true,

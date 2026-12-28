@@ -23,4 +23,4 @@
   });
 </script>
 
-<CubeView {player} label={app.state?.cube ? 'The cube, live' : 'The cube, not read yet'} onready={(f) => { draw = f; f(); }} />
+<CubeView {player} scheme={app.scheme} label={app.state?.cube ? 'The cube, live' : 'The cube, not read yet'} onready={(f) => { draw = f; f(); }} />

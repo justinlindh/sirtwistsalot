@@ -8,11 +8,11 @@ use twist_api::{
     Action, CameraId, Event, Outcome, Press, Ring, SafetyState, Stage, StickerCorrection, StopReason,
 };
 use twist_cube::{Cube, Face};
-use twist_machine::brains::Planner;
-use twist_machine::fakes::{FakePlanner, MemoryStore, Trouble};
+use twist_machine::brains::{Planner, Seen};
+use twist_machine::fakes::{FakePlanner, Looseness, MemoryStore, Trouble};
+use twist_machine::orientation::Orientation;
 use twist_protocol::{MAX_STEPS, Refusal, ToPico};
 use twist_types::Activity;
-use twist_vision::Loading;
 
 #[tokio::test(start_paused = true)]
 async fn solves_and_records_the_run() {
@@ -88,18 +88,111 @@ async fn many_turns_go_in_parts() {
     assert!(b.store.memory().runs[0].step_ms.is_sorted());
 }
 
+/// All 24 ways to put a cube in.
+fn every_way() -> impl Iterator<Item = Orientation> {
+    Orientation::all().filter_map(|(up, front)| Orientation::new(up, front))
+}
+
 #[tokio::test(start_paused = true)]
-async fn a_typed_scramble_follows_the_colors() {
+async fn a_cube_may_be_put_in_any_way_round() {
     let mut b = Bench::armed(Cube::solved()).await;
-    b.set("load_orientation", "yellow_green".into()).await.unwrap();
-    // White is below and red on the left now.
-    b.run(Action::SetScramble { text: "U R".into() }).await;
-    assert_eq!(b.truth(), scrambled("D L"));
-    b.run(turns("U")).await;
-    assert_eq!(b.truth(), scrambled("D L U"));
-    let plan =
-        b.machine.preview(Action::Scramble { cube: Some(scrambled("D L").to_string()) }).await.unwrap();
-    assert_eq!(plan.scramble.as_deref(), Some("U R"));
+    for way in every_way() {
+        let start = scrambled("R U2 F'");
+        b.rig.open();
+        b.rig.put_cube_as(start, way);
+        wait(1200).await;
+        b.rig.close();
+        b.arm().await;
+        let shown = b.machine.snapshot().orientation;
+        assert_eq!(shown, Some(way.to_api()));
+
+        let solve = b.run(Action::Solve).await;
+        assert_eq!((solve.outcome, solve.turns), (Outcome::Done, 3), "{shown:?}");
+        assert!(b.rig.truth().in_hand().unwrap().is_solved(), "{shown:?}");
+        b.run(Action::SetScramble { text: "F R".into() }).await;
+        assert_eq!(b.rig.truth().in_hand(), Some(scrambled("F R")), "{shown:?}");
+        b.run(Action::Pattern { id: "stripes".into() }).await;
+        assert_eq!(b.rig.truth().in_hand(), Some(FakePlanner.patterns()[0].cube), "{shown:?}");
+        b.run(Action::SetState { cube: scrambled("B2 L").to_string() }).await;
+        assert_eq!(b.rig.truth().in_hand(), Some(scrambled("B2 L")), "{shown:?}");
+
+        // A previewed scramble is the one that comes out.
+        let plan = b.machine.preview(Action::Scramble { cube: None }).await.unwrap();
+        assert_eq!(plan.start, Some(scrambled("B2 L").to_string()));
+        b.run(plan.action).await;
+        assert_eq!(b.rig.truth().in_hand().map(|c| c.to_string()), plan.goal, "{shown:?}");
+        assert_eq!(scrambled(&plan.scramble.unwrap()).to_string(), plan.goal.unwrap());
+
+        // Just turning the motor on the right is the same motor, whatever its color.
+        let before = b.truth();
+        b.run(turns("R")).await;
+        assert_eq!(b.truth(), before.turned(FakePlanner.parse("R").unwrap().turns));
+    }
+    b.machine.flush().await;
+    let m = b.store.memory();
+    let first = &m.runs[0];
+    let way = every_way().next().unwrap();
+    assert_eq!(first.orientation, Some(way.to_api()));
+    assert_eq!(first.start, Some(scrambled("R U2 F'").to_string()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_orientation_comes_before_what_depends_on_it() {
+    let mut b = Bench::ready(scrambled("R")).await;
+    b.machine.read().await.unwrap();
+    b.events = b.machine.subscribe().1;
+    let way = Orientation::new(Face::R, Face::D).unwrap();
+    b.rig.open();
+    b.rig.put_cube_as(scrambled("R"), way);
+    wait(1200).await;
+    b.rig.close();
+    wait(60).await;
+    let now = b.machine.snapshot();
+    assert_eq!((now.orientation, now.cube, now.reading.is_none()), (Some(way.to_api()), None, true));
+    let reading = b.machine.read().await.unwrap();
+    // Stickers have their own color. The cube is relative to the machine.
+    assert_eq!(reading.stickers[4].color, Some(Face::R));
+    assert_eq!(reading.cube, Some(b.truth().to_string()));
+    let mut order = Vec::new();
+    while let Ok(event) = b.events.try_recv() {
+        match event {
+            Event::Orientation(o) => order.push(if o.is_some() { "way" } else { "no way" }),
+            Event::Cube(c) => order.push(if c.is_some() { "cube" } else { "no cube" }),
+            Event::Reading(_) => order.push("reading"),
+            _ => {}
+        }
+    }
+    assert_eq!(order, ["way", "no cube", "reading", "cube"]);
+
+    b.rig.open();
+    b.rig.truth().loading = Seen::Empty;
+    wait(600).await;
+    assert_eq!(b.machine.snapshot().orientation, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn caps_that_look_alike_only_bring_a_notice() {
+    let mut b = Bench::ready(Cube::solved()).await;
+    let way = Orientation::new(Face::D, Face::R).unwrap();
+    b.set("load_orientation", "yellow_red".into()).await.unwrap();
+    b.rig.open();
+    b.rig.put_cube_as(scrambled("R U"), way);
+    b.rig.truth().loading = Seen::SameCaps;
+    wait(1200).await;
+    b.rig.close();
+    b.arm().await;
+    let now = b.machine.snapshot();
+    assert_eq!((now.orientation, b.blocked()), (Some(way.to_api()), None));
+    let notice = now.machine.notice.unwrap();
+    assert_eq!(notice.code, "same_caps");
+    assert!(notice.fix.unwrap().contains("yellow is on top and red in front"));
+    assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
+    assert!(b.rig.truth().in_hand().unwrap().is_solved());
+    // The setting means nothing for a cube that shows how it lies.
+    b.load(scrambled("F")).await;
+    let now = b.machine.snapshot();
+    assert_eq!(now.orientation, Some(Orientation::default().to_api()));
+    assert!(now.machine.notice.is_none());
 }
 
 #[tokio::test(start_paused = true)]
@@ -130,27 +223,197 @@ async fn a_wrong_result_is_repeated_at_half_speed() {
             _ => None,
         })
         .collect();
-    assert_eq!(speeds, [720.0, 360.0]);
+    // The repeat looks after every step, so its steps come one by one.
+    assert_eq!(speeds, [720.0, 360.0, 360.0, 360.0]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_face_stuck_between_positions_is_repeated_too() {
+async fn a_jam_stops_at_once_until_somebody_has_looked() {
     let mut b = Bench::armed(scrambled("R U F")).await;
-    b.rig.truth().troubles.push_back(Trouble::Jam(1));
+    b.rig.truth().troubles.push_back(Trouble::Jam(2));
     let run = b.run(Action::Solve).await;
-    assert_eq!((run.outcome, code(&run.problem)), (Outcome::Done, ""));
+    assert_eq!((run.outcome, code(&run.problem)), (Outcome::Failed, "jam"));
+    let p = run.problem.unwrap();
+    assert!(p.fix.unwrap().contains("look for loose pieces"), "{}", p.message);
+    let starts = b.rig.truth().commands.iter().filter(|c| matches!(c, ToPico::StartRun { .. })).count();
+    assert_eq!(starts, 1);
+    assert_eq!(b.blocked().as_deref(), Some("jam"));
+    assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "jam");
+    b.load(scrambled("R")).await;
+    assert_eq!(b.blocked(), None);
+}
+
+/// What the Pico was told to do after the first run began, in short.
+fn moves(b: &Bench) -> Vec<&'static str> {
+    let commands = b.rig.truth().commands.clone();
+    let all = commands.iter().filter_map(|c| match c {
+        ToPico::StartRun { .. } => Some("run"),
+        ToPico::Jog { .. } => Some("jog"),
+        ToPico::ConfirmSquare => Some("square"),
+        _ => None,
+    });
+    let mut all: Vec<_> = all.collect();
+    all.dedup_by(|a, b| a == b && *a == "jog");
+    all
+}
+
+#[tokio::test(start_paused = true)]
+async fn new_tips_get_a_look_after_every_step_until_they_have_proven_themselves() {
+    for store in [MemoryStore::calibrated(), MemoryStore::with_corner_tips()] {
+        let long = "R U F R U F";
+        let mut store = store;
+        {
+            let mut m = store.memory();
+            let sets = &mut m.calibration.as_mut().unwrap().sets;
+            (sets.claw.good_runs, sets.corner.good_runs) = (0, 0);
+        }
+        let mut b = Bench::open(std::mem::take(&mut store)).await;
+        b.load(Cube::solved()).await;
+        b.arm().await;
+        let mut starts = Vec::new();
+        for _ in 0..4 {
+            b.rig.truth().commands.clear();
+            assert_eq!(b.run(turns(long)).await.outcome, Outcome::Done);
+            starts.push(moves(&b).len());
+        }
+        assert_eq!(starts, [6, 6, 6, 1]);
+        // One problem, and trust has to be earned again.
+        b.rig.truth().troubles.push_back(Trouble::Slip(3));
+        assert_eq!(b.run(turns(long)).await.outcome, Outcome::Done);
+        b.rig.truth().commands.clear();
+        b.run(turns(long)).await;
+        assert_eq!(moves(&b).len(), 6);
+    }
+}
+
+/// Corner tips that nobody has used or measured yet, with the usual slack.
+async fn new_corner_tips(start: Cube) -> Bench {
+    let store = MemoryStore::with_corner_tips();
+    {
+        let mut m = store.memory();
+        let set = &mut m.calibration.as_mut().unwrap().sets.corner;
+        (set.good_runs, set.slack) = (0, None);
+    }
+    let b = Bench::open(store).await;
+    b.rig.truth().loose = Looseness { hub: 2.0, finger: 6.0, ring: true };
+    b.load(start).await;
+    b.arm().await;
+    b.rig.truth().commands.clear();
+    b
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lagging_face_is_carried_nudged_or_found_again() {
+    // Up to 3 degrees, the next face can turn.
+    let mut b = new_corner_tips(scrambled("R U F")).await;
+    b.rig.truth().troubles.push_back(Trouble::Lag(0, 2.5));
+    assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
+    assert_eq!(moves(&b), ["run", "run", "run"]);
+
+    // A little more, and it gets a push.
+    let mut b = new_corner_tips(scrambled("R U F")).await;
+    b.rig.truth().troubles.push_back(Trouble::Lag(0, -4.0));
+    let run = b.run(Action::Solve).await;
+    assert_eq!((run.outcome, run.turns), (Outcome::Done, 3), "{:?}", run.problem);
+    assert_eq!(moves(&b)[..3], ["run", "jog", "run"]);
+
+    // Beyond 5 degrees, square is found again before anything else turns.
+    let mut b = new_corner_tips(scrambled("R U F")).await;
+    b.rig.truth().troubles.push_back(Trouble::Lag(0, 8.0));
+    let run = b.run(Action::Solve).await;
+    assert_eq!(run.outcome, Outcome::Done, "{:?}", run.problem);
+    assert_eq!(moves(&b)[..4], ["run", "jog", "square", "run"]);
     assert!(b.truth().is_solved());
-    assert!(b.rig.truth().commands.contains(&ToPico::ConfirmSquare));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tip_in_the_way_ends_the_run_before_the_next_turn() {
+    let mut b = new_corner_tips(scrambled("R U F")).await;
+    // With this much slack the return is too short, so the first tip stays off square.
+    b.rig.truth().loose = Looseness { hub: 6.0, finger: 2.0, ring: true };
+    let run = b.run(Action::Solve).await;
+    assert_eq!((run.outcome, code(&run.problem), run.turns), (Outcome::Failed, "tip_not_square", 1));
+    assert!(run.problem.unwrap().fix.unwrap().contains("Square step"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cube_with_other_shades_brings_a_notice() {
+    let b = Bench::ready(Cube::solved()).await;
+    b.machine.read().await.unwrap();
+    assert!(b.machine.snapshot().machine.notice.is_none());
+    b.rig.truth().oddness = 6;
+    b.machine.read().await.unwrap();
+    wait(60).await;
+    assert_eq!(b.machine.snapshot().machine.notice.unwrap().code, "odd_colors");
+    assert_eq!(b.blocked(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_lights_stay_on_for_the_whole_run() {
+    let mut b = Bench::armed(scrambled("R U F")).await;
+    b.rig.truth().light_log.clear();
+    b.run(Action::Solve).await;
+    wait(60).await;
+    {
+        let t = b.rig.truth();
+        // Two pictures and three steps.
+        assert_eq!(t.light_log, [true; 5]);
+        assert!(!t.lit);
+    }
+    for end in ["stop", "lid"] {
+        let mut b = Bench::armed(scrambled("R U F")).await;
+        b.rig.truth().troubles.push_back(Trouble::Pause(1));
+        b.machine.act(Action::Solve).await.unwrap();
+        wait(30_000).await;
+        assert!(b.rig.truth().lit, "still turning");
+        // They would go out by themselves soon.
+        let longest = b
+            .rig
+            .truth()
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                ToPico::Lights { ms } => Some(*ms),
+                _ => None,
+            })
+            .max();
+        assert_eq!(longest, Some(10_000).max(longest.filter(|ms| *ms > 100_000)));
+        if end == "stop" {
+            b.machine.stop().await
+        } else {
+            b.rig.open()
+        }
+        b.ended().await;
+        if end == "lid" {
+            b.rig.close();
+        }
+        wait(500).await;
+        assert!(!b.rig.truth().lit, "{end}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_lights_may_rest_with_the_machine() {
+    let mut b = Bench::armed(Cube::solved()).await;
+    b.set("endurance.rest_s", 60.into()).await.unwrap();
+    b.machine.act(Action::Endurance { rounds: Some(2), minutes: None }).await.unwrap();
+    while b.machine.snapshot().run.is_none_or(|r| r.stage != Stage::Rest) {
+        wait(50).await;
+    }
+    wait(100).await;
+    assert!(!b.rig.truth().lit);
+    b.rig.truth().light_log.clear();
+    assert_eq!(b.ended().await.outcome, Outcome::Done);
+    assert!(b.rig.truth().light_log.iter().all(|lit| *lit));
 }
 
 #[tokio::test(start_paused = true)]
 async fn gives_up_after_the_last_repeat() {
     let mut b = Bench::armed(scrambled("R U F")).await;
     b.set("run.retries", 1.into()).await.unwrap();
-    b.rig.truth().troubles.extend([Trouble::Slip(0), Trouble::Slip(0), Trouble::Slip(0)]);
+    b.rig.truth().troubles.extend([Trouble::Slip(0); 20]);
     let run = b.run(Action::Solve).await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Wrong, "wrong_result"));
-    assert_eq!(b.rig.truth().troubles.len(), 1);
     assert_eq!(b.rig.truth().activities.last(), Some(&Activity::Failed));
 }
 
@@ -174,30 +437,41 @@ async fn every_stop_ends_the_run_with_its_reason() {
 
 #[tokio::test(start_paused = true)]
 async fn finds_square_after_a_stop_and_then_solves() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
-    b.rig.truth().troubles.push_back(Trouble::Stop(1, StopReason::Requested));
-    b.run(Action::Solve).await;
-    b.rig.truth().tip_error = [0.0, 31.0, 0.0, -8.0, 0.0, 0.0];
-    assert!(!b.machine.snapshot().machine.square_known);
-    let run = b.press(Press::Tap).await;
-    assert_eq!(run.outcome, Outcome::Done, "{:?}", run.problem);
-    assert!(b.truth().is_solved());
-    assert!(b.rig.truth().tip_error.iter().all(|e| e.abs() < 1.5));
-    assert!(b.rig.truth().commands.contains(&ToPico::ConfirmSquare));
+    for halfway in [31.0, -31.0, 44.5, -44.5, 20.0] {
+        let mut b = Bench::armed(scrambled("R U F")).await;
+        b.rig.truth().troubles.push_back(Trouble::Stop(1, StopReason::Requested));
+        b.run(Action::Solve).await;
+        b.rig.truth().twist(Face::B, halfway);
+        b.rig.truth().twist(Face::F, -8.0);
+        assert!(!b.machine.snapshot().machine.square_known);
+        let mut events = b.machine.subscribe().1;
+        let run = b.press(Press::Tap).await;
+        let mut notices = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Event::Machine(m) = event {
+                notices.extend(m.notice.map(|n| n.code));
+            }
+        }
+        notices.dedup();
+        assert_eq!(notices, ["finding_square"]);
+        assert!(b.machine.snapshot().machine.notice.is_none());
+        assert_eq!(run.outcome, Outcome::Done, "{:?}", run.problem);
+        assert!(b.truth().is_solved());
+        assert!(b.rig.truth().shafts.iter().all(|s| s.motor.abs() < 1.0 && s.face.abs() < 1.0));
+        assert!(b.rig.truth().commands.contains(&ToPico::ConfirmSquare));
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_crooked_tip_is_straightened_before_turning() {
     let mut b = Bench::armed(scrambled("R")).await;
-    b.rig.truth().tip_error[Face::L.motor()] = 9.0;
+    b.rig.truth().twist(Face::L, 9.0);
     let run = b.run(Action::Solve).await;
     assert_eq!(run.outcome, Outcome::Done);
     let commands = b.rig.truth().commands.clone();
     let at = |f: fn(&ToPico) -> bool| commands.iter().position(f).unwrap();
-    assert!(
-        at(|c| matches!(c, ToPico::Jog { face: Face::L, microsteps: -40 }))
-            < at(|c| matches!(c, ToPico::StartRun { .. }))
-    );
+    let straightened = at(|c| matches!(c, ToPico::Jog { face: Face::L, microsteps: ..=-40 }));
+    assert!(straightened < at(|c| matches!(c, ToPico::StartRun { .. })));
 }
 
 #[tokio::test(start_paused = true)]
@@ -424,12 +698,12 @@ async fn the_loading_photo_decides_if_a_run_may_start() {
     b.rig.close();
     wait(100).await;
     assert!(!b.rig.truth().lit);
-    b.rig.truth().loading = Loading::Unclear;
+    b.rig.truth().loading = Seen::Unclear;
     b.rig.open();
     wait(1000).await;
-    b.rig.truth().loading = Loading::Empty;
     b.rig.close();
-    wait(100).await;
+    wait(200).await;
+    b.rig.truth().loading = Seen::Empty;
     let unseen = b.machine.act(Action::Solve).await.unwrap_err();
     assert_eq!(unseen.code, "loading_not_seen");
 
@@ -439,34 +713,28 @@ async fn the_loading_photo_decides_if_a_run_may_start() {
     wait(60).await;
     assert_eq!(b.blocked().as_deref(), Some("no_cube"));
 
+    // Closing the lid too soon isn't a reason to refuse, if one more photo shows the cube.
+    b.rig.truth().loading = Seen::Unclear;
     b.rig.open();
     b.rig.put_cube(Cube::solved());
-    b.rig.truth().loading = Loading::Wrong { at: Face::R, found: Face::B };
-    wait(1000).await;
     b.rig.close();
-    wait(60).await;
-    let wrong = b.machine.act(Action::Solve).await.unwrap_err();
-    assert_eq!(wrong.code, "loaded_wrong");
-    assert!(wrong.message.contains("right side is blue and should be red"), "{}", wrong.message);
+    wait(200).await;
+    assert_eq!(b.blocked(), None);
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_last_clear_loading_photo_counts() {
+async fn a_hand_in_the_way_until_the_end_refuses() {
     let b = Bench::open(MemoryStore::calibrated()).await;
     b.rig.put_cube(Cube::solved());
     wait(1000).await;
-    // The lever and a hand hide the caps while closing.
-    b.rig.truth().loading = Loading::Unclear;
+    // A hand hides the caps in the end, so the cube may have been turned since.
+    b.rig.truth().loading = Seen::Unclear;
     wait(1000).await;
     b.rig.close();
-    wait(60).await;
-    assert_eq!(b.blocked(), None);
-    // It doesn't count for the next cube.
-    b.rig.open();
-    wait(1000).await;
-    b.rig.close();
-    wait(60).await;
-    assert_eq!(b.blocked().as_deref(), Some("loading_not_seen"));
+    wait(200).await;
+    let p = b.machine.act(Action::Solve).await.unwrap_err();
+    assert_eq!(p.code, "loading_not_seen");
+    assert!(p.fix.unwrap().contains("take your hands out"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -539,7 +807,7 @@ async fn endurance_ends_on_time_and_at_the_first_failure() {
     assert!((60..90).contains(&started.elapsed().as_secs()));
 
     b.set("run.retries", 0.into()).await.unwrap();
-    b.rig.truth().slips_above = 10.0;
+    b.rig.truth().troubles.push_back(Trouble::Slip(0));
     let run = b.run(Action::Endurance { rounds: Some(5), minutes: None }).await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Wrong, "wrong_result"));
     let b = Bench::armed(Cube::solved()).await;

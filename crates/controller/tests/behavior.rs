@@ -93,7 +93,7 @@ fn the_ring_is_purple_only_while_letting_go_scrambles() {
 #[test]
 fn presses_while_the_cube_turns_are_ignored() {
     let mut b = Bench::armed();
-    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 0, backoff_deg: 0.0 };
+    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 0, overshoot_deg: 0.0, return_deg: 0.0 };
     b.start(slow, four_turns()).unwrap();
     b.ms(100);
     b.press(200);
@@ -380,4 +380,29 @@ fn a_movement_that_breaks_off_or_never_ends_stops_the_run() {
         b.controller.update(now, b.inputs);
     }
     assert!(!b.controller.outputs().motors_on);
+}
+
+#[test]
+fn overshoot_and_return_are_held_to_twenty_degrees() {
+    let units = |degrees: f32| (degrees / 90.0 * 1600.0) as i32;
+    for (overshoot_deg, return_deg, high, low) in
+        [(1e9, 0.0, 20.0, 0.0), (20.0, 1e9, 20.0, 0.0), (0.0, 1e9, 0.0, -20.0), (f32::NAN, -5.0, 0.0, 0.0)]
+    {
+        let mut b = Bench::armed();
+        b.start(Speed { overshoot_deg, return_deg, ..FAST }, vec![turn(Face::R, Amount::Cw)]).unwrap();
+        let (mut highest, mut last) = (0, 0);
+        let mut back = 0;
+        while b.running() {
+            b.us(100);
+            let tip = b.motors[Face::R.motor()].tip;
+            // Only what comes after the farthest point is the return.
+            back = if tip > highest { tip } else { back.min(tip) };
+            highest = highest.max(tip);
+            last = tip;
+        }
+        assert_eq!(last, 1600);
+        // To the nearest microstep, which is four units.
+        assert!((highest - 1600 - units(high)).abs() <= 4, "{overshoot_deg}: up to {highest}");
+        assert!((back - 1600 - units(low)).abs() <= 4, "{return_deg}: back to {back}");
+    }
 }

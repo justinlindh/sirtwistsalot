@@ -1,22 +1,27 @@
 //! What each action asks for: a goal, or turns to do literally.
 
-use twist_api::{Action, Calibration, CalibrationStep, Plan, Problem};
+use twist_api::{Action, Plan, Problem};
 use twist_cube::{Cube, Step, Turn, notation::Hold};
 use twist_solver::Options;
 
 use crate::brains::Planner;
-use crate::orientation::color_name;
+use crate::orientation::{Orientation, color_name};
 use crate::problem::{impossible, problem};
-use crate::settings::{Tuning, estimate};
+use crate::settings::{Pace, Tuning, estimate};
 
 const LONGEST_TEXT: usize = 2000;
 const MOST_TURNS: usize = 1000;
 
 #[derive(Clone, Debug)]
 pub enum Aim {
+    /// The result, for a cube held the usual way.
     Goal(Cube),
+    /// Turns of the motors.
     Turns(Vec<Step>),
-    Endurance { rounds: Option<u32>, minutes: Option<u32> },
+    Endurance {
+        rounds: Option<u32>,
+        minutes: Option<u32>,
+    },
 }
 
 /// An action that has been checked and can run.
@@ -32,11 +37,6 @@ impl Prepared {
     pub fn is_single_turn(&self) -> bool {
         matches!(&self.aim, Aim::Turns(steps) if steps.len() == 1)
     }
-}
-
-pub fn may_run(calibration: &Calibration) -> bool {
-    let first = [CalibrationStep::Cutoffs, CalibrationStep::Directions, CalibrationStep::Square];
-    first.iter().all(|f| calibration.steps.iter().any(|s| s.step == *f && s.done_at.is_some()))
 }
 
 fn turns(text: &str, planner: &dyn Planner) -> Result<(Vec<Turn>, Option<Hold>), Problem> {
@@ -72,7 +72,8 @@ fn in_range(name: &str, value: Option<u32>, most: u32) -> Result<(), Problem> {
     }
 }
 
-pub fn prepare(action: Action, planner: &dyn Planner, tuning: &Tuning) -> Result<Prepared, Problem> {
+/// `way` is how the cube is in the machine now.
+pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Result<Prepared, Problem> {
     let mut note = None;
     let (action, aim) = match action {
         Action::Solve => (Action::Solve, Aim::Goal(Cube::solved())),
@@ -86,7 +87,7 @@ pub fn prepare(action: Action, planner: &dyn Planner, tuning: &Tuning) -> Result
         Action::SetScramble { text } => {
             let (typed, hold) = turns(&text, planner)?;
             note = hold.map(|h| hold_note(h.up, h.front));
-            let goal = Cube::solved().turned(tuning.orientation.motors_for(&typed));
+            let goal = Cube::solved().turned(typed);
             (Action::SetScramble { text }, Aim::Goal(goal))
         }
         Action::SetState { cube: text } => {
@@ -104,7 +105,7 @@ pub fn prepare(action: Action, planner: &dyn Planner, tuning: &Tuning) -> Result
             if typed.is_empty() {
                 return Err(problem("no_turns", "There are no turns to do.", "Type some, such as R U R'."));
             }
-            let color = |side| tuning.orientation.color_at(side);
+            let color = |side| way.color_at(side);
             note = hold.map(|h| hold_note(color(h.up), color(h.front)));
             (Action::Turns { text }, Aim::Turns(typed.into_iter().map(Step::single).collect()))
         }
@@ -128,13 +129,13 @@ fn hold_note(up: twist_cube::Face, front: twist_cube::Face) -> String {
     )
 }
 
-pub fn options(tuning: &Tuning, speed: &twist_protocol::Speed) -> Options {
+pub fn options(tuning: &Tuning, pace: &Pace) -> Options {
     Options {
         budget: tuning.budget,
         pair_opposite: tuning.pair_opposite,
-        speed: speed.speed,
-        accel: speed.accel,
-        settle: std::time::Duration::from_millis(speed.settle_ms.into()),
+        speed: pace.speed,
+        accel: pace.accel,
+        settle: std::time::Duration::from_millis(pace.settle_ms.into()),
     }
 }
 
@@ -143,14 +144,16 @@ pub fn step_text(steps: &[Step]) -> Vec<Vec<String>> {
     steps.iter().map(|s| s.turns().map(|t| t.to_string()).collect()).collect()
 }
 
+/// `start` is relative to the machine.
 pub fn preview(
     prepared: Prepared,
     start: Option<Cube>,
+    way: &Orientation,
     planner: &dyn Planner,
     tuning: &Tuning,
 ) -> Result<Plan, Problem> {
-    let speed = tuning.speed();
-    let options = options(tuning, &speed);
+    let pace = tuning.pace();
+    let options = options(tuning, &pace);
     let plan = |from: &Cube, to: &Cube| {
         planner.plan(from, to, &options).map_err(|e| {
             tracing::error!("planning failed: {e}");
@@ -159,7 +162,7 @@ pub fn preview(
     };
     let mut out = Plan {
         action: prepared.action,
-        start: start.map(|c| c.to_string()),
+        start: start.map(|c| way.unload(&c).to_string()),
         goal: None,
         steps: Vec::new(),
         scramble: None,
@@ -171,19 +174,19 @@ pub fn preview(
             out.goal = Some(goal.to_string());
             if let Action::Scramble { .. } = out.action {
                 let turns = plan(&Cube::solved(), &goal)?.steps;
-                let usual =
-                    turns.iter().flat_map(|s| s.turns()).map(|t| tuning.orientation.usual_for(t).to_string());
+                let usual = turns.iter().flat_map(|s| s.turns()).map(|t| t.to_string());
                 out.scramble = Some(usual.collect::<Vec<_>>().join(" "));
             }
             if let Some(start) = start {
-                let found = plan(&start, &goal)?;
-                out.steps = step_text(&found.steps);
-                out.estimated_ms = Some(found.time.as_millis() as u32);
+                let steps = plan(&start, &way.load(&goal))?.steps;
+                out.estimated_ms = Some(estimate(&steps, &pace).as_millis() as u32);
+                out.steps = step_text(&steps);
             }
         }
         Aim::Turns(steps) => {
-            out.goal = start.map(|c| c.turned(steps.iter().flat_map(|s| s.turns())).to_string());
-            out.estimated_ms = Some(estimate(&steps, &speed).as_millis() as u32);
+            let turned = |c: Cube| way.unload(&c.turned(steps.iter().flat_map(|s| s.turns())));
+            out.goal = start.map(|c| turned(c).to_string());
+            out.estimated_ms = Some(estimate(&steps, &pace).as_millis() as u32);
             out.steps = step_text(&steps);
         }
         Aim::Endurance { .. } => {}

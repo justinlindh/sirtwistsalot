@@ -20,11 +20,13 @@ import {
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Face } from '../api/Face';
 import { FACES, NORMALS, PLACES, type Turn, type Vec } from '../cube/cube.ts';
+import { COLORS, LETTER_COLORS } from '../cube/colors.ts';
+import type { Scheme } from '../cube/scheme.ts';
 import type { TurnPlayer } from './player.ts';
 
 export interface Look {
-  color(face: Face): string;
-  letterColor(face: Face): string;
+  /** The colors of the sides that the cube's letters stand for. */
+  scheme: Scheme;
   letters: boolean;
 }
 
@@ -92,6 +94,7 @@ export class CubeScene {
   private pitch = HOME.pitch;
   private request = 0;
   private frames = 0;
+  private size: [number, number] = [0, 0];
   private painted: string | null | undefined;
 
   constructor(host: HTMLElement, player: TurnPlayer) {
@@ -161,10 +164,11 @@ export class CubeScene {
       m.dispose();
     }
     for (const face of FACES) {
-      this.tiles.set(face, new MeshStandardMaterial({ color: look.color(face), roughness: 0.42 }));
+      const color = look.scheme[face];
+      this.tiles.set(face, new MeshStandardMaterial({ color: COLORS[color], roughness: 0.42 }));
       this.letters.set(
         face,
-        new MeshBasicMaterial({ map: letterTexture(face, look.letterColor(face)), transparent: true, depthWrite: false }),
+        new MeshBasicMaterial({ map: letterTexture(color, LETTER_COLORS[color]), transparent: true, depthWrite: false }),
       );
     }
     this.tiles.set(null, new MeshStandardMaterial({ color: UNKNOWN, roughness: 0.6 }));
@@ -240,7 +244,9 @@ export class CubeScene {
 
   private resize(): void {
     const { clientWidth: w, clientHeight: h } = this.host;
-    if (w === 0 || h === 0) return;
+    // Setting a size, even the same one, throws the picture away.
+    if (w === 0 || h === 0 || (w === this.size[0] && h === this.size[1])) return;
+    this.size = [w, h];
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     const narrow = Math.min(HALF_ANGLE, Math.atan(Math.tan(HALF_ANGLE) * this.camera.aspect));

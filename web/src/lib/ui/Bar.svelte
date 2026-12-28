@@ -1,4 +1,5 @@
 <script lang="ts">
+  import plate from '../../assets/name-plate.svg';
   import { app } from '../state/app.svelte.ts';
   import { clock, volts } from '../state/describe.ts';
   import { PAGES, view } from '../state/view.svelte.ts';
@@ -18,12 +19,7 @@
 
 <header>
   <div class="top">
-    <a class="plate" href="#/machine" aria-label="Sir Twists-a-Lot, to the Machine page">
-      <svg viewBox="0 0 26 20" width="24" height="18" aria-hidden="true">
-        <path d="M2.500 14.500 1 3l6.500 4.300L13 0l5.500 7.300L25 3l-1.500 11.500zM2.700 16.500h20.600V20H2.700z" fill="var(--accent-deep)" />
-      </svg>
-      <span>Sir Twists-a-Lot</span>
-    </a>
+    <a class="plate" href="#/machine"><img src={plate} alt="Sir Twists-a-Lot" width="174" height="38" /></a>
 
     <div class="status">
       <p class="state" role="status">
@@ -78,44 +74,17 @@
     margin: 0 auto;
     padding: 12px var(--gutter) 8px;
   }
-  /* The name plate on the machine: white, with two screws. */
+  /* The plate is nearly as dark as the bar, so it gets a light edge, like the machine's white frame. */
   .plate {
-    --accent-deep: #c4500e;
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 9px;
-    padding: 9px 22px;
-    border-radius: 3px;
-    background: var(--ink);
-    color: #17130e;
-    font-variation-settings: 'wdth' 122;
-    font-size: 1.08rem;
-    font-weight: 800;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
-    white-space: nowrap;
-    text-decoration: none;
+    flex: none;
+    border: 1.5px solid var(--ink);
+    border-radius: 7px;
+    background: #1d2127;
   }
-  .plate:hover {
-    color: #17130e;
-  }
-  .plate::before,
-  .plate::after {
-    content: '';
-    position: absolute;
-    top: 50%;
-    width: 5px;
-    height: 5px;
-    margin-top: -2.5px;
-    border-radius: 50%;
-    background: #8b857a;
-  }
-  .plate::before {
-    left: 8px;
-  }
-  .plate::after {
-    right: 8px;
+  .plate img {
+    display: block;
+    width: 230px;
+    height: auto;
   }
   .status {
     display: flex;
@@ -238,11 +207,10 @@
     }
     .plate {
       justify-self: start;
-      padding: 7px 18px;
-      font-size: 0.92rem;
+      border-radius: 6px;
     }
-    .plate svg {
-      width: 20px;
+    .plate img {
+      width: min(210px, 100vw - 180px);
     }
     .status {
       grid-row: 2;

@@ -4,12 +4,13 @@
   import type { State } from '../lib/api/State';
   import type { StickerReading } from '../lib/api/StickerReading';
   import { client } from '../lib/client.ts';
-  import { FACE_NAMES } from '../lib/cube/colors.ts';
+  import { COLOR_NAMES, COLORS, FACE_NAMES, LETTER_COLORS } from '../lib/cube/colors.ts';
   import { faceOf, FACES } from '../lib/cube/cube.ts';
   import { app, prefs } from '../lib/state/app.svelte.ts';
   import { whenInText } from '../lib/state/describe.ts';
   import CameraPicture, { type Source } from '../lib/ui/CameraPicture.svelte';
   import Choice from '../lib/ui/Choice.svelte';
+  import LightsButton from '../lib/ui/LightsButton.svelte';
   import Net from '../lib/ui/Net.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
 
@@ -36,13 +37,13 @@
   const canRead = $derived(machine.run === null && !busy);
   async function read() {
     busy = true;
-    await app.try(() => client.read());
+    await app.act(() => client.read());
     busy = false;
   }
   async function correct(color: Face) {
     if (selected === null || busy) return;
     busy = true;
-    await app.try(() => client.correct([{ index: selected!, color }]));
+    await app.act(() => client.correct([{ index: selected!, color }]));
     busy = false;
   }
 </script>
@@ -73,9 +74,7 @@
   <div class="row between">
     <h1>Cameras</h1>
     <div class="row">
-      <button class="button" disabled={machine.machine.lights_on} onclick={() => app.try(() => client.lights(30))}>
-        {machine.machine.lights_on ? 'Lights are on' : 'Lights on for 30 s'}
-      </button>
+      <LightsButton on={machine.machine.lights_on} />
       <button class="button main" disabled={!canRead} aria-describedby="why-read" onclick={read}>Read now</button>
     </div>
   </div>
@@ -121,7 +120,7 @@
         </p>
         {#if chosen && selected !== null}
           <div class="detail" aria-live="polite">
-            <h3>{FACE_NAMES[faceOf(selected)]} {(selected % 9) + 1}: {chosen.color ? app.colorName(chosen.color).toLowerCase() : 'unknown'}</h3>
+            <h3>{FACE_NAMES[faceOf(selected)]} {(selected % 9) + 1}: {chosen.color ? COLOR_NAMES[chosen.color].toLowerCase() : 'unknown'}</h3>
             <p>
               {#if chosen.corrected}
                 Set by you.
@@ -138,7 +137,7 @@
               <tbody>
                 {#each FACES.map((f, i) => ({ f, d: chosen.distances[i]! })).sort((a, b) => a.d - b.d) as { f, d } (f)}
                   <tr>
-                    <th scope="row"><span class="dot" style:background={app.color(f)}></span>{app.colorName(f)}</th>
+                    <th scope="row"><span class="dot" style:background={COLORS[f]}></span>{COLOR_NAMES[f]}</th>
                     <td class="number">{d.toFixed(3)}</td>
                   </tr>
                 {/each}
@@ -152,9 +151,9 @@
               <div class="colors">
                 {#each FACES as f (f)}
                   <button
-                    style:background={app.color(f)}
-                    style:color={app.letterColor(f)}
-                    aria-label={app.colorName(f)}
+                    style:background={COLORS[f]}
+                    style:color={LETTER_COLORS[f]}
+                    aria-label={COLOR_NAMES[f]}
                     aria-pressed={chosen.color === f}
                     disabled={!canRead}
                     onclick={() => correct(f)}>{f}</button>

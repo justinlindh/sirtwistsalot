@@ -2,13 +2,17 @@
 import type { CameraId } from "./CameraId";
 import type { Face } from "./Face";
 
-export type StickerReading = { color: Face | null, 
+export type StickerReading = { 
+/**
+ * The color itself by its usual letter, however the cube was put in.
+ */
+color: Face | null, 
 /**
  * Measured color after correction, 0 to 1.
  */
 rgb: [number, number, number], 
 /**
- * Distance to the reference colors U R F D L B.
+ * Distance to white, red, green, yellow, orange and blue, however the cube was put in.
  */
 distances: [number, number, number, number, number, number], confidence: number, 
 /**

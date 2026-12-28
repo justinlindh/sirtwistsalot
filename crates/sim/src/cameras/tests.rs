@@ -1,5 +1,9 @@
+use twist_cube::check::Impossible;
 use twist_cube::{Amount, Turn};
-use twist_vision::{Loading, Unreadable, check_loading, learn_colors, read, tip_errors};
+use twist_vision::{
+    Loading, LoadingWatch, Reading, Unreadable, check_loading, face_errors, learn_colors, orientation, read,
+    tip_errors,
+};
 
 use super::scene::Material;
 use super::sensor::Noise;
@@ -7,12 +11,63 @@ use super::*;
 
 const SURE: f32 = 0.6;
 
-fn closed(cube: Cube) -> World {
-    World { cube: Some(cube), lid_closed: true, lever_closed: true, lights_on: true, ..World::default() }
+/// Every kind of cube has to work with every set of tips.
+#[derive(Clone, Copy, PartialEq)]
+struct Kind {
+    tips: Tips,
+    stickerless: bool,
 }
 
-fn open(cube: Option<Cube>) -> World {
-    World { cube, lights_on: true, ..World::default() }
+const KINDS: [Kind; 4] = [
+    Kind { tips: Tips::Claw, stickerless: true },
+    CORNER,
+    Kind { tips: Tips::Claw, stickerless: false },
+    Kind { tips: Tips::Corner, stickerless: false },
+];
+const CORNER: Kind = Kind { tips: Tips::Corner, stickerless: true };
+
+impl Kind {
+    const DEMO: Kind = KINDS[0];
+}
+
+impl std::fmt::Debug for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}-{}", self.tips, if self.stickerless { "stickerless" } else { "stickers" })
+    }
+}
+
+/// Learned from a cube of the same make.
+fn calibration(kind: Kind) -> Calibration {
+    if kind.stickerless {
+        return super::calibration(kind.tips);
+    }
+    static KNOWN: [OnceLock<Calibration>; 2] = [const { OnceLock::new() }; 2];
+    let known = &KNOWN[usize::from(kind.tips == Tips::Corner)];
+    known
+        .get_or_init(|| {
+            let world = closed(kind, Cube::solved());
+            learn_colors(&shoot(&world, 0), &super::calibration(kind.tips)).expect("a solved cube")
+        })
+        .clone()
+}
+
+fn closed(kind: Kind, cube: Cube) -> World {
+    World { lid_closed: true, lever_closed: true, ..open(kind, Some(cube)) }
+}
+
+fn open(kind: Kind, cube: Option<Cube>) -> World {
+    World { cube, tips: kind.tips, stickerless: kind.stickerless, lights_on: true, ..World::default() }
+}
+
+/// Puts the cube in any way.
+fn turn_about(world: &mut World, noise: &mut Noise) {
+    let ways: Vec<_> = orientation::all().collect();
+    (world.up, world.front) = ways[noise.next() as usize % ways.len()];
+}
+
+/// Reads the pictures, told how the cube lies.
+fn read_world(world: &World, frames: &ReadingFrames, calibration: &Calibration) -> Reading {
+    read(frames, calibration, world.up, world.front, SURE)
 }
 
 fn scrambled(noise: &mut Noise) -> Cube {
@@ -28,54 +83,65 @@ fn shoot(world: &World, seed: u64) -> ReadingFrames {
     draw(world, &default_config(), seed)
 }
 
-/// Tips a little out of square and noise that differs each time, as on a real machine.
-fn read_random_cubes(count: u64, seed: u64) {
-    let calibration = calibration();
+/// Faces up to 5 degrees off square, tips up to 10, any way of lying, and noise that differs each time.
+fn read_random_cubes(kind: Kind, count: u64, seed: u64) {
+    let calibration = calibration(kind);
     let mut noise = Noise::new(seed);
     let mut least: f32 = 1.0;
     let mut slowest = [Duration::ZERO; 2];
     for n in 0..count {
         let cube = scrambled(&mut noise);
-        let mut world = closed(cube);
-        loose_tips(&mut world, &mut noise, 5.0);
+        let mut world = closed(kind, cube);
+        loose_faces(&mut world, &mut noise, 5.0, 10.0);
+        turn_about(&mut world, &mut noise);
         let began = Instant::now();
         let frames = shoot(&world, seed + n);
         let drawn = began.elapsed();
-        let reading = read(&frames, &calibration, SURE);
+        let reading = read_world(&world, &frames, &calibration);
         slowest = [slowest[0].max(drawn), slowest[1].max(began.elapsed() - drawn)];
         assert_eq!(reading.cube, Ok(cube), "cube {n}");
         least = reading.stickers.iter().fold(least, |l, s| l.min(s.confidence));
     }
-    println!("{count} cubes, least confidence {least:.3}, slowest drawing and reading {slowest:?}");
+    println!("{kind:?}: {count} cubes, least confidence {least:.3}, slowest drawing and reading {slowest:?}");
 }
 
 #[test]
 fn random_cubes_are_read() {
-    read_random_cubes(25, 1);
+    for kind in KINDS {
+        read_random_cubes(kind, 25, 1);
+    }
 }
 
 #[test]
 #[ignore = "slow without optimization"]
 fn thousand_cubes_part_1() {
-    read_random_cubes(250, 10_000);
+    for kind in KINDS {
+        read_random_cubes(kind, 250, 10_000);
+    }
 }
 
 #[test]
 #[ignore = "slow without optimization"]
 fn thousand_cubes_part_2() {
-    read_random_cubes(250, 20_000);
+    for kind in KINDS {
+        read_random_cubes(kind, 250, 20_000);
+    }
 }
 
 #[test]
 #[ignore = "slow without optimization"]
 fn thousand_cubes_part_3() {
-    read_random_cubes(250, 30_000);
+    for kind in KINDS {
+        read_random_cubes(kind, 250, 30_000);
+    }
 }
 
 #[test]
 #[ignore = "slow without optimization"]
 fn thousand_cubes_part_4() {
-    read_random_cubes(250, 40_000);
+    for kind in KINDS {
+        read_random_cubes(kind, 250, 40_000);
+    }
 }
 
 /// Tips a few degrees off, as they may stand while a cube is read.
@@ -83,9 +149,18 @@ fn loose_tips(world: &mut World, noise: &mut Noise, degrees: f32) {
     world.tip_error = [(); 6].map(|()| (noise.share() * 2.0 - 1.0) * degrees);
 }
 
+/// Faces a little off square, and tips further off.
+fn loose_faces(world: &mut World, noise: &mut Noise, face: f32, tip: f32) {
+    let mut any = |most: f32| [(); 6].map(|()| (noise.share() * 2.0 - 1.0) * most);
+    (world.turning, world.tip_error) = (any(face), any(tip));
+    for (beyond, turned) in world.tip_error.iter_mut().zip(world.turning) {
+        *beyond -= turned;
+    }
+}
+
 /// People drag the corners into place by hand, so they are never exact.
-fn misplaced_corners(noise: &mut Noise, pixels: f32) -> Calibration {
-    let mut corners = calibration();
+fn misplaced_corners(kind: Kind, noise: &mut Noise, pixels: f32) -> Calibration {
+    let mut corners = calibration(kind);
     for [x, y] in corners.faces.iter_mut().flatten() {
         *x += (noise.share() * 2.0 - 1.0) * pixels / WIDTH as f32;
         *y += (noise.share() * 2.0 - 1.0) * pixels / HEIGHT as f32;
@@ -95,194 +170,221 @@ fn misplaced_corners(noise: &mut Noise, pixels: f32) -> Calibration {
 
 #[test]
 fn only_what_can_be_seen_is_measured() {
-    let mut noise = Noise::new(17);
-    let mut smallest = f32::INFINITY;
-    for n in 0..6 {
-        let mut world = closed(Cube::solved());
-        loose_tips(&mut world, &mut noise, 5.0);
-        let calibration = if n == 0 { calibration() } else { misplaced_corners(&mut noise, 3.0) };
-        let reading = read(&shoot(&world, n), &calibration, SURE);
-        for id in CAMERAS {
-            let camera = Camera::new(id, WIDTH, HEIGHT);
-            let scene = Scene::new(&world, &camera, id);
-            let view = View::new(camera, &scene.shapes, &scene.light);
-            for (i, sticker) in reading.stickers.iter().enumerate() {
-                let face = Face::ALL[i / 9];
-                if camera_of(face) != id || i % 9 == 4 {
-                    continue;
-                }
-                let outline = sticker.outline.map(|[x, y]| [x * WIDTH as f32, y * HEIGHT as f32]);
-                // Where the outline's sides cross a grid laid over it.
-                let mut on_sticker = 0;
-                for n in 0..100 {
-                    let (a, b) = ((n % 10) as f32 / 9.0, (n / 10) as f32 / 9.0);
-                    let [x, y] = [0, 1].map(|k| {
-                        let top = outline[0][k] * (1.0 - a) + outline[1][k] * a;
-                        let bottom = outline[3][k] * (1.0 - a) + outline[2][k] * a;
-                        top * (1.0 - b) + bottom * b
-                    });
-                    let own = view.topmost(x, y).is_some_and(|(shape, [u, v])| {
-                        let cell = |a: f32| (a / geometry::PITCH + 1.5).floor() as usize;
-                        matches!(shape.material, Material::Stickers(_))
-                            && geometry::dot(shape.frame.out, Frame::of(face).out) > 0.99
-                            && cell(v) * 3 + cell(u) == i % 9
-                    });
-                    on_sticker += usize::from(own);
-                }
-                assert_eq!(sticker.hidden, HIDDEN.contains(&i), "{i}");
-                if sticker.hidden {
-                    assert!(on_sticker < 10, "{i}: {on_sticker} % of a hidden sticker shows");
-                } else {
-                    assert_eq!(on_sticker, 100, "{i}: something covers the part that is measured");
-                    let area: f32 = (0..4)
-                        .map(|k| (outline[k], outline[(k + 1) % 4]))
-                        .map(|(p, q)| p[0] * q[1] - p[1] * q[0])
-                        .sum();
-                    smallest = smallest.min(area.abs() / 2.0);
+    for kind in KINDS {
+        let mut noise = Noise::new(17);
+        let mut smallest = f32::INFINITY;
+        for n in 0..6 {
+            let mut world = closed(kind, Cube::solved());
+            loose_tips(&mut world, &mut noise, 5.0);
+            let calibration =
+                if n == 0 { calibration(kind) } else { misplaced_corners(kind, &mut noise, 3.0) };
+            let reading = read(&shoot(&world, n), &calibration, Face::U, Face::F, SURE);
+            for id in CAMERAS {
+                let camera = Camera::new(id, WIDTH, HEIGHT);
+                let scene = Scene::new(&world, &Make::of(&world), &camera, id);
+                let view = View::new(camera, &scene.shapes, &scene.light);
+                for (i, sticker) in reading.stickers.iter().enumerate() {
+                    let face = Face::ALL[i / 9];
+                    if camera_of(face) != id || i % 9 == 4 {
+                        continue;
+                    }
+                    let outline = sticker.outline.map(|[x, y]| [x * WIDTH as f32, y * HEIGHT as f32]);
+                    // Where the outline's sides cross a grid laid over it.
+                    let mut on_sticker = 0;
+                    for n in 0..100 {
+                        let (a, b) = ((n % 10) as f32 / 9.0, (n / 10) as f32 / 9.0);
+                        let [x, y] = [0, 1].map(|k| {
+                            let top = outline[0][k] * (1.0 - a) + outline[1][k] * a;
+                            let bottom = outline[3][k] * (1.0 - a) + outline[2][k] * a;
+                            top * (1.0 - b) + bottom * b
+                        });
+                        let own = view.topmost(x, y).is_some_and(|(shape, [u, v])| {
+                            let cell = |a: f32| (a / geometry::PITCH + 1.5).floor() as usize;
+                            matches!(shape.material, Material::Stickers(_) | Material::Pieces { .. })
+                                && geometry::dot(shape.frame.out, Frame::of(face).out) > 0.99
+                                && cell(v) * 3 + cell(u) == i % 9
+                        });
+                        on_sticker += usize::from(own);
+                    }
+                    assert_eq!(sticker.hidden, HIDDEN.contains(&i), "{i}");
+                    if sticker.hidden {
+                        assert!(on_sticker < 10, "{i}: {on_sticker} % of a hidden sticker shows");
+                    } else {
+                        assert_eq!(on_sticker, 100, "{i}: something covers the part that is measured");
+                        let area: f32 = (0..4)
+                            .map(|k| (outline[k], outline[(k + 1) % 4]))
+                            .map(|(p, q)| p[0] * q[1] - p[1] * q[0])
+                            .sum();
+                        smallest = smallest.min(area.abs() / 2.0);
+                    }
                 }
             }
         }
+        println!("{kind:?}: smallest measured area: {smallest:.0} pixels");
+        assert!(smallest > 400.0, "{smallest}");
     }
-    println!("smallest measured area: {smallest:.0} pixels");
-    assert!(smallest > 400.0, "{smallest}");
 }
 
-/// The tips are orange, so orange that isn't a sticker's must never count for one.
+/// The tips are orange or yellow, and what isn't a sticker's color must never count for it.
 #[test]
-fn stickers_beside_the_orange_tips_keep_their_color() {
-    let mut noise = Noise::new(18);
-    // The two edge stickers next to each hidden corner.
-    let beside = [5, 7, 10, 14, 19, 21, 30, 34, 41, 43, 48, 52];
-    let mut closest: f32 = 0.0;
-    for n in 0..12 {
-        // Each color in turn next to the tips, first of all orange.
-        let color = [Face::L, Face::R, Face::D, Face::U, Face::F, Face::B][n as usize % 6];
-        let mut paint = Cube::solved();
-        beside.iter().for_each(|i| paint.0[*i] = color);
-        let mut world = closed(paint);
-        loose_tips(&mut world, &mut noise, 5.0);
-        let corners = misplaced_corners(&mut noise, 3.0);
-        let reading = read(&shoot(&world, n), &corners, SURE);
-        for i in beside {
-            let distances = reading.stickers[i].distances;
-            let own = distances[color.index()];
-            let others = Face::ALL.into_iter().filter(|f| *f != color);
-            let next = others.map(|f| distances[f.index()]).fold(f32::INFINITY, f32::min);
-            closest = closest.max(own / next);
-            assert!(own < 0.75 * next, "{color:?} at {i}: {distances:?}");
+fn stickers_beside_the_tips_keep_their_color() {
+    for kind in KINDS {
+        let mut noise = Noise::new(18);
+        // The two edge stickers next to each hidden corner.
+        let beside = [5, 7, 10, 14, 19, 21, 30, 34, 41, 43, 48, 52];
+        let mut closest: f32 = 0.0;
+        for n in 0..12 {
+            // Each color in turn next to the tips.
+            let color = [Face::L, Face::R, Face::D, Face::U, Face::F, Face::B][n as usize % 6];
+            let mut paint = Cube::solved();
+            beside.iter().for_each(|i| paint.0[*i] = color);
+            let mut world = closed(kind, paint);
+            loose_tips(&mut world, &mut noise, 5.0);
+            let corners = misplaced_corners(kind, &mut noise, 3.0);
+            let reading = read(&shoot(&world, n), &corners, Face::U, Face::F, SURE);
+            for i in beside {
+                let distances = reading.stickers[i].distances;
+                let own = distances[color.index()];
+                let others = Face::ALL.into_iter().filter(|f| *f != color);
+                let next = others.map(|f| distances[f.index()]).fold(f32::INFINITY, f32::min);
+                closest = closest.max(own / next);
+                assert!(own < 0.75 * next, "{color:?} at {i}: {distances:?}");
+            }
         }
+        println!("{kind:?}: closest call beside a tip: {closest:.2} of the distance to the next color");
     }
-    println!("closest call beside a tip: {closest:.2} of the distance to the next color");
 }
 
 /// Every sticker is red or orange, so nothing but its own color helps to name it.
 #[test]
 fn red_and_orange_are_told_apart() {
-    let calibration = calibration();
-    let mut noise = Noise::new(3);
-    let mut closest: f32 = 0.0;
-    for n in 0..8 {
-        let paint = Cube([(); 54].map(|()| if noise.next() & 1 == 0 { Face::R } else { Face::L }));
-        let mut world = closed(paint);
-        loose_tips(&mut world, &mut noise, 5.0);
-        let reading = read(&shoot(&world, n), &calibration, SURE);
-        for (i, sticker) in reading.stickers.iter().enumerate() {
-            if sticker.hidden || i % 9 == 4 {
-                continue;
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(3);
+        let mut closest: f32 = 0.0;
+        for n in 0..8 {
+            let paint = Cube([(); 54].map(|()| if noise.next() & 1 == 0 { Face::R } else { Face::L }));
+            let mut world = closed(kind, paint);
+            loose_tips(&mut world, &mut noise, 5.0);
+            let reading = read(&shoot(&world, n), &calibration, Face::U, Face::F, SURE);
+            for (i, sticker) in reading.stickers.iter().enumerate() {
+                if sticker.hidden || i % 9 == 4 {
+                    continue;
+                }
+                let own = sticker.distances[paint.0[i].index()];
+                let others = Face::ALL.into_iter().filter(|f| *f != paint.0[i]);
+                let next = others.map(|f| sticker.distances[f.index()]).fold(f32::INFINITY, f32::min);
+                closest = closest.max(own / next);
             }
-            let own = sticker.distances[paint.0[i].index()];
-            let others = Face::ALL.into_iter().filter(|f| *f != paint.0[i]);
-            let next = others.map(|f| sticker.distances[f.index()]).fold(f32::INFINITY, f32::min);
-            closest = closest.max(own / next);
         }
+        println!("{kind:?}: closest call: {closest:.2} of the distance to the next color");
+        assert!(closest < 0.75, "{closest}");
     }
-    println!("closest call: {closest:.2} of the distance to the next color");
-    assert!(closest < 0.75, "{closest}");
 }
 
 #[test]
 fn both_exposures_are_needed() {
-    let calibration = calibration();
-    let cube = scrambled(&mut Noise::new(4));
-    let frames = shoot(&closed(cube), 4);
-    assert_eq!(read(&frames, &calibration, SURE).cube, Ok(cube));
-    let mut short = frames.clone();
-    short.top.long = short.top.short.clone();
-    short.lower.long = short.lower.short.clone();
-    assert!(read(&short, &calibration, SURE).cube.is_err());
-    let mut long = frames;
-    long.top.short = long.top.long.clone();
-    long.lower.short = long.lower.long.clone();
-    assert!(read(&long, &calibration, SURE).cube.is_err());
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let cube = scrambled(&mut Noise::new(4));
+        let frames = shoot(&closed(kind, cube), 4);
+        assert_eq!(read(&frames, &calibration, Face::U, Face::F, SURE).cube, Ok(cube));
+        let mut short = frames.clone();
+        short.top.long = short.top.short.clone();
+        short.lower.long = short.lower.short.clone();
+        // Bright plastic can just be read without the long exposure, but not as surely.
+        let least = |frames: &ReadingFrames| {
+            let reading = read(frames, &calibration, Face::U, Face::F, SURE);
+            reading.stickers.iter().map(|s| s.confidence).fold(1.0, f32::min)
+        };
+        assert!(least(&short) < if kind.stickerless { least(&frames) } else { SURE });
+        let mut long = frames.clone();
+        long.top.short = long.top.long.clone();
+        long.lower.short = long.lower.long.clone();
+        assert!(read(&long, &calibration, Face::U, Face::F, SURE).cube.is_err());
+    }
 }
 
 #[test]
 fn less_light_never_gives_a_wrong_cube() {
-    let calibration = calibration();
-    let mut noise = Noise::new(5);
-    let mut refused = 0;
-    for n in 0..24 {
-        let cube = scrambled(&mut noise);
-        let mut config = default_config();
-        // Shorter exposures look the same as less light.
-        let less = 1.25f32.powi(n);
-        config.short_us = (config.short_us as f32 / less) as u32;
-        config.long_us = (config.long_us as f32 / less) as u32;
-        match read(&draw(&closed(cube), &config, n as u64), &calibration, SURE).cube {
-            Ok(found) => assert_eq!(found, cube, "{less}"),
-            Err(problem) => {
-                refused += 1;
-                assert!(matches!(problem, Unreadable::Unsure | Unreadable::TooDark), "{problem}");
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(5);
+        let mut refused = 0;
+        for n in 0..24 {
+            let cube = scrambled(&mut noise);
+            let mut config = default_config();
+            // Shorter exposures look the same as less light.
+            let less = 1.25f32.powi(n);
+            config.short_us = (config.short_us as f32 / less) as u32;
+            config.long_us = (config.long_us as f32 / less) as u32;
+            match read(&draw(&closed(kind, cube), &config, n as u64), &calibration, Face::U, Face::F, SURE)
+                .cube
+            {
+                Ok(found) => assert_eq!(found, cube, "{less}"),
+                Err(problem) => {
+                    refused += 1;
+                    assert!(matches!(problem, Unreadable::Unsure | Unreadable::TooDark), "{problem}");
+                }
             }
         }
+        assert!((4..20).contains(&refused), "{refused}");
     }
-    assert!((4..20).contains(&refused), "{refused}");
 }
 
 #[test]
 fn a_noisy_sensor_never_gives_a_wrong_cube() {
-    let calibration = calibration();
-    let mut noise = Noise::new(6);
-    let mut refused = 0;
-    for n in 0..16 {
-        let cube = scrambled(&mut noise);
-        let gain = 1.3f32.powi(n);
-        let mut config = default_config();
-        config.gain = gain;
-        config.short_us = (config.short_us as f32 / gain) as u32;
-        config.long_us = (config.long_us as f32 / gain) as u32;
-        match read(&draw(&closed(cube), &config, n as u64), &calibration, SURE).cube {
-            Ok(found) => assert_eq!(found, cube, "{gain}"),
-            Err(_) => refused += 1,
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(6);
+        let mut refused = 0;
+        for n in 0..16 {
+            let cube = scrambled(&mut noise);
+            let gain = 1.3f32.powi(n);
+            let mut config = default_config();
+            config.gain = gain;
+            config.short_us = (config.short_us as f32 / gain) as u32;
+            config.long_us = (config.long_us as f32 / gain) as u32;
+            match read(&draw(&closed(kind, cube), &config, n as u64), &calibration, Face::U, Face::F, SURE)
+                .cube
+            {
+                Ok(found) => assert_eq!(found, cube, "{gain}"),
+                Err(_) => refused += 1,
+            }
         }
+        assert!(refused > 0);
     }
-    assert!(refused > 0);
 }
 
 #[test]
 fn dim_or_missing_light_is_too_dark() {
-    let calibration = calibration();
-    let cube = scrambled(&mut Noise::new(7));
-    let mut dim = closed(cube);
-    dim.faults.push(MockFault::DimLights);
-    assert_eq!(read(&shoot(&dim, 1), &calibration, SURE).cube, Err(Unreadable::TooDark));
-    let off = World { lights_on: false, ..closed(cube) };
-    let frames = shoot(&off, 1);
-    assert_eq!(read(&frames, &calibration, SURE).cube, Err(Unreadable::TooDark));
-    assert_eq!(tip_errors(&frames, &calibration), [None; 6]);
-    assert_eq!(check_loading(&frames.top.long, &frames.lower.long, &calibration), Loading::Unclear);
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let cube = scrambled(&mut Noise::new(7));
+        let mut dim = closed(kind, cube);
+        dim.faults.push(MockFault::DimLights);
+        assert_eq!(
+            read(&shoot(&dim, 1), &calibration, Face::U, Face::F, SURE).cube,
+            Err(Unreadable::TooDark)
+        );
+        let off = World { lights_on: false, ..closed(kind, cube) };
+        let frames = shoot(&off, 1);
+        assert_eq!(read_world(&off, &frames, &calibration).cube, Err(Unreadable::TooDark));
+        assert_eq!(tip_errors(&frames, &calibration), [None; 6]);
+        assert_eq!(check_loading(&frames, &calibration), Loading::Unclear);
+    }
 }
 
-fn misread(cubes: u64, stickers: impl Iterator<Item = usize> + Clone) -> (u32, u32) {
-    let calibration = calibration();
+fn misread(kind: Kind, cubes: u64, stickers: impl Iterator<Item = usize> + Clone) -> (u32, u32) {
+    let calibration = calibration(kind);
     let mut noise = Noise::new(8);
     let (mut corrected, mut reported) = (0, 0);
     for n in 0..cubes {
         let cube = scrambled(&mut noise);
         for index in stickers.clone().filter(|i| i % 9 != 4 && !HIDDEN.contains(i)) {
-            let mut world = closed(cube);
+            let mut world = closed(kind, cube);
             world.faults.push(MockFault::MisreadSticker { index: index as u8 });
-            match read(&shoot(&world, n), &calibration, SURE).cube {
+            match read(&shoot(&world, n), &calibration, Face::U, Face::F, SURE).cube {
                 Ok(found) => {
                     assert_eq!(found, cube, "sticker {index}");
                     corrected += 1;
@@ -291,33 +393,39 @@ fn misread(cubes: u64, stickers: impl Iterator<Item = usize> + Clone) -> (u32, u
             }
         }
     }
-    println!("{corrected} corrected, {reported} reported");
+    println!("{kind:?}: {corrected} corrected, {reported} reported");
     (corrected, reported)
 }
 
 #[test]
 fn a_misread_sticker_is_corrected_or_reported() {
-    let (corrected, reported) = misread(1, (0..54).step_by(2));
-    assert!(corrected > 0 && reported > 0);
+    for kind in KINDS {
+        let (corrected, reported) = misread(kind, 1, (0..54).step_by(2));
+        assert!(corrected > 0 && reported > 0);
+    }
 }
 
 #[test]
 #[ignore = "slow without optimization"]
 fn every_misread_sticker_is_corrected_or_reported() {
-    misread(12, 0..54);
+    for kind in KINDS {
+        misread(kind, 12, 0..54);
+    }
 }
 
 #[test]
 fn a_face_between_two_positions_never_gives_a_wrong_cube() {
-    let calibration = calibration();
-    let mut noise = Noise::new(9);
-    for (n, face) in Face::ALL.into_iter().enumerate() {
-        for degrees in [4.0, 15.0, -30.0, 45.0] {
-            let cube = scrambled(&mut noise);
-            let mut world = closed(cube);
-            world.turning[face.motor()] = degrees;
-            if let Ok(found) = read(&shoot(&world, n as u64), &calibration, SURE).cube {
-                assert_eq!(found, cube, "{face:?} at {degrees}");
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(9);
+        for (n, face) in Face::ALL.into_iter().enumerate() {
+            for degrees in [4.0, 15.0, -30.0, 45.0] {
+                let cube = scrambled(&mut noise);
+                let mut world = closed(kind, cube);
+                world.turning[face.motor()] = degrees;
+                if let Ok(found) = read(&shoot(&world, n as u64), &calibration, Face::U, Face::F, SURE).cube {
+                    assert_eq!(found, cube, "{face:?} at {degrees}");
+                }
             }
         }
     }
@@ -325,85 +433,338 @@ fn a_face_between_two_positions_never_gives_a_wrong_cube() {
 
 #[test]
 fn other_exposure_settings_work() {
-    let calibration = calibration();
-    let cube = scrambled(&mut Noise::new(10));
-    for (short_us, long_us) in [(2500, 50_000), (5000, 25_000)] {
-        let config = CameraConfig { short_us, long_us, ..default_config() };
-        let reading = read(&draw(&closed(cube), &config, 1), &calibration, SURE);
-        assert_eq!(reading.cube, Ok(cube), "{short_us} {long_us}");
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let cube = scrambled(&mut Noise::new(10));
+        for (short_us, long_us) in [(2500, 50_000), (5000, 25_000)] {
+            let config = CameraConfig { short_us, long_us, ..default_config() };
+            let reading = read(&draw(&closed(kind, cube), &config, 1), &calibration, Face::U, Face::F, SURE);
+            assert_eq!(reading.cube, Ok(cube), "{short_us} {long_us}");
+        }
     }
 }
 
-fn read_with_misplaced_corners(cubes: u64) {
+fn read_with_misplaced_corners(kind: Kind, cubes: u64) {
     let mut noise = Noise::new(16);
     let mut worst: f32 = 0.0;
     for n in 0..cubes {
-        let corners = misplaced_corners(&mut noise, 3.0);
-        let learned = learn_colors(&shoot(&closed(Cube::solved()), n), &corners).unwrap();
+        let corners = misplaced_corners(kind, &mut noise, 3.0);
+        let mut world = closed(kind, Cube::solved());
+        turn_about(&mut world, &mut noise);
+        let learned = learn_colors(&shoot(&world, n), &corners).unwrap();
         let cube = scrambled(&mut noise);
-        let mut world = closed(cube);
+        world.cube = Some(cube);
+        turn_about(&mut world, &mut noise);
         loose_tips(&mut world, &mut noise, 5.0);
         let frames = shoot(&world, n);
-        assert_eq!(read(&frames, &learned, SURE).cube, Ok(cube), "{n}");
+        assert_eq!(read_world(&world, &frames, &learned).cube, Ok(cube), "{n}");
         for (found, real) in tip_errors(&frames, &learned).into_iter().zip(world.tip_error) {
             worst = worst.max((found.expect("the tip is in view") - real).abs());
         }
     }
-    println!("{cubes} cubes with corners up to 3 pixels off, tips wrong by up to {worst:.1} degrees");
+    println!(
+        "{kind:?}: {cubes} cubes with corners up to 3 pixels off, tips wrong by up to {worst:.1} degrees"
+    );
 }
 
 #[test]
 fn slightly_wrong_corners_still_work() {
-    read_with_misplaced_corners(6);
+    for kind in KINDS {
+        read_with_misplaced_corners(kind, 6);
+    }
 }
 
 #[test]
 #[ignore = "slow without optimization"]
 fn slightly_wrong_corners_work_for_many_cubes() {
-    read_with_misplaced_corners(200);
-}
-
-#[test]
-fn loading_is_checked() {
-    let calibration = calibration();
-    let mut noise = Noise::new(11);
-    let check = |world: &World, seed: u64| {
-        let f = shoot(world, seed);
-        let short = check_loading(&f.top.short, &f.lower.short, &calibration);
-        let long = check_loading(&f.top.long, &f.lower.long, &calibration);
-        // The short exposure may be too dark to tell, but must never tell something else.
-        assert!(short == long || short == Loading::Unclear, "{short:?} {long:?}");
-        long
-    };
-    for n in 0..12 {
-        let cube = if n == 0 { Cube::solved() } else { scrambled(&mut noise) };
-        assert_eq!(check(&open(Some(cube)), n), Loading::Right, "{n}");
-        let wrong = World { loaded_wrong: true, ..open(Some(cube)) };
-        assert_eq!(check(&wrong, n), Loading::Wrong { at: Face::F, found: Face::R }, "{n}");
-        assert!(matches!(check(&closed(cube), n), Loading::Unclear), "the tips cover the caps");
+    for kind in KINDS {
+        read_with_misplaced_corners(kind, 200);
     }
-    assert_eq!(check(&open(None), 1), Loading::Empty);
-    assert_eq!(check(&World { lid_closed: true, lever_closed: true, ..open(None) }, 1), Loading::Empty);
+}
+
+/// The color names of a cube differ from the places on the machine, unless it lies the usual way.
+#[test]
+fn every_way_of_loading_is_seen_and_read() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(11);
+        for (n, (up, front)) in orientation::all().enumerate() {
+            let cube = if n % 6 == 0 { Cube::solved() } else { scrambled(&mut noise) };
+            let loading = World { up, front, ..open(kind, Some(cube)) };
+            let frames = shoot(&loading, n as u64);
+            assert_eq!(check_loading(&frames, &calibration), Loading::Seen { up, front }, "{cube}");
+            let mut world = World { up, front, ..closed(kind, cube) };
+            loose_tips(&mut world, &mut noise, 3.0);
+            let frames = shoot(&world, n as u64);
+            assert_eq!(check_loading(&frames, &calibration), Loading::Unclear, "the tips cover the caps");
+            let reading = read_world(&world, &frames, &calibration);
+            assert_eq!(reading.cube, Ok(cube), "{up:?} {front:?}");
+            let colors = orientation::colors_by_side(up, front).unwrap();
+            for (sticker, side) in reading.stickers.iter().zip(cube.0) {
+                assert_eq!(sticker.color, Some(colors[side.index()]));
+            }
+        }
+    }
 }
 
 #[test]
-fn a_wrongly_loaded_or_missing_cube_is_never_read() {
-    let calibration = calibration();
-    let cube = scrambled(&mut Noise::new(12));
-    let wrong = World { loaded_wrong: true, ..closed(cube) };
-    assert!(read(&shoot(&wrong, 1), &calibration, SURE).cube.is_err());
-    let empty = World { cube: None, ..closed(cube) };
-    assert_eq!(read(&shoot(&empty, 1), &calibration, SURE).cube, Err(Unreadable::Unsure));
+#[ignore = "slow without optimization"]
+fn many_loadings_are_seen() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(21);
+        let mut unclear = 0;
+        for n in 0..300 {
+            let mut world = open(kind, Some(scrambled(&mut noise)));
+            turn_about(&mut world, &mut noise);
+            loose_tips(&mut world, &mut noise, 5.0);
+            let corners =
+                if n % 2 == 0 { calibration.clone() } else { misplaced_corners(kind, &mut noise, 3.0) };
+            match check_loading(&shoot(&world, n), &corners) {
+                Loading::Unclear => unclear += 1,
+                seen => assert_eq!(seen, Loading::Seen { up: world.up, front: world.front }, "{n}"),
+            }
+        }
+        println!("{kind:?}: 300 loadings, 0 wrong, {unclear} unclear");
+        assert!(unclear < 10);
+    }
+}
+
+#[test]
+fn a_cube_is_followed_while_it_is_loaded() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(22);
+        for solved in [true, false] {
+            let mut watch = LoadingWatch::new();
+            let mut show = |world: &World| {
+                watch.add(&shoot(world, 1), &calibration);
+                watch.result()
+            };
+            let cube = if solved { Cube::solved() } else { scrambled(&mut noise) };
+            assert_eq!(show(&open(kind, None)), Loading::Empty);
+            let first = World { up: Face::D, front: Face::R, ..open(kind, Some(cube)) };
+            let seen = Loading::Seen { up: Face::D, front: Face::R };
+            assert_eq!(show(&first), seen);
+            // The lever goes in and the lid comes down. The caps are covered, but the cube stays.
+            assert_eq!(show(&World { lever_closed: true, ..first.clone() }), seen);
+            assert_eq!(show(&World { lever_closed: true, lid_closed: true, ..first.clone() }), seen);
+            assert_eq!(show(&World { lights_on: false, ..first.clone() }), Loading::Unclear);
+            assert_eq!(show(&World { lever_closed: true, ..first.clone() }), seen);
+            // Put back another way too quickly for a photo of the empty machine, with the caps covered.
+            let second = World { up: Face::D, front: Face::B, ..first };
+            assert_eq!(show(&World { lever_closed: true, ..second.clone() }), Loading::Unclear);
+            assert_eq!(show(&second), Loading::Seen { up: Face::D, front: Face::B });
+            assert_eq!(show(&open(kind, None)), Loading::Empty);
+        }
+    }
+}
+
+#[test]
+fn robot_caps_of_one_color_are_noticed_unless_they_have_dots() {
+    const WHITE: [f32; 3] = [0.8, 0.8, 0.8];
+    const GRAY: [f32; 3] = [0.3, 0.3, 0.3];
+    const BLACK: [f32; 3] = [0.02, 0.02, 0.02];
+    let calibration = calibration(Kind::DEMO);
+    let mut noise = Noise::new(23);
+    for (n, color) in [WHITE, GRAY, BLACK].into_iter().cycle().take(12).enumerate() {
+        let mut world = open(Kind::DEMO, Some(scrambled(&mut noise)));
+        turn_about(&mut world, &mut noise);
+        let look = |caps| {
+            let frames = draw_cube(&world, &Make { caps, ..Make::of(&world) }, &default_config(), n as u64);
+            check_loading(&frames, &calibration)
+        };
+        let seen = Loading::Seen { up: world.up, front: world.front };
+        assert_eq!(look(Caps::Dotted(color)), seen, "{color:?}");
+        assert_eq!(look(Caps::Plain(color)), Loading::SameCaps, "{color:?}");
+    }
+}
+
+#[test]
+fn an_empty_machine_is_noticed() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        for (lid_closed, lever_closed) in [(false, false), (false, true), (true, true)] {
+            let world = World { lid_closed, lever_closed, ..open(kind, None) };
+            assert_eq!(check_loading(&shoot(&world, 1), &calibration), Loading::Empty);
+        }
+        let world = World { cube: None, ..closed(kind, Cube::solved()) };
+        assert_eq!(read_world(&world, &shoot(&world, 1), &calibration).cube, Err(Unreadable::Unsure));
+    }
+}
+
+#[test]
+fn impossible_ways_of_lying_are_refused() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let frames = shoot(&closed(kind, Cube::solved()), 1);
+        let reading = read(&frames, &calibration, Face::U, Face::D, SURE);
+        assert_eq!(reading.cube, Err(Unreadable::Impossible(Impossible::Centers)));
+        // A quarter turn off can't be a possible cube.
+        assert!(read(&frames, &calibration, Face::U, Face::R, SURE).cube.is_err());
+    }
+}
+
+/// Cubes with large areas of one color, where only the gaps between the pieces show how they stand.
+fn plain(noise: &mut Noise) -> Cube {
+    let count = noise.next() as usize % 4;
+    let turns = (0..count).map(|_| Turn::new(Face::ALL[noise.next() as usize % 6], Amount::Half));
+    Cube::solved().turned(turns.collect::<Vec<_>>())
+}
+
+/// How far off the measured faces are at most.
+fn worst_face_angle(kind: Kind, degrees: f32, pictures: u64, misplaced: f32) -> f32 {
+    let mut noise = Noise::new(31);
+    let mut worst: f32 = 0.0;
+    let mut unseen = 0;
+    let mut took = Duration::ZERO;
+    for n in 0..pictures {
+        let corners = misplaced_corners(kind, &mut noise, misplaced);
+        let cube = if n % 2 == 0 { plain(&mut noise) } else { scrambled(&mut noise) };
+        let mut world = closed(kind, cube);
+        turn_about(&mut world, &mut noise);
+        loose_faces(&mut world, &mut noise, degrees, 10.0);
+        let frames = shoot(&world, n);
+        let began = Instant::now();
+        let found = face_errors(&frames, &corners);
+        took += began.elapsed();
+        for ((face, found), real) in Face::MOTORS.into_iter().zip(found).zip(world.turning) {
+            // With all faces far off at once, some lines are hidden.
+            let Some(found) = found else {
+                assert!(degrees > 3.0, "the {face:?} face isn't seen at {real}");
+                unseen += 1;
+                continue;
+            };
+            worst = worst.max((found - real).abs());
+        }
+    }
+    let each = took / pictures as u32;
+    println!(
+        "{kind:?} faces up to {degrees} degrees off, corners {misplaced} pixels: wrong by up to {worst:.2} degrees, {unseen} unseen, {each:?} per reading"
+    );
+    worst
+}
+
+#[test]
+fn face_angles_are_measured() {
+    for kind in KINDS {
+        assert!(worst_face_angle(kind, 2.0, 12, 0.0) < 1.0);
+        assert!(worst_face_angle(kind, 6.0, 12, 3.0) < 2.5);
+    }
+}
+
+#[test]
+#[ignore = "slow without optimization"]
+fn many_face_angles_are_measured() {
+    for kind in KINDS {
+        assert!(worst_face_angle(kind, 2.0, 100, 0.0) < 1.5);
+        assert!(worst_face_angle(kind, 6.0, 100, 3.0) < 3.0);
+    }
+}
+
+/// The question that matters after a turn: may the next face turn, or is this one in its way?
+fn three_from_five(pictures: usize, misplaced: f32) {
+    for kind in KINDS {
+        let mut noise = Noise::new(32);
+        let mut worst: f32 = 0.0;
+        let mut unseen = 0;
+        for (n, face) in Face::MOTORS.into_iter().cycle().take(pictures).enumerate() {
+            let corners = misplaced_corners(kind, &mut noise, misplaced);
+            let cube = if n % 5 < 2 { plain(&mut noise) } else { scrambled(&mut noise) };
+            let mut world = closed(kind, cube);
+            loose_faces(&mut world, &mut noise, 1.0, 7.0);
+            let real = [3.0, 5.0, -3.0, -5.0][n % 4];
+            world.turning[face.motor()] = real;
+            let Some(found) = face_errors(&shoot(&world, n as u64), &corners)[face.motor()] else {
+                unseen += 1;
+                continue;
+            };
+            assert_eq!(found.abs() > 4.0, real.abs() > 4.0, "{face:?} at {real}: {found}");
+            assert_eq!(found.signum(), real.signum());
+            worst = worst.max((found - real).abs());
+        }
+        println!(
+            "{kind:?}: one face 3 or 5 degrees off, corners {misplaced} pixels: wrong by up to {worst:.2}, {unseen} of {pictures} unseen"
+        );
+        assert!(unseen * 100 <= pictures, "{unseen}");
+    }
+}
+
+#[test]
+fn three_degrees_are_told_from_five() {
+    three_from_five(20, 0.0);
+}
+
+#[test]
+#[ignore = "slow without optimization"]
+fn three_degrees_are_told_from_five_many_times() {
+    three_from_five(200, 0.0);
+    three_from_five(200, 3.0);
+}
+
+/// A corner tip further off than 1.5 degrees blocks the next face.
+#[test]
+#[ignore = "slow without optimization"]
+fn square_corner_tips_are_told_from_ones_that_block() {
+    let calibration = calibration(CORNER);
+    let mut noise = Noise::new(34);
+    let (mut square, mut off): (f32, f32) = (0.0, f32::MAX);
+    for n in 0..300 {
+        let mut world = closed(CORNER, scrambled(&mut noise));
+        turn_about(&mut world, &mut noise);
+        loose_faces(&mut world, &mut noise, 3.0, 0.0);
+        let real = [(); 6].map(|()| [0.0, 1.5, -1.5][noise.next() as usize % 3]);
+        for (tip, (real, face)) in world.tip_error.iter_mut().zip(real.iter().zip(world.turning)) {
+            *tip = real - face;
+        }
+        for (found, real) in tip_errors(&shoot(&world, n), &calibration).into_iter().zip(real) {
+            let found = found.expect("the tip is in view").abs();
+            if real == 0.0 { square = square.max(found) } else { off = off.min(found) }
+        }
+    }
+    println!("square corner tips read up to {square:.2} degrees, and ones 1.5 off at least {off:.2}");
+    assert!(square < 0.75 && off > 0.75, "{square} {off}");
+}
+
+#[test]
+fn a_face_between_two_positions_is_measured() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(33);
+        let mut worst: f32 = 0.0;
+        for (n, face) in Face::MOTORS.into_iter().cycle().take(36).enumerate() {
+            let mut world = closed(kind, scrambled(&mut noise));
+            loose_faces(&mut world, &mut noise, 1.0, 3.0);
+            let real = [12.0, -20.0, 30.0, -36.0, 42.0, -42.0][n / 6];
+            world.turning[face.motor()] = real;
+            let found = face_errors(&shoot(&world, n as u64), &calibration)[face.motor()];
+            let found = found.unwrap_or_else(|| panic!("{face:?} isn't seen at {real}"));
+            worst = worst.max((found - real).abs());
+        }
+        println!("{kind:?}: one face 12 to 42 degrees off: wrong by up to {worst:.2}");
+        assert!(worst < 2.0, "{worst}");
+    }
+}
+
+#[test]
+fn faces_that_cannot_be_seen_have_no_angle() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let empty = World { cube: None, ..closed(kind, Cube::solved()) };
+        assert_eq!(face_errors(&shoot(&empty, 1), &calibration), [None; 6]);
+        let dark = World { lights_on: false, ..closed(kind, Cube::solved()) };
+        assert_eq!(face_errors(&shoot(&dark, 1), &calibration), [None; 6]);
+    }
 }
 
 /// How far off the measured angles are at most, for tips up to so many degrees out of square.
-fn worst_tip_angle(degrees: f32, pictures: u64) -> f32 {
-    let calibration = calibration();
+fn worst_tip_angle(kind: Kind, degrees: f32, pictures: u64) -> f32 {
+    let calibration = calibration(kind);
     let mut noise = Noise::new(13);
     let mut worst: f32 = 0.0;
     let mut took = Duration::ZERO;
     for n in 0..pictures {
-        let mut world = closed(scrambled(&mut noise));
+        let mut world = closed(kind, scrambled(&mut noise));
         loose_tips(&mut world, &mut noise, degrees);
         let frames = shoot(&world, n);
         let began = Instant::now();
@@ -415,55 +776,74 @@ fn worst_tip_angle(degrees: f32, pictures: u64) -> f32 {
         }
     }
     let each = took / pictures as u32;
-    println!("tips up to {degrees} degrees off: wrong by up to {worst:.2} degrees, {each:?} per reading");
+    println!(
+        "{kind:?} tips up to {degrees} degrees off: wrong by up to {worst:.2} degrees, {each:?} per reading"
+    );
     worst
 }
 
 #[test]
 fn tip_angles_are_measured() {
-    assert!(worst_tip_angle(3.0, 6) < 1.0);
-    assert!(worst_tip_angle(10.0, 6) < 2.5);
+    for kind in KINDS {
+        assert!(worst_tip_angle(kind, 3.0, 6) < 1.0);
+        assert!(worst_tip_angle(kind, 10.0, 6) < 2.5);
+    }
 }
 
 #[test]
 #[ignore = "slow without optimization"]
 fn many_tip_angles_are_measured() {
-    assert!(worst_tip_angle(3.0, 200) < 1.5);
-    assert!(worst_tip_angle(10.0, 200) < 3.0);
+    for kind in KINDS {
+        assert!(worst_tip_angle(kind, 3.0, 200) < 1.5);
+        assert!(worst_tip_angle(kind, 10.0, 200) < 3.0);
+    }
 }
 
 #[test]
 fn a_tip_that_is_away_has_no_angle() {
-    let calibration = calibration();
-    let mut noise = Noise::new(14);
-    for n in 0..6 {
-        let world = World { lid_closed: false, ..closed(scrambled(&mut noise)) };
-        let found = tip_errors(&shoot(&world, n), &calibration);
-        assert_eq!(found[Face::U.motor()], None);
-        assert!(found[Face::D.motor()].is_some_and(|a| a.abs() < 1.0));
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(14);
+        for n in 0..6 {
+            let world = World { lid_closed: false, ..closed(kind, scrambled(&mut noise)) };
+            let found = tip_errors(&shoot(&world, n), &calibration);
+            assert_eq!(found[Face::U.motor()], None);
+            assert!(found[Face::D.motor()].is_some_and(|a| a.abs() < 1.0));
+        }
     }
 }
 
 #[test]
 fn colors_are_learned_only_from_a_solved_cube_in_good_light() {
-    let known = calibration();
-    let learn = |world: &World| learn_colors(&shoot(world, 2), &known);
-    let again = learn(&closed(Cube::solved())).expect("a solved cube");
-    assert!((again.exposure_ratio - 8.0).abs() < 0.3, "{}", again.exposure_ratio);
-    assert!((again.brightness.iter().sum::<f32>() / 54.0 - 1.0).abs() < 1e-3);
-    let mixed = scrambled(&mut Noise::new(15));
-    assert_eq!(learn(&closed(mixed)).unwrap_err(), Unreadable::Unsure);
-    let turned = Cube::solved().turned([Turn::new(Face::U, Amount::Cw)]);
-    assert_eq!(learn(&closed(turned)).unwrap_err(), Unreadable::Unsure);
-    let wrong = World { loaded_wrong: true, ..closed(Cube::solved()) };
-    assert_eq!(learn(&wrong).unwrap_err(), Unreadable::Unsure);
-    let off = World { lights_on: false, ..closed(Cube::solved()) };
-    assert_eq!(learn(&off).unwrap_err(), Unreadable::TooDark);
+    for kind in KINDS {
+        let known = calibration(kind);
+        let learn = |world: &World| learn_colors(&shoot(world, 2), &known);
+        let again = learn(&closed(kind, Cube::solved())).expect("a solved cube");
+        assert!((again.exposure_ratio - 8.0).abs() < 0.3, "{}", again.exposure_ratio);
+        assert!((again.brightness.iter().sum::<f32>() / 54.0 - 1.0).abs() < 1e-3);
+        let mixed = scrambled(&mut Noise::new(15));
+        assert_eq!(learn(&closed(kind, mixed)).unwrap_err(), Unreadable::Unsure);
+        let turned = Cube::solved().turned([Turn::new(Face::U, Amount::Cw)]);
+        assert_eq!(learn(&closed(kind, turned)).unwrap_err(), Unreadable::Unsure);
+        for (up, front) in orientation::all().step_by(5) {
+            let other = learn(&World { up, front, ..closed(kind, Cube::solved()) }).expect("any way will do");
+            for (a, b) in other.references.iter().flatten().zip(again.references.iter().flatten()) {
+                assert!(
+                    (a - b).abs() < 0.06,
+                    "{up:?} {front:?}: {:?} {:?}",
+                    other.references,
+                    again.references
+                );
+            }
+        }
+        let off = World { lights_on: false, ..closed(kind, Cube::solved()) };
+        assert_eq!(learn(&off).unwrap_err(), Unreadable::TooDark);
+    }
 }
 
 #[tokio::test]
 async fn a_read_takes_time_and_gives_full_pictures() {
-    let cameras = MockCameras::new(SharedWorld::new(closed(Cube::solved())));
+    let cameras = MockCameras::new(SharedWorld::new(closed(Kind::DEMO, Cube::solved())));
     let began = Instant::now();
     let frames = cameras.read().await.unwrap();
     assert!(began.elapsed() >= Duration::from_millis(100));
@@ -474,7 +854,7 @@ async fn a_read_takes_time_and_gives_full_pictures() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn previews_are_drawn_only_for_watchers() {
-    let cameras = MockCameras::new(SharedWorld::new(closed(Cube::solved())));
+    let cameras = MockCameras::new(SharedWorld::new(closed(Kind::DEMO, Cube::solved())));
     let mut top = cameras.preview(CameraId::Top);
     let wait = Duration::from_secs(10);
     for _ in 0..3 {
@@ -487,7 +867,7 @@ async fn previews_are_drawn_only_for_watchers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unplugged_camera_is_missing() {
-    let world = SharedWorld::new(closed(Cube::solved()));
+    let world = SharedWorld::new(closed(Kind::DEMO, Cube::solved()));
     let cameras = MockCameras::new(world.clone());
     let mut up = cameras.is_up(CameraId::Top);
     let mut preview = cameras.preview(CameraId::Top);
@@ -508,30 +888,137 @@ async fn an_unplugged_camera_is_missing() {
 #[test]
 #[ignore = "writes files"]
 fn sample_pictures() {
-    let folder = std::env::var_os("PICTURES")
-        .map_or_else(|| std::env::temp_dir().join("sirtwist-pictures"), std::path::PathBuf::from);
-    std::fs::create_dir_all(&folder).unwrap();
-    let save = |name: &str, frames: &ReadingFrames| {
-        for (camera, shots) in [("top", &frames.top), ("lower", &frames.lower)] {
-            for (exposure, p) in [("short", &shots.short), ("long", &shots.long)] {
-                let path = folder.join(format!("{name}-{camera}-{exposure}.png"));
-                let mut png = png::Encoder::new(std::fs::File::create(&path).unwrap(), p.width, p.height);
-                png.set_color(png::ColorType::Rgb);
-                png.write_header().unwrap().write_image_data(&p.rgb).unwrap();
+    for kind in KINDS {
+        let folder = std::env::var_os("PICTURES")
+            .map_or_else(|| std::env::temp_dir().join("sirtwist-pictures"), std::path::PathBuf::from);
+        std::fs::create_dir_all(&folder).unwrap();
+        let save = |name: &str, frames: &ReadingFrames| {
+            for (camera, shots) in [("top", &frames.top), ("lower", &frames.lower)] {
+                for (exposure, p) in [("short", &shots.short), ("long", &shots.long)] {
+                    let path = folder.join(format!("{kind:?}-{name}-{camera}-{exposure}.png"));
+                    let mut png = png::Encoder::new(std::fs::File::create(&path).unwrap(), p.width, p.height);
+                    png.set_color(png::ColorType::Rgb);
+                    png.write_header().unwrap().write_image_data(&p.rgb).unwrap();
+                }
+            }
+            println!("{}", folder.display());
+        };
+        let cube = scrambled(&mut Noise::new(42));
+        save("closed", &shoot(&closed(kind, cube), 1));
+        let mut turning = closed(kind, cube);
+        turning.turning[Face::F.motor()] = 30.0;
+        turning.tip_error[Face::U.motor()] = 8.0;
+        save("turning", &shoot(&turning, 1));
+        save("loading", &shoot(&open(kind, Some(cube)), 1));
+        save("empty", &shoot(&open(kind, None), 1));
+        for (id, name) in CAMERAS.into_iter().zip(["top", "lower"]) {
+            let jpeg = draw_preview(&closed(kind, cube), id, 1).unwrap();
+            std::fs::write(folder.join(format!("{kind:?}-preview-{name}.jpg")), jpeg).unwrap();
+        }
+    }
+}
+
+/// After a stop in the middle of a turn, a face stays wherever it was. The software can only put it right
+/// if it still sees how the cube lies.
+#[test]
+fn a_cube_with_a_face_between_positions_still_shows_how_it_lies() {
+    for kind in KINDS {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(35);
+        for (n, face) in Face::MOTORS.into_iter().cycle().take(36).enumerate() {
+            let mut world = open(kind, Some(scrambled(&mut noise)));
+            turn_about(&mut world, &mut noise);
+            world.turning[face.motor()] = [45.0, -45.0, 20.0, -30.0, 10.0, 38.0][n / 6];
+            let seen = Loading::Seen { up: world.up, front: world.front };
+            let mut watch = LoadingWatch::new();
+            watch.add(&shoot(&world, n as u64), &calibration);
+            assert_eq!(watch.result(), seen, "{face:?} at {}", world.turning[face.motor()]);
+            (world.lever_closed, world.lid_closed) = (true, true);
+            watch.add(&shoot(&world, n as u64 + 1), &calibration);
+            assert_eq!(watch.result(), seen, "{face:?} closed");
+        }
+    }
+}
+
+/// How far the measured pieces are from their colors on average. It tells when to learn the colors again.
+fn mean_distance(reading: &Reading) -> f32 {
+    let measured = reading.stickers.iter().enumerate().filter(|(i, s)| i % 9 != 4 && !s.hidden);
+    let own: Vec<f32> = measured.filter_map(|(_, s)| s.color.map(|c| s.distances[c.index()])).collect();
+    own.iter().sum::<f32>() / own.len().max(1) as f32
+}
+
+/// The colors were learned from another cube, stickered instead of stickerless or the other way round.
+#[test]
+fn a_cube_of_another_make_is_read_or_refused() {
+    let mut noise = Noise::new(42);
+    for kind in KINDS {
+        let other = Kind { stickerless: !kind.stickerless, ..kind };
+        let calibration = calibration(other);
+        let (mut read, mut most) = (0, 0.0f32);
+        for n in 0..10 {
+            let cube = scrambled(&mut noise);
+            let mut world = closed(kind, cube);
+            turn_about(&mut world, &mut noise);
+            let reading = read_world(&world, &shoot(&world, n), &calibration);
+            most = most.max(mean_distance(&reading));
+            if let Ok(found) = reading.cube {
+                assert_eq!(found, cube);
+                read += 1;
             }
         }
-        println!("{}", folder.join(name).display());
-    };
-    let cube = scrambled(&mut Noise::new(42));
-    save("closed", &shoot(&closed(cube), 1));
-    let mut turning = closed(cube);
-    turning.turning[Face::F.motor()] = 30.0;
-    turning.tip_error[Face::U.motor()] = 8.0;
-    save("turning", &shoot(&turning, 1));
-    save("loading", &shoot(&open(Some(cube)), 1));
-    save("empty", &shoot(&open(None), 1));
-    for (id, name) in CAMERAS.into_iter().zip(["top", "lower"]) {
-        let jpeg = draw_preview(&closed(cube), id, &default_config(), 1).unwrap();
-        std::fs::write(folder.join(format!("preview-{name}.jpg")), jpeg).unwrap();
+        println!("{kind:?} with the colors of {other:?}: {read} of 10 read, mean distance up to {most:.3}");
+    }
+}
+
+/// Makes each channel of each color a little brighter or darker, and each color a little paler.
+fn other_shades(shades: Shades, noise: &mut Noise, most: f32) -> Shades {
+    shades.map(|color| {
+        let pale = noise.share() * most * 0.1;
+        color.map(|c| (c * ((noise.share() * 2.0 - 1.0) * most).exp() + pale).min(0.92))
+    })
+}
+
+#[test]
+#[ignore = "slow without optimization"]
+fn shades_may_differ_from_the_calibrated_ones() {
+    for kind in [CORNER, KINDS[2]] {
+        let calibration = calibration(kind);
+        for most in [0.0, 0.1, 0.2, 0.3, 0.4, 0.6] {
+            let mut noise = Noise::new(41);
+            let (mut read, mut refused, mut wrong, mut unseen) = (0, 0, 0, 0);
+            let mut means: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+            for n in 0..60 {
+                let cube = scrambled(&mut noise);
+                let mut world = closed(kind, cube);
+                turn_about(&mut world, &mut noise);
+                let make = Make::of(&world);
+                let make = Make { shades: other_shades(make.shades, &mut noise, most), ..make };
+                let frames = draw_cube(&world, &make, &default_config(), n);
+                let reading = read_world(&world, &frames, &calibration);
+                let good = reading.cube == Ok(cube);
+                match reading.cube {
+                    Ok(found) if found == cube => read += 1,
+                    Ok(_) => wrong += 1,
+                    Err(_) => refused += 1,
+                }
+                means[usize::from(good)].push(mean_distance(&reading));
+                let loading = World { lid_closed: false, lever_closed: false, ..world };
+                let frames = draw_cube(&loading, &make, &default_config(), n);
+                match check_loading(&frames, &calibration) {
+                    Loading::Seen { up, front } => assert_eq!((up, front), (loading.up, loading.front)),
+                    _ => unseen += 1,
+                }
+            }
+            let ends = means.map(|mut m| {
+                m.sort_by(f32::total_cmp);
+                (m.first().copied(), m.last().copied())
+            });
+            println!(
+                "{kind:?} shades up to {most}: {read} read, {refused} refused, {wrong} wrong, \
+                 {unseen} loadings unclear, mean distance when refused and read {ends:.3?}"
+            );
+            assert_eq!(wrong, 0);
+            assert!(most > 0.2 || refused == 0);
+        }
     }
 }

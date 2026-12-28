@@ -51,6 +51,7 @@ impl App {
             mode: self.mode.clone(),
             machine: now.machine,
             cube: now.cube,
+            orientation: now.orientation,
             run: now.run,
             waiting: now.waiting,
             last_run: now.last_run,

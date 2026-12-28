@@ -1,17 +1,20 @@
 <script lang="ts">
   import { applyTurns, readSteps } from '../cube/cube.ts';
+  import type { Scheme } from '../cube/scheme.ts';
   import { TurnPlayer } from '../cube3d/player.ts';
   import { view } from '../state/view.svelte.ts';
   import CubeView from './CubeView.svelte';
 
   interface Props {
+    /** Relative to the machine, like the steps. */
     start: string;
+    scheme: Scheme;
     steps: readonly (readonly string[])[];
     /** When each step finished, in milliseconds from the first movement. */
     times: readonly number[];
     at?: number;
   }
-  let { start, steps, times, at = $bindable(0) }: Props = $props();
+  let { start, scheme, steps, times, at = $bindable(0) }: Props = $props();
 
   const player = new TurnPlayer();
   let draw = () => {};
@@ -60,7 +63,7 @@
 </script>
 
 <div class="replay">
-  <div class="cube"><CubeView {player} label="Replay" onready={(f) => { draw = f; f(); }} /></div>
+  <div class="cube"><CubeView {player} {scheme} label="Replay" onready={(f) => { draw = f; f(); }} /></div>
   <input type="range" min="0" max={steps.length} value={at} aria-label="Place in the run" aria-valuetext="{at} of {steps.length} turns" oninput={(e) => go(Number(e.currentTarget.value))} />
   <div class="row">
     <button class="button main" onclick={play}>{playing ? 'Pause' : 'Replay'}</button>

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use twist_api::MockFault;
+use twist_api::{Face, MockFault, Tips};
 use twist_cube::Cube;
 
 #[derive(Clone, Debug)]
@@ -11,10 +11,16 @@ pub struct World {
     pub cube: Option<Cube>,
     /// How far each face has turned since then, clockwise in degrees, in `Face::MOTORS` order.
     pub turning: [f32; 6],
-    /// How far each tip stands from square, clockwise in degrees, in `Face::MOTORS` order.
+    /// How far each tip stands beyond its face, clockwise in degrees, in `Face::MOTORS` order.
     pub tip_error: [f32; 6],
     /// The cube was put in the wrong way round.
     pub loaded_wrong: bool,
+    /// The cube's own faces that lie up and in front. `cube` doesn't depend on them: it is always as seen
+    /// from the machine.
+    pub up: Face,
+    pub front: Face,
+    /// The cube's pieces are solid colored plastic, instead of black with stickers.
+    pub stickerless: bool,
     pub lid_closed: bool,
     pub lever_closed: bool,
     pub heat_tripped: bool,
@@ -29,6 +35,25 @@ pub struct World {
     pub slip_accel: f32,
     /// Motors with their wires swapped, which turn the other way, in `Face::MOTORS` order.
     pub wired_backwards: [bool; 6],
+    /// The tips that are really on the motors, whatever the software believes.
+    pub tips: Tips,
+    /// Slack between a tip and its face, from side to side in degrees.
+    pub play: f32,
+    /// Slack between a motor's hub and its tip, from side to side in degrees.
+    pub hub_play: f32,
+    /// A rubber ring carries each tip along with its hub until something holds the tip back. Without one, a tip
+    /// stays where it is until the hub pushes it.
+    pub ring_carries: bool,
+    /// How often a motor ran into a face that couldn't turn.
+    pub jams: u32,
+}
+
+/// Slack as drawn: tip to face, then hub to tip.
+const fn slack(tips: Tips) -> (f32, f32) {
+    match tips {
+        Tips::Claw => (7.0, 0.0),
+        Tips::Corner => (11.0, 4.0),
+    }
 }
 
 impl Default for World {
@@ -39,6 +64,9 @@ impl Default for World {
             turning: [0.0; 6],
             tip_error: [0.0; 6],
             loaded_wrong: false,
+            up: Face::U,
+            front: Face::F,
+            stickerless: true,
             lid_closed: false,
             lever_closed: false,
             heat_tripped: false,
@@ -50,6 +78,11 @@ impl Default for World {
             speed: 1.0,
             slip_accel: 260_000.0,
             wired_backwards: [false; 6],
+            tips: Tips::Claw,
+            play: slack(Tips::Claw).0,
+            hub_play: slack(Tips::Claw).1,
+            ring_carries: true,
+            jams: 0,
         }
     }
 }
@@ -57,6 +90,12 @@ impl Default for World {
 impl World {
     pub fn loop_closed(&self) -> bool {
         self.lid_closed && self.lever_closed && !self.heat_tripped
+    }
+
+    /// Puts these tips on the motors.
+    pub fn fit(&mut self, tips: Tips) {
+        self.tips = tips;
+        (self.play, self.hub_play) = slack(tips);
     }
 
     pub fn has(&self, fault: &MockFault) -> bool {

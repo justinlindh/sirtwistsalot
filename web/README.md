@@ -9,6 +9,7 @@ What each page does is in section 6 of `docs/spec.md`.
 | `npm run build` | Writes the page to `dist` |
 | `npm run check`, `npm test` | Types and unit tests |
 | `npm run e2e` | Builds, then tests in a browser. The first time, run `npx playwright install chromium --only-shell` |
+| `npm run icons` | Cuts the tab and home screen icons out of the name plate |
 | `npm run shots -- <folder> [name]` | Takes pictures of every page and state at 390 and 1440 px |
 
 - `src/lib/api` is generated from Rust by `make types`. Don't edit it.

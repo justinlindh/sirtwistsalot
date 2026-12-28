@@ -7,13 +7,14 @@ import { feed } from '../src/lib/cube3d/feed';
 import { TurnPlayer } from '../src/lib/cube3d/player';
 import { Connection, type Link, type Socket } from '../src/lib/state/connection';
 import { clock, describe as status, seconds, verdict, whyNot } from '../src/lib/state/describe';
-import { changes, freeName, invalid, rebase, toConfirm } from '../src/lib/state/draft';
+import { changes, freeName, invalid, rebase, toConfirm, unusable } from '../src/lib/state/draft';
 import { Latest } from '../src/lib/state/latest';
 import { Once } from '../src/lib/state/once';
 import { reduce } from '../src/lib/state/reduce';
-import { curve, speedAt, ticks } from '../src/lib/motion';
+import { situation } from '../src/lib/state/situation';
+import { correction, curve, speedAt, ticks } from '../src/lib/motion';
 import { neighbor } from '../src/lib/ui/net';
-import { SCHEMA } from '../dev/schema';
+import { CORNER, schema, SCHEMA } from '../dev/schema';
 
 const machine = new Machine({ history: 0 });
 machine.close();
@@ -49,6 +50,15 @@ describe('events', () => {
     expect(s.run).toBeNull();
     expect(s.last_run?.id).toBe(7);
   });
+  it('drop a reading that belongs to a cube held another way', () => {
+    const m = new Machine({ history: 0 });
+    m.read();
+    const s = m.state();
+    m.close();
+    expect(s.reading).not.toBeNull();
+    const next = reduce(s, { event: 'orientation', data: { up: 'D', front: 'R' } });
+    expect([next?.orientation, next?.reading]).toEqual([{ up: 'D', front: 'R' }, null]);
+  });
   it('about another run leave the current one alone', () => {
     let s = running(fresh());
     s = reduce(s, { event: 'step_done', data: { run: 6, step: 9, cube: 'x' } })!;
@@ -76,6 +86,24 @@ describe('words', () => {
     expect(verdict(ended(1, { outcome: 'stopped' }).data)).toBe('Solve: stopped');
     expect(seconds(125_000)).toBe('2 min 5 s');
     expect(clock(61_001)).toBe('1:02');
+  });
+});
+
+describe('the situation', () => {
+  it('changes with what hands do and how the machine stands, not with a run going on', () => {
+    const s = fresh();
+    const same = situation(s);
+    const mock = s.mock!;
+    expect(situation({ ...running(s), cube: 'x', mock: { ...mock, cube: SOLVED, faults: [{ kind: 'dim_lights' }] } })).toBe(same);
+    expect(situation({ ...s, machine: { ...s.machine, armed_ms_left: 7, lights_on: true } })).toBe(same);
+    const others = [
+      { ...s, mock: { ...mock, lid_closed: false } },
+      { ...s, mock: { ...mock, tips: 'corner' as const } },
+      { ...s, mock: { ...mock, cube: null } },
+      { ...s, machine: { ...s.machine, safety: 'open' as const } },
+      { ...s, waiting: { action: { kind: 'solve' as const }, ms_left: 1 } },
+    ];
+    for (const o of others) expect(situation(o)).not.toBe(same);
   });
 });
 
@@ -284,6 +312,12 @@ describe('unsaved settings', () => {
     expect(merged.version).toBe(theirs.version);
     expect([merged.values['run.retries'], merged.values['tips']]).toEqual([4, 'corner']);
   });
+  it('leave out profiles that the fitted tips cannot use, but never the one in use', () => {
+    expect(unusable([], saved)).toEqual([]);
+    expect(unusable(schema(saved), saved)).toEqual([CORNER]);
+    const corner = { ...saved, values: { ...saved.values, tips: 'corner', 'motion.profile': 'Fast' } };
+    expect(unusable(schema(corner), corner)).toEqual(['Careful', 'Full']);
+  });
   it('get free profile names', () => {
     const p = saved.profiles[0]!;
     expect(freeName([{ ...p, name: 'Careful' }, { ...p, name: 'Careful 2' }], 'Careful 2')).toBe('Careful 3');
@@ -298,6 +332,26 @@ describe('drawing helpers', () => {
     const c = curve({ speed: 100, accel: 1000 }, 90);
     expect(speedAt(c, 0.05)).toBeCloseTo(50);
     expect(speedAt(c, 0.5)).toBe(100);
+  });
+  it('add up the three moves of a turn past square', () => {
+    const p = { speed: 360, accel: 4000 };
+    const time = (degrees: number) => curve(p, degrees).seconds;
+    const corner = { overshoot_deg: 8, return_deg: 11.5 };
+    const c = curve(p, 90, corner);
+    expect(c.seconds).toBeCloseTo(time(98) + time(11.5) + time(3.5));
+    // It stands still between them.
+    expect(speedAt(c, time(98))).toBeCloseTo(0);
+    expect(speedAt(c, time(98) + time(11.5))).toBeCloseTo(0);
+    // Coming back as far as it went over ends on square, so nothing is left to do.
+    expect(curve(p, 180, { overshoot_deg: 3.5, return_deg: 3.5 }).seconds).toBeCloseTo(time(183.5) + time(3.5));
+    // It never comes back by less.
+    expect(curve(p, 90, { overshoot_deg: 5, return_deg: 1 })).toEqual(curve(p, 90, { overshoot_deg: 5, return_deg: 5 }));
+  });
+  it('use the values of the tips only for a profile without its own', () => {
+    const slack = { overshoot_deg: 8, return_deg: 11.5 };
+    expect(correction({ overshoot_deg: 0, return_deg: 0 }, slack)).toBe(slack);
+    const own = { overshoot_deg: 0, return_deg: 2 };
+    expect(correction(own, slack)).toBe(own);
   });
   it('choose round marks', () => {
     expect(ticks(720, 3)).toEqual([0, 250, 500, 750]);

@@ -1,8 +1,9 @@
 //! What the cameras look at: the cube, the tips, the motors, the machine around them, and the light.
 
 use twist_api::{CameraId, MockFault};
-use twist_types::Face;
-use twist_vision::design;
+use twist_types::{Face, Tips};
+use twist_vision::design::{self, TipShape};
+use twist_vision::orientation;
 
 use super::draw::Shape;
 use super::geometry::{Camera, Frame, HALF, PITCH, V3, add, camera_of, dot, scale, sub, unit};
@@ -11,9 +12,15 @@ use crate::world::World;
 /// Half the width of a sticker, and the radius of its corners.
 const STICKER: f32 = 8.45;
 const STICKER_RADIUS: f32 = 2.1;
-/// The robot cap on each center.
-const CAP: f32 = 6.4;
-const CAP_HEIGHT: f32 = 2.2;
+/// Half the width of a robot cap, how far it stands out, its notched corners, and its dot's radius.
+const CAP: f32 = 8.3;
+const CAP_HEIGHT: f32 = 0.8;
+const NOTCH: f32 = 2.7;
+const DOT: f32 = 5.0;
+/// A face further off square than this, in degrees, is between two positions.
+const LOOSE: f32 = 10.0;
+/// Half the width of a corner tip's finger.
+const FINGER: f32 = 1.2;
 /// The motor plate's cut corners and thickness, and the motor's size.
 const PLATE_CHAMFER: f32 = 7.0;
 const PLATE: f32 = 6.0;
@@ -34,8 +41,10 @@ const LID: f32 = 126.0;
 const LIGHTS_OFF: f32 = 0.0012;
 const LIGHTS_DIM: f32 = 0.045;
 
-/// How much of each color the stickers reflect, in linear light, in the order U R F D L B.
-const COLORS: [[f32; 3]; 6] = [
+/// How much light each color reflects, in linear light, in the order U R F D L B.
+pub type Shades = [[f32; 3]; 6];
+
+const STICKERS: Shades = [
     [0.80, 0.82, 0.82],
     [0.43, 0.022, 0.026],
     [0.022, 0.31, 0.080],
@@ -43,16 +52,73 @@ const COLORS: [[f32; 3]; 6] = [
     [0.76, 0.128, 0.018],
     [0.012, 0.075, 0.37],
 ];
+const COLORED_PLASTIC: Shades = [
+    [0.86, 0.87, 0.86],
+    [0.60, 0.026, 0.038],
+    [0.020, 0.44, 0.105],
+    [0.86, 0.72, 0.022],
+    [0.90, 0.185, 0.020],
+    [0.012, 0.125, 0.52],
+];
+
+/// Half the gap between the pieces of a stickerless cube, and how far their edges are rounded.
+const GAP: f32 = 0.24;
+const ROUND: f32 = 1.5;
 
 const BLACK_PLASTIC: [f32; 3] = [0.016, 0.016, 0.018];
 const WHITE_PLASTIC: [f32; 3] = [0.47, 0.458, 0.437];
 const MOTOR_BLACK: [f32; 3] = [0.020, 0.020, 0.022];
 
+/// The center caps of the cube.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Caps {
+    /// Like the other pieces.
+    Ordinary,
+    /// Robot caps in the color of their face.
+    Robot,
+    /// Robot caps in one color, given in linear light, with a dot in the color of their face.
+    Dotted([f32; 3]),
+    /// Robot caps in one color all over.
+    Plain([f32; 3]),
+}
+
+/// How the cube is made.
+#[derive(Clone, Copy, Debug)]
+pub struct Make {
+    pub caps: Caps,
+    pub shades: Shades,
+    pub stickerless: bool,
+}
+
+impl Make {
+    /// The cube in the machine, with the caps that its tips need.
+    pub fn of(world: &World) -> Self {
+        Make {
+            caps: match world.tips {
+                Tips::Claw => Caps::Robot,
+                Tips::Corner => Caps::Ordinary,
+            },
+            shades: if world.stickerless { COLORED_PLASTIC } else { STICKERS },
+            stickerless: world.stickerless,
+        }
+    }
+}
+
+#[derive(Clone)]
 pub enum Material {
-    /// One side of the cube. Colors row by row.
+    /// One side of a black cube with stickers. Colors row by row.
     Stickers([[f32; 3]; 9]),
-    /// The top of a robot cap, with its socket.
-    Cap([f32; 3]),
+    /// One side of a cube of colored pieces. Colors row by row, and beyond each edge of the side the
+    /// colors around the corner: right, left, down and up, each across or down.
+    Pieces {
+        colors: [[f32; 3]; 9],
+        beyond: [[[f32; 3]; 3]; 4],
+    },
+    /// The top of a robot cap with its notches, and the color of its dot.
+    Cap {
+        base: [f32; 3],
+        dot: [f32; 3],
+    },
     Plain {
         color: [f32; 3],
         gloss: f32,
@@ -87,6 +153,8 @@ const LAMPS: [Lamp; 3] = [
 pub struct Light {
     /// Share of full light.
     pub level: f32,
+    /// The tips, which shade and tint what is next to them.
+    pub tip: TipShape,
 }
 
 impl Light {
@@ -138,6 +206,13 @@ impl Light {
         std::array::from_fn(|i| color[i] * light[i] + glint)
     }
 
+    /// The tip shades the middle of the face, and tints what is next to it.
+    fn beside_tip(&self, light: [f32; 3], u: f32, v: f32) -> [f32; 3] {
+        let away = rounded(u, v, self.tip.half, self.tip.radius).max(0.0);
+        let near = (-away / 4.0).exp();
+        std::array::from_fn(|i| light[i] * (1.0 - 0.35 * near + 0.18 * near * self.tip.color[i]))
+    }
+
     /// The light that leaves a place on a shape for the camera. `pixel` is a pixel's size in millimeters.
     pub fn shade(
         &self,
@@ -177,18 +252,57 @@ impl Light {
                     let on = on.map(|c| c + 0.012 * self.around(point, normal));
                     out = add(scale(out, 1.0 - share), scale(on, share));
                 }
-                // The tip shades the middle of the face, and tints what is next to it.
-                let away = rounded(u, v, design::TIP_HALF, design::TIP_RADIUS).max(0.0);
-                let near = (-away / 4.0).exp();
-                std::array::from_fn(|i| out[i] * (1.0 - 0.35 * near + 0.18 * near * design::TIP_COLOR[i]))
+                self.beside_tip(out, u, v)
             }
-            Material::Cap(color) => {
-                let socket = cover(cross_shape(u, v)).max(1.0 - cover(rounded(u, v, CAP - 0.6, 1.2)));
-                self.surface(scale(*color, 1.0 - 0.45 * socket), 0.4, point, frame.out, to_camera)
+            Material::Pieces { colors, beyond } => {
+                let cell = |a: f32| ((a / PITCH + 1.5).floor()).clamp(0.0, 2.0);
+                let (col, row) = (cell(u), cell(v));
+                let (du, dv) = (u - (col - 1.0) * PITCH, v - (row - 1.0) * PITCH);
+                let out_right = u.abs() > PITCH / 2.0 && du * u > 0.0;
+                let out_down = v.abs() > PITCH / 2.0 && dv * v > 0.0;
+                // Edges between two pieces end at a gap. The outer ones meet the next side.
+                let half = |outer: bool| PITCH / 2.0 - if outer { 0.0 } else { GAP };
+                let (a, b) = (half(out_right) - du.abs(), half(out_down) - dv.abs());
+                let share = cover(-a).min(cover(-b)) * cover(1.1 - (a + b).max(0.0));
+                let slope = |depth: f32| (1.0 - depth / ROUND).clamp(0.0, 1.0).powi(2);
+                let (su, sv) = (slope(a), slope(b));
+                let mut color = colors[(row * 3.0 + col) as usize];
+                // Halfway around an outer edge begins the color of the next side.
+                for (outer, depth, side, along) in [
+                    (out_right, a, usize::from(du < 0.0), row),
+                    (out_down, b, 2 + usize::from(dv < 0.0), col),
+                ] {
+                    if outer {
+                        let next = cover(depth - 0.35);
+                        let other = beyond[side][along as usize];
+                        color = std::array::from_fn(|i| color[i] * (1.0 - next) + other[i] * next);
+                    }
+                }
+                let normal = lean(
+                    0.02 * du / STICKER + 1.3 * su * du.signum(),
+                    0.02 * dv / STICKER + 1.3 * sv * dv.signum(),
+                );
+                // Little light finds its way into a gap.
+                let deep = |outer: bool, slope: f32| if outer { 1.0 } else { 1.0 - 0.65 * slope * slope };
+                let shade = deep(out_right, su) * deep(out_down, sv);
+                let on = self.surface(color, 0.95 * shade, point, normal, to_camera);
+                let on = on.map(|c| (c + 0.016 * self.around(point, normal)) * shade);
+                let gap = self.surface(scale(BLACK_PLASTIC, 0.4), 0.0, point, frame.out, to_camera);
+                let out = add(scale(gap, 1.0 - share), scale(on, share));
+                self.beside_tip(out, u, v)
+            }
+            Material::Cap { base, dot } => {
+                let corner = (u.abs() - CAP).hypot(v.abs() - CAP);
+                let notch = cover(corner - NOTCH);
+                let on_dot = cover(u.hypot(v) - DOT);
+                let color = std::array::from_fn(|i| {
+                    (base[i] * (1.0 - on_dot) + dot[i] * on_dot) * (1.0 - notch) + BLACK_PLASTIC[i] * notch
+                });
+                self.surface(color, 0.4 * (1.0 - notch), point, frame.out, to_camera)
             }
             Material::Tip { half, bend } => {
                 let normal = lean(bend * u / half, 0.0);
-                self.surface(design::TIP_COLOR, 0.35, point, normal, to_camera)
+                self.surface(self.tip.color, 0.35, point, normal, to_camera)
             }
             Material::PlateFront => {
                 let screw = (u.abs() - 15.5).hypot(v.abs() - 15.5);
@@ -214,11 +328,6 @@ fn rounded(u: f32, v: f32, half: f32, radius: f32) -> f32 {
     a.max(0.0).hypot(b.max(0.0)) + a.max(b).min(0.0) - radius
 }
 
-fn cross_shape(u: f32, v: f32) -> f32 {
-    let bar = |a: f32, b: f32| (a.abs() - 4.2).max(b.abs() - 1.3);
-    bar(u, v).min(bar(v, u))
-}
-
 /// Everything one camera sees, in the order it must be drawn.
 pub struct Scene {
     pub shapes: Vec<Shape>,
@@ -226,7 +335,7 @@ pub struct Scene {
 }
 
 impl Scene {
-    pub fn new(world: &World, camera: &Camera, id: CameraId) -> Self {
+    pub fn new(world: &World, make: &Make, camera: &Camera, id: CameraId) -> Self {
         let mut shapes = Vec::with_capacity(150);
         room(&mut shapes, id);
         if id == CameraId::Top {
@@ -240,19 +349,18 @@ impl Scene {
             }
         }
         if let Some(cube) = &world.cube {
-            let mut colors = cube.0;
-            if world.loaded_wrong {
-                colors = turned_whole(colors);
-            }
-            let mut paint = colors.map(|c| COLORS[c.index()]);
+            // The cube names places on the machine, so look up which color lies there.
+            let sides = orientation::colors_by_side(world.up, world.front).unwrap_or(Face::ALL);
+            let colors = cube.0.map(|side| sides[side.index()]);
+            let mut paint = colors.map(|c| make.shades[c.index()]);
             for fault in &world.faults {
                 if let MockFault::MisreadSticker { index } = fault
                     && let Some(color) = colors.get(*index as usize)
                 {
-                    paint[*index as usize] = COLORS[look_alike(*color).index()];
+                    paint[*index as usize] = make.shades[look_alike(*color).index()];
                 }
             }
-            cube_shapes(&mut shapes, &paint, world.turning, camera);
+            cube_shapes(&mut shapes, &paint, make, world.turning, camera);
         }
         for face in Face::ALL {
             if camera_of(face) == id && face != Face::D {
@@ -269,7 +377,7 @@ impl Scene {
             (true, true) => LIGHTS_DIM,
             (true, false) => 1.0,
         };
-        Scene { shapes, light: Light { level } }
+        Scene { shapes, light: Light { level, tip: design::tip(world.tips) } }
     }
 }
 
@@ -285,85 +393,132 @@ fn look_alike(color: Face) -> Face {
     }
 }
 
-/// The whole cube a quarter turn around the vertical axis, so that its front lands on the left.
-fn turned_whole(colors: [Face; 54]) -> [Face; 54] {
-    // The way back: where the sticker now at a place came from.
-    let back = |[x, y, z]: [i8; 3]| [z, y, -x];
-    let places: [twist_cube::Place; 54] = std::array::from_fn(twist_cube::place);
-    std::array::from_fn(|i| {
-        let (cubie, normal) = (back(places[i].cubie), back(places[i].normal));
-        let from = places.iter().position(|p| p.cubie == cubie && p.normal == normal);
-        colors[from.expect("turning keeps the cube's shape")]
-    })
-}
-
 fn rectangle(u: [f32; 2], v: [f32; 2]) -> Vec<[f32; 2]> {
     vec![[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]]
 }
 
-/// The cube in three slabs across the axis that is turning, farthest first.
-fn cube_shapes(shapes: &mut Vec<Shape>, paint: &[[f32; 3]; 54], turning: [f32; 6], camera: &Camera) {
-    // Only one axis can turn at a time, so the one furthest from square decides.
-    let axis = Face::MOTORS
-        .into_iter()
-        .max_by(|a, b| turning[a.motor()].abs().total_cmp(&turning[b.motor()].abs()))
-        .unwrap_or(Face::U);
-    let normal = Frame::of(axis).out;
-    let mut slabs = [
-        (axis.opposite(), -1.0, turning[axis.opposite().motor()]),
-        (axis, 0.0, 0.0),
-        (axis, 1.0, turning[axis.motor()]),
-    ];
-    if dot(camera.pos, normal) < 0.0 {
-        slabs.reverse();
+/// The cube, piece by piece. Each piece turns with all the faces it belongs to.
+fn cube_shapes(
+    shapes: &mut Vec<Shape>,
+    paint: &[[f32; 3]; 54],
+    make: &Make,
+    turning: [f32; 6],
+    camera: &Camera,
+) {
+    let stickers: [Material; 6] = Face::ALL.map(|side| {
+        let first = side.index() * 9;
+        let colors = std::array::from_fn(|i| paint[first + i]);
+        if make.stickerless {
+            Material::Pieces { colors, beyond: beyond(paint, side) }
+        } else {
+            Material::Stickers(colors)
+        }
+    });
+    if turning == [0.0; 6] {
+        for (side, material) in Face::ALL.into_iter().zip(&stickers) {
+            let corners = rectangle([-HALF, HALF], [-HALF, HALF]);
+            shapes.push(Shape { frame: Frame::of(side), corners, material: material.clone() });
+        }
+        Face::ALL.into_iter().for_each(|side| cap(shapes, paint, make.caps, side, Frame::of(side), camera));
+        return;
     }
-    for (face, layer, clockwise) in slabs {
-        let spin = Frame::of(face).out;
-        for side in Face::ALL {
+
+    let steps = [-1.0f32, 0.0, 1.0];
+    let mut pieces: Vec<(f32, V3)> = Vec::with_capacity(27);
+    for piece in steps.iter().flat_map(|x| steps.iter().flat_map(|y| steps.map(|z| [*x, *y, z]))) {
+        let mut middle = Frame { origin: scale(piece, PITCH), ..Frame::of(Face::U) };
+        turn_along(&mut middle, piece, turning);
+        let away = sub(camera.pos, middle.origin);
+        pieces.push((dot(away, away), piece));
+    }
+    pieces.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, piece) in pieces {
+        for (side, material) in Face::ALL.into_iter().zip(&stickers) {
             let mut frame = Frame::of(side);
-            let along = dot(frame.out, normal);
-            let whole = [-HALF, HALF];
-            // The slab's reach along the axis, measured on this side.
-            let reach = [(layer - 0.5) * PITCH, (layer + 0.5) * PITCH];
-            let (corners, outside) = if along != 0.0 {
-                let outside = along == layer;
-                if !outside {
-                    let height = layer * along * PITCH + PITCH / 2.0;
-                    frame.origin = scale(frame.out, height);
-                }
-                (rectangle(whole, whole), outside)
-            } else {
-                let (r, d) = (dot(frame.right, normal), dot(frame.down, normal));
-                let order = |k: f32| if k > 0.0 { reach } else { [-reach[1], -reach[0]] };
-                let (u, v) = if r != 0.0 { (order(r), whole) } else { (whole, order(d)) };
-                (rectangle(u, v), true)
-            };
-            let first = side.index() * 9;
+            let along = dot(piece, frame.out);
+            let (u, v) = (dot(piece, frame.right) * PITCH, dot(piece, frame.down) * PITCH);
+            frame.origin = scale(frame.out, (along + 0.5) * PITCH);
+            turn_along(&mut frame, piece, turning);
+            if !camera.sees(&frame) {
+                continue;
+            }
+            let half = PITCH / 2.0;
+            let corners = rectangle([u - half, u + half], [v - half, v + half]);
+            let outside = along == 1.0;
             let material = if outside {
-                Material::Stickers(std::array::from_fn(|i| paint[first + i]))
+                material.clone()
             } else {
                 Material::Plain { color: BLACK_PLASTIC, gloss: 0.05 }
             };
-            shapes.push(Shape { frame: frame.turned(spin, clockwise), corners, material });
-        }
-        // The caps on this slab's own centers.
-        for side in Face::ALL {
-            let frame = Frame::of(side);
-            if dot(frame.out, normal) != layer {
-                continue;
-            }
-            let color = paint[side.index() * 9 + 4];
-            let frame = frame.turned(spin, clockwise);
-            if camera.sees(&frame) {
-                prism(shapes, &frame, &square(CAP, 1.2), [0.0, CAP_HEIGHT], |_| Material::Plain {
-                    color: scale(color, 0.8),
-                    gloss: 0.0,
-                });
-                let top = Frame { origin: frame.at(0.0, 0.0, CAP_HEIGHT), ..frame };
-                shapes.push(Shape { frame: top, corners: square(CAP, 1.2), material: Material::Cap(color) });
+            shapes.push(Shape { frame, corners, material });
+            if outside && u == 0.0 && v == 0.0 {
+                cap(shapes, paint, make.caps, side, frame, camera);
             }
         }
     }
+}
+
+/// The colors just around each edge of a side: right, left, down and up.
+fn beyond(paint: &[[f32; 3]; 54], side: Face) -> [[[f32; 3]; 3]; 4] {
+    let first = side.index() * 9;
+    let edges = [[2, 5, 8], [0, 3, 6], [6, 7, 8], [0, 1, 2]];
+    let frame = Frame::of(side);
+    let outward = [frame.right, scale(frame.right, -1.0), frame.down, scale(frame.down, -1.0)];
+    std::array::from_fn(|edge| {
+        edges[edge].map(|i| {
+            let cubie = twist_cube::place(first + i).cubie;
+            let next = (0..54)
+                .map(twist_cube::place)
+                .position(|p| p.cubie == cubie && p.normal.map(f32::from) == outward[edge]);
+            paint[next.unwrap_or(first + i)]
+        })
+    })
+}
+
+/// Turns a frame along with the faces that a piece belongs to.
+///
+/// Faces that are only loose turn it a little each, all at once. One that is between two positions then
+/// carries all that along.
+fn turn_along(frame: &mut Frame, piece: V3, turning: [f32; 6]) {
+    let mine = || Face::ALL.into_iter().filter(|f| dot(piece, Frame::of(*f).out) == 1.0);
+    let far = mine().find(|f| turning[f.motor()].abs() > LOOSE);
+    let loose = mine()
+        .filter(|f| turning[f.motor()].abs() <= LOOSE)
+        .fold([0.0; 3], |sum, f| add(sum, scale(Frame::of(f).out, turning[f.motor()])));
+    let total = dot(loose, loose).sqrt();
+    if total > 0.0 {
+        *frame = frame.turned(scale(loose, 1.0 / total), total);
+    }
+    if let Some(face) = far {
+        *frame = frame.turned(Frame::of(face).out, turning[face.motor()]);
+    }
+}
+
+/// The robot cap on a center, if there is one.
+fn cap(
+    shapes: &mut Vec<Shape>,
+    paint: &[[f32; 3]; 54],
+    caps: Caps,
+    side: Face,
+    frame: Frame,
+    camera: &Camera,
+) {
+    let dot = paint[side.index() * 9 + 4];
+    let (base, dot) = match caps {
+        Caps::Ordinary => return,
+        Caps::Robot => (dot, dot),
+        Caps::Dotted(base) => (base, dot),
+        Caps::Plain(base) => (base, base),
+    };
+    if !camera.sees(&frame) {
+        return;
+    }
+    prism(shapes, &frame, &square(CAP, NOTCH), [0.0, CAP_HEIGHT], |_| Material::Plain {
+        color: scale(base, 0.8),
+        gloss: 0.0,
+    });
+    let top = Frame { origin: frame.at(0.0, 0.0, CAP_HEIGHT), ..frame };
+    shapes.push(Shape { frame: top, corners: square(CAP, 0.0), material: Material::Cap { base, dot } });
 }
 
 /// A square outline with cut corners, clockwise from the top left.
@@ -432,25 +587,37 @@ fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face, out: f32) {
     let frame = frame.turned(frame.out, turned);
     // Straight sides, with each round edge in a few flat pieces that are shaded as one curve.
     const PIECES: usize = 8;
-    let middle = design::TIP_HALF - design::TIP_RADIUS;
+    let shape = design::tip(world.tips);
+    let plain = || Material::Plain { color: shape.color, gloss: 0.1 };
+    let middle = shape.half - shape.radius;
     let mut outline = Vec::with_capacity(4 * (PIECES + 1));
     for (quarter, [u, v]) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].into_iter().enumerate() {
         for piece in 0..=PIECES {
             let angle = (quarter as f32 + piece as f32 / PIECES as f32) * std::f32::consts::FRAC_PI_2;
             let (sin, cos) = angle.sin_cos();
-            outline.push([u * middle + design::TIP_RADIUS * cos, v * middle + design::TIP_RADIUS * sin]);
+            outline.push([u * middle + shape.radius * cos, v * middle + shape.radius * sin]);
         }
     }
     let bend = (std::f32::consts::FRAC_PI_4 / PIECES as f32).tan();
     let height = [out + design::TIP_START, out + design::TIP_END];
+    if shape.fingers > 0.0 {
+        // What reaches between the pieces of a cube is out of sight.
+        let reach = height[0] - shape.fingers;
+        let first = if world.cube.is_some() { reach.max(0.0) } else { reach };
+        for [u, v] in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]] {
+            let at = shape.half - FINGER;
+            let finger = rectangle([u * at - FINGER, u * at + FINGER], [v * at - FINGER, v * at + FINGER]);
+            prism(shapes, &frame, &finger, [first, height[0]], |_| plain());
+            shapes.push(Shape { frame: facing_in(&frame, first), corners: finger, material: plain() });
+        }
+    }
     prism(shapes, &frame, &outline, height, |half| Material::Tip {
         half,
-        bend: if half < design::TIP_RADIUS { bend } else { 0.0 },
+        bend: if half < shape.radius { bend } else { 0.0 },
     });
-    let orange = || Material::Plain { color: design::TIP_COLOR, gloss: 0.1 };
-    shapes.push(Shape { frame: facing_in(&frame, height[0]), corners: outline.clone(), material: orange() });
+    shapes.push(Shape { frame: facing_in(&frame, height[0]), corners: outline.clone(), material: plain() });
     let top = Frame { origin: frame.at(0.0, 0.0, height[1]), ..frame };
-    shapes.push(Shape { frame: top, corners: outline, material: orange() });
+    shapes.push(Shape { frame: top, corners: outline, material: plain() });
 }
 
 /// A plane across a face's axis, seen from the cube.
@@ -533,7 +700,7 @@ fn deck(shapes: &mut Vec<Shape>, id: CameraId) {
         }
     };
     let radius = design::OPENING_RADIUS;
-    let orange = design::TIP_COLOR;
+    let orange = design::CLAW.color;
     match id {
         CameraId::Top => flat(Face::U, DECK_TOP, radius, 400.0, WHITE_PLASTIC, 0.02),
         CameraId::Lower => {

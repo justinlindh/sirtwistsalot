@@ -28,8 +28,10 @@
     return [...old, ...live.filter((l) => !seen.has(key(l)))].sort((a, b) => a.at - b.at);
   }
 
+  $effect(() => {
+    if (app.live) void app.load('log', async () => (earlier = await client.log()));
+  });
   onMount(() => {
-    void app.try(async () => (earlier = await client.log()));
     const load = () => client.system().then((i) => (info = i), () => {});
     void load();
     const timer = setInterval(() => {
@@ -52,7 +54,6 @@
     restore: { button: 'Restore a backup', ask: 'Replaces all settings and the calibration.', go: 'Restore', done: 'Backup restored.' },
   };
   let asking = $state<Job | null>(null);
-  let done = $state<string | null>(null);
   let busy = $state(false);
   let file = $state.raw<File | null>(null);
   let input: HTMLInputElement;
@@ -60,10 +61,10 @@
   async function run(job: Job) {
     if (busy) return;
     busy = true;
-    const ok = await app.try(() => (job === 'restore' ? client.restoreBackup(file!) : client.systemDo(job)));
+    const ok = await app.act(() => (job === 'restore' ? client.restoreBackup(file!) : client.systemDo(job)));
     busy = false;
     asking = null;
-    done = ok ? JOBS[job].done : null;
+    if (ok) app.tell(JOBS[job].done);
     file = null;
     input.value = '';
   }
@@ -74,7 +75,7 @@
 {/snippet}
 
 {#snippet job(name: Job)}
-  <button class="button" disabled={busy || (machine.run !== null)} onclick={() => { asking = name; done = null; }}>{JOBS[name].button}</button>
+  <button class="button" disabled={busy || (machine.run !== null)} onclick={() => { asking = name;}}>{JOBS[name].button}</button>
 {/snippet}
 
 {#snippet confirm(jobs: Job[])}
@@ -91,7 +92,6 @@
 
 <div class="page">
   <h1>System</h1>
-  {#if done}<p class="done" role="status">{done}</p>{/if}
   {#if info && !info.firmware_matches}
     <Trouble problem={{ code: 'firmware', message: "The Pico's program doesn't match this version, so nothing can run.", fix: 'Flash the Pico.' }} />
   {/if}
@@ -139,7 +139,6 @@
           onchange={() => {
             file = input.files?.[0] ?? null;
             asking = file ? 'restore' : null;
-            done = null;
           }}
         />
       </div>
@@ -188,9 +187,6 @@
     gap: 12px;
     padding: 4px 0 4px 16px;
     border-left: 4px solid var(--accent);
-  }
-  .done {
-    font-weight: 600;
   }
   .loghead {
     display: flex;

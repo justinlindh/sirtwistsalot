@@ -4,10 +4,10 @@ import type { StickerReading } from "./StickerReading";
 
 export type Reading = { id: number, at: number, 
 /**
- * All 54, in the same order as a cube's letters.
+ * All 54, by their place in the machine, in the same order as a cube's letters.
  */
 stickers: Array<StickerReading>, 
 /**
- * `None` if the stickers don't make a possible cube.
+ * Relative to the machine. `None` if the stickers don't make a possible cube.
  */
 cube: string | null, problem: Problem | null, };

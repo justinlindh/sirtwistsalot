@@ -17,6 +17,12 @@
   const run = $derived(page === 'history' && view.at.rest !== null ? Number(view.at.rest) : null);
   const lost = $derived(app.link === 'lost');
 
+  /** Whatever the user does next takes the last message away, before it is carried out. */
+  function did(e: Event) {
+    const on = e.target instanceof Element ? e.target.closest('button, a, input, select, textarea, summary, label') : null;
+    if (on && !on.hasAttribute('data-keeps-message')) app.clear();
+  }
+
   function keys(e: KeyboardEvent) {
     if (e.key !== 'Escape' || e.repeat) return;
     void app.stop();
@@ -26,7 +32,7 @@
 <svelte:head>
   <title>{app.status.label} · {PAGES.find((p) => p.id === page)?.name} · Sir Twists-a-Lot</title>
 </svelte:head>
-<svelte:window onkeydowncapture={keys} />
+<svelte:window onkeydowncapture={keys} onclickcapture={did} oninputcapture={did} onhashchange={() => app.clear()} />
 
 <div class="head">
   <Bar />
@@ -37,8 +43,8 @@
   {/if}
 
   {#if app.notice}
-    <div class="notice" role="alert">
-      <Trouble problem={app.notice} ondismiss={() => (app.notice = null)} />
+    <div class="notice" role={app.notice.tone === 'wrong' ? 'alert' : 'status'}>
+      <Trouble problem={app.notice.problem} tone={app.notice.tone} ondismiss={() => app.clear()} />
     </div>
   {/if}
 </div>

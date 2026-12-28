@@ -4,10 +4,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use twist_api::{CalibrationStatus, CalibrationStep, Problem};
-use twist_types::Face;
+use twist_types::{Face, Tips};
 use twist_vision::{Calibration as Vision, Quad};
 
-use crate::orientation::Orientation;
 use crate::problem::problem;
 
 pub const STEPS: [CalibrationStep; 6] = [
@@ -25,12 +24,64 @@ pub struct Done {
     pub result: String,
 }
 
+/// After this many good runs in a row, a set of tips is trusted to turn without a look after each step.
+pub const PROVEN: u32 = 3;
+
+/// What makes up for the slack between a motor, its tip and its face. A turn goes past square by the
+/// overshoot, which brings the face to square. Then the motor comes back by the return, which brings the
+/// tip to square so that it doesn't block the next face. It always ends at its own square.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Slack {
+    pub overshoot_deg: f32,
+    pub return_deg: f32,
+}
+
+impl Slack {
+    pub const MOST: f32 = 20.0;
+
+    /// Good enough to start with, until it has been measured.
+    pub const fn usual(tips: Tips) -> Self {
+        match tips {
+            Tips::Claw => Slack { overshoot_deg: 3.5, return_deg: 3.5 },
+            Tips::Corner => Slack { overshoot_deg: 8.0, return_deg: 13.0 },
+        }
+    }
+}
+
+/// What belongs to one set of tips. The other set keeps its own while it isn't fitted.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TipSet {
+    pub square: Option<Done>,
+    pub speed: Option<Done>,
+    /// As measured.
+    pub slack: Option<Slack>,
+    /// The speed profile that was last used with these tips.
+    pub profile: Option<String>,
+    /// Runs in a row without a problem. A new set starts from zero.
+    pub good_runs: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TipSets {
+    pub claw: TipSet,
+    pub corner: TipSet,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CalibrationData {
+    /// The steps that count for any tips.
     pub done: BTreeMap<CalibrationStep, Done>,
+    #[serde(default)]
+    pub sets: TipSets,
+    /// The tips that were chosen when the machine was last closed, so the ones that should be fitted.
+    /// `None` until others are chosen for the first time.
+    #[serde(default)]
+    pub fitted: Option<Tips>,
     /// Motors wired the other way round, in [`Face::MOTORS`] order.
     pub reversed: [bool; 6],
-    /// Reference colors and hidden stickers are stored for a cube loaded white up, green front.
+    /// Reference colors are stored by color, whichever way a cube is loaded.
     pub vision: Vision,
     pub white_balance: [f32; 2],
     pub focus: [f32; 2],
@@ -55,6 +106,8 @@ impl Default for CalibrationData {
         ];
         CalibrationData {
             done: BTreeMap::new(),
+            sets: TipSets::default(),
+            fitted: None,
             reversed: [false; 6],
             vision: Vision {
                 faces,
@@ -69,6 +122,7 @@ impl Default for CalibrationData {
                 brightness: vec![1.0; 54],
                 hidden: expected_hidden(),
                 exposure_ratio: 8.0,
+                tips: Tips::Claw,
             },
             white_balance: [1.0, 1.0],
             focus: [8.0, 8.0],
@@ -90,42 +144,95 @@ fn expected_hidden() -> Vec<usize> {
         .collect()
 }
 
+/// Steps whose result belongs to one set of tips.
+fn is_per_set(step: CalibrationStep) -> bool {
+    matches!(step, CalibrationStep::Square | CalibrationStep::Speed)
+}
+
 impl CalibrationData {
-    pub fn is_done(&self, step: CalibrationStep) -> bool {
-        self.done.contains_key(&step)
+    pub fn set(&self, tips: Tips) -> &TipSet {
+        match tips {
+            Tips::Claw => &self.sets.claw,
+            Tips::Corner => &self.sets.corner,
+        }
+    }
+
+    pub fn set_mut(&mut self, tips: Tips) -> &mut TipSet {
+        match tips {
+            Tips::Claw => &mut self.sets.claw,
+            Tips::Corner => &mut self.sets.corner,
+        }
+    }
+
+    fn slot(&mut self, step: CalibrationStep, tips: Tips) -> &mut Option<Done> {
+        let set = self.set_mut(tips);
+        if step == CalibrationStep::Speed { &mut set.speed } else { &mut set.square }
+    }
+
+    /// Takes over data in which these steps were stored for whichever tips were fitted.
+    pub fn sort_by_set(mut self, tips: Tips) -> Self {
+        for step in [CalibrationStep::Square, CalibrationStep::Speed] {
+            if let Some(done) = self.done.remove(&step) {
+                *self.slot(step, tips) = Some(done);
+            }
+        }
+        self
+    }
+
+    /// As the page shows it.
+    pub fn slack_for(&self, tips: Tips) -> twist_api::Slack {
+        let measured = self.set(tips).slack;
+        let Slack { overshoot_deg, return_deg } = measured.unwrap_or(Slack::usual(tips));
+        twist_api::Slack { overshoot_deg, return_deg, measured: measured.is_some() }
+    }
+
+    pub fn done(&self, step: CalibrationStep, tips: Tips) -> Option<&Done> {
+        match step {
+            CalibrationStep::Square => self.set(tips).square.as_ref(),
+            CalibrationStep::Speed => self.set(tips).speed.as_ref(),
+            _ => self.done.get(&step),
+        }
+    }
+
+    pub fn is_done(&self, step: CalibrationStep, tips: Tips) -> bool {
+        self.done(step, tips).is_some()
     }
 
     /// The first three steps, without which only slow single turns are allowed.
-    pub fn may_run(&self) -> bool {
-        STEPS[..3].iter().all(|s| self.is_done(*s))
+    pub fn may_run(&self, tips: Tips) -> bool {
+        STEPS[..3].iter().all(|s| self.is_done(*s, tips))
     }
 
     /// Whether pictures can be turned into a cube.
     pub fn can_see(&self) -> bool {
-        self.is_done(CalibrationStep::Cameras) && self.is_done(CalibrationStep::Colors)
+        self.done.contains_key(&CalibrationStep::Cameras) && self.done.contains_key(&CalibrationStep::Colors)
     }
 
-    pub fn finish(&mut self, step: CalibrationStep, at: i64, result: String) {
-        self.done.insert(step, Done { at, result });
+    pub fn finish(&mut self, step: CalibrationStep, tips: Tips, at: i64, result: String) {
+        let done = Done { at, result };
+        if is_per_set(step) {
+            *self.slot(step, tips) = Some(done);
+        } else {
+            self.done.insert(step, done);
+        }
         // Later steps that measured something this one has changed.
-        let stale: &[CalibrationStep] = match step {
-            CalibrationStep::Directions => &[CalibrationStep::Square, CalibrationStep::Speed],
-            CalibrationStep::Square => &[CalibrationStep::Speed],
-            CalibrationStep::Cameras => &[CalibrationStep::Colors],
-            _ => &[],
-        };
-        for s in stale {
-            self.done.remove(s);
+        match step {
+            CalibrationStep::Directions => {
+                for set in [&mut self.sets.claw, &mut self.sets.corner] {
+                    (set.square, set.speed) = (None, None);
+                }
+            }
+            CalibrationStep::Square => {
+                let set = self.set_mut(tips);
+                (set.speed, set.good_runs) = (None, 0);
+            }
+            CalibrationStep::Cameras => drop(self.done.remove(&CalibrationStep::Colors)),
+            _ => {}
         }
     }
 
-    pub fn tips_changed(&mut self) {
-        self.done.remove(&CalibrationStep::Square);
-        self.done.remove(&CalibrationStep::Speed);
-    }
-
     /// Why this step can't be started yet, going only by the other steps.
-    pub fn gate(&self, step: CalibrationStep) -> Option<Problem> {
+    pub fn gate(&self, step: CalibrationStep, tips: Tips) -> Option<Problem> {
         let needs: &[CalibrationStep] = match step {
             CalibrationStep::Cutoffs | CalibrationStep::Cameras => &[],
             CalibrationStep::Directions => &[CalibrationStep::Cutoffs],
@@ -133,7 +240,7 @@ impl CalibrationData {
             CalibrationStep::Colors => &[CalibrationStep::Cameras],
             CalibrationStep::Speed => &STEPS[..5],
         };
-        let missing = needs.iter().find(|s| !self.is_done(**s))?;
+        let missing = needs.iter().find(|s| !self.is_done(**s, tips))?;
         Some(problem(
             "step_missing",
             format!("The {} step comes first.", name(*missing)),
@@ -141,36 +248,28 @@ impl CalibrationData {
         ))
     }
 
-    pub fn statuses(&self, failures: &BTreeMap<CalibrationStep, Problem>) -> Vec<CalibrationStatus> {
+    pub fn statuses(
+        &self,
+        tips: Tips,
+        failures: &BTreeMap<CalibrationStep, Problem>,
+    ) -> Vec<CalibrationStatus> {
         STEPS
             .into_iter()
             .map(|step| {
-                let done = self.done.get(&step);
+                let done = self.done(step, tips);
                 let failure = failures.get(&step).map(|p| {
-                    format!("Not finished. {} {}", p.message, p.fix.as_deref().unwrap_or_default())
-                        .trim_end()
-                        .into()
+                    let text =
+                        format!("Not finished. {} {}", p.message, p.fix.as_deref().unwrap_or_default());
+                    text.trim_end().to_string()
                 });
                 CalibrationStatus {
                     step,
                     done_at: done.map(|d| d.at),
                     result: failure.or_else(|| done.map(|d| d.result.clone())),
-                    blocked: self.gate(step),
+                    blocked: self.gate(step, tips),
                 }
             })
             .collect()
-    }
-
-    /// The calibration as the reader needs it, for a cube loaded this way.
-    pub fn vision_for(&self, orientation: &Orientation, exposure_ratio: f32) -> Vision {
-        let references = Face::ALL.map(|side| self.vision.references[orientation.color_at(side).index()]);
-        Vision { references, exposure_ratio, ..self.vision.clone() }
-    }
-
-    /// Stores what was learned from a cube loaded this way.
-    pub fn learn(&mut self, learned: Vision, orientation: &Orientation) {
-        let references = Face::ALL.map(|color| learned.references[orientation.side_of(color).index()]);
-        self.vision = Vision { references, ..learned };
     }
 }
 
@@ -216,13 +315,26 @@ mod tests {
     }
 
     #[test]
-    fn references_follow_the_loading() {
+    fn each_set_of_tips_keeps_its_own_steps() {
         let mut data = CalibrationData::default();
-        let upside_down = Orientation::new(Face::D, Face::F).unwrap();
-        let seen = data.vision_for(&upside_down, 8.0);
-        assert_eq!(seen.references[Face::U.index()], data.vision.references[Face::D.index()]);
-        let before = data.vision.clone();
-        data.learn(seen, &upside_down);
-        assert_eq!(data.vision, before);
+        for step in STEPS {
+            data.finish(step, Tips::Claw, 1, "Good.".into());
+        }
+        assert!(data.may_run(Tips::Claw) && !data.may_run(Tips::Corner));
+        data.finish(CalibrationStep::Square, Tips::Corner, 2, "Good too.".into());
+        assert!(data.may_run(Tips::Corner) && data.is_done(CalibrationStep::Speed, Tips::Claw));
+        // Turning a motor's direction around spoils both.
+        data.finish(CalibrationStep::Directions, Tips::Corner, 3, String::new());
+        assert!(!data.may_run(Tips::Claw) && !data.may_run(Tips::Corner));
+    }
+
+    #[test]
+    fn steps_stored_without_a_set_go_to_the_fitted_one() {
+        let mut old = CalibrationData::default();
+        old.done.insert(CalibrationStep::Square, Done { at: 5, result: String::new() });
+        let mut json = serde_json::to_value(&old).unwrap();
+        json.as_object_mut().unwrap().retain(|k, _| k != "sets" && k != "fitted");
+        let new = serde_json::from_value::<CalibrationData>(json).unwrap().sort_by_set(Tips::Corner);
+        assert!(new.sets.corner.square.is_some() && new.sets.claw.square.is_none() && new.done.is_empty());
     }
 }

@@ -2,7 +2,8 @@
   import { onMount, untrack } from 'svelte';
   import type { CubeScene } from '../cube3d/scene.ts';
   import { TurnPlayer } from '../cube3d/player.ts';
-  import { app, prefs } from '../state/app.svelte.ts';
+  import { type Scheme, USUAL } from '../cube/scheme.ts';
+  import { prefs } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
   import Net from './Net.svelte';
 
@@ -10,11 +11,13 @@
     /** What to show. With a `player` from outside, that decides instead. */
     cube?: string | null;
     player?: TurnPlayer;
+    /** How the cube is held. White up and green in front if left out. */
+    scheme?: Scheme;
     label: string;
     /** Called once drawing works, with a function that asks for a new picture. */
     onready?: (draw: () => void) => void;
   }
-  let { cube = null, player, label, onready }: Props = $props();
+  let { cube = null, player, scheme = USUAL, label, onready }: Props = $props();
 
   const own = new TurnPlayer();
   let host = $state<HTMLDivElement>();
@@ -56,8 +59,7 @@
     shownFlat = cube;
   });
   $effect(() => {
-    void app.scheme;
-    scene?.setLook({ color: app.color, letterColor: app.letterColor, letters });
+    scene?.setLook({ scheme, letters });
   });
 
   // One finger or the mouse turns the view. Outside the cube itself, touch still scrolls the page.
@@ -89,7 +91,7 @@
 
 <div class={['view', { flat }]}>
   {#if flat}
-    <div class="net"><Net cube={shownFlat} {label} /></div>
+    <div class="net"><Net cube={shownFlat} {scheme} {label} /></div>
   {:else}
     <div class={['host', { ready: scene }]} bind:this={host} data-testid="cube"></div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->

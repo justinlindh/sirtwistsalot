@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
   import type { JsonValue } from '../lib/api/serde_json/JsonValue';
   import type { Profile } from '../lib/api/Profile';
   import type { SettingDef } from '../lib/api/SettingDef';
@@ -8,14 +7,14 @@
   import type { State } from '../lib/api/State';
   import { client } from '../lib/client.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { when } from '../lib/state/describe.ts';
-  import { changes, freeName, invalid, rebase, toConfirm } from '../lib/state/draft.ts';
+  import { TIPS, tipsOf, when } from '../lib/state/describe.ts';
+  import { changes, freeName, invalid, rebase, toConfirm, unusable } from '../lib/state/draft.ts';
   import SpeedGraph from '../lib/ui/SpeedGraph.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
 
   let { state: machine }: { state: State } = $props();
 
-  let defs = $state.raw<SettingDef[]>([]);
+  const defs = $derived(app.schema);
   let versions = $state.raw<SettingsVersion[]>([]);
   // svelte-ignore state_referenced_locally
   let base = $state.raw<Settings>(machine.settings);
@@ -26,8 +25,15 @@
   let saved = $state(false);
 
   const changed = $derived(changes(base, draft));
-  const confirms = $derived(toConfirm(defs, changed));
+  const newTips = $derived(changed.includes('tips') ? TIPS[tipsOf(draft)] : null);
+  const confirms = $derived([
+    ...(newTips
+      ? [{ label: `Fit the ${newTips.name.toLowerCase()} as well`, reason: `This only tells the program. Swap the real tips on all six motors before the next run. ${newTips.name} are ${newTips.use}.` }]
+      : []),
+    ...toConfirm(defs, changed),
+  ]);
   const profile = $derived(draft.profiles.find((p) => p.name === draft.values['motion.profile']));
+  const hidden = $derived(unusable(defs, base));
   const profileDefs = $derived(defs.filter((d) => d.key.startsWith('profile.')));
   const groups = $derived.by(() => {
     const out = new Map<string, SettingDef[]>();
@@ -37,7 +43,7 @@
     }
     return [...out];
   });
-  const field = (d: SettingDef) => d.key.slice('profile.'.length) as 'speed' | 'accel' | 'settle_ms' | 'backoff_deg';
+  const field = (d: SettingDef) => d.key.slice('profile.'.length) as 'speed' | 'accel' | 'settle_ms' | 'overshoot_deg' | 'return_deg';
   const nameWrong = $derived.by(() => {
     const names = draft.profiles.map((p) => p.name.trim());
     if (names.includes('')) return 'A profile needs a name.';
@@ -53,20 +59,34 @@
   );
   const nameOf = (key: string) => (key === 'profiles' ? 'List of profiles' : (defs.find((d) => d.key === key)?.label ?? key));
 
+  // Taking the risky change back leaves nothing to confirm.
+  $effect(() => {
+    if (confirms.length === 0) confirming = false;
+  });
+
   async function load() {
-    await app.try(async () => {
-      [defs, versions] = await Promise.all([client.schema(), client.settingsVersions()]);
+    await app.load('versions', async () => {
+      versions = await client.settingsVersions();
     });
   }
-  onMount(load);
+  $effect(() => {
+    if (app.live) void load();
+  });
   // Someone else may save while this page is open. Unsaved edits here stay.
   $effect(() => {
     const now = machine.settings;
     if (now.version === base.version) return;
+    remind(base, now);
     draft = structuredClone(rebase(base, $state.snapshot(draft), now));
     base = now;
     void load();
   });
+
+  // Stays until it's dismissed, since the machine can't see which tips are on the motors.
+  let swap = $state(false);
+  function remind(before: Settings, after: Settings) {
+    if (tipsOf(before) !== tipsOf(after)) swap = true;
+  }
 
   async function save(): Promise<boolean> {
     if (wrong || saving) return false;
@@ -75,8 +95,9 @@
       return false;
     }
     saving = true;
-    const ok = await app.try(async () => {
+    const ok = await app.act(async () => {
       const now = await client.saveSettings($state.snapshot(draft) as Settings);
+      remind(base, now);
       base = now;
       draft = structuredClone(now);
     });
@@ -94,7 +115,7 @@
     confirming = false;
   }
   async function restore(version: number) {
-    if (await app.try(() => client.restoreSettings(version))) confirming = false;
+    if (await app.act(() => client.restoreSettings(version))) confirming = false;
   }
 
   function copy() {
@@ -120,13 +141,20 @@
 
 <div class="page">
   <h1>Tune</h1>
+  {#if swap && machine.mock?.tips !== tipsOf(base)}
+    <Trouble
+      tone="note"
+      problem={{ code: 'swap_tips', message: `The program now expects ${TIPS[tipsOf(base)].name.toLowerCase()}, ${TIPS[tipsOf(base)].use}.`, fix: 'Fit them to all six motors before the next run.' }}
+      ondismiss={() => (swap = false)}
+    />
+  {/if}
 
   <section class="motion" aria-labelledby="profiles">
     <div class="stack">
       <h2 id="profiles">Speed profile</h2>
       <div class="row picker">
         <select aria-label="Speed profile in use" bind:value={draft.values['motion.profile']}>
-          {#each draft.profiles as p, i (i)}<option value={p.name}>{p.name}{p.builtin ? '' : ' (yours)'}</option>{/each}
+          {#each draft.profiles as p, i (i)}{#if !hidden.includes(p.name)}<option value={p.name}>{p.name}{p.builtin ? '' : ' (yours)'}</option>{/if}{/each}
         </select>
         <button class="button" onclick={copy}>Copy</button>
         {#if profile && !profile.builtin}<button class="button" onclick={() => remove(profile)}>Delete</button>{/if}
@@ -166,7 +194,7 @@
       {/if}
     </div>
     <div class="stack">
-      {#if profile}<SpeedGraph {profile} />{/if}
+      {#if profile}<SpeedGraph {profile} slack={machine.calibration.slack} />{/if}
       <div class="stack try">
         <h3>Try it</h3>
         <p class="muted">Turns the faces and then checks that every tip is square.{changed.length > 0 ? ' Saves your changes first.' : ''}</p>

@@ -28,7 +28,8 @@
     void machine.last_run?.id;
     const outcome = filter === 'all' ? null : filter;
     const mine = ++turn;
-    void app.try(async () => {
+    if (!app.live) return;
+    void app.load('history', async () => {
       const [page, stats, done] = await Promise.all([
         client.runs({ outcome, limit: 25 }),
         client.statistics(),
@@ -46,7 +47,7 @@
     if (loading) return;
     loading = true;
     const mine = turn;
-    await app.try(async () => {
+    await app.act(async () => {
       const page = await client.runs({ outcome: filter === 'all' ? null : filter, limit: 25, before: next });
       if (mine !== turn) return;
       runs = [...runs, ...page.runs];

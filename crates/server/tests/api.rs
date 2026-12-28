@@ -383,6 +383,13 @@ async fn history_survives_a_restart_and_a_power_cut() {
     assert_eq!(state["settings"]["values"]["run.keep"], 77);
     assert_eq!(state["last_run"]["id"], runs[0]["id"]);
     assert!(state["calibration"]["steps"][5]["done_at"].is_i64());
+    // The last pictures are still there, though this program hasn't taken any.
+    for kind in ["short", "long", "merged"] {
+        let url = format!("http://{}/api/cameras/top/last/{kind}", site.address);
+        let picture = site.client.get(url).send().await.unwrap();
+        assert_eq!(picture.status(), StatusCode::OK, "{kind}");
+        assert!(picture.bytes().await.unwrap().starts_with(&[0xFF, 0xD8]));
+    }
     // A run without details can still be opened, and the next one gets its own number.
     site.get(&format!("/runs/{}", runs[0]["id"])).await;
     site.load(scrambled("F")).await;
@@ -511,6 +518,7 @@ async fn cameras_and_corrections() {
     let right = json!([{"index": 9, "color": scrambled("R").0[9]}]);
     let (_, corrected) = site.send(Method::PUT, "/reading/stickers", Some(right)).await;
     assert_eq!(corrected["cube"], scrambled("R").to_string());
+    assert_eq!(site.get("/state").await["orientation"], json!({"up": "U", "front": "F"}));
     for kind in ["short", "long", "merged"] {
         let url = format!("http://{}/api/cameras/lower/last/{kind}?t=1", site.address);
         let picture = site.client.get(url).send().await.unwrap();
@@ -608,7 +616,9 @@ async fn the_mock_panel_works_and_shows_in_the_state() {
         stop_pressed: false,
         power_on: true,
         cube: None,
-        loaded_wrong: false,
+        up: twist_api::Face::U,
+        front: twist_api::Face::F,
+        tips: twist_api::Tips::Claw,
         faults: Vec::new(),
         speed: 1.0,
         scenario: None,

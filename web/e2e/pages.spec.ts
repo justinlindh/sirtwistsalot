@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { cubeMatches, expect, open, tapStart, test } from './fixture.ts';
+import { cubeMatches, expect, open, openUp, tapStart, test } from './fixture.ts';
 
 test('says so when the connection is lost, and catches up afterwards', async ({ page, standIn }) => {
   standIn.setDown(true);
@@ -109,6 +109,19 @@ test('holding START on the mock scrambles, and a tap solves', async ({ page, sta
   expect(standIn.machine.state().machine.inputs.start_pressed).toBe(false);
 });
 
+test('even a very quick press of START lasts long enough to count', async ({ page, standIn }) => {
+  await page.getByRole('button', { name: 'MOCK' }).click();
+  const presses: { pressed: boolean; at: number }[] = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/api/mock/actions')) presses.push({ pressed: (r.postDataJSON() as { pressed: boolean }).pressed, at: performance.now() });
+  });
+  await page.getByRole('button', { name: 'START' }).press('Enter');
+  await expect.poll(() => presses.length).toBe(2);
+  expect(presses.map((p) => p.pressed)).toEqual([true, false]);
+  expect(presses[1]!.at - presses[0]!.at).toBeGreaterThan(70);
+  await expect.poll(() => standIn.machine.state().run?.action.kind).toBe('solve');
+});
+
 test('losing the window releases START', async ({ page, standIn }) => {
   await page.getByRole('button', { name: 'MOCK' }).click();
   await page.getByRole('button', { name: 'START' }).focus();
@@ -119,6 +132,7 @@ test('losing the window releases START', async ({ page, standIn }) => {
 });
 
 test('the demo shows a solve with one click', async ({ page, standIn }) => {
+  openUp(standIn);
   standIn.machine.mock({ kind: 'take_cube' });
   await page.getByRole('button', { name: 'Play the demo' }).click();
   await expect(page.getByText(/^Turning [1-9]/)).toBeVisible();
@@ -164,7 +178,10 @@ test('copies a profile and uses it', async ({ page, standIn }) => {
   await page.getByRole('button', { name: 'Copy', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill('Mine');
   await page.getByLabel('Top speed').fill('360');
-  await expect(page.getByText('Quarter turn 295 ms')).toBeVisible();
+  await expect(page.getByText('Quarter turn 347 ms')).toBeVisible();
+  await expect(page.getByText('With an overshoot of 3.5° and a return of 3.5°, as measured for the fitted tips.')).toBeVisible();
+  await page.getByLabel('Overshoot').fill('5');
+  await expect(page.getByText('With an overshoot of 5° and a return of 5°, from this profile.')).toBeVisible();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => standIn.machine.getSettings().values['motion.profile']).toBe('Mine');
   expect(standIn.machine.getSettings().profiles.at(-1)).toMatchObject({ name: 'Mine', speed: 360, builtin: false });

@@ -3,15 +3,15 @@
 use twist_cube::Face;
 
 use crate::color::Look;
+use crate::orientation;
 use crate::reading::too_dark;
-use crate::sample::{Regions, sum};
+use crate::sample::{Region, Regions, sum};
 use crate::{Calibration, ReadingFrames, Unreadable};
 
 /// Ordinary cube colors, in the order U R F D L B.
 ///
-/// On a solved cube each color is seen in one light only, so a picture can't tell a dark color from a
-/// dim light. These decide how bright each color counts as, and guard against learning from a cube that
-/// was put in the wrong way round.
+/// They tell which way the cube lies. And on a solved cube each color is seen in one light only, so a
+/// picture can't tell a dark color from a dim light. So these decide how bright each color counts as.
 const ORDINARY: [[f32; 3]; 6] = [
     [0.80, 0.80, 0.80],
     [0.45, 0.03, 0.03],
@@ -22,7 +22,9 @@ const ORDINARY: [[f32; 3]; 6] = [
 ];
 
 /// Stickers on one face of a solved cube differ by less than this.
-const SAME: f32 = 0.07;
+const SAME: f32 = 0.09;
+/// A color is no further than this from the ordinary one.
+const USUAL: f32 = 0.2;
 /// Different colors differ by more than this.
 const DIFFERENT: f32 = 0.055;
 
@@ -34,7 +36,7 @@ pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result
     }
 
     let mut tones = [[0.0f32; 3]; 6];
-    let mut brightness = vec![1.0f32; 54];
+    let mut clean = [[0.0f32; 3]; 54];
     for face in Face::ALL {
         let first = face.index() * 9;
         let seen: Vec<usize> = (first..first + 9).filter(|s| !hidden(*s)).collect();
@@ -55,34 +57,58 @@ pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result
         let total = sum(*tone).max(1e-6);
         tone.iter_mut().for_each(|t| *t /= total);
         let mean = Look::new(*tone);
-        if seen.iter().any(|s| Look::new(regions.stickers[*s].rgb).tone_distance(&mean) > SAME) {
-            return Err(Unreadable::Unsure);
-        }
-        let ordinary = sum(ORDINARY[face.index()]);
-        let light: Vec<(usize, f32)> =
-            seen.iter().map(|s| (s % 9, sum(regions.stickers[*s].rgb) / ordinary)).collect();
-        for i in 0..9 {
-            let known = light.iter().find(|(at, _)| *at == i).map(|(_, l)| *l);
-            brightness[first + i] = known.unwrap_or_else(|| guess(&light, i));
+        for s in seen {
+            let (rgb, off) = without_glare(&regions.stickers[s], &mean);
+            if off > SAME {
+                return Err(Unreadable::Unsure);
+            }
+            clean[s] = rgb;
         }
     }
 
     let looks = tones.map(Look::new);
     let apart = |a: usize, b: usize| looks[a].tone_distance(&looks[b]);
-    let distinct = (0..6).all(|a| (0..a).all(|b| apart(a, b) > DIFFERENT));
-    if !distinct || !in_place(&looks) {
+    if !(0..6).all(|a| (0..a).all(|b| apart(a, b) > DIFFERENT)) {
         return Err(Unreadable::Unsure);
     }
+    let colors = lies(&looks).ok_or(Unreadable::Unsure)?;
 
+    let mut brightness = vec![1.0f32; 54];
+    let mut references = [[0.0; 3]; 6];
+    for face in Face::ALL {
+        let first = face.index() * 9;
+        let color = colors[face.index()].index();
+        let ordinary = sum(ORDINARY[color]);
+        references[color] = tones[face.index()].map(|c| c * ordinary);
+        let light: Vec<(usize, f32)> =
+            (0..9).filter(|i| !hidden(first + i)).map(|i| (i, sum(clean[first + i]) / ordinary)).collect();
+        for i in 0..9 {
+            let known = light.iter().find(|(at, _)| *at == i).map(|(_, l)| *l);
+            brightness[first + i] = known.unwrap_or_else(|| guess(&light, i));
+        }
+    }
     let average = brightness.iter().sum::<f32>() / 54.0;
     brightness.iter_mut().for_each(|b| *b /= average);
     Ok(Calibration {
         faces: calibration.faces,
-        references: std::array::from_fn(|f| tones[f].map(|c| c * sum(ORDINARY[f]))),
+        references,
         brightness,
         hidden: calibration.hidden.clone(),
         exposure_ratio: regions.ratio,
+        tips: calibration.tips,
     })
+}
+
+/// The light of a sticker with as much glare taken off as brings it closest to its face's color, and how
+/// far it is from that color then.
+fn without_glare(region: &Region, face: &Look) -> ([f32; 3], f32) {
+    let least = region.rgb.into_iter().fold(f32::INFINITY, f32::min);
+    let most = region.glare.min(least).max(0.0);
+    (0..=8)
+        .map(|n| region.rgb.map(|c| c - most * n as f32 / 8.0))
+        .map(|rgb| (rgb, Look::new(rgb).tone_distance(face)))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((region.rgb, f32::INFINITY))
 }
 
 /// The light at a place that can't be seen, from a slope through the ones that can.
@@ -111,20 +137,15 @@ fn guess(light: &[(usize, f32)], at: usize) -> f32 {
     (level + slope[0] * p[0] + slope[1] * p[1]).exp()
 }
 
-/// Whether each face looks more like its own ordinary color than any other order would explain.
-fn in_place(looks: &[Look; 6]) -> bool {
+/// The color on each face of a solved cube, for the way of lying that fits the ordinary colors best.
+fn lies(looks: &[Look; 6]) -> Option<[Face; 6]> {
     let ordinary = ORDINARY.map(Look::new);
-    let miss = |face: usize, color: usize| looks[face].tone_distance(&ordinary[color]).powi(2);
-    // The best total for every set of colors used by the first faces.
-    let mut best = [f32::INFINITY; 64];
-    best[0] = 0.0;
-    for used in 0..63usize {
-        let face = used.count_ones() as usize;
-        for color in (0..6).filter(|c| used >> c & 1 == 0) {
-            let next = used | 1 << color;
-            best[next] = best[next].min(best[used] + miss(face, color));
-        }
-    }
-    let own: f32 = (0..6).map(|f| miss(f, f)).sum();
-    own <= best[63] + 1e-6
+    let miss = |colors: &[Face; 6]| -> [f32; 6] {
+        std::array::from_fn(|f| looks[f].tone_distance(&ordinary[colors[f].index()]))
+    };
+    let total = |colors: &[Face; 6]| miss(colors).iter().map(|m| m * m).sum::<f32>();
+    let best = orientation::all()
+        .filter_map(|(up, front)| orientation::colors_by_side(up, front))
+        .min_by(|a, b| total(a).total_cmp(&total(b)))?;
+    miss(&best).iter().all(|m| *m < USUAL).then_some(best)
 }

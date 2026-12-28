@@ -8,7 +8,7 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 pub mod frame;
 
 /// Raised on any change to these messages. A mismatch refuses everything but flashing.
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// Longest run the Pico accepts.
 pub const MAX_STEPS: usize = 64;
@@ -21,8 +21,11 @@ pub struct Speed {
     /// Degrees per second squared.
     pub accel: f32,
     pub settle_ms: u16,
-    /// Overshoot and return, for tips with play.
-    pub backoff_deg: f32,
+    /// How far to turn past square, because the face lags behind the motor.
+    pub overshoot_deg: f32,
+    /// How far to come back after that, to free the tip. The motor always ends at its own square, so it goes
+    /// on to there by itself. Less than the overshoot does the same as the overshoot.
+    pub return_deg: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

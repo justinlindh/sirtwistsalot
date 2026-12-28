@@ -12,6 +12,7 @@ Set a cube inside, close the lid and tap the button. Two cameras read all six fa
 
 - **Tap** the button to solve.
 - **Hold** it until the ring turns purple, then let go to scramble.
+- **Put the cube in any way round.** The cameras watch it go in.
 - **Use the web page** for everything else: set the cube to a scramble you type in, watch what the cameras see, tune the speed, and look back at past solves.
 
 ## How it works
@@ -56,6 +57,8 @@ The Pi decides what to turn. The Pico decides whether it's safe, and times every
 > The motors are strong enough to hurt fingers and throw pieces of a cube. Fit the panes before running fast, and test every cutoff before the first cube goes in. Times and forces in the design are estimates until your own machine proves them.
 
 ## The software
+
+![The web page during a solve, with the live cube and both cameras](docs/images/web-page.png)
 
 Rust on the Pi and the Pico, with a Svelte web page. It starts at boot and works without a network.
 

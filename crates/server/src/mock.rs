@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::watch;
-use twist_api::{MockAction, MockScenario, MockState, Problem};
+use twist_api::{MockAction, MockScenario, MockState, Problem, Tips};
 use twist_machine::hardware::{CameraSource, MotionLink};
 use twist_sim::cameras::{self, MockCameras};
 use twist_sim::machine::MockMachine;
@@ -51,7 +51,7 @@ pub fn start(speed: f32) -> anyhow::Result<Mock> {
         panel: Arc::new(Hands(MockMachine::start(world.clone(), link.clone()))),
         link,
         cameras: Arc::new(MockCameras::new(world)),
-        vision: cameras::calibration(),
+        vision: cameras::calibration(Tips::Claw),
         focus: config.focus,
         white_balance: config.white_balance,
     })

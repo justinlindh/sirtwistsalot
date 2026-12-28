@@ -463,7 +463,7 @@ fn s8_motors_go_off_after_two_seconds_without_movement() {
 
 #[test]
 fn s9_speed_is_held_to_the_limit_of_the_tips() {
-    let wild = Speed { speed: 1e9, accel: 1e12, settle_ms: 0, backoff_deg: 0.0 };
+    let wild = Speed { speed: 1e9, accel: 1e12, settle_ms: 0, overshoot_deg: 0.0, return_deg: 0.0 };
     let mut b = Bench::armed();
     b.run(wild, vec![turn(Face::R, Amount::Half); 3]);
     assert!((5000.0..=9100.0).contains(&b.fastest), "{}", b.fastest);
@@ -487,7 +487,7 @@ fn s9_no_limits_can_be_raised_before_the_tips_are_known() {
 #[test]
 fn s10_a_silent_pi_stops_the_run_after_the_turn_in_progress() {
     let mut b = Bench::armed();
-    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 100, backoff_deg: 0.0 };
+    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 100, overshoot_deg: 0.0, return_deg: 0.0 };
     b.start(slow, four_turns()).unwrap();
     b.until("the first turn", |b| b.motors[Face::R.motor()].tip > 0);
     b.heartbeat = false;
@@ -511,7 +511,7 @@ fn s10_a_silent_pi_stops_the_run_after_the_turn_in_progress() {
 #[test]
 fn s10_a_short_silence_does_no_harm() {
     let mut b = Bench::armed();
-    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 100, backoff_deg: 0.0 };
+    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 100, overshoot_deg: 0.0, return_deg: 0.0 };
     b.start(slow, four_turns()).unwrap();
     for _ in 0..4 {
         b.heartbeat = false;
