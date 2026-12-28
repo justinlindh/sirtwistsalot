@@ -2,6 +2,9 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use common::{Bench, code, kind, scrambled, turns, wait};
 use tokio::time::Instant;
 use twist_api::{
@@ -993,4 +996,32 @@ async fn previews_show_the_plan_and_mistakes() {
     assert_eq!(b.machine.preview(Action::SetState { cube: "UU".into() }).await.unwrap_err().code, "bad_cube");
     assert_eq!(b.machine.preview(Action::Pattern { id: "x".into() }).await.unwrap_err().code, "not_found");
     assert_eq!(b.machine.preview(turns(" ")).await.unwrap_err().code, "no_turns");
+}
+
+/// The cameras report from threads of their own, while the machine's task looks at them.
+#[test]
+fn cameras_that_report_all_the_time_never_block_the_machine() {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build();
+        runtime.unwrap().block_on(async {
+            let b = Bench::ready(Cube::solved()).await;
+            let (rig, stop) = (b.rig.clone(), Arc::new(AtomicBool::new(false)));
+            let stopped = stop.clone();
+            let camera = std::thread::spawn(move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    rig.camera(CameraId::Top, true);
+                }
+            });
+            for _ in 0..3000 {
+                b.rig.status(|_| {});
+                tokio::task::yield_now().await;
+            }
+            stop.store(true, Ordering::Relaxed);
+            camera.join().unwrap();
+        });
+        done.send(()).unwrap();
+    });
+    let limit = std::time::Duration::from_secs(60);
+    finished.recv_timeout(limit).expect("the machine's task hangs");
 }

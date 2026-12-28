@@ -1042,10 +1042,13 @@ impl Owner {
             armed_ms_left: 0,
             square_known: false,
         });
+        // Copied first. Looking again while one of these is still borrowed can wait forever, if a camera's
+        // thread wants to report something in between.
+        let [top_camera_up, lower_camera_up] = [0, 1].map(|i| *self.camera_up[i].borrow());
         let new = MachineStatus {
             link_up: self.is_link_up(),
-            top_camera_up: *self.camera_up[0].borrow(),
-            lower_camera_up: *self.camera_up[1].borrow(),
+            top_camera_up,
+            lower_camera_up,
             inputs: status.inputs,
             safety: status.safety,
             ring: status.ring,
