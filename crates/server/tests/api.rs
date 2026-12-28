@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem};
 use twist_cube::Cube;
+use twist_machine::Machine;
 use twist_machine::brains::Planner;
 use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
 use twist_machine::store::Store;
@@ -60,6 +61,8 @@ impl Panel for FakePanel {
 
 struct Site {
     rig: Rig,
+    /// Without a handle, the machine would end tidily, which a power cut doesn't let it.
+    _machine: Machine,
     address: String,
     client: reqwest::Client,
     server: tokio::task::JoinHandle<()>,
@@ -95,7 +98,7 @@ impl Site {
         };
         let app = App {
             screen,
-            machine,
+            machine: machine.clone(),
             store,
             logs: Logs::default(),
             mode: Mode {
@@ -113,7 +116,7 @@ impl Site {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let server = tokio::spawn(async move { axum::serve(listener, router(Arc::new(app))).await.unwrap() });
-        Site { rig, address, client: reqwest::Client::new(), server }
+        Site { rig, _machine: machine, address, client: reqwest::Client::new(), server }
     }
 
     async fn new(folder: &Path) -> Site {
