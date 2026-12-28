@@ -123,13 +123,22 @@ fn running(now: &Snapshot, run: &RunProgress, extras: &Extras) -> Headline {
 }
 
 fn ready(now: &Snapshot) -> String {
+    if let Some(notice) = &now.machine.notice {
+        return about(notice);
+    }
     let undone = |s: &twist_api::CalibrationStatus| s.step != CalibrationStep::Speed && s.done_at.is_none();
     if now.calibration.steps.iter().any(undone) {
         return "It isn't set up yet. Do that on the web page.".into();
     }
-    match now.machine.notice.as_ref().and_then(|p| p.fix.clone().filter(|_| p.code == "same_caps")) {
-        Some(fix) => fix,
-        None => "Press Start to solve. Hold it to scramble.".into(),
+    "Press Start to solve. Hold it to scramble.".into()
+}
+
+/// There is only room for one half of a notice.
+fn about(notice: &Problem) -> String {
+    match &notice.fix {
+        // Which way round the cube has to be is what counts here.
+        Some(fix) if notice.code == "same_caps" => fix.clone(),
+        _ => notice.message.clone(),
     }
 }
 
@@ -208,6 +217,17 @@ mod tests {
     use twist_vision::Unreadable;
 
     use super::*;
+
+    #[test]
+    fn a_ready_machine_shows_any_notice() {
+        assert_eq!(
+            about(&p::same_caps("white", "green")),
+            "Make sure that white is on top and green in front."
+        );
+        let other = p::problem("some_notice", "Something is odd. It still works.", "Look at it.");
+        assert_eq!(about(&other), "Something is odd. It still works.");
+        assert!(about(&p::odd_colors()).starts_with("The colors of this cube"));
+    }
 
     #[test]
     fn every_problem_fits_on_the_screen() {

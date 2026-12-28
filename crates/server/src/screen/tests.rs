@@ -542,6 +542,19 @@ async fn the_cube_is_shown_in_its_real_colors() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_notice_shows_while_the_machine_is_ready() {
+    let b = Bench::armed("R").await;
+    b.rig.truth().oddness = 9;
+    let mut s = b.screen().await;
+    b.solve(async {}).await;
+    b.rig.open();
+    s.mode(Mode::Blocked).await;
+    b.rig.close();
+    let view = s.mode(Mode::Ready).await;
+    assert!(view.detail.starts_with("The colors of this cube"), "{view:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_silent_screen_counts_as_gone_until_it_speaks_again() {
     let b = Bench::armed("R").await;
     let mut s = b.screen().await;
