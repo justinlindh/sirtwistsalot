@@ -4,9 +4,10 @@ use twist_cube::Face;
 
 use crate::assign::{Costs, assign};
 use crate::color::Look;
-use crate::map::Map;
+use crate::map::{Axes, seen_from_top};
 use crate::sample::{Region, Regions};
-use crate::{Calibration, Reading, ReadingFrames, Sticker, Unreadable};
+use crate::window::whole;
+use crate::{Calibration, Quad, Reading, ReadingFrames, Sticker, Unreadable};
 
 /// How far a clean sticker's color may stray from its reference, one standard deviation.
 const STRAY: f32 = 0.026;
@@ -14,6 +15,8 @@ const STRAY: f32 = 0.026;
 const NOISE_WEIGHT: f32 = 2.0;
 /// The most that one sticker can cost, so that a single bad one can't outweigh the rest.
 const COST_CAP: f32 = 12.0;
+/// What it adds to a distance to explain a color with all the glare there may be.
+const GLARE_COST: f32 = 0.01;
 /// A sticker whose color is further than this from the reference isn't named at all.
 const NO_COLOR: f32 = 0.35;
 /// Below this the light is mostly noise.
@@ -23,8 +26,8 @@ const LIT: f32 = 0.35;
 
 pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f32) -> Reading {
     let regions = Regions::measure(frames, calibration);
-    let hidden = |s: usize| calibration.hidden.contains(&s);
     let center = |s: usize| s % 9 == 4;
+    let hidden = |s: usize| !center(s) && regions.windows[s].is_none();
     let references = calibration.references.map(Look::new);
 
     let corrected: Vec<[f32; 3]> = regions
@@ -41,14 +44,14 @@ pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f
     let mut costs: Costs = [[0.0; 6]; 54];
     let mut distances = [[0.0f32; 6]; 54];
     for s in (0..54).filter(|s| !center(*s) && !hidden(*s)) {
-        let look = Look::new(corrected[s].map(|c| c / gain));
-        distances[s] = references.map(|r| look.distance(&r));
+        let light = calibration.brightness.get(s).copied().unwrap_or(1.0).max(0.01) * gain;
+        distances[s] =
+            through_glare(corrected[s].map(|c| c / gain), regions.stickers[s].glare / light, &references);
         costs[s] = cost(&regions.stickers[s], &distances[s]);
     }
     let best = assign(&costs);
 
     let dark = too_dark(frames, &regions, |s| !hidden(s) && !center(s));
-    let maps = calibration.faces.map(|q| Map::new(&q));
     let stickers: Vec<Sticker> = (0..54)
         .map(|s| {
             let color = best.cube.0[s];
@@ -65,7 +68,7 @@ pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f
                 distances: if unseen { references.map(|r| reference.distance(&r)) } else { distances[s] },
                 confidence: if dark { 0.0 } else { confidence(best.margins[s]) },
                 hidden: hidden(s),
-                outline: maps[s / 9].sticker(s % 9),
+                outline: outline(&regions, s),
             }
         })
         .collect();
@@ -79,6 +82,30 @@ pub fn read(frames: &ReadingFrames, calibration: &Calibration, min_confidence: f
         best.check.map(|()| best.cube).map_err(Unreadable::Impossible)
     };
     Reading { stickers, cube }
+}
+
+/// The measured part of a sticker in its picture, or all of it if nothing was measured.
+fn outline(regions: &Regions, sticker: usize) -> Quad {
+    let face = Face::ALL[sticker / 9];
+    let axes = Axes::of(face);
+    let camera = &regions.cameras[usize::from(seen_from_top(face))];
+    let window = regions.windows[sticker].unwrap_or_else(|| whole(sticker % 9));
+    window.map(|[u, v]| camera.at(axes.place(u, v, 0.0)))
+}
+
+/// The distance to each reference, if up to so much glare lies on the sticker.
+fn through_glare(rgb: [f32; 3], glare: f32, references: &[Look; 6]) -> [f32; 6] {
+    const TRIES: usize = 8;
+    let most = glare.min(rgb[0]).min(rgb[1]).min(rgb[2]).max(0.0);
+    let mut distances = [f32::INFINITY; 6];
+    for n in 0..=TRIES {
+        let share = n as f32 / TRIES as f32;
+        let look = Look::new(rgb.map(|c| c - share * most));
+        for (distance, reference) in distances.iter_mut().zip(references) {
+            *distance = distance.min(look.distance(reference) + GLARE_COST * share);
+        }
+    }
+    distances
 }
 
 /// Costs act like the logarithm of how unlikely a color is.

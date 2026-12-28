@@ -28,7 +28,7 @@ const DIFFERENT: f32 = 0.055;
 
 pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result<Calibration, Unreadable> {
     let regions = Regions::measure(frames, calibration);
-    let hidden = |s: usize| s % 9 == 4 || calibration.hidden.contains(&s);
+    let hidden = |s: usize| regions.windows[s].is_none();
     if too_dark(frames, &regions, |s| !hidden(s)) {
         return Err(Unreadable::TooDark);
     }
@@ -42,11 +42,18 @@ pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result
             return Err(Unreadable::Unsure);
         }
         let tone = &mut tones[face.index()];
-        for s in &seen {
-            let rgb = regions.stickers[*s].rgb;
-            let total = sum(rgb).max(1e-6);
-            (0..3).for_each(|i| tone[i] += rgb[i] / total / seen.len() as f32);
+        // The middle one of each channel, so that glare on a few stickers doesn't matter.
+        for (i, tone) in tone.iter_mut().enumerate() {
+            let share = |s: &usize| {
+                let rgb = regions.stickers[*s].rgb;
+                rgb[i] / sum(rgb).max(1e-6)
+            };
+            let mut shares: Vec<f32> = seen.iter().map(share).collect();
+            shares.sort_unstable_by(f32::total_cmp);
+            *tone = shares[shares.len() / 2];
         }
+        let total = sum(*tone).max(1e-6);
+        tone.iter_mut().for_each(|t| *t /= total);
         let mean = Look::new(*tone);
         if seen.iter().any(|s| Look::new(regions.stickers[*s].rgb).tone_distance(&mean) > SAME) {
             return Err(Unreadable::Unsure);

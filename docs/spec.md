@@ -76,6 +76,8 @@ Faces are named from the front of the machine: Up, Right, Front, Down, Left, Bac
 
 Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
 
+The tips also cover part of the two edge stickers beside each hidden corner, and the rim of the deck's opening covers the lower camera's view of the corner `URF`. What is left of each sticker follows from the camera's position and the sizes in `crates/vision/src/design.rs`, which come from the 3D design.
+
 A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12.5 electrical cycles.
 
 ## 4. What happens in a run
@@ -497,8 +499,8 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 
 ## 10. Vision
 
-1. **Regions.** Four corners per face, from calibration, give a perspective map. Each sticker is sampled only where the camera can see it, away from edges. The tips also cover part of the two edge stickers beside each hidden corner, twelve in all.
-2. **Combine exposures.** Work in linear light. Ignore clipped pixels, and take each region from the exposure that suits it.
+1. **Regions.** Four corners per face, from calibration, give the position of each camera. From that and the design's sizes follows the part of each sticker that no tip, motor or rim covers, with a margin for tips a few degrees off square and corners a few pixels off. Only that part is sampled, and shown on the page.
+2. **Combine exposures.** Work in linear light. Ignore clipped pixels, and take each region from the exposure that suits it. Glare adds white light, so go by the darker part of a region, and allow for glare where the brightness varies.
 3. **Correct.** Divide by the region's brightness from calibration, which removes the uneven light.
 4. **Compare.** Measure the distance to the six reference colors, mostly by hue and saturation. Red against orange is the hard pair, so test it on its own.
 5. **Assign together.** Centers are known from the loading. Choose the best overall assignment in which every edge and corner is a real piece used once, instead of taking the nearest color sticker by sticker.
@@ -509,7 +511,7 @@ If the state is impossible or a confidence is below `vision.min_confidence`, tak
 
 A cube loaded half a turn round still looks possible, because the centers are taken as known. Only the loading photos can catch that, so no run starts without them.
 
-Tips are checked with the same pictures: the angle of each tip's edges gives how far it is from square.
+Tips are checked with the same pictures: the way brightness changes around each tip's rounded edge gives how far it is from square.
 
 ## 11. On the Raspberry Pi
 

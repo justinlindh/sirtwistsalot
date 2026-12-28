@@ -26,9 +26,9 @@ use sensor::Exposure;
 
 /// Size of the pictures used for reading.
 pub const WIDTH: usize = 1152;
-pub const HEIGHT: usize = 864;
+pub const HEIGHT: usize = 648;
 const PREVIEW_WIDTH: usize = 640;
-const PREVIEW_HEIGHT: usize = 480;
+const PREVIEW_HEIGHT: usize = 360;
 const PREVIEW_EVERY: Duration = Duration::from_millis(100);
 const PREVIEW_QUALITY: u8 = 82;
 

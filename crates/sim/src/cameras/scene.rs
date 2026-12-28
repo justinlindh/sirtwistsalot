@@ -2,6 +2,7 @@
 
 use twist_api::{CameraId, MockFault};
 use twist_types::Face;
+use twist_vision::design;
 
 use super::draw::Shape;
 use super::geometry::{Camera, Frame, HALF, PITCH, V3, add, camera_of, dot, scale, sub, unit};
@@ -13,14 +14,19 @@ const STICKER_RADIUS: f32 = 2.1;
 /// The robot cap on each center.
 const CAP: f32 = 6.4;
 const CAP_HEIGHT: f32 = 2.2;
-/// Half the width of a motor, its cut corners, and its length.
+/// The motor plate's cut corners and thickness, and the motor's size.
+const PLATE_CHAMFER: f32 = 7.0;
+const PLATE: f32 = 6.0;
 const MOTOR: f32 = 21.0;
 const MOTOR_CHAMFER: f32 = 3.5;
-const MOTOR_LENGTH: f32 = 40.0;
-/// How much further out the side motors stand while the lever is open.
-const LEVER_TRAVEL: f32 = 10.0;
+/// The slim hub between the tip and the plate.
+const HUB: f32 = 6.5;
+/// The deck that the side motors slide on, and the ring of the lever below it.
+const DECK_TOP: f32 = -27.0;
+const DECK_BOTTOM: f32 = -37.0;
+const RING_WIDTH: f32 = 16.0;
 /// Half the width and depth of the machine's inside, its floor, and its lid.
-const INSIDE: f32 = 122.0;
+const INSIDE: f32 = 150.0;
 const FLOOR: f32 = -112.0;
 const LID: f32 = 126.0;
 
@@ -39,8 +45,8 @@ const COLORS: [[f32; 3]; 6] = [
 ];
 
 const BLACK_PLASTIC: [f32; 3] = [0.016, 0.016, 0.018];
-const TIP_PLASTIC: [f32; 3] = [0.072, 0.070, 0.068];
-const FRAME_PLASTIC: [f32; 3] = [0.040, 0.041, 0.044];
+const WHITE_PLASTIC: [f32; 3] = [0.47, 0.458, 0.437];
+const MOTOR_BLACK: [f32; 3] = [0.020, 0.020, 0.022];
 
 pub enum Material {
     /// One side of the cube. Colors row by row.
@@ -51,10 +57,13 @@ pub enum Material {
         color: [f32; 3],
         gloss: f32,
     },
-    /// The side of a tip.
-    Tip,
-    /// The end of a motor that faces the cube.
-    MotorFront,
+    /// The side of a tip. `bend` is how far its direction leans at its edges, where it is round.
+    Tip {
+        half: f32,
+        bend: f32,
+    },
+    /// The side of a plate that faces the cube, with its screws.
+    PlateFront,
     /// The side of a motor. Down is outward along its axis, from its middle.
     MotorSide,
 }
@@ -168,31 +177,31 @@ impl Light {
                     let on = on.map(|c| c + 0.012 * self.around(point, normal));
                     out = add(scale(out, 1.0 - share), scale(on, share));
                 }
-                // The tip shades the middle of the face.
-                let shadow = 1.0 - 0.3 * (-rounded(u, v, 7.5, 1.0).max(0.0) / 2.5).exp();
-                scale(out, shadow)
+                // The tip shades the middle of the face, and tints what is next to it.
+                let away = rounded(u, v, design::TIP_HALF, design::TIP_RADIUS).max(0.0);
+                let near = (-away / 4.0).exp();
+                std::array::from_fn(|i| out[i] * (1.0 - 0.35 * near + 0.18 * near * design::TIP_COLOR[i]))
             }
             Material::Cap(color) => {
                 let socket = cover(cross_shape(u, v)).max(1.0 - cover(rounded(u, v, CAP - 0.6, 1.2)));
                 self.surface(scale(*color, 1.0 - 0.45 * socket), 0.4, point, frame.out, to_camera)
             }
-            Material::Tip => self.surface(TIP_PLASTIC, 0.012, point, frame.out, to_camera),
-            Material::MotorFront => {
-                let radius = u.hypot(v);
+            Material::Tip { half, bend } => {
+                let normal = lean(bend * u / half, 0.0);
+                self.surface(design::TIP_COLOR, 0.35, point, normal, to_camera)
+            }
+            Material::PlateFront => {
                 let screw = (u.abs() - 15.5).hypot(v.abs() - 15.5);
-                let boss = 0.6 + 0.4 * cover((radius - 11.0).abs() - 0.5);
-                let hole = 1.0 - 0.85 * cover(screw - 1.9);
-                self.surface(scale([0.30, 0.30, 0.31], boss * hole), 0.1, point, frame.out, to_camera)
+                let (head, socket) = (cover(screw - 2.7), cover(screw - 1.3));
+                let color = std::array::from_fn(|i| {
+                    WHITE_PLASTIC[i] * (1.0 - head) + 0.10 * head * (1.0 - 0.9 * socket)
+                });
+                self.surface(color, 0.02 + 0.15 * head, point, frame.out, to_camera)
             }
             Material::MotorSide => {
-                // Bright end caps around a black middle.
-                let middle = cover(v.abs() - 10.5);
-                let groove = cover((v.abs() - 10.5).abs() - 0.35);
-                let cap = [0.34, 0.34, 0.35];
-                let color: [f32; 3] = std::array::from_fn(|i| {
-                    (cap[i] * (1.0 - middle) + 0.022 * middle) * (1.0 - 0.7 * groove)
-                });
-                self.surface(color, 0.06, point, frame.out, to_camera)
+                // Fine grooves where the end caps meet the middle.
+                let groove = cover((v.abs() - 11.0).abs() - 0.4);
+                self.surface(scale(MOTOR_BLACK, 1.0 - 0.8 * groove), 0.05, point, frame.out, to_camera)
             }
         };
         scale(color, self.level)
@@ -220,10 +229,14 @@ impl Scene {
     pub fn new(world: &World, camera: &Camera, id: CameraId) -> Self {
         let mut shapes = Vec::with_capacity(150);
         room(&mut shapes, id);
+        if id == CameraId::Top {
+            // The lower motor stands in the deck's opening, and the others on the deck.
+            drive(&mut shapes, world, Face::D, false);
+            deck(&mut shapes, id);
+        }
         for face in Face::ALL {
-            if camera_of(face) != id {
-                motor(&mut shapes, world, face);
-                tip(&mut shapes, world, face);
+            if camera_of(face) != id && face != Face::D {
+                drive(&mut shapes, world, face, false);
             }
         }
         if let Some(cube) = &world.cube {
@@ -242,10 +255,13 @@ impl Scene {
             cube_shapes(&mut shapes, &paint, world.turning, camera);
         }
         for face in Face::ALL {
-            if camera_of(face) == id {
-                tip(&mut shapes, world, face);
-                motor(&mut shapes, world, face);
+            if camera_of(face) == id && face != Face::D {
+                drive(&mut shapes, world, face, true);
             }
+        }
+        if id == CameraId::Lower {
+            deck(&mut shapes, id);
+            drive(&mut shapes, world, Face::D, true);
         }
         let dim = world.faults.contains(&MockFault::DimLights);
         let level = match (world.lights_on, dim) {
@@ -392,96 +408,193 @@ fn standoff(world: &World, face: Face) -> Option<f32> {
     match face {
         Face::U => world.lid_closed.then_some(0.0),
         Face::D => Some(0.0),
-        _ => Some(if world.lever_closed { 0.0 } else { LEVER_TRAVEL }),
+        _ => Some(if world.lever_closed { 0.0 } else { design::LEVER_TRAVEL }),
     }
 }
 
-fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face) {
+/// A face's tip, hub, plate and motor. The tip comes first where it is the part furthest from the camera.
+fn drive(shapes: &mut Vec<Shape>, world: &World, face: Face, tip_first: bool) {
     let Some(out) = standoff(world, face) else { return };
+    let frame = Frame::of(face);
+    if tip_first {
+        tip(shapes, world, face, out);
+    }
+    motor(shapes, &frame, face, out, tip_first);
+    if !tip_first {
+        tip(shapes, world, face, out);
+    }
+}
+
+fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face, out: f32) {
     let frame = Frame::of(face);
     // The tip holds the face, so it turns along with it.
     let turned = world.turning[face.motor()] + world.tip_error[face.motor()];
     let frame = frame.turned(frame.out, turned);
-    let half = twist_vision::TIP_HALF;
-    let height = [out, out + twist_vision::TIP_HEIGHT];
-    prism(shapes, &frame, &square(half, 0.0), height, |_| Material::Tip);
-    let end = Frame {
-        origin: frame.at(0.0, 0.0, out),
-        out: scale(frame.out, -1.0),
-        right: scale(frame.right, -1.0),
-        ..frame
-    };
-    shapes.push(Shape {
-        frame: end,
-        corners: square(half, 0.0),
-        material: Material::Plain { color: TIP_PLASTIC, gloss: 0.0 },
+    // Straight sides, with each round edge in a few flat pieces that are shaded as one curve.
+    const PIECES: usize = 8;
+    let middle = design::TIP_HALF - design::TIP_RADIUS;
+    let mut outline = Vec::with_capacity(4 * (PIECES + 1));
+    for (quarter, [u, v]) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].into_iter().enumerate() {
+        for piece in 0..=PIECES {
+            let angle = (quarter as f32 + piece as f32 / PIECES as f32) * std::f32::consts::FRAC_PI_2;
+            let (sin, cos) = angle.sin_cos();
+            outline.push([u * middle + design::TIP_RADIUS * cos, v * middle + design::TIP_RADIUS * sin]);
+        }
+    }
+    let bend = (std::f32::consts::FRAC_PI_4 / PIECES as f32).tan();
+    let height = [out + design::TIP_START, out + design::TIP_END];
+    prism(shapes, &frame, &outline, height, |half| Material::Tip {
+        half,
+        bend: if half < design::TIP_RADIUS { bend } else { 0.0 },
     });
+    let orange = || Material::Plain { color: design::TIP_COLOR, gloss: 0.1 };
+    shapes.push(Shape { frame: facing_in(&frame, height[0]), corners: outline.clone(), material: orange() });
+    let top = Frame { origin: frame.at(0.0, 0.0, height[1]), ..frame };
+    shapes.push(Shape { frame: top, corners: outline, material: orange() });
 }
 
-fn motor(shapes: &mut Vec<Shape>, world: &World, face: Face) {
-    let Some(out) = standoff(world, face) else { return };
-    let frame = Frame::of(face);
-    let start = out + twist_vision::TIP_HEIGHT;
-    let end = start + MOTOR_LENGTH;
-    let outline = square(MOTOR, MOTOR_CHAMFER);
-    let plate = |shapes: &mut Vec<Shape>| {
-        // Side motors stand on a bracket behind them.
+/// A plane across a face's axis, seen from the cube.
+fn facing_in(frame: &Frame, height: f32) -> Frame {
+    Frame { origin: frame.at(0.0, 0.0, height), out: scale(frame.out, -1.0), ..*frame }
+}
+
+/// Everything behind a tip. Parts closer to the cube come first if `inner_first`.
+fn motor(shapes: &mut Vec<Shape>, frame: &Frame, face: Face, out: f32, inner_first: bool) {
+    let white = |gloss| Material::Plain { color: WHITE_PLASTIC, gloss };
+    let plate = [out + design::MOUNT_START, out + design::MOUNT_START + PLATE];
+    let hub = |shapes: &mut Vec<Shape>| {
+        let round: Vec<[f32; 2]> = (0..16)
+            .map(|n| (n as f32 * std::f32::consts::TAU / 16.0).sin_cos())
+            .map(|(sin, cos)| [HUB * cos, HUB * sin])
+            .collect();
+        prism(shapes, frame, &round, [out + design::TIP_END, plate[0]], |_| white(0.05));
+    };
+    let mount = |shapes: &mut Vec<Shape>| {
+        let outline = square(design::MOUNT_HALF, PLATE_CHAMFER);
+        prism(shapes, frame, &outline, plate, |_| white(0.03));
+        shapes.push(Shape {
+            frame: facing_in(frame, plate[0]),
+            corners: outline,
+            material: Material::PlateFront,
+        });
+    };
+    let body = |shapes: &mut Vec<Shape>| {
         if face != Face::U && face != Face::D {
-            let bracket = [[-24.0, -24.0], [24.0, -24.0], [24.0, -FLOOR], [-24.0, -FLOOR]];
-            prism(shapes, &frame, &bracket, [end, end + 8.0], |_| Material::Plain {
-                color: FRAME_PLASTIC,
-                gloss: 0.03,
+            // The slide that carries a side motor on the deck. Down is down here.
+            let slide = rectangle([-26.0, 26.0], [MOTOR + 1.0, -DECK_TOP]);
+            prism(shapes, frame, &slide, [plate[0] + 2.0, out + design::MOTOR_END + 8.0], |_| white(0.03));
+            shapes.push(Shape {
+                frame: facing_in(frame, plate[0] + 2.0),
+                corners: slide,
+                material: white(0.03),
             });
-            let front = Frame { origin: frame.at(0.0, 0.0, end), out: scale(frame.out, -1.0), ..frame };
-            let corners = bracket.to_vec();
-            let material = Material::Plain { color: FRAME_PLASTIC, gloss: 0.03 };
-            shapes.push(Shape { frame: front, corners, material });
+        }
+        let end = out + design::MOTOR_END;
+        prism(shapes, frame, &square(MOTOR, MOTOR_CHAMFER), [plate[1], end], |half| {
+            if half > MOTOR_CHAMFER {
+                Material::MotorSide
+            } else {
+                Material::Plain { color: MOTOR_BLACK, gloss: 0.08 }
+            }
+        });
+        let back = Frame { origin: frame.at(0.0, 0.0, end), ..*frame };
+        shapes.push(Shape {
+            frame: back,
+            corners: square(MOTOR, MOTOR_CHAMFER),
+            material: Material::Plain { color: MOTOR_BLACK, gloss: 0.05 },
+        });
+    };
+    if inner_first {
+        hub(shapes);
+        mount(shapes);
+        body(shapes);
+    } else {
+        body(shapes);
+        mount(shapes);
+        hub(shapes);
+    }
+}
+
+/// The deck with its round opening, and the lever's ring below it.
+fn deck(shapes: &mut Vec<Shape>, id: CameraId) {
+    const PIECES: usize = 72;
+    let around = |n: usize, radius: f32| {
+        let (sin, cos) = (n as f32 * std::f32::consts::TAU / PIECES as f32).sin_cos();
+        [radius * cos, radius * sin]
+    };
+    let level = |face: Face, y: f32| Frame { origin: [0.0, y, 0.0], ..Frame::of(face) };
+    let mut flat = |face: Face, y: f32, from: f32, to: f32, color: [f32; 3], gloss: f32| {
+        for n in 0..PIECES {
+            shapes.push(Shape {
+                frame: level(face, y),
+                corners: vec![around(n, from), around(n, to), around(n + 1, to), around(n + 1, from)],
+                material: Material::Plain { color, gloss },
+            });
         }
     };
-    plate(shapes);
-    prism(shapes, &frame, &outline, [start, end], |half| {
-        if half > MOTOR_CHAMFER {
-            Material::MotorSide
-        } else {
-            Material::Plain { color: [0.11; 3], gloss: 0.1 }
+    let radius = design::OPENING_RADIUS;
+    let orange = design::TIP_COLOR;
+    match id {
+        CameraId::Top => flat(Face::U, DECK_TOP, radius, 400.0, WHITE_PLASTIC, 0.02),
+        CameraId::Lower => {
+            // Only the far half of the opening's wall shows, and the undersides around it.
+            let ring = design::OPENING_Y;
+            flat(Face::D, DECK_BOTTOM, radius + RING_WIDTH, 400.0, BLACK_PLASTIC, 0.02);
+            flat(Face::D, ring, radius, radius + RING_WIDTH, scale(orange, 0.55), 0.04);
+            let mut wall = |heights: [f32; 2], color: [f32; 3]| {
+                for n in 0..PIECES {
+                    let (a, b) = (around(n, radius), around(n + 1, radius));
+                    let middle = [(a[0] + b[0]) / 2.0, heights[0].midpoint(heights[1]), (a[1] + b[1]) / 2.0];
+                    let right = unit([b[0] - a[0], 0.0, b[1] - a[1]]);
+                    let half = (b[0] - a[0]).hypot(b[1] - a[1]) / 2.0;
+                    let long = (heights[1] - heights[0]) / 2.0;
+                    shapes.push(Shape {
+                        frame: Frame {
+                            origin: middle,
+                            right,
+                            down: [0.0, -1.0, 0.0],
+                            out: unit([-middle[0], 0.0, -middle[2]]),
+                        },
+                        corners: rectangle([-half, half], [-long, long]),
+                        material: Material::Plain { color, gloss: 0.03 },
+                    });
+                }
+            };
+            wall([DECK_BOTTOM, DECK_TOP], WHITE_PLASTIC);
+            wall([ring, DECK_BOTTOM], orange);
         }
-    });
-    // Only seen from beyond the cube.
-    let front = Frame { origin: frame.at(0.0, 0.0, start), out: scale(frame.out, -1.0), ..frame };
-    shapes.push(Shape { frame: front, corners: outline, material: Material::MotorFront });
+    }
 }
 
 /// The inside of the machine, seen from one camera's corner.
 fn room(shapes: &mut Vec<Shape>, id: CameraId) {
     let plain = |color| Material::Plain { color, gloss: 0.0 };
-    let wall = |face: Face, at: f32| {
-        let mut frame = Frame::of(face);
-        frame.origin = scale(frame.out, at);
-        frame.out = scale(frame.out, -1.0);
-        frame
+    let wall = |face: Face, at: f32| Frame {
+        origin: scale(Frame::of(face).out, at),
+        out: scale(Frame::of(face).out, -1.0),
+        ..Frame::of(face)
     };
-    let (sides, level, end) = match id {
-        CameraId::Top => ([Face::R, Face::F], FLOOR, Face::D),
-        CameraId::Lower => ([Face::L, Face::B], LID, Face::U),
+    let (sides, level, end, color) = match id {
+        CameraId::Top => ([Face::R, Face::F], FLOOR, Face::D, scale(BLACK_PLASTIC, 2.0)),
+        CameraId::Lower => ([Face::L, Face::B], LID, Face::U, scale(WHITE_PLASTIC, 0.35)),
     };
     for side in sides {
         shapes.push(Shape {
-            frame: wall(side, INSIDE + 25.0),
+            frame: wall(side, INSIDE),
             corners: rectangle([-400.0, 400.0], [-400.0, 400.0]),
-            material: plain([0.018, 0.019, 0.022]),
+            material: plain([0.075, 0.078, 0.085]),
         });
     }
-    let large = INSIDE + 25.0;
     shapes.push(Shape {
         frame: wall(end, level.abs()),
-        corners: rectangle([-large, large], [-large, large]),
-        material: plain([0.034, 0.035, 0.038]),
+        corners: rectangle([-INSIDE, INSIDE], [-INSIDE, INSIDE]),
+        material: plain(color),
     });
     // The post in the far corner.
     let sign = if id == CameraId::Top { 1.0 } else { -1.0 };
-    let post = Frame { origin: [sign * 112.0, 0.0, sign * 112.0], ..Frame::of(Face::U) };
-    prism(shapes, &post, &square(11.0, 1.5), [FLOOR, LID], |_| Material::Plain {
-        color: FRAME_PLASTIC,
-        gloss: 0.04,
+    let post = Frame { origin: [sign * 125.0, 0.0, sign * 125.0], ..Frame::of(Face::U) };
+    prism(shapes, &post, &square(11.0, 1.5), [DECK_TOP, LID], |_| Material::Plain {
+        color: WHITE_PLASTIC,
+        gloss: 0.02,
     });
 }

@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 use twist_cube::Face;
 
-use crate::map::{Map, beside_tip, seen_from_top};
+use crate::map::{Axes, Projection, seen_from_top};
+use crate::window::{Window, holds, windows};
 use crate::{Calibration, Picture, ReadingFrames, Shots};
 
 /// Linear light for each 8-bit sRGB value.
@@ -23,9 +24,7 @@ const MOST_CLIPPED: f32 = 0.65;
 /// Noise that averaging doesn't remove, at the lowest sensor gain.
 const FLOOR: f32 = 0.0025;
 /// Samples along each side of a region.
-const GRID: usize = 16;
-/// Reach of a region from its middle, as a share of a face.
-const REACH: f32 = 0.088;
+const GRID: usize = 20;
 
 impl Picture {
     /// The pixel at a place 0 to 1 across and down. `None` outside the picture.
@@ -91,18 +90,26 @@ pub(crate) struct Patch {
     pub clipped: f32,
     /// How far off `rgb` may be from noise alone.
     pub noise: f32,
+    /// White light that comes and goes across the region. As much again may lie on all of it.
+    pub glare: f32,
 }
 
 impl Patch {
-    /// Measures the places that `wanted` accepts within reach of the middle.
+    /// Nothing seen at all.
+    const NONE: Patch = Patch { rgb: [0.0; 3], kept: 0.0, clipped: 0.0, noise: FLOOR, glare: 0.0 };
+
+    /// Measures one window of a face.
     pub fn new(
         picture: &Picture,
-        map: &Map,
-        middle: [f32; 2],
-        reach: f32,
+        camera: &Projection,
+        axes: &Axes,
+        window: &Window,
         keep_clipped: bool,
-        wanted: impl Fn([f32; 2]) -> bool,
     ) -> Self {
+        let reach = [0, 1].map(|i| {
+            let along = window.map(|p| p[i]);
+            (along.into_iter().fold(f32::MAX, f32::min), along.into_iter().fold(f32::MIN, f32::max))
+        });
         let mut good: Vec<[f32; 3]> = Vec::with_capacity(GRID * GRID);
         let (mut all, mut clipped) = (0, 0);
         // Differences between neighbors show the noise, whatever the light does across the region.
@@ -111,13 +118,16 @@ impl Patch {
         for row in 0..GRID {
             let mut last: Option<[f32; 3]> = None;
             for col in 0..GRID {
-                let shift = |n: usize| (n as f32 / (GRID - 1) as f32 * 2.0 - 1.0) * reach;
-                let place = [middle[0] + shift(col), middle[1] + shift(row)];
-                if !wanted(place) {
+                let at =
+                    |n: usize, (low, high): (f32, f32)| low + (high - low) * (n as f32 + 0.5) / GRID as f32;
+                let place = [at(col, reach[0]), at(row, reach[1])];
+                if !holds(window, place) {
+                    last = None;
                     continue;
                 }
                 all += 1;
-                let Some(p) = picture.pixel(map.at(place[0], place[1])) else { continue };
+                let at = camera.at(axes.place(place[0], place[1], 0.0));
+                let Some(p) = picture.pixel(at) else { continue };
                 let cut = p.iter().any(|v| *v >= CLIPPED);
                 clipped += usize::from(cut);
                 if cut && !keep_clipped {
@@ -139,17 +149,23 @@ impl Patch {
         let quiet = steps.into_iter().fold(f32::MAX, f32::min) / pairs.max(1) as f32;
         let noise = FLOOR.max(quiet * 0.5);
         if good.is_empty() {
-            return Patch { rgb: [0.0; 3], kept: 0.0, clipped, noise };
+            return Patch { clipped, noise, ..Patch::NONE };
         }
         // Glare only ever adds light, so the darker part of a sticker shows its color best.
-        let mut levels: Vec<f32> = good.iter().map(|c| sum(*c)).collect();
-        let at = levels.len() / 6;
-        let clean = *levels.select_nth_unstable_by(at, f32::total_cmp).1;
+        good.sort_unstable_by(|a, b| sum(*a).total_cmp(&sum(*b)));
+        let sixth = good.len() / 6;
+        let clean = sum(good[sixth]);
+        let mean = |part: &[[f32; 3]]| {
+            let total = part.iter().fold([0.0; 3], |t, c| [t[0] + c[0], t[1] + c[1], t[2] + c[2]]);
+            total.map(|t| t / part.len().max(1) as f32)
+        };
+        let (dark, bright) = (mean(&good[..=sixth]), mean(&good[good.len() - 1 - sixth..]));
+        let least = (0..3).map(|i| bright[i] - dark[i]).fold(f32::INFINITY, f32::min);
+        // Noise alone makes the brighter part look brighter in every channel.
+        let glare = (least - 4.0 * noise).max(0.0);
         let range = clean * 0.8 - 6.0 * noise..=clean * 1.2 + 6.0 * noise;
         good.retain(|c| range.contains(&sum(*c)));
-        let count = good.len().max(1) as f32;
-        let total = good.iter().fold([0.0; 3], |t, c| [t[0] + c[0], t[1] + c[1], t[2] + c[2]]);
-        Patch { rgb: total.map(|t| t / count), kept: good.len() as f32 / all, clipped, noise }
+        Patch { rgb: mean(&good), kept: good.len() as f32 / all, clipped, noise, glare }
     }
 }
 
@@ -163,28 +179,44 @@ pub(crate) struct Region {
     /// The sum of the three channels in the exposure used, 0 to 3.
     pub level: f32,
     pub kept: f32,
+    /// Glare that may still be in `rgb`, in every channel alike.
+    pub glare: f32,
 }
 
 pub(crate) struct Regions {
     pub stickers: Vec<Region>,
+    /// The part of each sticker that was measured. `None` for hidden ones and centers.
+    pub windows: Vec<Option<Window>>,
+    /// The lower camera, then the top one.
+    pub cameras: [Projection; 2],
     /// How much longer the long exposure really is.
     pub ratio: f32,
 }
 
-/// Where the middle of a sticker is on its face.
-fn middle(index: usize) -> [f32; 2] {
-    [((index % 3) as f32 + 0.5) / 3.0, ((index / 3) as f32 + 0.5) / 3.0]
-}
-
 impl Regions {
     pub fn measure(frames: &ReadingFrames, calibration: &Calibration) -> Self {
-        let both: Vec<[Patch; 2]> = (0..54)
-            .map(|s| {
+        let cameras = [(false, &frames.lower), (true, &frames.top)]
+            .map(|(top, shots)| Projection::new(calibration, top, &shots.long));
+        let mut seen: Vec<Option<Window>> = Vec::with_capacity(54);
+        for face in Face::ALL {
+            seen.extend(windows(face, &cameras[usize::from(seen_from_top(face))], 0.0));
+        }
+        for hidden in &calibration.hidden {
+            if let Some(window) = seen.get_mut(*hidden) {
+                *window = None;
+            }
+        }
+        let both: Vec<[Patch; 2]> = seen
+            .iter()
+            .enumerate()
+            .map(|(s, window)| {
+                let Some(window) = window else { return [Patch::NONE; 2] };
                 let face = Face::ALL[s / 9];
-                let shots: &Shots = if seen_from_top(face) { &frames.top } else { &frames.lower };
-                let map = Map::new(&calibration.faces[s / 9]);
+                let top = seen_from_top(face);
+                let shots: &Shots = if top { &frames.top } else { &frames.lower };
+                let axes = Axes::of(face);
                 [&shots.short, &shots.long]
-                    .map(|p| Patch::new(p, &map, middle(s % 9), REACH, false, |at| beside_tip(face, at)))
+                    .map(|p| Patch::new(p, &cameras[usize::from(top)], &axes, window, false))
             })
             .collect();
         let ratio = measured_ratio(&both).unwrap_or(calibration.exposure_ratio.max(1.0));
@@ -197,10 +229,11 @@ impl Regions {
                     noise: patch.noise * k,
                     level: sum(patch.rgb),
                     kept: patch.kept,
+                    glare: patch.glare * k,
                 }
             })
             .collect();
-        Regions { stickers, ratio }
+        Regions { stickers, windows: seen, cameras, ratio }
     }
 }
 
