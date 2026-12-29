@@ -12,13 +12,15 @@ use serde::Deserialize;
 use twist_api::{
     Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, LogLine, MockAction,
     MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading, RunDetail, RunPage, SettingDef,
-    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo,
+    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo, Time, TimeSummary,
+    TimesOverview,
 };
 use twist_machine::problem::{busy, internal, problem};
 
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
 use crate::pictures::{Kind, from_files, jpeg};
 use crate::store::BackupFile;
+use crate::store::sessions::LONGEST_NAME;
 use crate::system::Order;
 use crate::{App, live, origin, report, screen, web};
 
@@ -51,6 +53,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/runs/statistics", get(statistics))
         .route("/runs/{id}", get(run))
         .route("/runs/{id}/pictures/{name}", get(run_picture))
+        .route("/times", get(times))
+        .route("/times/practice", get(times_of_case))
+        .route("/times/{id}", get(time).delete(delete_time))
+        .route("/times/{id}/restore", post(restore_time))
+        .route("/sessions", post(new_session))
+        .route("/sessions/{id}", put(rename_session))
+        .route("/sessions/{id}/choose", post(choose_session))
         .route("/system", get(system))
         .route("/system/log", get(log))
         .route("/system/report", get(bug_report))
@@ -231,6 +240,75 @@ async fn run_picture(Shared(app): Ours, At((id, name)): At<(i64, String)>) -> An
         problem("not_found", "This picture has been deleted.", "On the Tune page you can keep more of them.")
     };
     Ok(picture(bytes.ok_or_else(gone)?, "private, max-age=86400"))
+}
+
+// Times of solves by hand.
+
+const MOST_TIMES: u32 = 100_000;
+
+#[derive(Deserialize)]
+struct Newest {
+    limit: Option<u32>,
+}
+
+async fn times(Shared(app): Ours, Asked(newest): Asked<Newest>) -> Answer<Json<TimesOverview>> {
+    let limit = newest.limit.unwrap_or(50).min(MOST_TIMES);
+    Ok(Json(blocking(move || app.store.times(limit)).await??))
+}
+
+#[derive(Deserialize)]
+struct NewestOfCase {
+    case: String,
+    limit: Option<u32>,
+}
+
+async fn times_of_case(
+    Shared(app): Ours,
+    Asked(newest): Asked<NewestOfCase>,
+) -> Answer<Json<Vec<TimeSummary>>> {
+    let limit = newest.limit.unwrap_or(50).min(MOST_TIMES);
+    Ok(Json(blocking(move || app.store.times_of_case(&newest.case, limit)).await??))
+}
+
+async fn time(Shared(app): Ours, At(id): At<i64>) -> Answer<Json<Time>> {
+    blocking(move || app.store.time(id)).await??.map(Json).ok_or_else(|| Refusal::not_found("time"))
+}
+
+/// The answer to a change of the thing with some number, which may not exist.
+fn changed(what: &str, there: bool) -> Answer<StatusCode> {
+    if there { Ok(StatusCode::NO_CONTENT) } else { Err(Refusal::not_found(what)) }
+}
+
+async fn delete_time(Shared(app): Ours, At(id): At<i64>) -> Answer<StatusCode> {
+    changed("time", blocking(move || app.store.keep_time(id, false)).await??)
+}
+
+async fn restore_time(Shared(app): Ours, At(id): At<i64>) -> Answer<StatusCode> {
+    changed("time", blocking(move || app.store.keep_time(id, true)).await??)
+}
+
+/// Answers with the number of the new session, which is chosen now.
+async fn new_session(Shared(app): Ours) -> Answer<Json<i64>> {
+    let now = app.machine.now();
+    Ok(Json(blocking(move || app.store.new_session(now)).await??))
+}
+
+async fn choose_session(Shared(app): Ours, At(id): At<i64>) -> Answer<StatusCode> {
+    changed("session", blocking(move || app.store.choose_session(id)).await??)
+}
+
+#[derive(Deserialize)]
+struct NewName {
+    name: String,
+}
+
+async fn rename_session(Shared(app): Ours, At(id): At<i64>, Body(new): Body<NewName>) -> Answer<StatusCode> {
+    let name = new.name.trim().to_string();
+    if !(1..=LONGEST_NAME).contains(&name.chars().count()) {
+        let fix = format!("Use 1 to {LONGEST_NAME} letters.");
+        return Err(problem("bad_request", "A session can't have that name.", fix).into());
+    }
+    changed("session", blocking(move || app.store.rename_session(id, &name)).await??)
 }
 
 // System.

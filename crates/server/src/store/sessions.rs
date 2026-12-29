@@ -1,0 +1,166 @@
+//! Sessions of times. One is chosen, and new times go there.
+
+use chrono::{Local, TimeZone};
+use rusqlite::{Connection, OptionalExtension, params};
+use twist_api::Session;
+use twist_machine::store::Result;
+
+use super::{SqliteStore, failed};
+
+/// In letters.
+pub const LONGEST_NAME: usize = 60;
+
+pub(super) fn chosen(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'session'", [], |r| r.get(0))
+}
+
+fn choose(db: &Connection, id: i64) -> rusqlite::Result<()> {
+    db.execute("UPDATE meta SET value = CAST(?1 AS TEXT) WHERE key = 'session'", [id]).map(drop)
+}
+
+/// Those with times, those with a name of their own, and the chosen one.
+pub(super) fn sessions(db: &Connection, chosen: i64) -> rusqlite::Result<Vec<Session>> {
+    let mut query = db.prepare_cached(
+        "SELECT s.id, s.name, coalesce(t.solves, 0) FROM sessions s
+         LEFT JOIN (
+             SELECT session, count(*) AS solves, max(id) AS last FROM times
+             WHERE deleted = 0 AND practiced IS NULL GROUP BY session
+         ) t ON t.session = s.id
+         WHERE t.solves > 0 OR s.renamed = 1 OR s.id = ?1
+         ORDER BY t.last DESC NULLS FIRST, s.id DESC",
+    )?;
+    query
+        .query_map([chosen], |r| Ok(Session { id: r.get(0)?, name: r.get(1)?, solves: r.get(2)? }))?
+        .collect()
+}
+
+/// Such as `28 December`, or `28 December, 2` for the second one of a day.
+fn name_for(db: &Connection, at: i64, but: Option<i64>) -> rusqlite::Result<String> {
+    let day = Local.timestamp_millis_opt(at).single().unwrap_or_default().format("%-d %B").to_string();
+    let mut taken = db.prepare("SELECT 1 FROM sessions WHERE name = ?1 AND id IS NOT ?2")?;
+    let mut name = day.clone();
+    let mut n = 1;
+    while taken.exists(params![name, but])? {
+        n += 1;
+        name = format!("{day}, {n}");
+    }
+    Ok(name)
+}
+
+/// The chosen session, if nothing was ever done with it.
+fn unused(db: &Connection) -> rusqlite::Result<Option<i64>> {
+    db.query_row(
+        "SELECT id FROM sessions WHERE id = ?1 AND renamed = 0
+         AND NOT EXISTS (SELECT 1 FROM times WHERE session = ?1)",
+        [chosen(db)?],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+impl SqliteStore {
+    /// Makes a new session, named by its date, and chooses it. If the chosen one is still unused, that becomes
+    /// the new one.
+    pub fn new_session(&self, at: i64) -> Result<i64> {
+        let make = |db: &mut Connection| -> rusqlite::Result<i64> {
+            let change = db.transaction()?;
+            let unused = unused(&change)?;
+            let name = name_for(&change, at, unused)?;
+            let id = if let Some(id) = unused {
+                let sql = "UPDATE sessions SET name = ?2, created_at = ?3 WHERE id = ?1";
+                change.execute(sql, params![id, name, at])?;
+                id
+            } else {
+                change
+                    .execute("INSERT INTO sessions (name, created_at) VALUES (?1, ?2)", params![name, at])?;
+                change.last_insert_rowid()
+            };
+            choose(&change, id)?;
+            change.commit()?;
+            Ok(id)
+        };
+        let id = make(&mut self.db()).map_err(failed)?;
+        self.tell_times_changed();
+        Ok(id)
+    }
+
+    /// False if there is no such session.
+    pub fn choose_session(&self, id: i64) -> Result<bool> {
+        let pick = |db: &Connection| -> rusqlite::Result<bool> {
+            let there = db.prepare("SELECT 1 FROM sessions WHERE id = ?1")?.exists([id])?;
+            if there {
+                choose(db, id)?;
+            }
+            Ok(there)
+        };
+        let there = pick(&self.db()).map_err(failed)?;
+        self.tell_times_changed();
+        Ok(there)
+    }
+
+    /// False if there is no such session.
+    pub fn rename_session(&self, id: i64, name: &str) -> Result<bool> {
+        let sql = "UPDATE sessions SET name = ?2, renamed = 1 WHERE id = ?1";
+        let changed = self.db().execute(sql, params![id, name]).map_err(failed)?;
+        self.tell_times_changed();
+        Ok(changed > 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use twist_api::TimeSource;
+
+    use super::*;
+    use crate::store::times::NewTime;
+
+    fn names(store: &SqliteStore) -> Vec<(String, u32)> {
+        store.times(0).unwrap().sessions.into_iter().map(|s| (s.name, s.solves)).collect()
+    }
+
+    fn solve(store: &SqliteStore, at: i64) -> i64 {
+        store.add_time(&NewTime::new(TimeSource::Mat, at, 20_000)).unwrap().id
+    }
+
+    #[test]
+    fn sessions_are_named_by_date_and_only_kept_if_used() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(folder.path(), "test").unwrap();
+        let noon = |day| Local.with_ymd_and_hms(2030, 3, day, 12, 0, 0).unwrap().timestamp_millis();
+        assert_eq!(names(&store), [("First times".into(), 0)]);
+        // Nothing was in the first one yet.
+        let one = store.new_session(noon(7)).unwrap();
+        assert_eq!(store.new_session(noon(8)).unwrap(), one);
+        assert_eq!(names(&store), [("8 March".into(), 0)]);
+        solve(&store, 100_000);
+
+        let two = store.new_session(noon(8)).unwrap();
+        assert_eq!(names(&store), [("8 March, 2".into(), 0), ("8 March".into(), 1)]);
+        assert!(store.choose_session(one).unwrap());
+        assert_eq!(names(&store), [("8 March".into(), 1)]);
+
+        // One with a name is wanted, even while it's empty.
+        assert!(store.rename_session(two, "One-handed").unwrap());
+        assert_eq!(names(&store), [("One-handed".into(), 0), ("8 March".into(), 1)]);
+        assert!(!store.choose_session(99).unwrap());
+        assert!(!store.rename_session(99, "Nothing").unwrap());
+
+        // The one used last comes first, whatever is chosen.
+        store.choose_session(two).unwrap();
+        solve(&store, 200_000);
+        store.choose_session(one).unwrap();
+        assert_eq!(names(&store), [("One-handed".into(), 1), ("8 March".into(), 1)]);
+        assert_eq!(store.times(0).unwrap().session, one);
+    }
+
+    #[test]
+    fn deleting_all_times_loses_no_session_that_can_be_undone() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(folder.path(), "test").unwrap();
+        let id = solve(&store, 100_000);
+        store.keep_time(id, false).unwrap();
+        store.new_session(1).unwrap();
+        store.keep_time(id, true).unwrap();
+        assert_eq!(names(&store).len(), 2);
+    }
+}

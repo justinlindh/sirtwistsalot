@@ -253,6 +253,77 @@ api! {
         pub machine_ms: Option<u32>,
     }
 
+    /// One line of a list of times.
+    #[derive(PartialEq)]
+    pub struct TimeSummary {
+        #[ts(type = "number")]
+        pub id: i64,
+        #[ts(type = "number")]
+        pub at: i64,
+        pub ms: u32,
+        pub source: TimeSource,
+        pub penalty: Option<Penalty>,
+    }
+
+    /// Times that belong together, such as those with one cube.
+    #[derive(PartialEq, Eq)]
+    pub struct Session {
+        #[ts(type = "number")]
+        pub id: i64,
+        pub name: String,
+        /// Without practice, like everything about a session.
+        pub solves: u32,
+    }
+
+    /// The chosen session, and what there is besides it.
+    #[derive(PartialEq)]
+    pub struct TimesOverview {
+        #[ts(type = "number")]
+        pub session: i64,
+        /// The one used last comes first.
+        pub sessions: Vec<Session>,
+        pub solves: u32,
+        pub best_ms: Option<u32>,
+        /// Of 5, 12, 50 and 100, as far as there are enough times.
+        pub averages: Vec<Average>,
+        /// The last 100, oldest first.
+        pub graph: Vec<TimePoint>,
+        /// The newest first, as many as were asked for.
+        pub times: Vec<TimeSummary>,
+        /// Of all sessions, by the name of the case.
+        pub practice: Vec<PracticedCase>,
+    }
+
+    /// As cubers count it, without the best and the worst: 5% at each end, rounded up. `None` if more solves
+    /// than that didn't count.
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct Average {
+        pub of: u32,
+        pub now_ms: Option<u32>,
+        pub best_ms: Option<u32>,
+    }
+
+    /// With any penalty. `None` for a solve that didn't count.
+    #[derive(PartialEq, Eq)]
+    pub struct TimePoint {
+        #[ts(type = "number")]
+        pub id: i64,
+        #[ts(type = "number")]
+        pub at: i64,
+        pub ms: Option<u32>,
+        /// Of this one and the 11 before it.
+        pub average_of_12_ms: Option<u32>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct PracticedCase {
+        pub case: String,
+        pub solves: u32,
+        pub best_ms: Option<u32>,
+        pub average_of_5_ms: Option<u32>,
+        pub average_of_12_ms: Option<u32>,
+    }
+
     #[serde(rename_all = "snake_case")]
     #[derive(Copy, PartialEq, Eq)]
     pub enum TimeSource {
@@ -622,5 +693,7 @@ api! {
         Calibration(Calibration),
         Mock(MockState),
         Log(LogLine),
+        /// Something about times or sessions is different. Ask for them again.
+        TimesChanged,
     }
 }

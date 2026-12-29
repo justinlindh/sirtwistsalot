@@ -3,11 +3,17 @@
 use std::sync::MutexGuard;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use twist_api::{Split, Time, TimeSource, TimedTurn};
+use serde::de::DeserializeOwned;
+use tokio::sync::watch;
+use twist_api::{
+    Average, PracticedCase, Split, Time, TimePoint, TimeSource, TimeSummary, TimedTurn, TimesOverview,
+};
 use twist_machine::store::{Result, StoreError};
 use twist_screen::{ByHand, RECENT, Yours};
 
-use super::{SqliteStore, failed, from_json, to_json, trimmed_mean};
+use super::averages::{averages, counted, now_and_best, to_ms};
+use super::sessions::{chosen, sessions};
+use super::{SqliteStore, failed, from_json, to_json};
 use crate::hands::Hands;
 
 const MOST_SPLITS: usize = 8;
@@ -67,23 +73,31 @@ fn overlap(new: &NewTime, old: &Time) -> bool {
     2 * (ended - began) > i64::from(new.ms.min(old.ms))
 }
 
+/// How many times the graph shows.
+const GRAPH: usize = 100;
+const AVERAGES: [usize; 4] = [5, 12, 50, 100];
+
+/// Sources and penalties are stored in the words of the API.
+fn word<T: DeserializeOwned>(text: String) -> rusqlite::Result<T> {
+    from_json(&format!("\"{text}\""))
+}
+
 const TIME: &str =
     "id, at, ms, session, source, scramble, practiced, splits, turns, penalty, player, machine_ms";
 
 fn time(row: &Row) -> rusqlite::Result<Time> {
-    let word = |text: String| format!("\"{text}\"");
     let penalty: Option<String> = row.get(9)?;
     Ok(Time {
         id: row.get(0)?,
         at: row.get(1)?,
         ms: row.get(2)?,
         session: row.get(3)?,
-        source: from_json(&word(row.get(4)?))?,
+        source: word(row.get(4)?)?,
         scramble: row.get(5)?,
         case: row.get(6)?,
         splits: from_json(&row.get::<_, String>(7)?)?,
         turns: from_json(&row.get::<_, String>(8)?)?,
-        penalty: penalty.map(|p| from_json(&word(p))).transpose()?,
+        penalty: penalty.map(word).transpose()?,
         player: row.get(10)?,
         machine_ms: row.get(11)?,
     })
@@ -91,10 +105,6 @@ fn time(row: &Row) -> rusqlite::Result<Time> {
 
 fn find(db: &Connection, id: i64) -> rusqlite::Result<Option<Time>> {
     db.query_row(&format!("SELECT {TIME} FROM times WHERE id = ?1"), [id], time).optional()
-}
-
-fn chosen(db: &Connection) -> rusqlite::Result<i64> {
-    db.query_row("SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'session'", [], |r| r.get(0))
 }
 
 /// The number of a time that this one only repeats.
@@ -122,7 +132,124 @@ fn other_half(db: &Connection, new: &NewTime) -> rusqlite::Result<Option<Time>> 
     Ok(None)
 }
 
+/// What the times of a session count, oldest first.
+fn counting(db: &Connection, session: i64) -> rusqlite::Result<Vec<u32>> {
+    let mut query = db.prepare_cached(
+        "SELECT ms, penalty FROM times WHERE deleted = 0 AND practiced IS NULL AND session = ?1 ORDER BY id",
+    )?;
+    let count = |r: &Row| {
+        let penalty: Option<String> = r.get(1)?;
+        Ok(counted(r.get(0)?, penalty.map(word).transpose()?))
+    };
+    query.query_map([session], count)?.collect()
+}
+
+fn practice(db: &Connection) -> rusqlite::Result<Vec<PracticedCase>> {
+    let mut query = db.prepare_cached(
+        "SELECT practiced, ms, penalty FROM times
+         WHERE deleted = 0 AND practiced IS NOT NULL ORDER BY practiced, id",
+    )?;
+    let mut cases: Vec<(String, Vec<u32>)> = Vec::new();
+    let mut rows = query.query([])?;
+    while let Some(r) = rows.next()? {
+        let (case, penalty): (String, Option<String>) = (r.get(0)?, r.get(2)?);
+        let time = counted(r.get(1)?, penalty.map(word).transpose()?);
+        match cases.last_mut().filter(|(last, _)| *last == case) {
+            Some((_, times)) => times.push(time),
+            None => cases.push((case, vec![time])),
+        }
+    }
+    let now = |times: &[u32], of| now_and_best(times, of).and_then(|(now, _)| to_ms(now));
+    let sum_up = |(case, times): (String, Vec<u32>)| PracticedCase {
+        case,
+        solves: times.len() as u32,
+        best_ms: best(&times),
+        average_of_5_ms: now(&times, 5),
+        average_of_12_ms: now(&times, 12),
+    };
+    Ok(cases.into_iter().map(sum_up).collect())
+}
+
+fn best(times: &[u32]) -> Option<u32> {
+    times.iter().min().and_then(|t| to_ms(*t))
+}
+
+const SUMMARY: &str = "SELECT id, at, ms, source, penalty FROM times WHERE deleted = 0";
+
+fn summary(row: &Row) -> rusqlite::Result<TimeSummary> {
+    let penalty: Option<String> = row.get(4)?;
+    Ok(TimeSummary {
+        id: row.get(0)?,
+        at: row.get(1)?,
+        ms: row.get(2)?,
+        source: word(row.get(3)?)?,
+        penalty: penalty.map(word).transpose()?,
+    })
+}
+
 impl SqliteStore {
+    /// Hears of every change to times and sessions, once it's on disk.
+    pub fn times_changed(&self) -> watch::Receiver<u64> {
+        self.times_changed.subscribe()
+    }
+
+    pub(super) fn tell_times_changed(&self) {
+        self.times_changed.send_modify(|n| *n += 1);
+    }
+
+    /// The chosen session, with its newest `limit` times.
+    pub fn times(&self, limit: u32) -> Result<TimesOverview> {
+        let db = self.db();
+        let read = || -> rusqlite::Result<TimesOverview> {
+            let session = chosen(&db)?;
+            let all = counting(&db, session)?;
+            let of_12 = averages(&all, 12);
+            let mut query = db.prepare_cached(&format!(
+                "{SUMMARY} AND practiced IS NULL AND session = ?1 ORDER BY id DESC LIMIT ?2"
+            ))?;
+            let newest = params![session, limit.max(GRAPH as u32)];
+            let mut times = query.query_map(newest, summary)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let first = all.len().saturating_sub(GRAPH);
+            let point = |(i, t): (usize, &TimeSummary)| TimePoint {
+                id: t.id,
+                at: t.at,
+                ms: to_ms(all[i]),
+                average_of_12_ms: i.checked_sub(11).and_then(|i| to_ms(of_12[i])),
+            };
+            let latest = &times[..times.len().min(GRAPH)];
+            let graph = (first..).zip(latest.iter().rev()).map(point).collect();
+            times.truncate(limit as usize);
+            let average = |of: usize| {
+                let (now, best) = now_and_best(&all, of)?;
+                Some(Average { of: of as u32, now_ms: to_ms(now), best_ms: to_ms(best) })
+            };
+            Ok(TimesOverview {
+                session,
+                sessions: sessions(&db, session)?,
+                solves: all.len() as u32,
+                best_ms: best(&all),
+                averages: AVERAGES.into_iter().filter_map(average).collect(),
+                graph,
+                times,
+                practice: practice(&db)?,
+            })
+        };
+        read().map_err(failed)
+    }
+
+    /// The newest first, from all sessions.
+    pub fn times_of_case(&self, case: &str, limit: u32) -> Result<Vec<TimeSummary>> {
+        let db = self.db();
+        let read = || {
+            let sql =
+                format!("{SUMMARY} AND practiced IS NOT NULL AND practiced = ?1 ORDER BY id DESC LIMIT ?2");
+            db.prepare_cached(&sql)?
+                .query_map(params![case, limit], summary)?
+                .collect::<rusqlite::Result<_>>()
+        };
+        read().map_err(failed)
+    }
+
     pub fn hands(&self) -> MutexGuard<'_, Hands> {
         self.hands.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -219,6 +346,7 @@ impl SqliteStore {
         if is_new {
             hands.timed(whole.id, with_given);
         }
+        self.tell_times_changed();
         Ok(whole)
     }
 
@@ -232,10 +360,10 @@ impl SqliteStore {
 
     /// Leaves a time out of everything, or takes it back in. False if there is no such time.
     pub fn keep_time(&self, id: i64, keep: bool) -> Result<bool> {
-        self.db()
-            .execute("UPDATE times SET deleted = ?2 WHERE id = ?1", params![id, !keep])
-            .map(|changed| changed > 0)
-            .map_err(failed)
+        let sql = "UPDATE times SET deleted = ?2 WHERE id = ?1";
+        let changed = self.db().execute(sql, params![id, !keep]).map_err(failed)?;
+        self.tell_times_changed();
+        Ok(changed > 0)
     }
 
     // For the touchscreen.
@@ -256,23 +384,22 @@ impl SqliteStore {
         let db = self.db();
         let read = || -> rusqlite::Result<Yours> {
             let session = chosen(&db)?;
-            let (solves, best_ms) = db.query_row(
-                "SELECT count(*), min(ms) FROM times WHERE deleted = 0 AND practiced IS NULL AND session = ?1",
-                [session],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )?;
+            let all = counting(&db, session)?;
             let mut query = db.prepare_cached(
-                "SELECT id, ms, machine_ms, practiced IS NULL FROM times
+                "SELECT id, ms, machine_ms FROM times
                  WHERE deleted = 0 AND session = ?1 ORDER BY id DESC LIMIT ?2",
             )?;
             let recent = query
                 .query_map([session, RECENT as i64], |r| {
-                    Ok((ByHand { id: r.get(0)?, ms: r.get(1)?, machine_ms: r.get(2)? }, r.get(3)?))
+                    Ok(ByHand { id: r.get(0)?, ms: r.get(1)?, machine_ms: r.get(2)? })
                 })?
-                .collect::<rusqlite::Result<Vec<(ByHand, bool)>>>()?;
-            let times: Vec<u32> = recent.iter().filter(|(_, counts)| *counts).map(|(s, _)| s.ms).collect();
-            let recent = recent.into_iter().map(|(s, _)| s).collect();
-            Ok(Yours { solves, best_ms, average_of_5_ms: trimmed_mean(&times, 5), recent })
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(Yours {
+                solves: all.len() as u32,
+                best_ms: best(&all),
+                average_of_5_ms: now_and_best(&all, 5).and_then(|(now, _)| to_ms(now)),
+                recent,
+            })
         };
         read().map_err(failed)
     }
@@ -395,6 +522,99 @@ mod tests {
         );
         assert_eq!(store.add_by_hand(9, 28_000, None, 9000).unwrap(), 3);
         assert_eq!(store.add_by_hand(10, 28_000, None, 99_000).unwrap(), 4);
+    }
+
+    fn solve(store: &SqliteStore, ms: u32, case: Option<&str>) -> i64 {
+        store.hands().clear();
+        if let Some(case) = case {
+            store.hands().made(Given { scramble: None, case: Some(case.into()) }, None);
+            store.hands().opened(0);
+        }
+        store.add_time(&NewTime::new(Mat, 10_000_000, ms)).unwrap().id
+    }
+
+    #[test]
+    fn an_overview_has_averages_as_soon_as_there_are_enough_times() {
+        let (_folder, store) = store();
+        let empty = store.times(50).unwrap();
+        assert_eq!((empty.solves, empty.best_ms), (0, None));
+        assert!(empty.averages.is_empty() && empty.graph.is_empty() && empty.times.is_empty());
+        // 18.42 and 25.10 don't count in the first one. The second one is without 18.42 and 30.00.
+        for ms in [20_339, 21_900, 18_429, 25_100, 19_710] {
+            assert!(store.times(50).unwrap().averages.is_empty());
+            solve(&store, ms, None);
+        }
+        let five = store.times(50).unwrap();
+        assert_eq!(five.averages, [Average { of: 5, now_ms: Some(20_650), best_ms: Some(20_650) }]);
+        assert_eq!(five.best_ms, Some(18_420));
+        solve(&store, 30_000, None);
+        // 21.90 + 25.10 + 19.71 = 66.71, and a third of that is 22.2367.
+        let six = store.times(2).unwrap();
+        assert_eq!(six.averages, [Average { of: 5, now_ms: Some(22_240), best_ms: Some(20_650) }]);
+        assert_eq!(six.times.iter().map(|t| t.ms).collect::<Vec<_>>(), [30_000, 19_710]);
+        assert_eq!((six.solves, six.graph.len(), six.graph[0].ms), (6, 6, Some(20_330)));
+    }
+
+    #[test]
+    fn the_graph_shows_the_last_100_with_their_averages() {
+        let (_folder, store) = store();
+        for n in 1..=105 {
+            solve(&store, n * 1000, None);
+        }
+        let all = store.times(50).unwrap();
+        assert_eq!((all.graph.len(), all.graph[0].ms, all.graph[99].ms), (100, Some(6000), Some(105_000)));
+        // The first with 12 has 1 to 12 behind it, and 2 to 11 count.
+        assert_eq!((all.graph[5].average_of_12_ms, all.graph[6].average_of_12_ms), (None, Some(6500)));
+        assert_eq!(all.graph[99].average_of_12_ms, Some(99_500));
+        assert_eq!(all.averages.iter().map(|a| a.of).collect::<Vec<_>>(), [5, 12, 50, 100]);
+        assert_eq!(all.averages[0].now_ms, Some(103_000));
+        assert_eq!(all.averages[0].best_ms, Some(3000));
+    }
+
+    #[test]
+    fn practice_stays_out_of_the_session_and_is_listed_by_case() {
+        let (_folder, store) = store();
+        solve(&store, 20_000, None);
+        for ms in [3000, 2000, 4000, 9000, 5000] {
+            solve(&store, ms, Some("PLL T"));
+        }
+        let gone = solve(&store, 100, Some("PLL T"));
+        solve(&store, 7000, Some("OLL 21"));
+        store.keep_time(gone, false).unwrap();
+        let all = store.times(50).unwrap();
+        assert_eq!((all.solves, all.times.len(), all.graph.len(), all.best_ms), (1, 1, 1, Some(20_000)));
+        let case = |case: &str, solves, best_ms, average_of_5_ms| PracticedCase {
+            case: case.into(),
+            solves,
+            best_ms: Some(best_ms),
+            average_of_5_ms,
+            average_of_12_ms: None,
+        };
+        assert_eq!(all.practice, [case("OLL 21", 1, 7000, None), case("PLL T", 5, 2000, Some(4000))]);
+        let times = store.times_of_case("PLL T", 2).unwrap();
+        assert_eq!(times.iter().map(|t| t.ms).collect::<Vec<_>>(), [5000, 9000]);
+    }
+
+    /// Run it with `cargo test -p twist-server --lib -- --ignored ten_thousand --nocapture`.
+    #[test]
+    #[ignore = "depends on how busy the computer is"]
+    fn ten_thousand_times_load_quickly() {
+        let (_folder, store) = store();
+        let turns = to_json(&vec![TimedTurn { turn: "R'".into(), ms: 12_345 }; 60]).unwrap();
+        store
+            .db()
+            .execute(
+                "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+                 INSERT INTO times (session, at, ms, source, turns)
+                 SELECT 1, i * 60000, 15000 + i * 7919 % 10000, 'smart_cube', ?1 FROM n",
+                [turns],
+            )
+            .unwrap();
+        let begun = std::time::Instant::now();
+        let all = store.times(50).unwrap();
+        println!("{:?}", begun.elapsed());
+        assert_eq!((all.solves, all.averages.len()), (10_000, 4));
+        assert!(begun.elapsed().as_millis() < 500);
     }
 
     #[test]

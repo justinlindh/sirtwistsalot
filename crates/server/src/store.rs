@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use twist_api::{
     Action, Outcome, Problem, Reading, RunDetail, RunPage, RunSummary, Settings, SettingsVersion, StageTimes,
     Statistics,
@@ -21,6 +22,8 @@ use twist_vision::ReadingFrames;
 use crate::hands::Hands;
 use crate::pictures::{Kind, jpeg};
 
+mod averages;
+pub mod sessions;
 pub mod times;
 
 /// Each entry brings the database from its position to the next version. Only ever add to the end.
@@ -274,6 +277,8 @@ pub struct SqliteStore {
     pictures: PathBuf,
     notice: Option<Problem>,
     hands: Mutex<Hands>,
+    /// Counts the changes to times and sessions.
+    times_changed: watch::Sender<u64>,
 }
 
 impl SqliteStore {
@@ -322,6 +327,7 @@ impl SqliteStore {
             pictures,
             notice: None,
             hands: Mutex::default(),
+            times_changed: watch::Sender::new(0),
         };
         let restored = store.restore_copy()?;
         store.notice = (damaged || restored).then(|| problem::data_lost(restored));

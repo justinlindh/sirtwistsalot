@@ -160,7 +160,7 @@ impl Shared {
             Event::Reading(reading) => snapshot.reading = Some(reading),
             Event::Settings(settings) => snapshot.settings = settings,
             Event::Calibration(calibration) => snapshot.calibration = calibration,
-            Event::State(_) | Event::Mock(_) | Event::Log(_) => {}
+            Event::State(_) | Event::Mock(_) | Event::Log(_) | Event::TimesChanged => {}
         }
         // Nobody listening is fine.
         let _ = inner.events.send(event);

@@ -556,6 +556,44 @@ async fn a_time_has_its_scramble_only_if_the_cube_came_from_the_machine() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn times_and_sessions_through_the_api() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let mut socket = site.socket().await;
+    let id = site.time(20_334).id;
+    socket.until("times_changed").await;
+    let all = site.get("/times?limit=10").await;
+    assert_eq!((&all["solves"], &all["times"][0]["id"]), (&json!(1), &json!(id)));
+    assert_eq!(site.get(&format!("/times/{id}")).await["ms"], 20_334);
+
+    let path = format!("/times/{id}");
+    assert_eq!(site.send(Method::DELETE, &path, None).await.0, StatusCode::NO_CONTENT);
+    socket.until("times_changed").await;
+    assert_eq!(site.get("/times").await["solves"], 0);
+    assert_problem(&site.send(Method::GET, &path, None).await, StatusCode::NOT_FOUND, "not_found");
+    let restored = site.send(Method::POST, &format!("{path}/restore"), None).await;
+    assert_eq!(restored.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["solves"], 1);
+    assert_problem(&site.send(Method::DELETE, "/times/99", None).await, StatusCode::NOT_FOUND, "not_found");
+    assert_eq!(site.get("/times/practice?case=PLL%20T").await, json!([]));
+
+    let (_, new) = site.send(Method::POST, "/sessions", None).await;
+    let all = site.get("/times").await;
+    assert_eq!((&all["session"], &all["solves"]), (&new, &json!(0)));
+    let path = format!("/sessions/{new}");
+    let rename = |name: String| site.send(Method::PUT, &path, Some(json!({"name": name})));
+    assert_eq!(rename(" One-handed ".into()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["sessions"][0]["name"], "One-handed");
+    for name in ["  ".into(), "x".repeat(61)] {
+        assert_problem(&rename(name).await, StatusCode::BAD_REQUEST, "bad_request");
+    }
+    assert_eq!(site.send(Method::POST, "/sessions/1/choose", None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["session"], 1);
+    let nowhere = site.send(Method::POST, "/sessions/99/choose", None).await;
+    assert_problem(&nowhere, StatusCode::NOT_FOUND, "not_found");
+}
+
+#[tokio::test(start_paused = true)]
 async fn settings_through_the_api() {
     let folder = tempfile::tempdir().unwrap();
     let site = Site::new(folder.path()).await;
