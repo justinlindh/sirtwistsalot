@@ -21,7 +21,7 @@ use crate::heal::Cause;
 use crate::owner::{Halt, LIGHT_RISE, Motion, Owner};
 use crate::problem::{self, problem};
 use crate::settings::{Pace, Tuning, estimate};
-use crate::square::{Verdict, judge};
+use crate::square::{TIP_LIMIT, Verdict, judge};
 
 /// The ring blinks this long before a run from the web page moves anything.
 const WARNING: Duration = Duration::from_secs(1);
@@ -35,6 +35,16 @@ const FIRST_STEPS: usize = 3;
 /// How often one face, and all of them together, may be put right in one run. After that something is broken.
 const MOST_REPAIRS: u32 = 4;
 const MOST_IN_ALL: u32 = 10;
+
+/// What must be put right before a run can go on.
+enum Snag {
+    /// This tip would block its neighbors.
+    Tip(Face),
+    /// This face is too far off.
+    Face(Face),
+    /// Everything is square, but the cube isn't as it should be by now.
+    Cube,
+}
 
 /// Pictures of a cube that is known, given by color.
 pub(crate) struct Seen {
@@ -359,17 +369,18 @@ impl Owner {
             self.stage(rec, Stage::Turn);
             // Tips that are new, or have just made trouble, get a look after every step.
             let watched = rec.troubled || !proven;
-            let looks = match self.calibration.set(tuning.tips).good_speed {
-                _ if watched => steps.len(),
-                known if pace.speed > known => FIRST_STEPS,
-                _ => 0,
+            let is_new = pace.speed > self.calibration.set(tuning.tips).good_speed;
+            let looks = match (watched, is_new) {
+                (true, _) => steps.len(),
+                (false, true) => FIRST_STEPS,
+                (false, false) => 0,
             };
-            let turned = self.turn(rec, &steps, pace, looks).await;
+            let turned = self.turn(rec, &steps, pace, looks, Some(start)).await;
             if matches!(&turned, Err(Halt::Failed(p)) if p.code == "jam") {
                 rec.missed.push(pace.speed);
             }
             match turned? {
-                Some(Verdict::Crooked(face, _)) => {
+                Some(Snag::Tip(face)) => {
                     let cause = self.put_right(rec, face).await?;
                     if cause == Cause::Slipped {
                         rec.slips[face.motor()] += 1;
@@ -380,46 +391,50 @@ impl Owner {
                     }
                     continue;
                 }
-                Some(Verdict::Lost(face)) => {
+                Some(Snag::Face(face)) => {
                     self.catch_up(rec, face).await?;
                     halved += 1;
                     continue;
                 }
-                _ => {}
-            }
-
-            self.stage(rec, Stage::Check);
-            let began = Instant::now();
-            let seen = self.look_until_clear(Some(rec.detail.summary.id)).await;
-            add(&mut rec.detail.summary.times.check_ms, began.elapsed());
-            let (cube, angles) = seen.map_err(|halt| match halt {
-                Halt::Failed(p) => Halt::Failed(problem(
-                    &p.code,
-                    format!("The turns are done, but the result couldn't be checked. {}", p.message),
-                    p.fix.unwrap_or_default(),
-                )),
-                other => other,
-            })?;
-            let verdict = self.judge_turn(&angles, &steps[steps.len() - 1]);
-            if let Verdict::Jam(face) = verdict {
-                rec.missed.push(pace.speed);
-                return Err(self.jam(face));
-            }
-            if cube == Some(goal) {
-                self.note_angles(&angles, if watched { &steps[steps.len() - 1..] } else { &steps });
-                rec.proven = [(first_look, start), (self.last_look(), goal)]
-                    .into_iter()
-                    .filter_map(|(frames, cube)| {
-                        Some(Seen { frames: frames?, known: Cube(cube.0.map(|side| way.color_at(side))) })
-                    })
-                    .collect();
-                if let Verdict::Crooked(face, error) = verdict {
-                    // The next run puts it right before it turns anything.
-                    rec.troubled = true;
-                    let (side, by) = (problem::side(face), error.abs());
-                    self.note(LogLevel::Info, format!("The {side} tip stands {by:.1}° from square."));
+                Some(Snag::Cube) => {}
+                None => {
+                    self.stage(rec, Stage::Check);
+                    let began = Instant::now();
+                    let seen = self.look_until_clear(Some(rec.detail.summary.id)).await;
+                    add(&mut rec.detail.summary.times.check_ms, began.elapsed());
+                    let (cube, angles) = seen.map_err(|halt| match halt {
+                        Halt::Failed(p) => Halt::Failed(problem(
+                            &p.code,
+                            format!("The turns are done, but the result couldn't be checked. {}", p.message),
+                            p.fix.unwrap_or_default(),
+                        )),
+                        other => other,
+                    })?;
+                    let verdict = self.judge_turn(&angles, &steps[steps.len() - 1]);
+                    if let Verdict::Jam(face) = verdict {
+                        rec.missed.push(pace.speed);
+                        return Err(self.jam(face));
+                    }
+                    if cube == Some(goal) {
+                        self.note_angles(&angles, if watched { &steps[steps.len() - 1..] } else { &steps });
+                        rec.proven = [(first_look, start), (self.last_look(), goal)]
+                            .into_iter()
+                            .filter_map(|(frames, cube)| {
+                                Some(Seen {
+                                    frames: frames?,
+                                    known: Cube(cube.0.map(|side| way.color_at(side))),
+                                })
+                            })
+                            .collect();
+                        if let Verdict::Crooked(face, error) = verdict {
+                            // The next run puts it right before it turns anything.
+                            rec.troubled = true;
+                            let (side, by) = (problem::side(face), error.abs());
+                            self.note(LogLevel::Info, format!("The {side} tip stands {by:.1}° from square."));
+                        }
+                        return Ok(None);
+                    }
                 }
-                return Ok(None);
             }
             self.note(LogLevel::Warn, format!("The result of try {attempt} is wrong."));
             rec.missed.push(pace.speed);
@@ -477,7 +492,7 @@ impl Owner {
         let pace = rec.tuning.pace();
         self.show_plan(rec, prepared, None, steps, estimate(steps, &pace));
         self.stage(rec, Stage::Turn);
-        self.turn(rec, steps, pace, 0).await?;
+        self.turn(rec, steps, pace, 0, None).await?;
         Ok(None)
     }
 
@@ -521,12 +536,22 @@ impl Owner {
             self.note(LogLevel::Info, "Using the reading that you corrected.");
             return Ok(cube);
         }
+        let mut looked_for_all = false;
         loop {
             if !square_known(self) {
                 self.find_square().await?;
+                looked_for_all = true;
             }
             let (cube, angles) = self.look_until_clear(Some(rec.detail.summary.id)).await?;
+            let crooked = angles.tips.iter().filter(|t| t.is_none_or(|t| t.abs() > TIP_LIMIT)).count();
             match judge(&angles, None) {
+                // They may hold each other, so all of them have to be sorted out together first.
+                Verdict::Crooked(..) if crooked > 1 && !looked_for_all => {
+                    self.note(LogLevel::Warn, format!("{crooked} tips aren't square. Correcting them."));
+                    rec.troubled = true;
+                    self.find_square().await?;
+                    looked_for_all = true;
+                }
                 Verdict::Crooked(face, _) => drop(self.put_right(rec, face).await?),
                 Verdict::Lost(face) | Verdict::Jam(face) => self.catch_up(rec, face).await?,
                 verdict => {
@@ -555,14 +580,16 @@ impl Owner {
     }
 
     /// Sends the turns to the Pico and waits until it has done them all. It looks after each of the first
-    /// steps, as many as `looks`, and returns what must be put right before it can go on.
+    /// steps, as many as `looks`, and returns what must be put right before it can go on. Before the rest it
+    /// also reads the cube, if it's known how it began, since a motor that lost a half turn stands square.
     async fn turn(
         &mut self,
         rec: &mut Record,
         steps: &[Step],
         pace: Pace,
         looks: usize,
-    ) -> Result<Option<Verdict>, Halt> {
+        start: Option<Cube>,
+    ) -> Result<Option<Snag>, Halt> {
         if let Some(until) = rec.not_before.take() {
             self.during(tokio::time::sleep_until(until)).await?;
         }
@@ -587,11 +614,21 @@ impl Owner {
             rec.detail.summary.times.total_ms = Some(ms(rec.began.elapsed()));
             result?;
             done += part.len();
-            if done <= looks
-                && done < steps.len()
-                && let Some(verdict) = self.check_step(&part[0]).await?
+            if done > looks || done == steps.len() {
+                continue;
+            }
+            match self.check_step(&part[0]).await? {
+                Some(Verdict::Crooked(face, _)) => return Ok(Some(Snag::Tip(face))),
+                Some(Verdict::Lost(face)) => return Ok(Some(Snag::Face(face))),
+                _ => {}
+            }
+            if done == looks
+                && let Some(start) = start
             {
-                return Ok(Some(verdict));
+                let expected = start.turned(alone.iter().flat_map(|step| step.turns()));
+                if self.look_until_clear(Some(rec.detail.summary.id)).await?.0 != Some(expected) {
+                    return Ok(Some(Snag::Cube));
+                }
             }
         }
         Ok(None)
