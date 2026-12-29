@@ -44,7 +44,7 @@ pub fn link_down() -> Problem {
     problem(
         "link_down",
         "The motor controller isn't answering.",
-        "Unplug the machine, wait ten seconds and plug it in again.",
+        "Switch the machine off, wait ten seconds and switch it on again.",
     )
 }
 
@@ -242,7 +242,7 @@ pub fn stopped(reason: StopReason) -> Problem {
         StopReason::LinkLost => problem(
             "link_lost",
             "The machine stopped because its two computers lost contact.",
-            "Open the lid and the lever, close them, then press Start. If it keeps happening, unplug the machine.",
+            "Open the lid and the lever, close them, then press Start. If it keeps happening, switch the machine off and on.",
         ),
     }
 }
@@ -308,7 +308,7 @@ pub fn impossible(what: &str, why: impl std::fmt::Display) -> Problem {
 pub fn not_calibrated() -> Problem {
     problem(
         "not_calibrated",
-        "The machine isn't set up yet, so it can only do single turns.",
+        "The machine isn't set up yet, so it turns nothing.",
         "Do the first three steps on the Calibrate page.",
     )
 }
@@ -330,6 +330,49 @@ pub fn wrong_result(attempts: u32) -> Problem {
         "wrong_result",
         format!("The cube didn't end up as planned after {tries}."),
         "Check that every tip sits tight, and that the cube turns easily by hand. Then press Start again.",
+    )
+}
+
+pub fn data_lost(restored: bool) -> Problem {
+    if restored {
+        problem(
+            "data_lost",
+            "The memory card was damaged, so the history is gone. Settings and calibration are back.",
+            "If this happens again, replace the memory card.",
+        )
+    } else {
+        problem(
+            "data_lost",
+            "The memory card was damaged, so the history, settings and calibration are gone. The machine turns \
+             nothing until it's set up again.",
+            "Restore a backup on the System page, or do the steps on the Calibrate page.",
+        )
+    }
+}
+
+pub const SETTINGS_LOST: &str = "settings_lost";
+
+pub fn settings_lost() -> Problem {
+    problem(
+        SETTINGS_LOST,
+        "The settings can't be read, so the machine turns slowly.",
+        "Pick a speed on the Machine page.",
+    )
+}
+
+pub fn calibration_lost() -> Problem {
+    problem(
+        "calibration_lost",
+        "The calibration can't be read, so the machine turns nothing.",
+        "Restore a backup on the System page, or do the steps on the Calibrate page.",
+    )
+}
+
+pub fn data_in_memory() -> Problem {
+    problem(
+        "data_in_memory",
+        "The memory card can't be written. The machine works, but forgets everything when it's switched off.",
+        "Switch it off and on again. If that doesn't help, replace the memory card.",
     )
 }
 

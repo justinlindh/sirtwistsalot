@@ -51,7 +51,7 @@
 <div class="page">
   <div class="stack intro">
     <h1>Calibrate</h1>
-    {#if !ready}<p>Until steps 1 to 3 are done, only the <strong>First run</strong> profile and single turns work.</p>{/if}
+    {#if !ready}<p>Until steps 1 to 3 are done, the machine turns nothing except in these steps.</p>{/if}
     {#if active}<p class="muted">{STEPS[active.step].name} is open. Finish or cancel it before you start another step.</p>{/if}
   </div>
 

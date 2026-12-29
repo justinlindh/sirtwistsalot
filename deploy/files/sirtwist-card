@@ -1,0 +1,407 @@
+#!/bin/bash
+# Keeps the memory card safe from power cuts.
+#
+# The root and boot partitions are never written. A file system in memory lies over the root, and
+# is gone at the next start. What must last is on a partition of its own, at /data.
+set -uo pipefail
+
+state=/var/lib/sirtwist-card     # On the root partition: what was set up
+report=/run/sirtwist-storage     # For the program
+lower=/run/sirtwist-card/root    # The root partition, when it's protected
+firmware=/boot/firmware
+room=$firmware/sirtwist-room.img
+data=/data
+
+on_screen=no                     # Whether the touchscreen shows the steps, as during a start
+note() { [ $on_screen = no ] || printf '%s\n' "$@" 2> /dev/null > /run/sirtwist-startup; }
+say() {
+    echo "$*" >&2
+    note card "$*"
+}
+die() { say "$*"; exit 1; }
+
+is_protected() { [ "$(findmnt --noheadings --output FSTYPE /)" = overlay ] && mountpoint --quiet $lower; }
+
+# The device of partition $1 of the card that the Pi started from.
+partition() {
+    local root disk
+    root=$(findmnt --noheadings --output SOURCE "$(is_protected && echo $lower || echo /)") || return 1
+    disk=/dev/$(lsblk --noheadings --output PKNAME "$root") || return 1
+    if [[ $disk == *[0-9] ]]; then echo "${disk}p$1"; else echo "$disk$1"; fi
+}
+
+# Whether the third partition is the one that was made here, and not somebody's own.
+is_ours() {
+    local device start
+    device=$(partition 3)
+    [ -b "$device" ] && [ -s "$room" ] || return 1
+    start=$(cat "/sys/class/block/${device##*/}/start")
+    [[ $(head -c 511 "$room") == "sirtwist-room "@(partitions|done)" "*" $start "* ]]
+}
+
+# Complete at once, so that the kernel doesn't go on writing in the background for a long time.
+format() {
+    mkfs.ext4 -q -F -E nodiscard,lazy_itable_init=0,lazy_journal_init=0 -L sirtwist-data "$1"
+}
+
+# ── Making room, once ────────────────────────────────────────────────────────────────────────────
+
+# Checks everything, and leaves a job for the initramfs. The card itself isn't changed here.
+setup() {
+    local root disk start size sectors used data_size copy_size=32768 data_start copy_start free
+    if [ -e $state/protected ] || is_ours; then
+        say "The card was set up already."
+        return 0
+    fi
+    if [ -s "$room" ] && [ "$(head -c 511 "$room" | cut -d' ' -f2)" = failed ]; then
+        say "The last try failed: $(head -c 511 "$room" | cut -d' ' -f9-)"
+        rm "$room"
+    fi
+    root=$(findmnt --noheadings --output SOURCE /)
+    disk=/dev/$(lsblk --noheadings --output PKNAME "$root")
+    [ "$root" = "$(partition 2)" ] || die "The root isn't the second partition, so this isn't a card that I know."
+    [ "$(lsblk --noheadings --nodeps --output PTTYPE "$disk")" = dos ] || die "The card has a partition table that I don't know."
+    [ "$(sfdisk --dump "$disk" | grep -c 'start=')" = 2 ] || die "The card has other partitions than the two that I expect."
+    [ "$(findmnt --noheadings --output FSTYPE /)" = ext4 ] || die "The root isn't an ext4 file system."
+    [ "$(findmnt --noheadings --output SOURCE $firmware)" = "$(partition 1)" ] || die "The boot partition isn't mounted."
+    [ "$(blockdev --getss "$disk")" = 512 ] || die "The card has sectors of an unusual size."
+    if grep -qw resize $firmware/cmdline.txt /proc/cmdline; then
+        die "The Pi's first start isn't finished. Restart it, then try again."
+    fi
+    [[ $(cat /etc/machine-id) =~ ^[0-9a-f]{32}$ ]] || die "The Pi has no lasting ID yet. Restart it, then try again."
+
+    # A quarter of the card for the data, but at most 8 GiB. The copies of the settings go last.
+    sectors=$(blockdev --getsz "$disk")
+    [ "$sectors" -le 4294967295 ] || sectors=4294967295
+    start=$(cat "/sys/class/block/${root##*/}/start")
+    copy_start=$(((sectors - copy_size) / 8192 * 8192))
+    data_size=$((sectors / 4 / 8192 * 8192))
+    [ $data_size -le 16777216 ] || data_size=16777216
+    data_start=$((copy_start - data_size))
+    size=$((data_start - start))
+    # Everything on the root, and 2 GiB for updates.
+    used=$(($(df --output=used --block-size=512 / | tail -n 1) + 4194304))
+    [ $size -ge $used ] || die "The card is too small. It takes at least 8 GB, or 16 GB if much was added."
+
+    free=$(df --output=avail --block-size=1M $firmware | tail -n 1)
+    free=$((free - 48))
+    [ $free -le 256 ] || free=256
+    [ $free -ge 96 ] || die "The boot partition is too full to work safely."
+    dd if=/dev/zero of="$room.part" bs=1M count=$free conv=fsync status=none || die "The boot partition can't be written."
+    printf '%-511s\n' "sirtwist-room shrink 0 $size $data_start $data_size $copy_start $copy_size" |
+        dd of="$room.part" bs=512 count=1 conv=notrunc,fsync status=none
+    mv "$room.part" "$room"
+    sync
+    say "Ready to make room for a data partition of $((data_size / 2097152)) GiB at the next start."
+}
+
+# Fills the new partition, and switches the protection on from the next start.
+adopt() {
+    say "Preparing the data partition."
+    format "$1" && mount -o noatime "$1" $data || return 1
+    dd if=/dev/zero of="$(partition 4)" bs=1M count=16 conv=fsync status=none
+    mkdir -p $data/packages $data/sirtwist
+    chmod 700 $data/packages
+    [ ! -d /var/lib/sirtwist ] || cp -a /var/lib/sirtwist/. $data/sirtwist/
+    [ ! -d /var/lib/sirtwist-packages ] || cp -a /var/lib/sirtwist-packages/. $data/packages/
+    cp /etc/sirtwist.conf $data/sirtwist.conf
+    sync -f $data || return 1
+    mkdir -p $state
+    touch $state/protected
+    sync -f $state
+    rm -rf /var/lib/sirtwist-packages "$room"
+}
+
+# ── Every start ──────────────────────────────────────────────────────────────────────────────────
+
+start() {
+    on_screen=yes
+    if prepare; then note program; else note restart; fi
+    return 0
+}
+
+# Mounts the data partition, whatever it takes. Never waits long, and fails only if the Pi is about to
+# restart.
+prepare() {
+    local root=plain kept=kept device source
+    if is_protected; then root=protected; elif [ -e $state/protected ]; then root=open; fi
+    device=$(partition 3)
+    if [ $root = plain ] && ! is_ours; then
+        printf 'root=plain\ndata=kept\n' > $report
+        return
+    fi
+    mkdir -p $data
+    if [ $root = plain ]; then
+        adopt "$device" || say "The data partition couldn't be prepared."
+    else
+        for _ in {1..20}; do [ ! -b "$device" ] || break; sleep 0.5; done
+        if ! mount_data "$device"; then
+            say "The data partition is beyond repair. Making it anew."
+            kept=remade
+            if ! { format "$device" && mount_data "$device"; }; then
+                say "The data partition can't be written. Keeping the data in memory."
+                kept=memory
+                umount $data 2> /dev/null
+                mount -t tmpfs -o mode=0755,size=25% sirtwist-data $data
+            fi
+        fi
+    fi
+    mountpoint --quiet $data || { printf 'root=plain\ndata=kept\n' > $report; return; }
+
+    mkdir -p $data/packages $data/sirtwist /var/lib/sirtwist
+    chmod 700 $data/packages
+    [ $kept = kept ] || restore
+    # A settings file that nobody has changed follows the one in the package.
+    if cmp -s $data/sirtwist.conf $data/sirtwist.conf.shipped && is_choice /etc/sirtwist.conf; then
+        cmp -s $data/sirtwist.conf /etc/sirtwist.conf || put /etc/sirtwist.conf $data/sirtwist.conf
+    fi
+    cmp -s /etc/sirtwist.conf $data/sirtwist.conf.shipped || put /etc/sirtwist.conf $data/sirtwist.conf.shipped
+    if ! is_choice $data/sirtwist.conf; then
+        for source in $data/sirtwist.conf.good /etc/sirtwist.conf; do
+            if is_choice "$source"; then
+                say "The choice of hardware can't be read, so it comes from $source."
+                cp "$source" $data/sirtwist.conf
+                break
+            fi
+        done
+    fi
+    cmp -s $data/sirtwist.conf $data/sirtwist.conf.good || put $data/sirtwist.conf $data/sirtwist.conf.good
+    chown -h sirtwist: $data/sirtwist $data/sirtwist/* 2> /dev/null
+    mount --bind $data/sirtwist /var/lib/sirtwist
+    mount --bind $data/sirtwist.conf /etc/sirtwist.conf
+    printf 'root=%s\ndata=%s\n' $root $kept > $report
+    if [ $kept = memory ]; then
+        note "card trouble" "The memory card can't be written." "Switch off and on. If it stays, take a new card."
+    fi
+    copy
+    if [ $root = protected ] && [ -e $data/packages/pending ]; then
+        say "An update was cut off. Finishing it."
+        /usr/lib/sirtwist/on-pi finish || return 1
+    fi
+    return 0
+}
+
+mount_data() {
+    local result
+    [ -b "$1" ] || return 1
+    say "Checking the data partition."
+    timeout 60 e2fsck -p "$1" >&2
+    result=$?
+    if [ $result -ge 4 ]; then
+        say "Repairing the data partition."
+        timeout 300 e2fsck -fy "$1" >&2
+        result=$?
+    fi
+    [ $result -lt 4 ] && timeout 60 mount -t ext4 -o noatime "$1" $data || return 1
+    if ! { echo "$RANDOM" > $data/.probe && sync $data/.probe; }; then
+        umount $data
+        return 1
+    fi
+}
+
+# Whether this is a whole settings file with a choice that the program understands.
+is_choice() {
+    [ -z "$(tail -c 1 "$1" 2> /dev/null)" ] &&
+        [ "$(grep -cE '^MOTION=(mock|real)$|^CAMERAS=(mock|real)$' "$1" 2> /dev/null)" = 2 ] &&
+        ! grep -qvE '^(#.*|[A-Z_]+=(mock|real)|[[:space:]]*)$' "$1"
+}
+
+# Replaces a file with another, so that a power cut leaves one of them.
+put() {
+    cp "$1" "$2.new" && sync "$2.new" && mv "$2.new" "$2" && sync -f "$2"
+}
+
+# ── Copies of the settings, outside of any file system ───────────────────────────────────────────
+
+# The last partition has two places of 8 MiB. Each begins with a sector that says what follows.
+# Prints number, size and checksum of the copy in place $1, if it's whole.
+look() {
+    local magic number size sum device
+    device=$(partition 4)
+    read -r magic number size sum < <(dd if="$device" bs=512 skip=$(($1 * 16384)) count=1 status=none | tr -d '\0')
+    [ "$magic" = sirtwist-copy ] || return 1
+    [ "$(contents "$1" "$size" | sha256sum | cut -d' ' -f1)" = "$sum" ] || return 1
+    echo "$number $size $sum"
+}
+contents() { dd if="$(partition 4)" bs=4096 skip=$(($1 * 2048 + 1)) count=$((($2 + 4095) / 4096)) status=none | head -c "$2"; }
+# The place with the newest whole copy.
+newest() {
+    local a b
+    a=$(look 0) && b=$(look 1) && { [ "${a%% *}" -gt "${b%% *}" ] && echo 0 || echo 1; return; }
+    [ -z "$a" ] || { echo 0; return; }
+    look 1 > /dev/null && echo 1
+}
+
+# The files in the copy in place $1.
+names() {
+    local size
+    read -r _ size _ < <(look "$1")
+    contents "$1" "$size" | tar --list | sort
+}
+
+copy() {
+    local place number=0 sum size file last
+    [ -b "$(partition 4)" ] && mountpoint --quiet $data || return 0
+    file=$(mktemp)
+    (cd $data && find sirtwist.conf sirtwist/*/settings-copy -maxdepth 0 -type f 2> /dev/null |
+        sort | tar --create --no-recursion --mtime=@0 --owner=0 --group=0 --mode=0644 --files-from=-) > "$file"
+    size=$(stat --format %s "$file")
+    sum=$(sha256sum "$file" | cut -d' ' -f1)
+    if place=$(newest) && [ -n "$place" ]; then
+        read -r number _ last < <(look "$place")
+        # A copy that lacks something, because it was just lost, mustn't follow a better one.
+        if [ "$last" = "$sum" ] || [ -n "$(comm -23 <(names "$place") <(tar --list --file "$file" | sort))" ]; then
+            rm "$file"
+            return 0
+        fi
+    else
+        place=1
+    fi
+    place=$((1 - place))
+    if [ "$size" -lt 8000000 ]; then
+        dd if="$file" of="$(partition 4)" bs=4096 seek=$((place * 2048 + 1)) conv=notrunc,fsync status=none &&
+            printf '%-511s\n' "sirtwist-copy $((number + 1)) $size $sum" |
+            dd of="$(partition 4)" bs=512 seek=$((place * 16384)) conv=notrunc,fsync status=none
+    fi
+    rm "$file"
+}
+
+# Copies until nothing has changed for a while, so that many changes in a row make few copies. Changes
+# during this wouldn't start it again.
+copy_changes() {
+    local before now
+    before=
+    while now=$(stat --format %y $data/sirtwist/*/settings-copy 2> /dev/null) && [ "$now" != "$before" ]; do
+        before=$now
+        copy
+        sleep 5
+    done
+}
+
+restore() {
+    local place size
+    place=$(newest)
+    [ -n "$place" ] || { say "There is no copy of the settings."; return; }
+    read -r _ size _ < <(look "$place")
+    contents "$place" "$size" | tar --extract --no-same-owner --directory $data &&
+        say "The settings are back from their copy."
+}
+
+# ── Changing the root ────────────────────────────────────────────────────────────────────────────
+
+# Runs a command that writes to the boot partition. Everything is written at once and in order, so a
+# file that takes the place of another is complete before its name changes.
+in_firmware() {
+    local result before
+    if ! find_firmware; then
+        "$@"
+        return
+    fi
+    before=$(findmnt --noheadings --output OPTIONS $firmware)
+    mount -o remount,rw,sync $firmware || die "The boot partition can't be opened."
+    "$@"
+    result=$?
+    sync -f $firmware
+    if [[ ,$before, == *,ro,* ]]; then before=ro; else before=rw; fi
+    mount -o remount,$before,async $firmware
+    return $result
+}
+
+# Makes sure that the boot partition is mounted, since the start doesn't wait for it. What is written
+# to the folder beneath it, in memory, would be lost. Fails where there is no memory card.
+find_firmware() {
+    [ "$(findmnt --noheadings --output FSTYPE $firmware)" != vfat ] || return 0
+    [ -e $state/protected ] || return 1
+    mount -t vfat -o ro "$(partition 1)" $firmware || die "The boot partition can't be found."
+}
+
+# Runs a command in the real root, open for writing.
+in_root() {
+    local result mounted=()
+    if ! is_protected; then
+        "$@"
+        return
+    fi
+    find_firmware || die "The boot partition can't be found."
+    blockdev --setrw "$(partition 2)"
+    mount -o remount,rw $lower || die "The root partition can't be opened."
+    for folder in /dev /dev/pts /proc /sys /run /tmp $firmware $data; do
+        mkdir -p "$lower$folder"
+        mount --bind "$folder" "$lower$folder" && mounted+=("$lower$folder")
+    done
+    chroot $lower "$@"
+    result=$?
+    sync
+    for ((i = ${#mounted[@]} - 1; i >= 0; i--)); do umount "${mounted[i]}" || umount --lazy "${mounted[i]}"; done
+    if mount -o remount,ro $lower; then
+        blockdev --setro "$(partition 2)"
+    else
+        say "The root partition stays open until the next start."
+    fi
+    return $result
+}
+
+# Renews the initramfs if our part of it has changed. Runs in the real root. The files come from a
+# folder of our own, because initramfs-tools rebuilds everything after any change in its folders. It
+# would also write over the file that the Pi starts from, and a power cut then would leave half of it.
+initramfs() {
+    local from=/usr/lib/sirtwist/initramfs sum
+    sum=$(cd $from && find . ../sirtwist-startup -type f -exec sha256sum {} + | sort)
+    [ "$sum" != "$(cat $state/initramfs 2> /dev/null)" ] || return 0
+    [ -n "$(find /boot -maxdepth 1 -name 'initrd.img-*')" ] || return 0
+    cp -r $from/. /etc/initramfs-tools/ || return 1
+    INITRAMFS=no update-initramfs -u -k all && in_firmware put_initramfs || return 1
+    mkdir -p $state
+    echo "$sum" > $state/initramfs
+    sync
+}
+
+put_initramfs() {
+    local kernel image to
+    for kernel in v8 2712; do
+        image=$(find /boot -maxdepth 1 -name "initrd.img-*-rpi-$kernel" | sort --version-sort | tail -n 1)
+        to=$firmware/initramfs$([ $kernel = v8 ] && echo 8 || echo _2712)
+        [ -z "$image" ] || put "$image" "$to" || return 1
+    done
+}
+
+open() {
+    if ! is_protected; then
+        say "The root is open already."
+        return
+    fi
+    in_root touch $state/open-once || die "The root couldn't be opened."
+    say "The Pi restarts, and can then be changed until its next restart."
+    systemctl reboot
+}
+
+close() {
+    [ -e $state/protected ] || die "This card isn't set up for protection."
+    say "The Pi restarts, and is protected again."
+    systemctl reboot
+}
+
+status() {
+    if is_protected; then
+        echo "Protected. The machine can be switched off at any moment."
+    elif [ -e $state/protected ]; then
+        echo "Open for changes until the next restart. Don't switch the machine off now."
+    else
+        echo "Not protected. Shut the Pi down before you switch the machine off."
+    fi
+    [ ! -s "$room" ] || echo "Making room: $(head -c 511 "$room" | cut -d' ' -f2,9-)"
+    cat $report 2> /dev/null || true
+}
+
+[ "$(id -u)" = 0 ] || die "Run this with sudo."
+case ${1:-} in
+setup | start | copy | initramfs | open | close | status) "$1" ;;
+copy-changes) copy_changes ;;
+in-root) in_root "${@:2}" ;;
+in-firmware) in_firmware "${@:2}" ;;
+is-protected) is_protected ;;
+*)
+    say "Usage: sudo sirtwist-card open | close | status"
+    exit 2
+    ;;
+esac

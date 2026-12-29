@@ -106,6 +106,10 @@
     <Trouble problem={{ code: 'power', message: "The Pi isn't getting enough power.", fix: 'Check its supply and cable.' }} />
   {/if}
 
+  {#if machine.machine.notice?.code.startsWith('data_')}
+    <Trouble problem={machine.machine.notice} />
+  {/if}
+
   <div class="layout">
     <section class="stack" aria-labelledby="health">
       <h2 id="health">Health</h2>
@@ -126,7 +130,11 @@
     <section class="stack" aria-labelledby="power">
       {#if machine.run}<p>A run is going. The buttons here work again when it has ended.</p>{/if}
       <h2 id="power">Power</h2>
-      <p class="muted">Shut down before you unplug the machine. It protects the memory card.</p>
+      {#if info?.power_safe}
+        <p class="muted">You can switch the machine off at any moment. Its memory card is protected.</p>
+      {:else if info?.power_safe === false}
+        <p>The memory card isn't protected now. Shut down before you switch the machine off.</p>
+      {/if}
       <div class="row">{@render job('shutdown')}{@render job('reboot')}{@render job('restart')}</div>
       {@render confirm(['shutdown', 'reboot', 'restart'])}
 

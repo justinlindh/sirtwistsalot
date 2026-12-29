@@ -23,11 +23,38 @@ deploy/install.sh <user>@sirtwist.local
 
 Then open <http://sirtwist.local>. With another hostname, the address is that name with `.local`.
 
-The first time, restart the Pi once when it says that the boot settings changed: `ssh -t <user>@sirtwist.local sudo reboot`. They free the serial port on pins 8 and 10 from the login console and switch it on, switch on the one for the touchscreen on pins 32 and 33, and let the Pi find both cameras. The mock machine runs without that.
+The script restarts the Pi as often as it needs to, and ends when the machine runs again. The first time that takes several restarts, since it also prepares the card. If the power goes in between, nothing breaks. Run the command again.
 
-The same command updates it. Settings, history and `/etc/sirtwist.conf` stay.
+It also switches on the serial ports for the Pico, on pins 8 and 10, and for the touchscreen, on pins 32 and 33, keeps the login console off them, and lets the Pi find both cameras.
+
+The same command updates it. Settings, history and `/etc/sirtwist.conf` stay. If the power is cut during an update, the Pi finishes it at the next start.
 
 `make deb` only builds the package. It carries the program for the touchscreen, whose tools are a download of several GB. With `SCREEN_PROGRAM=no` in front, `make deb` and `deploy/install.sh` leave it out, and the touchscreen keeps the program that it has. `make deb-test` also tries it out in a container, and needs Podman.
+
+## Switching off
+
+Just switch the machine off, at any moment. Nothing writes to the system on the card, and what the machine has to remember is on a partition of its own that is made for power cuts.
+
+| Partition | Contents | Written |
+|---|---|---|
+| 1 | Boot files | Only by updates |
+| 2 | Raspberry Pi OS and the program | Only by updates |
+| 3 | Settings, history, pictures, the latest two packages, `/etc/sirtwist.conf` | While the machine is used |
+| 4 | Copies of the settings and calibration, in case partition 3 is lost | When they change |
+
+If partition 3 is damaged, the Pi repairs it. If that fails, it makes the partition anew, puts the settings and calibration back, and says so on the web page.
+
+The installation makes partitions 3 and 4 by taking a quarter of the card from partition 2, but at most 8 GB. It needs a card that Raspberry Pi Imager has written, of 8 GB or more. On any other card it changes nothing and says why. The machine then works, but has to be shut down on the System page before it's switched off. `sudo sirtwist-card status` on the Pi tells which it is.
+
+## Change something on the Pi
+
+Whatever you change on the Pi is gone after the next restart, unless you open it for changes first:
+
+```
+sudo sirtwist-card open
+```
+
+The Pi restarts. Now `apt`, `raspi-config` and changes to the Wi-Fi last. The next restart protects it again, or run `sudo sirtwist-card close` to do that now. Don't switch the machine off while it's open, above all not during `apt upgrade`.
 
 ## Go back
 
@@ -43,7 +70,7 @@ This puts the earlier package back in. The Pi keeps the two latest ones, so doin
 ssh -t <user>@sirtwist.local sudo journalctl -u sirtwist -f
 ```
 
-Leave out `-f` to see all of it. Raspberry Pi OS keeps the log in memory, so it begins at the last start of the Pi. The System page shows the latest lines too.
+Leave out `-f` to see all of it. The log is in memory, so it begins at the last start of the Pi. The System page shows the latest lines too. Warnings and errors of earlier starts are in the bug report on that page.
 
 ## Switch from mock to real
 
@@ -55,7 +82,7 @@ CAMERAS=real
 SCREEN=real
 ```
 
-Change it on the Pi with `sudo nano /etc/sirtwist.conf`, then run `sudo systemctl restart sirtwist`.
+Change it on the Pi with `sudo nano /etc/sirtwist.conf`, then run `sudo systemctl restart sirtwist`. This file lasts without opening the Pi for changes.
 
 A file from an earlier version may have no `SCREEN` line. Add it to use the real touchscreen with a mock. With real motors and cameras, the real one is always used. It may be missing.
 
@@ -66,7 +93,7 @@ Each combination has its own settings and history in `/var/lib/sirtwist`, so not
 
 ## Remove
 
-`sudo apt remove sirtwist` keeps the settings and history. `sudo apt purge sirtwist` deletes them too. The boot files from before are next to the present ones in `/boot/firmware`, with names ending in `.before-sirtwist`.
+Run `sudo sirtwist-card open`, then `sudo apt purge sirtwist`. The Pi is an ordinary one again, and partition 3 keeps its contents. The boot files from before are next to the present ones in `/boot/firmware`, with names ending in `.before-sirtwist`. To start all over, write the card again with Raspberry Pi Imager.
 
 ## What is where
 
@@ -75,5 +102,7 @@ Each combination has its own settings and history in `/var/lib/sirtwist`, so not
 | `build.sh`, `container/` | Building the package |
 | `install.sh`, `on-pi.sh` | Installing it, and going back |
 | `debian/` | The package: the service, its user, and what goes where |
-| `files/` | The settings file, boot settings, permissions, and the wires for flashing the Pico |
+| `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, and `sirtwist-card`, which looks after the memory card |
+| `initramfs/` | What runs before the system starts: making room for the data partition, once, and protecting the root |
 | `test.sh`, `test/` | Trying the package in a container |
+| `test-power.sh`, `test/power/` | Power cuts on the real Raspberry Pi OS, in an emulated Pi |

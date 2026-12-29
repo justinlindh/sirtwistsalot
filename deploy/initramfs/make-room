@@ -1,0 +1,138 @@
+#!/bin/sh
+# Shrinks the root partition once, to make room for the data partition.
+#
+# sirtwist-card leaves a file on the boot partition that asks for this. Its first sector holds the
+# job, and the rest is room to work in. The shrinking happens in a snapshot, so the card stays as it
+# was until the result has been checked. Then the snapshot is merged back, which goes on where it
+# was after a power cut. Every step may be cut off and begun again.
+if [ "$1" = prereqs ]; then exit 0; fi
+
+. /scripts/functions
+. /scripts/local
+
+# To the log and to the touchscreen, which has room for 48 letters.
+say() {
+    echo "sirtwist: $*" > /dev/kmsg
+    printf 'card\n%s\n' "$*" > /run/sirtwist-startup
+}
+restart() {
+    echo restart > /run/sirtwist-startup
+    sync
+    reboot -f
+}
+log=/run/sirtwist-room.log
+
+local_device_setup "$ROOT" "root file system" false || exit 0
+root=$(readlink -f "$DEV")
+number=$(cat "/sys/class/block/${root##*/}/partition" 2> /dev/null) || exit 0
+disk=/dev/$(basename "$(dirname "$(readlink -f "/sys/class/block/${root##*/}")")")
+part() { [ -e "$disk$1" ] && echo "$disk$1" || echo "${disk}p$1"; }
+# A third partition means that this was done long ago.
+if [ "$number" != 2 ] || [ -b "$(part 3)" ]; then exit 0; fi
+
+boot=/run/sirtwist-boot
+file=$boot/sirtwist-room.img
+mkdir -p $boot
+modprobe -q vfat
+mount -t vfat -o ro "$(part 1)" $boot || exit 0
+leave() {
+    sync
+    umount $boot
+    exit 0
+}
+[ -s $file ] || leave
+mount -o remount,rw,sync $boot || leave
+
+read -r magic step tries size data data_size copy copy_size why < $file
+[ "$magic" = sirtwist-room ] || leave
+# Waits until all of a file or device is on the card.
+settle() { dd if=/dev/null of="$1" conv=notrunc,fsync 2>> $log; }
+# One sector, which the card writes whole or not at all. The kernel writes in any order, so whatever
+# a note promises has to be settled before it.
+note() {
+    step=$1
+    tries=$2
+    why=$3
+    printf '%-511s\n' "sirtwist-room $step $tries $size $data $data_size $copy $copy_size $why" |
+        dd of=$file bs=512 count=1 conv=notrunc,fsync 2> /dev/null
+}
+give_up() {
+    say "$*. The card stays as it was"
+    tail -n 5 $log | sed 's/^/sirtwist: /' > /dev/kmsg
+    note failed "$tries" "$*"
+    leave
+}
+map=/dev/mapper/sirtwist
+sectors=$(blockdev --getsz "$root")
+open_map() {
+    modprobe -q dm-snapshot
+    # Busybox's own losetup can't do both at once.
+    room=$(losetup -f) && losetup -o 1048576 "$room" $file >> $log 2>&1 || return 1
+    [ "$1" = snapshot-merge ] || dd if=/dev/zero of="$room" bs=1M count=1 conv=fsync 2> /dev/null
+    dmsetup create sirtwist --noudevsync --table "0 $sectors $1 $root $room P 8" >> $log 2>&1 || return 1
+    dmsetup mknodes >> $log 2>&1
+}
+close_map() {
+    settle $map
+    dmsetup remove --noudevsync --retry sirtwist >> $log 2>&1
+    settle "$room"
+    losetup -d "$room" >> $log 2>&1
+    settle $file
+    settle "$root"
+}
+
+if [ "$step" = shrink ]; then
+    # Not forever, in case it's this that keeps the Pi from starting.
+    [ "$tries" -lt 8 ] || give_up "making room was cut off eight times"
+    note shrink $((tries + 1))
+    say "Making room for the data partition"
+    open_map snapshot || give_up "the snapshot couldn't be made"
+    failed=
+    e2fsck -fy $map >> $log 2>&1
+    [ $? -lt 4 ] || failed="the root file system couldn't be repaired"
+    # By force, since the Pi doesn't know the time yet, and so not that the check was just now.
+    [ -n "$failed" ] || resize2fs -f $map "${size}s" >> $log 2>&1 ||
+        failed="the root file system couldn't be made smaller"
+    [ -n "$failed" ] || e2fsck -fn $map >> $log 2>&1 ||
+        failed="the smaller root file system wasn't in order"
+    sync
+    used=$(dmsetup status sirtwist | cut -d' ' -f4)
+    case $used in
+    */*) echo "sirtwist: Changed sectors: $used" > /dev/kmsg ;;
+    *) failed="there wasn't enough room on the boot partition" ;;
+    esac
+    close_map
+    [ -z "$failed" ] || give_up "$failed"
+    note merge 0
+fi
+
+if [ "$step" = merge ]; then
+    open_map snapshot-merge || { say "The merge couldn't start"; sleep 5; restart; }
+    # Done when nothing but the list of changes is left in the snapshot.
+    while state=$(dmsetup status sirtwist | cut -d' ' -f4,5); do
+        case $state in
+        */*) ;;
+        *) say "The merge failed: $state"; sleep 5; restart ;;
+        esac
+        [ "${state%%/*}" != "${state##* }" ] || break
+        sleep 0.2
+    done
+    close_map
+    note partitions 0
+fi
+
+if [ "$step" = partitions ]; then
+    # The whole table is in the card's first sector.
+    sfdisk --dump "$disk" | awk -v root="$root" -v size="$size" '
+        $1 == root { sub(/size= *[0-9]+/, "size=" size) }
+        { print }' > /run/table
+    printf 'start=%s, size=%s, type=83\n' "$data" "$data_size" "$copy" "$copy_size" >> /run/table
+    sfdisk --quiet --force --no-reread --no-tell-kernel --wipe never --wipe-partitions never \
+        "$disk" < /run/table >> $log 2>&1 || give_up "the partition table couldn't be written"
+    settle "$disk"
+    note "done" 0
+    say "Made room. Starting again"
+    umount $boot
+    restart
+fi
+leave

@@ -19,9 +19,10 @@ use crate::mock::{self, Mock};
 use crate::screen::About;
 use crate::screen::herald::Herald;
 use crate::screen::socket::SocketPort;
+use crate::storage::Storage;
 use crate::store::SqliteStore;
 use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
-use crate::{App, real, router, systemd};
+use crate::{App, clock, real, router, systemd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Half {
@@ -85,6 +86,10 @@ pub(crate) fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras:
         data.vision = mock.vision.clone();
         (data.focus, data.white_balance) = (mock.focus, mock.white_balance);
     }
+    if motion == Half::Mock {
+        // As the mock machine comes.
+        data.tips = Some(Tips::Claw);
+    }
     for step in STEPS {
         let of_cameras = matches!(step, CalibrationStep::Cameras | CalibrationStep::Colors);
         if (if of_cameras { cameras } else { motion }) == Half::Mock {
@@ -144,7 +149,11 @@ async fn run(
 
     let word = |half| if half == Half::Mock { "mock" } else { "real" };
     let store = SqliteStore::open(&data, &format!("{} motors and {} cameras", word(motion), word(cameras)))?;
-    let store = Arc::new(store);
+    let storage = Storage::here();
+    let notice = storage.notice(store.load()?.notice);
+    let store = Arc::new(store.with_notice(notice));
+    logs.keep_in(&data);
+    let clock = clock::going_on_from(store.latest_time()?);
     if let Some(m) = &mock {
         set_up_mock(&*store, m, motion, cameras)?;
     }
@@ -153,14 +162,22 @@ async fn run(
         herald.say("Loading the solver.");
     }
     let tables = options.tables.unwrap_or_else(|| data.join("tables"));
-    let planner = tokio::task::spawn_blocking(move || RealPlanner::load(&tables)).await??;
+    let spare = data.join("tables");
+    let planner = tokio::task::spawn_blocking(move || {
+        RealPlanner::load(&tables).or_else(|e| {
+            // The tables that came with the program can't be written there if they are damaged.
+            tracing::warn!("the solver's tables in {} can't be used: {e}", tables.display());
+            RealPlanner::load(&spare)
+        })
+    });
+    let planner = planner.await??;
     let machine = Machine::start(Parts {
         link,
         cameras: source,
         planner: Arc::new(planner),
         reader: Arc::new(RealReader),
         store: store.clone(),
-        clock: wall_clock(),
+        clock,
     })?;
 
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
@@ -194,6 +211,7 @@ async fn run(
         },
         control,
         vitals: Vitals::start(),
+        storage,
         data,
         panel: mock.map(|m| m.panel),
         mock_screen,

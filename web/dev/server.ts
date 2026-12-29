@@ -147,6 +147,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
         uptime_s: Math.round((Date.now() - machine.startedAt) / 1000) + 93_600,
         temperature_c: 51.2,
         power_warning: false,
+        power_safe: true,
         free_bytes: 48_300_000_000,
         link_errors: 2,
         camera_restarts: 0,

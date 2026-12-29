@@ -8,17 +8,17 @@ use axum::extract::{DefaultBodyLimit, State as Shared};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post, put};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use twist_api::{
     Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, LogLine, MockAction,
     MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading, RunDetail, RunPage, SettingDef,
     Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo,
 };
-use twist_machine::Backup;
 use twist_machine::problem::{busy, internal, problem};
 
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
 use crate::pictures::{Kind, from_files, jpeg};
+use crate::store::BackupFile;
 use crate::system::Order;
 use crate::{App, live, origin, report, screen, web};
 
@@ -244,6 +244,7 @@ fn info(app: &App) -> SystemInfo {
         uptime_s: app.vitals.uptime_s(),
         temperature_c: app.vitals.temperature_c(),
         power_warning: app.vitals.power_warning(),
+        power_safe: app.storage.power_safe,
         free_bytes: app.vitals.free_bytes(&app.data),
         link_errors: health.link_errors,
         camera_restarts: health.camera_restarts,
@@ -280,14 +281,6 @@ async fn bug_report(Shared(app): Ours) -> Answer<Response> {
         report::write(&app, &[("system.json", system), ("backup.json", backup)])
     });
     Ok(download("sirtwist-report.zip", "application/zip", bytes.await?.map_err(failed)?))
-}
-
-/// A backup of a mock would tell a real machine that it's calibrated, so the file says which it is.
-#[derive(Serialize, Deserialize)]
-struct BackupFile {
-    machine: String,
-    #[serde(flatten)]
-    backup: Backup,
 }
 
 async fn backup(Shared(app): Ours) -> Answer<Response> {

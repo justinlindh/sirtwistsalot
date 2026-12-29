@@ -1,0 +1,12 @@
+[Unit]
+Description=Data partition of Sir Twists-a-Lot
+Documentation=https://github.com/justinlindh/sirtwistsalot
+After=local-fs.target
+Before=sirtwist.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sirtwist-card start
+# The program starts afterwards in any case.
+TimeoutStartSec=15min
