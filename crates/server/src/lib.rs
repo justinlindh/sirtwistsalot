@@ -4,6 +4,7 @@ mod answer;
 mod api;
 mod clock;
 pub mod cubes;
+pub mod famous;
 pub mod hands;
 mod live;
 pub mod logs;
@@ -46,6 +47,7 @@ pub trait Panel: Send + Sync {
 pub struct App {
     pub machine: Machine,
     pub store: Arc<store::SqliteStore>,
+    pub famous: Arc<famous::Famous>,
     pub logs: logs::Logs,
     pub mode: Mode,
     pub control: Arc<dyn system::Control>,

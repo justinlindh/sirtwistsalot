@@ -65,7 +65,8 @@ fn times_and_dates_make_sense() {
         let last = e.until.as_ref().unwrap_or(&e.date);
         assert!(*last <= list.export, "{} is later than the export", e.id);
         assert!((day(last) - day(&e.date)).num_days() < 7, "{} takes too long", e.id);
-        assert!(e.results.starts_with("https://www.worldcubeassociation.org/competitions/"), "{}", e.id);
+        let results = e.results.as_deref().unwrap_or_default();
+        assert!(results.starts_with("https://www.worldcubeassociation.org/competitions/"), "{}", e.id);
         assert!(e.why.is_some() || e.record.is_some(), "{} doesn't say why it's known", e.id);
     }
 }

@@ -10,15 +10,16 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post, put};
 use serde::Deserialize;
 use twist_api::{
-    Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, LogLine, MockAction,
-    MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading, RunDetail, RunPage, SettingDef,
-    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo, Time, TimeSource,
-    TimeSummary, TimesOverview,
+    Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, FamousSolve,
+    Library, LogLine, MockAction, MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading,
+    RunDetail, RunPage, SettingDef, Settings, SettingsVersion, SolveCheck, State, Statistics,
+    StickerCorrection, SystemInfo, Time, TimeSource, TimeSummary, TimesOverview,
 };
 use twist_machine::problem::{busy, internal, problem};
 use twist_smartcube::Address;
 
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
+use crate::famous::Typed;
 use crate::pictures::{Kind, from_files, jpeg};
 use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
@@ -29,6 +30,8 @@ use crate::{App, live, origin, practice, report, screen, web};
 type Ours = Shared<Arc<App>>;
 
 const LARGEST_BODY: usize = 1024 * 1024;
+/// With as many solves of one's own as there can be.
+const LARGEST_BACKUP: usize = 8 * LARGEST_BODY;
 
 pub fn router(app: Arc<App>) -> Router {
     let mut api = Router::new()
@@ -65,16 +68,21 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sessions/{id}", put(rename_session).delete(delete_session))
         .route("/sessions/{id}/restore", post(restore_session))
         .route("/sessions/{id}/choose", post(choose_session))
+        .route("/famous", get(library).post(add_solve))
+        .route("/famous/check", post(check_solve))
+        .route("/famous/{id}", get(famous_solve).delete(delete_solve))
+        .route("/famous/{id}/restore", post(restore_solve))
         .route("/system", get(system))
         .route("/system/log", get(log))
         .route("/system/report", get(bug_report))
-        .route("/system/backup", get(backup).post(restore))
+        .route("/system/backup", get(backup).post(restore).layer(DefaultBodyLimit::max(LARGEST_BACKUP)))
         .route("/system/{order}", post(order));
     if app.panel.is_some() {
         api = api
             .route("/mock", get(mock_state))
             .route("/mock/scenarios", get(mock_scenarios))
-            .route("/mock/actions", post(mock_act));
+            .route("/mock/actions", post(mock_act))
+            .route("/mock/famous", post(look_for_solves));
     }
     if app.mock_screen.is_some() {
         api = api.route("/mock/screen", get(screen::socket::connect));
@@ -297,7 +305,7 @@ async fn times_of_case(
 }
 
 #[derive(Deserialize)]
-struct Typed {
+struct TypedTime {
     ms: u32,
     scramble: Option<String>,
 }
@@ -305,7 +313,7 @@ struct Typed {
 const LONGEST_SCRAMBLE: usize = 500;
 
 /// Keeps a time that somebody has typed in.
-async fn type_time(Shared(app): Ours, Body(typed): Body<Typed>) -> Answer<Json<Time>> {
+async fn type_time(Shared(app): Ours, Body(typed): Body<TypedTime>) -> Answer<Json<Time>> {
     if !(1..=3_600_000).contains(&typed.ms) {
         return Err(problem("bad_request", "That time can't be right.", "Use one of up to an hour.").into());
     }
@@ -376,6 +384,33 @@ async fn rename_session(Shared(app): Ours, At(id): At<i64>, Body(new): Body<NewN
     changed("session", blocking(move || app.store.rename_session(id, &name)).await??)
 }
 
+// The library of famous solves.
+
+async fn library(Shared(app): Ours) -> Answer<Json<Library>> {
+    Ok(Json(blocking(move || app.famous.library()).await??))
+}
+
+async fn famous_solve(Shared(app): Ours, At(id): At<String>) -> Answer<Json<FamousSolve>> {
+    blocking(move || app.famous.one(&id)).await??.map(Json).ok_or_else(|| Refusal::not_found("solve"))
+}
+
+async fn check_solve(Body(typed): Body<Typed>) -> Json<SolveCheck> {
+    Json(typed.check())
+}
+
+/// Answers with the id of the new one.
+async fn add_solve(Shared(app): Ours, Body(typed): Body<Typed>) -> Answer<Json<String>> {
+    Ok(Json(blocking(move || app.famous.add(typed)).await???))
+}
+
+async fn delete_solve(Shared(app): Ours, At(id): At<String>) -> Answer<StatusCode> {
+    changed("solve of your own", blocking(move || app.famous.keep(&id, false)).await??)
+}
+
+async fn restore_solve(Shared(app): Ours, At(id): At<String>) -> Answer<StatusCode> {
+    changed("solve of your own", blocking(move || app.famous.keep(&id, true)).await??)
+}
+
 // System.
 
 fn info(app: &App) -> SystemInfo {
@@ -413,7 +448,7 @@ fn download(name: &str, kind: &'static str, bytes: Vec<u8>) -> Response {
 }
 
 fn failed(e: impl std::fmt::Display) -> Refusal {
-    tracing::error!("making a download failed: {e}");
+    tracing::error!("answering the page failed: {e}");
     internal().into()
 }
 
@@ -427,7 +462,9 @@ async fn bug_report(Shared(app): Ours) -> Answer<Response> {
 }
 
 async fn backup(Shared(app): Ours) -> Answer<Response> {
-    let file = BackupFile { machine: app.store.mode().into(), backup: app.machine.backup().await? };
+    let (machine, backup) = (app.store.mode().into(), app.machine.backup().await?);
+    let own_solves = blocking(move || app.famous.own()).await??;
+    let file = BackupFile { machine, backup, own_solves };
     let bytes = serde_json::to_vec_pretty(&file).map_err(failed)?;
     Ok(download("sirtwist-backup.json", "application/json", bytes))
 }
@@ -445,7 +482,9 @@ async fn restore(Shared(app): Ours, Body(file): Body<serde_json::Value>) -> Answ
         let message = format!("That backup is from a machine with {}.", file.machine);
         return Err(problem("wrong_backup", message, "Choose a backup of this machine.").into());
     }
-    Ok(Json(app.machine.restore(file.backup).await?))
+    let settings = app.machine.restore(file.backup).await?;
+    blocking(move || app.famous.restore(file.own_solves)).await??;
+    Ok(Json(settings))
 }
 
 async fn order(Shared(app): Ours, At(order): At<Order>) -> Answer<StatusCode> {
@@ -471,6 +510,12 @@ async fn mock_state(Shared(app): Ours) -> Answer<Json<MockState>> {
 
 async fn mock_scenarios(Shared(app): Ours) -> Answer<Json<Vec<MockScenario>>> {
     Ok(Json(panel(&app)?.scenarios()))
+}
+
+/// Something new has come.
+async fn look_for_solves(Shared(app): Ours) -> Answer<StatusCode> {
+    app.famous.look_for_news().await.map_err(failed)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn mock_act(Shared(app): Ours, Body(action): Body<MockAction>) -> Answer<StatusCode> {

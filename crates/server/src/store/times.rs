@@ -95,10 +95,10 @@ fn word<T: DeserializeOwned>(text: String) -> rusqlite::Result<T> {
     from_json(&format!("\"{text}\""))
 }
 
-const TIME: &str =
+pub(super) const TIME: &str =
     "id, at, ms, session, source, scramble, practiced, splits, turns, penalty, player, machine_ms";
 
-fn time(row: &Row) -> rusqlite::Result<Time> {
+pub(super) fn time(row: &Row) -> rusqlite::Result<Time> {
     let penalty: Option<String> = row.get(9)?;
     Ok(Time {
         id: row.get(0)?,

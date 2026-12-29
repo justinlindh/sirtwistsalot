@@ -131,7 +131,8 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     /// The page with the results of the competition.
-    pub results: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results: Option<String>,
     /// A page about this solve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
@@ -144,13 +145,21 @@ pub struct Entry {
     pub turns_by: Option<String>,
 }
 
+/// Characters that aren't seen, or that change how the text around them is shown.
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
 /// Text for one line, that can't change how anything around it is shown.
-pub fn is_plain(text: &str, longest: usize) -> bool {
-    let hidden = |c: char| {
-        c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-    };
+fn is_plain(text: &str, longest: usize) -> bool {
     !text.is_empty() && text.trim() == text && text.chars().count() <= longest && !text.contains(hidden)
+}
+
+/// Makes such text out of what somebody typed.
+pub fn tidy(text: &str) -> String {
+    let words = text.split_whitespace().map(|w| w.replace(hidden, "")).filter(|w| !w.is_empty());
+    words.collect::<Vec<_>>().join(" ")
 }
 
 fn is_day(text: &str) -> bool {
@@ -195,7 +204,7 @@ impl Entry {
             (average.is_none() || (self.of_average, self.attempt) == (None, None), "the average"),
             (self.first_under.is_none_or(|s| self.time.0 < s.saturating_mul(100)), "what it was first under"),
             (plain(&self.why, LONGEST_WHY), "why it's known"),
-            (is_link(&self.results), "the page with the results"),
+            (self.results.as_ref().is_none_or(|l| is_link(l)), "the page with the results"),
             (self.link.as_ref().is_none_or(|l| is_link(l)), "the link"),
             (average.is_none() || self.scramble.is_none(), "the scramble of an average"),
             (self.scramble.as_deref().is_none_or(|s| check::scrambled(s).is_ok()), "the scramble"),
@@ -374,6 +383,15 @@ mod tests {
             assert!(matches!(List::read(text), Err(Unusable::Broken(_))), "{text}");
         }
         assert!(List::read(&file(vec![]).to_string()).unwrap().solves.is_empty());
+    }
+
+    #[test]
+    fn typed_text_is_tidied() {
+        for (typed, tidied) in
+            [("  Made-up\n Molly ", "Made-up Molly"), ("a\u{202e}b\u{200b}", "ab"), ("a \u{feff} b\t", "a b")]
+        {
+            assert_eq!(tidy(typed), tidied);
+        }
     }
 
     #[test]

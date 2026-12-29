@@ -43,7 +43,7 @@ pub enum Wrong {
     Turns(NotationError),
     #[error("Those are too many turns.")]
     LongTurns,
-    #[error("Not solved: {0} pieces are wrong at the end. Is a turn missing?")]
+    #[error("Not solved: {0} pieces are wrong at the end. A turn may be missing.")]
     Unsolved(usize),
 }
 
@@ -147,7 +147,7 @@ mod tests {
             ("R", "", "Now the turns.", None),
             ("R", "x2 y", "Now the turns.", None),
             ("R", "R' (U", "In the turns: This bracket is never closed.", Some(3)),
-            ("R", "R", "Not solved: 8 pieces are wrong at the end. Is a turn missing?", None),
+            ("R", "R", "Not solved: 8 pieces are wrong at the end. A turn may be missing.", None),
             ("R", "(x)301 R'", "Those are too many turns.", None),
             ("(R U)200", "R", "That scramble is too long.", None),
         ] {

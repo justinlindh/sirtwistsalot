@@ -89,6 +89,8 @@ A file from an earlier version may have no `SCREEN` line. Add it to use the real
 > [!NOTE]
 > This version has no program for the Pico and no support for the real cameras. With `real`, it only writes that to the log, and there is no web page until you change it back to `mock`.
 
+`FAMOUS_UPDATES=off` in the same file stops the machine from fetching new famous solves. Nothing else is fetched by the program itself.
+
 Each combination has its own settings and history in `/var/lib/sirtwist`, so nothing learned from the mock reaches the real machine.
 
 ## Remove
