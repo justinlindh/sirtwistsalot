@@ -188,6 +188,7 @@ export const client = {
 
   wifi: () => get<Wifi>('/api/wifi', 3000),
   joinWifi: (wish: WifiJoin) => post('/api/wifi/join', wish),
+  useOwnWifi: () => post('/api/wifi/own'),
   forgetWifi: (name: string) => post('/api/wifi/forget', { name }),
 
   scenarios: () => get<MockScenario[]>('/api/mock/scenarios'),

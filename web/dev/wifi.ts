@@ -28,7 +28,7 @@ export class StandInWifi {
     failed: null,
     url: 'http://sirtwist.local',
     ip: '192.168.1.23',
-    own: 'Sir Twists-a-Lot',
+    own: { name: 'Sir Twists-a-Lot', password: 'hq7mkx3fwp', code: 'WIFI:T:WPA;S:Sir Twists-a-Lot;P:hq7mkx3fwp;;', chosen: false },
   };
   private readonly later: (ms: number, f: () => void) => void;
   private away = false;
@@ -43,6 +43,7 @@ export class StandInWifi {
   }
 
   private rest(): WifiNow {
+    if (this.state.own.chosen) return { kind: 'own' };
     const near = this.state.known.find((k) => this.state.nearby.some((n) => n.name === k));
     return near ? { kind: 'joined', name: near, strength: this.state.nearby.find((n) => n.name === near)!.strength } : { kind: 'own' };
   }
@@ -60,7 +61,7 @@ export class StandInWifi {
       const near = this.state.nearby.find((n) => n.name === wish.name && n.name !== 'Vanishing Act');
       const known = this.state.known.includes(wish.name) && wish.password === null;
       if (near && (near.lock === 'open' || known || wish.password === PASSWORD)) {
-        this.set({ known: [wish.name, ...this.state.known.filter((k) => k !== wish.name)], ip: '192.168.7.4' });
+        this.set({ known: [wish.name, ...this.state.known.filter((k) => k !== wish.name)], ip: '192.168.7.4', own: { ...this.state.own, chosen: false } });
         this.set({ now: this.rest() });
         return;
       }
@@ -69,6 +70,13 @@ export class StandInWifi {
         : { code: 'wifi_out_of_reach', message: `"${wish.name}" is out of reach.`, fix: "Check that it's on, or move the machine closer to it." };
       this.set({ now: this.rest(), failed: { name: wish.name, problem }, ip: '192.168.1.23' });
     });
+  }
+
+  useOwn(): void {
+    const own = { ...this.state.own, chosen: true };
+    if (this.state.now.kind === 'own') return this.set({ own });
+    this.set({ now: { kind: 'joining', name: own.name }, failed: null, ip: null });
+    this.later(1500, () => this.set({ own, now: { kind: 'own' }, ip: '10.42.0.1' }));
   }
 
   forget(name: string): void {

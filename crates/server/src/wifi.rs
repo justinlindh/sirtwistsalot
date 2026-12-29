@@ -6,7 +6,7 @@ use axum::extract::{Request, State as Shared};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Json, Response};
-use twist_api::{Wifi, WifiForget, WifiJoin, WifiNow};
+use twist_api::{Wifi, WifiForget, WifiJoin, WifiNow, WifiOwn};
 use twist_wifi::{Keeper, OWN_NAME, Password, Wish};
 
 use crate::App;
@@ -31,7 +31,12 @@ fn describe(app: &App, keeper: &Keeper) -> Wifi {
         failed: status.failed,
         url: app.url.clone(),
         ip: status.ip,
-        own: OWN_NAME.into(),
+        own: WifiOwn {
+            name: OWN_NAME.into(),
+            code: status.own.as_ref().map(|own| own.joining_code()),
+            password: status.own.map(|own| own.password.0),
+            chosen: status.own_chosen,
+        },
     }
 }
 
@@ -46,6 +51,12 @@ pub async fn show(Shared(app): Ours) -> Answer<Json<Wifi>> {
 pub async fn join(Shared(app): Ours, Body(wanted): Body<WifiJoin>) -> Answer<StatusCode> {
     let password = wanted.password.filter(|p| !p.is_empty()).map(Password);
     keeper(&app)?.join(Wish { name: wanted.name, password, hidden: wanted.hidden }).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Answers like [`join`].
+pub async fn use_own(Shared(app): Ours) -> Answer<StatusCode> {
+    keeper(&app)?.use_own().await?;
     Ok(StatusCode::ACCEPTED)
 }
 

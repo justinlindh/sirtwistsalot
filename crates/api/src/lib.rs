@@ -1020,7 +1020,8 @@ api! {
         pub updating: Option<f32>,
     }
 
-    /// The machine's Wi-Fi. Passwords never leave the machine, so none is in here.
+    /// The machine's Wi-Fi. No password leaves the machine but that of its own network, which is there to be
+    /// shown.
     pub struct Wifi {
         pub now: WifiNow,
         /// A network cable connects the machine.
@@ -1036,8 +1037,18 @@ api! {
         pub url: String,
         /// The machine's address in the present network.
         pub ip: Option<String>,
-        /// The name of the network that the machine opens itself when it finds none that it knows.
-        pub own: String,
+        pub own: WifiOwn,
+    }
+
+    /// The network that the machine opens itself, when it finds none that it knows or when somebody wants it.
+    pub struct WifiOwn {
+        pub name: String,
+        /// `None` until it's known, shortly after the start.
+        pub password: Option<String>,
+        /// The text of a QR code that lets a phone join.
+        pub code: Option<String>,
+        /// Somebody wants it here, so it stays until somebody chooses another one.
+        pub chosen: bool,
     }
 
     #[serde(tag = "kind", rename_all = "snake_case")]

@@ -84,6 +84,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/famous/{id}/restore", post(restore_solve))
         .route("/wifi", get(wifi::show))
         .route("/wifi/join", post(wifi::join))
+        .route("/wifi/own", post(wifi::use_own))
         .route("/wifi/forget", post(wifi::forget))
         .route("/system", get(system))
         .route("/system/log", get(log))

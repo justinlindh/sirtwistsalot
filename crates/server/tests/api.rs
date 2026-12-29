@@ -1196,6 +1196,11 @@ async fn joining_a_wifi_from_the_page() {
     assert_problem(&answer, StatusCode::CONFLICT, "wifi_in_use");
     assert_eq!(site.post("/wifi/forget", forget("Grandma")).await.0, StatusCode::NO_CONTENT);
     assert_eq!(site.get("/wifi").await["known"], json!(["Neighbor's Wi-Fi", "Twist Home"]));
+
+    assert_eq!(site.post("/wifi/own", Value::Null).await.0, StatusCode::ACCEPTED);
+    wait(5000).await;
+    let now = site.get("/wifi").await;
+    assert_eq!((&now["now"], &now["own"]["chosen"]), (&json!({"kind": "own"}), &json!(true)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1220,7 +1225,11 @@ async fn wifi_passwords_go_nowhere() {
         said += &site.get("/wifi").await.to_string();
     }
     assert_eq!(site.get("/wifi").await["now"]["name"], "Cube Shop");
+    // Only that of its own network is there to be shown, and only here.
     let own = air.card().own_password.expect("it had a network of its own");
+    assert_eq!(site.get("/wifi").await["own"]["password"], own);
+    assert!(site.get("/wifi").await["own"]["code"].as_str().unwrap().contains(&own));
+    said = said.replace(&own, "");
     said += &serde_json::to_string(&site.logs.recent()).unwrap();
     for path in ["/state", "/system", "/system/log", "/runs"] {
         said += &site.get(path).await.to_string();

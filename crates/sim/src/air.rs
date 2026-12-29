@@ -70,6 +70,7 @@ pub struct Card {
     /// Names and passwords, the latest choice first.
     pub known: Vec<(String, Option<String>)>,
     pub own_password: Option<String>,
+    pub own_chosen: bool,
 }
 
 struct Air {
@@ -97,7 +98,11 @@ impl MockAir {
     /// At home, in a network that it knows.
     pub fn new(world: SharedWorld) -> Self {
         let saved = |name: &str| (name.to_owned(), Some(PASSWORD.to_owned()));
-        let card = Card { known: vec![saved("Twist Home"), saved("Grandma")], own_password: None };
+        let card = Card {
+            known: vec![saved("Twist Home"), saved("Grandma")],
+            own_password: None,
+            own_chosen: false,
+        };
         let air = MockAir::switched_on(world, card);
         air.air().link = Link::Joined("Twist Home".into());
         air
@@ -193,6 +198,10 @@ impl Air {
         if self.lazy || self.link != Link::Nothing || self.since.elapsed() < BY_ITSELF {
             return;
         }
+        if self.card.own_chosen {
+            self.link = Link::Own;
+            return;
+        }
         let fits = |(name, password): &&(String, Option<String>)| {
             self.find(name).is_some_and(|n| {
                 n.trouble.is_none() && (n.lock == WifiLock::Open || password.as_deref() == Some(PASSWORD))
@@ -233,6 +242,7 @@ impl Radio for MockAir {
             heard: air.here.iter().filter(|n| !n.hidden && !own).map(heard).collect(),
             known: air.card.known.iter().map(|(name, _)| name.clone()).collect(),
             guests: air.guests,
+            own_chosen: air.card.own_chosen,
         })
     }
 
@@ -313,6 +323,11 @@ impl Radio for MockAir {
         sleep(Duration::from_millis(1500)).await;
         self.air().link = Link::Own;
         self.own().await
+    }
+
+    async fn choose_own(&self, chosen: bool) -> Result<(), RadioError> {
+        self.air().card.own_chosen = chosen;
+        Ok(())
     }
 
     async fn own(&self) -> Result<Own, RadioError> {

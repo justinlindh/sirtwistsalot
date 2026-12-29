@@ -44,8 +44,8 @@
   {#if lost && app.moving}
     <div class="lost" role="alert">
       <p>
-        <strong>The machine is changing its Wi-Fi.</strong> Put this device on "{app.moving.to}" too, then open <a href={app.moving.url}>{app.moving.url}</a>.
-        {#if app.moving.back}If the machine can't get in, it's back on "{app.moving.back}" within a minute.{/if}
+        <strong>The machine is changing its Wi-Fi.</strong> Put this device on "{app.moving.to}" too{#if app.moving.password}, with the password <strong>{app.moving.password}</strong>{/if}, then open <a href={app.moving.url}>{app.moving.url}</a>.
+        {#if app.moving.back}If that doesn't work, the machine is back on "{app.moving.back}" within a minute.{/if}
       </p>
     </div>
   {:else if lost && page !== 'wifi'}

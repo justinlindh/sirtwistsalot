@@ -28,6 +28,8 @@ export interface Notice {
 export interface Moving {
   /** The new network, and the one that the machine goes back to if that doesn't work. */
   to: string;
+  /** Of the new one, if the person at the page may not know it. */
+  password: string | null;
   back: string | null;
   url: string;
 }

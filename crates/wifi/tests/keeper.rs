@@ -58,7 +58,7 @@ impl Place {
     }
 
     async fn until_own(&self) -> Duration {
-        self.until(|s| s.now == WifiNow::Own && s.own.is_some()).await
+        self.until(|s| s.now == WifiNow::Own && s.own.is_some() && s.own_open).await
     }
 
     fn known(&self) -> Vec<String> {
@@ -157,7 +157,7 @@ async fn at_a_new_place_it_opens_its_own_network_after_a_minute() {
     assert!(p.until_own().await < secs(10));
     p.keeper.join(wish("Cube Shop", Some(PASSWORD))).await.unwrap();
     p.until_in("Cube Shop").await;
-    assert!(p.status().own.is_none());
+    assert!(!p.status().own_open);
 
     // The next time it finds that one by itself. Somewhere else, its own has the same password as before.
     let next = Place::of(p.world.clone(), MockAir::switched_on(p.world.clone(), p.air.card()));
@@ -188,7 +188,7 @@ async fn it_looks_once_more_before_it_opens_its_own() {
     p.air.networks(|all| all.push(Network::new("Twist Home", 80, WifiLock::Password)));
     let took = p.until_in("Twist Home").await;
     assert!(took < secs(15), "{took:?}");
-    assert!(p.status().own.is_none());
+    assert!(!p.status().own_open);
 }
 
 #[tokio::test(start_paused = true)]
@@ -214,7 +214,7 @@ async fn looking_for_known_ones_ends_when_somebody_chooses() {
     p.until_own().await;
     // In the middle of a look around
     p.until(|s| s.now != WifiNow::Own).await;
-    assert!(p.status().own.is_some(), "the touchscreen has to go on showing the code");
+    assert!(p.status().own_open, "the touchscreen has to go on showing the code");
     p.keeper.join(wish("Cube Shop", Some(PASSWORD))).await.unwrap();
     assert!(p.until_in("Cube Shop").await < secs(8));
 
@@ -256,6 +256,54 @@ async fn with_a_cable_it_needs_no_network_of_its_own() {
     p.until(|s| s.now == WifiNow::Alone).await;
     sleep(secs(600)).await;
     assert_ne!(p.air.link(), Link::Own);
+}
+
+/// At a competition, whose own Wi-Fi may be of no use.
+#[tokio::test(start_paused = true)]
+async fn its_own_network_stays_if_somebody_wants_it() {
+    let mut p = Place::home();
+    p.until_in("Twist Home").await;
+    p.keeper.use_own().await.unwrap();
+    assert!(matches!(p.status().now, WifiNow::Joining { .. }));
+    assert_eq!(p.keeper.use_own().await.unwrap_err().code, "busy");
+    p.until_own().await;
+    // Nobody uses it, a known one is near, and somebody plugs in a cable.
+    sleep(secs(1800)).await;
+    p.air.plug_cable(true);
+    sleep(secs(600)).await;
+    assert_eq!((p.air.link(), p.status().own_chosen), (Link::Own, true));
+
+    for _ in 0..3 {
+        p = Place::of(p.world.clone(), MockAir::switched_on(p.world.clone(), p.air.card()));
+        assert!(p.until_own().await < secs(10));
+        sleep(secs(600)).await;
+        assert_eq!(p.air.link(), Link::Own);
+    }
+
+    p.keeper.join(wish("Neighbor's Wi-Fi", Some("wrong password"))).await.unwrap();
+    p.until(|s| s.failed.is_some()).await;
+    assert!(p.until_own().await < secs(5));
+    assert!(p.status().own_chosen, "only a network that works ends it");
+    p.keeper.join(wish("Twist Home", None)).await.unwrap();
+    p.until_in("Twist Home").await;
+    p = Place::of(p.world.clone(), MockAir::switched_on(p.world.clone(), p.air.card()));
+    p.until_in("Twist Home").await;
+    sleep(secs(600)).await;
+    assert_eq!((p.air.link(), p.status().own_chosen), (Link::Joined("Twist Home".into()), false));
+}
+
+/// Somebody at a new place has seen that it opened by itself, and wants to keep it.
+#[tokio::test(start_paused = true)]
+async fn its_own_network_can_be_kept_without_interrupting_it() {
+    let p = Place::elsewhere();
+    p.until_own().await;
+    p.keeper.use_own().await.unwrap();
+    assert_eq!(p.status().now, WifiNow::Own);
+    p.until(|s| s.own_chosen).await;
+    for _ in 0..600 {
+        sleep(secs(1)).await;
+        assert_eq!(p.air.link(), Link::Own);
+    }
 }
 
 #[tokio::test(start_paused = true)]

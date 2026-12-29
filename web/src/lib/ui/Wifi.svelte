@@ -2,6 +2,7 @@
 none of the machine's business. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { encode } from 'uqr';
   import type { Wifi } from '../api/Wifi';
   import type { WifiNetwork } from '../api/WifiNetwork';
   import { client, RequestError } from '../client.ts';
@@ -31,16 +32,23 @@ none of the machine's business. -->
   const nearby = $derived(wifi?.nearby.filter((n) => n.name !== here) ?? []);
   const forgettable = $derived(wifi?.known.filter((n) => n !== here || (now.kind === 'joined' && wifi?.cable)) ?? []);
 
+  /** The code as one path, a square for each dark spot. */
+  const code = $derived.by(() => {
+    if (!wifi?.own.code) return null;
+    const { data, size } = encode(wifi.own.code, { border: 2 });
+    return { size, path: data.flatMap((row, y) => row.flatMap((dark, x) => (dark ? `M${x} ${y}h1v1h-1z` : []))).join('') };
+  });
+
   function show(next: Wifi): void {
     const failure = next.now.kind !== 'joining' && next.failed ? `${next.failed.name}\n${next.failed.problem.code}` : '';
     // The password is still there, so a slip of the finger is quickly mended.
-    if (next.failed && failure && failure !== seenFailure && open === null) {
+    if (next.failed && failure && failure !== seenFailure && open === null && next.failed.name !== next.own.name) {
       const near = next.nearby.some((n) => n.name === next.failed!.name);
       open = near ? next.failed.name : OTHER;
       if (!near) otherName = next.failed.name;
     }
     seenFailure = failure;
-    if (app.moving && next.now.kind !== 'joining' && (next.failed || (next.now.kind === 'joined' && next.now.name === app.moving.to))) app.move(null);
+    if (app.moving && next.now.kind !== 'joining' && (next.failed || (next.now.kind === 'joined' && next.now.name === app.moving.to) || next.own.chosen)) app.move(null);
     wifi = next;
   }
 
@@ -73,12 +81,28 @@ none of the machine's business. -->
   async function join(name: string, needed: boolean): Promise<void> {
     if (sending || !wifi || !name) return;
     sending = true;
-    const back = now.kind === 'joined' ? now.name : now.kind === 'own' ? wifi.own : null;
+    const back = now.kind === 'joined' ? now.name : now.kind === 'own' ? wifi.own.name : null;
     const wish = { name, password: needed && password ? password : null, hidden: open === OTHER };
     seenFailure = '';
     if (await app.act(() => client.joinWifi(wish))) {
       wifi = { ...wifi, now: { kind: 'joining', name }, failed: null };
-      if (!wifi.cable) app.move({ to: name, back, url: wifi.url });
+      if (!wifi.cable) app.move({ to: name, password: null, back, url: wifi.url });
+      open = null;
+    }
+    sending = false;
+  }
+
+  async function useOwn(): Promise<void> {
+    if (sending || !wifi) return;
+    sending = true;
+    const { own, cable, url } = wifi;
+    seenFailure = '';
+    if (await app.act(client.useOwnWifi)) {
+      if (now.kind === 'own') wifi = { ...wifi, own: { ...own, chosen: true } };
+      else {
+        if (!cable) app.move({ to: own.name, password: own.password, back: now.kind === 'joined' ? now.name : null, url });
+        wifi = { ...wifi, now: { kind: 'joining', name: own.name }, failed: null };
+      }
       open = null;
     }
     sending = false;
@@ -145,9 +169,13 @@ none of the machine's business. -->
         <p>{@render bars(now.strength)} Connected to <strong>{now.name}</strong></p>
         <p class="muted small-text">Find the machine at {wifi.url}{wifi.ip ? ` or http://${wifi.ip}` : ''}</p>
       {:else if now.kind === 'joining'}
-        <p>Connecting to <strong>{now.name}</strong>…</p>
+        <p>{now.name === wifi.own.name ? 'Opening' : 'Connecting to'} <strong>{now.name}</strong>…</p>
       {:else if now.kind === 'own'}
-        <p>The machine knows no network here, so it has opened its own, <strong>{wifi.own}</strong>. Choose the one that it should join.</p>
+        {#if wifi.own.chosen}
+          <p>The machine uses its own network, <strong>{wifi.own.name}</strong>, until you choose another one.</p>
+        {:else}
+          <p>The machine knows no network here, so it has opened its own, <strong>{wifi.own.name}</strong>. Choose the one that it should join.</p>
+        {/if}
       {:else if now.kind === 'alone'}
         <p>{wifi.cable ? 'Not connected to any Wi-Fi.' : 'Looking for a network that the machine knows.'}</p>
       {:else}
@@ -186,6 +214,29 @@ none of the machine's business. -->
             {#if open === OTHER}{@render form(otherName, true)}{/if}
           </li>
         </ul>
+      </div>
+
+      <div class="stack own">
+        <h3>Its own network</h3>
+        {#if !brief && code}
+          <div class="ticket">
+            <svg class="code" viewBox="0 0 {code.size} {code.size}" role="img" aria-label="Code for joining {wifi.own.name}" shape-rendering="crispEdges">
+              <path d={code.path} />
+            </svg>
+            <dl>
+              <dt>Name</dt>
+              <dd>{wifi.own.name}</dd>
+              <dt>Password</dt>
+              <dd class="password">{wifi.own.password}</dd>
+            </dl>
+          </div>
+        {/if}
+        {#if !wifi.own.chosen}
+          <p class="muted small-text">
+            Good where the Wi-Fi wants a login page, or keeps devices from seeing each other. {now.kind === 'own' ? 'It then stays' : 'It opens at once, and stays'} until you choose another one, also after switching off and on.
+          </p>
+          <div><button class="button" disabled={sending || joining} onclick={useOwn}>Use its own network here</button></div>
+        {/if}
       </div>
 
       {#if forgettable.length > 0 && !brief}
@@ -262,6 +313,41 @@ none of the machine's business. -->
   }
   .join p {
     overflow-wrap: anywhere;
+  }
+  .own {
+    gap: 12px;
+  }
+  .ticket {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px 20px;
+  }
+  /* Phones want it dark on light. */
+  .code {
+    flex: none;
+    width: 148px;
+    height: 148px;
+    border-radius: var(--radius);
+    background: #fff;
+  }
+  .code path {
+    fill: #000;
+  }
+  dt {
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+  dd {
+    font-weight: 600;
+  }
+  dd + dt {
+    margin-top: 8px;
+  }
+  .password {
+    font-size: 1.15rem;
+    letter-spacing: 0.04em;
+    user-select: all;
   }
   .bars {
     flex: none;

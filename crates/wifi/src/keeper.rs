@@ -73,7 +73,7 @@ const GRACE: Duration = Duration::from_secs(10);
 /// The program is often ready before the Wi-Fi is. That is worth no word.
 const SILENCE: Duration = Duration::from_secs(60);
 
-/// Everything there is to know. The passwords in here are for the touchscreen only.
+/// Everything there is to know.
 #[derive(Clone, Debug)]
 pub struct Status {
     pub now: WifiNow,
@@ -83,12 +83,17 @@ pub struct Status {
     pub nearby: Vec<WifiNetwork>,
     pub known: Vec<String>,
     pub failed: Option<WifiFailure>,
-    /// The machine's own network, while it's open, or closed only for a moment to look for others.
+    /// The machine's own network, as soon as it's known.
     pub own: Option<Own>,
+    /// It's open, or closed only for a moment to look for others.
+    pub own_open: bool,
+    /// Somebody wants it here.
+    pub own_chosen: bool,
 }
 
 enum Order {
     Join(Wish, oneshot::Sender<()>),
+    UseOwn(oneshot::Sender<()>),
     Forget(String, oneshot::Sender<Result<(), Problem>>),
 }
 
@@ -123,6 +128,8 @@ impl Keeper {
             known: Vec::new(),
             failed: None,
             own: None,
+            own_open: false,
+            own_chosen: false,
         };
         let (told, status) = watch::channel(first);
         let (orders, inbox) = mpsc::channel(1);
@@ -166,6 +173,20 @@ impl Keeper {
         let (begun, wait) = oneshot::channel();
         self.orders.try_send(Order::Join(wish, begun)).map_err(|_| words::busy())?;
         // It ends without a word if there is nothing to do.
+        let _ = wait.await;
+        Ok(())
+    }
+
+    /// Opens the machine's own network, which then stays until somebody chooses another one. Returns like
+    /// [`Keeper::join`].
+    pub async fn use_own(&self) -> Result<(), Problem> {
+        match self.status.borrow().now {
+            WifiNow::Missing => return Err(words::missing()),
+            WifiNow::Joining { .. } => return Err(words::busy()),
+            _ => {}
+        }
+        let (begun, wait) = oneshot::channel();
+        self.orders.try_send(Order::UseOwn(begun)).map_err(|_| words::busy())?;
         let _ = wait.await;
         Ok(())
     }
@@ -268,6 +289,7 @@ impl Task {
                 biased;
                 order = orders.recv() => match order {
                     Some(Order::Join(wish, begun)) => self.change(wish, begun).await,
+                    Some(Order::UseOwn(begun)) => self.use_own(begun).await,
                     Some(Order::Forget(name, reply)) => {
                         let result = self.radio.forget(&name).await.map_err(|e| {
                             tracing::warn!("a network couldn't be forgotten: {e}");
@@ -298,7 +320,7 @@ impl Task {
         self.alone_since = None;
         self.opened = Instant::now();
         let ip = own.ip.map(|ip| ip.to_string());
-        self.told.send_modify(|s| (s.now, s.ip, s.own) = (WifiNow::Own, ip, Some(own)));
+        self.told.send_modify(|s| (s.now, s.ip, s.own, s.own_open) = (WifiNow::Own, ip, Some(own), true));
     }
 
     /// Finds out how things are, and tells everybody.
@@ -338,9 +360,8 @@ impl Task {
                 s.nearby = list;
             }
             s.known.clone_from(&look.known);
-            if look.link != Link::Own && !self.own_closed {
-                s.own = None;
-            }
+            s.own_open = look.link == Link::Own || self.own_closed;
+            s.own_chosen = look.own_chosen;
         });
         (look.link != Link::Missing).then_some(look)
     }
@@ -350,8 +371,12 @@ impl Task {
         let calm = match self.look().await {
             Some(look) => {
                 // Its own network early, so that somebody without a touchscreen can look up the password at home.
-                if !self.tidy {
-                    self.tidy = self.radio.discard().await.is_ok() && self.radio.own().await.is_ok();
+                if !self.tidy
+                    && self.radio.discard().await.is_ok()
+                    && let Ok(own) = self.radio.own().await
+                {
+                    self.told.send_modify(|s| s.own = Some(own));
+                    self.tidy = true;
                 }
                 self.decide(&look).await;
                 look.cable || matches!(look.link, Link::Joined(_))
@@ -366,6 +391,14 @@ impl Task {
     }
 
     async fn decide(&mut self, look: &Look) {
+        if look.own_chosen {
+            // After it couldn't be opened, not again at once.
+            let wait = self.alone_since.is_some_and(|at| at.elapsed() < self.times.nothing_known);
+            if look.link != Link::Own && !wait {
+                self.open().await;
+            }
+            return;
+        }
         if look.cable || matches!(look.link, Link::Joined(_)) {
             self.alone_since = None;
             if look.link == Link::Own {
@@ -381,10 +414,6 @@ impl Task {
             return;
         }
         if look.link == Link::Own {
-            // Known to be open, but the password isn't, after the program was restarted.
-            if self.told.borrow().own.is_none() {
-                self.open().await;
-            }
             let used = self.since(|v| v.used);
             let nobody = (look.guests == 0 && used >= QUIET) || used >= self.times.idle;
             if !look.known.is_empty() && nobody && self.opened.elapsed() >= self.times.again {
@@ -406,19 +435,21 @@ impl Task {
         }
     }
 
-    async fn open(&mut self) {
+    async fn open(&mut self) -> bool {
         match self.radio.open().await {
             Ok(own) => {
-                if self.told.borrow().own.is_none() {
-                    tracing::info!("The machine is in no known Wi-Fi, so it has opened its own.");
+                if !self.told.borrow().own_open {
+                    tracing::info!("The machine has opened its own Wi-Fi.");
                 }
                 self.opened(own);
+                true
             }
             Err(e) => {
                 tracing::warn!("the machine's own Wi-Fi couldn't be opened: {e}");
                 // Not again at once.
                 self.alone_since = Some(Instant::now());
                 self.own_closed = false;
+                false
             }
         }
     }
@@ -463,6 +494,35 @@ impl Task {
         self.open().await;
     }
 
+    async fn choose_own(&self, chosen: bool) {
+        if let Err(e) = self.radio.choose_own(chosen).await {
+            tracing::warn!("the choice of the machine's own Wi-Fi couldn't be saved: {e}");
+        }
+    }
+
+    /// Somebody wants the machine's own network here.
+    async fn use_own(&mut self, begun: oneshot::Sender<()>) {
+        let Some(look) = self.look().await else { return };
+        self.told.send_modify(|s| s.failed = None);
+        if look.link != Link::Own {
+            self.joining(OWN_NAME);
+        }
+        let _ = begun.send(());
+        self.choose_own(true).await;
+        if look.link != Link::Own {
+            sleep(self.times.farewell).await;
+            if !self.open().await {
+                self.choose_own(false).await;
+                self.tell_failure(OWN_NAME, words::own_failed());
+                if let Link::Joined(name) = &look.link {
+                    self.joining(name);
+                    self.try_known(name).await;
+                }
+            }
+        }
+        self.look().await;
+    }
+
     /// Somebody wants another network. If that doesn't work, everything is as before.
     async fn change(&mut self, wish: Wish, begun: oneshot::Sender<()>) {
         let Some(look) = self.look().await else {
@@ -492,6 +552,9 @@ impl Task {
                     tracing::warn!("a Wi-Fi couldn't be saved: {e}");
                     self.tell_failure(&wish.name, words::not_kept(&wish.name));
                 }
+                if look.own_chosen {
+                    self.choose_own(false).await;
+                }
             }
             Err(why) => {
                 tracing::info!("Joining a Wi-Fi failed: {why}. Going back.");
@@ -504,7 +567,7 @@ impl Task {
                         self.joining(&name);
                         self.try_known(&name).await;
                     }
-                    Back::Own => self.open().await,
+                    Back::Own => drop(self.open().await),
                     Back::Nowhere => {}
                 }
             }

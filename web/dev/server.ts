@@ -250,6 +250,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
 
     if (is('GET', '/api/wifi')) return json(res, machine.wifi.state);
     if (is('POST', '/api/wifi/join')) return done(res, () => machine.wifi.join(body), await read(req));
+    if (is('POST', '/api/wifi/own')) return done(res, () => machine.wifi.useOwn());
     if (is('POST', '/api/wifi/forget')) return done(res, () => machine.wifi.forget(body.name), await read(req));
 
     if (is('GET', '/api/mock/scenarios')) return json(res, SCENARIOS);

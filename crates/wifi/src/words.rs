@@ -31,6 +31,14 @@ pub fn failed(name: &str, why: JoinError) -> Problem {
     }
 }
 
+pub fn own_failed() -> Problem {
+    problem(
+        "wifi_own_failed",
+        "The machine couldn't open its own network.",
+        "Try again, or switch it off and on.",
+    )
+}
+
 pub fn not_kept(name: &str) -> Problem {
     problem(
         "wifi_not_kept",

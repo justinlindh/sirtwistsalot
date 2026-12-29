@@ -28,7 +28,9 @@ const OWN_ID: &str = "7c1f0a52-3d0e-4c5b-9a86-54776973747a";
 pub const OWN_IP: Ipv4Addr = Ipv4Addr::new(10, 42, 0, 1);
 /// Tells a network that was only tried from one that somebody else has added for a while.
 const TRIAL: &str = "sirtwist.trial";
-const HIGHEST_PRIORITY: i32 = 999;
+/// Of the machine's own network, if it was chosen. NetworkManager knows no higher one.
+const OWN_PRIORITY: i32 = 999;
+const HIGHEST_PRIORITY: i32 = OWN_PRIORITY - 1;
 const ANSWER: Duration = Duration::from_secs(20);
 
 // Numbers from NetworkManager's D-Bus documentation.
@@ -158,6 +160,7 @@ struct Seen {
     /// The latest choice first.
     saved: Vec<Saved>,
     own: Option<OwnedObjectPath>,
+    own_chosen: bool,
 }
 
 pub struct NetworkManager {
@@ -304,6 +307,8 @@ impl NetworkManager {
                 let text = |section: &str, name| settings.get(section).and_then(|s| get::<String>(s, name));
                 if text("connection", "uuid").as_deref() == Some(OWN_ID) {
                     seen.own = Some(path.clone());
+                    // NetworkManager leaves the default out, which is true.
+                    seen.own_chosen = get(&settings["connection"], "autoconnect").unwrap_or(true);
                     continue;
                 }
                 let Some(wifi) = settings.get("802-11-wireless") else { continue };
@@ -454,7 +459,7 @@ impl NetworkManager {
                     ("id", Value::from(OWN_NAME)),
                     ("uuid", Value::from(OWN_ID)),
                     ("type", Value::from("802-11-wireless")),
-                    // Only the program decides when it opens.
+                    // Only if somebody chooses it, NetworkManager opens it by itself.
                     ("autoconnect", Value::from(false)),
                 ]),
             ),
@@ -525,6 +530,7 @@ impl Radio for NetworkManager {
             ip: seen.cable.flatten(),
             known: seen.saved.iter().filter(|s| !s.trial).map(|s| s.name.clone()).collect(),
             heard: seen.heard,
+            own_chosen: seen.own_chosen,
             ..Look::default()
         };
         // The same name again would come from older profiles.
@@ -653,6 +659,20 @@ impl Radio for NetworkManager {
 
     async fn own(&self) -> Result<Own, RadioError> {
         Ok(own(self.own_profile().await?.1))
+    }
+
+    async fn choose_own(&self, chosen: bool) -> Result<(), RadioError> {
+        let (path, _) = self.own_profile().await?;
+        let profile = self.profile(&path).await?;
+        let mut settings = profile.get_settings().await?;
+        if let Some(connection) = settings.get_mut("connection") {
+            connection.insert("autoconnect".into(), chosen.into());
+            connection.insert("autoconnect-priority".into(), if chosen { OWN_PRIORITY } else { 0 }.into());
+        }
+        // The password isn't in the settings. NetworkManager keeps the one that it has.
+        profile.update2(&settings, TO_DISK | NO_REAPPLY, HashMap::new()).await?;
+        settle().await;
+        Ok(())
     }
 
     async fn open(&self) -> Result<Own, RadioError> {

@@ -2,9 +2,11 @@
 import type { WifiFailure } from "./WifiFailure";
 import type { WifiNetwork } from "./WifiNetwork";
 import type { WifiNow } from "./WifiNow";
+import type { WifiOwn } from "./WifiOwn";
 
 /**
- * The machine's Wi-Fi. Passwords never leave the machine, so none is in here.
+ * The machine's Wi-Fi. No password leaves the machine but that of its own network, which is there to be
+ * shown.
  */
 export type Wifi = { now: WifiNow, 
 /**
@@ -31,8 +33,4 @@ url: string,
 /**
  * The machine's address in the present network.
  */
-ip: string | null, 
-/**
- * The name of the network that the machine opens itself when it finds none that it knows.
- */
-own: string, };
+ip: string | null, own: WifiOwn, };

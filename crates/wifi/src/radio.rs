@@ -71,6 +71,8 @@ pub struct Look {
     pub known: Vec<String>,
     /// Devices in the machine's own network.
     pub guests: usize,
+    /// The machine's own network was chosen, and comes before all others.
+    pub own_chosen: bool,
 }
 
 /// The network that the machine opens itself.
@@ -139,6 +141,10 @@ pub trait Radio: Send + Sync {
 
     /// The machine's own network. Its password is made and saved the first time, and stays the same.
     async fn own(&self) -> Result<Own, RadioError>;
+
+    /// Puts the machine's own network before all others, or behind them. It's on the memory card when this
+    /// returns.
+    async fn choose_own(&self, chosen: bool) -> Result<(), RadioError>;
 
     /// Opens the machine's own network.
     async fn open(&self) -> Result<Own, RadioError>;

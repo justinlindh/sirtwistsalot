@@ -50,7 +50,9 @@ The installation makes partitions 3 and 4 by taking a quarter of the card from p
 
 Choose it on the System page. It's kept at once, and the machine goes back to the old one if the new one doesn't work.
 
-At a place where the machine knows no network, it opens its own after about a minute: "Sir Twists-a-Lot", with a password that the touchscreen shows. Join it with a phone, and the page to choose a network comes up. Without a touchscreen, read the password beforehand with `sudo nmcli --show-secrets connection show "Sir Twists-a-Lot" | grep psk:`. It stays the same. Or plug in a network cable.
+At a place where the machine knows no network, it opens its own after about a minute: "Sir Twists-a-Lot", with a password that the touchscreen shows. Join it with a phone, and the page to choose a network comes up. The System page shows the password and its QR code too, and it stays the same, so without a touchscreen note it at home. Or plug in a network cable.
+
+Where the Wi-Fi wants a login page or keeps devices from seeing each other, as at many competitions, press *Use its own network here* on the System page. It then stays with its own network, also after switching off and on, until you choose another one.
 
 `nmcli` and `nmtui` on the Pi work too, and what they change lasts.
 

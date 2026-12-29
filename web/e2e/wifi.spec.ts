@@ -83,6 +83,31 @@ test('a phone in its own network sees the Wi-Fi and nothing else', async ({ page
   await expect(page.getByText('Connected to Cube Shop')).toBeVisible();
 });
 
+test('its own network can be used on purpose, and shows how to join it', async ({ page, standIn }) => {
+  await open(page, 'System');
+  await expect(page.getByText('hq7mkx3fwp')).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Code for joining Sir Twists-a-Lot' })).toBeVisible();
+  await page.getByRole('button', { name: 'Use its own network here' }).click();
+  await expect(page.getByText('Opening Sir Twists-a-Lot')).toBeVisible();
+  standIn.setDown(true);
+  await expect(page.getByRole('alert')).toContainText('Put this device on "Sir Twists-a-Lot" too, with the password hq7mkx3fwp, then open');
+  standIn.setDown(false);
+  await expect(page.getByText('uses its own network, Sir Twists-a-Lot, until you choose another one')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use its own network here' })).toHaveCount(0);
+  await page.getByRole('button', { name: /Twist Home.*known/ }).click();
+  await page.getByRole('button', { name: 'Connect' }).click();
+  await expect(page.getByText('Connected to Twist Home')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use its own network here' })).toBeVisible();
+});
+
+test('a phone in its own network can stay there', async ({ page, standIn }) => {
+  standIn.machine.mock({ kind: 'carry', away: true });
+  await page.goto(`${standIn.url}/#/wifi`);
+  await page.getByRole('button', { name: 'Use its own network here' }).click();
+  await expect(page.getByText(/uses its own network/)).toBeVisible();
+  expect(standIn.machine.wifi.state.own.chosen).toBe(true);
+});
+
 test('nothing about Wi-Fi where the machine has none to look after', async ({ page }) => {
   await page.route('**/api/wifi', (route) =>
     route.fulfill({ status: 404, json: { code: 'not_found', message: 'There is no such address.', fix: 'Reload the page.' } }),

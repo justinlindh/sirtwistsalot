@@ -60,7 +60,7 @@ class Machine:
         # The newest first, or the machine would take an older one before that is there.
         for radio, network in reversed(self.air.items()):
             self.neighborhood("on", radio, *network)
-        if self.air:
+        if self.air and not self.wifi()["own"]["chosen"]:
             # In the emulator the neighborhood comes so late that the machine may have opened its own.
             self.root(f"nmcli connection down \"{OWN}\"", check=False)
         return self
@@ -220,7 +220,6 @@ def check_own_network(m):
     say(f"Its own network opened {began + took:.0f} s after the program's start")
     password = m.own_password()
     assert re.fullmatch("[a-z2-9]{10}", password), password
-    assert password not in json.dumps(now)
 
     def join_as_phone():
         m.neighborhood("phone", 3, OWN, password)
@@ -259,6 +258,28 @@ def check_late_router(m):
     m.root("for i in {1..500}; do nmcli -t -f NAME con show --active | grep -qx \"New place\" && exit 0; sleep 1; done; exit 1")
     say(f"A router that started late was found after {time.time() - began:.0f} s")
     m.until_in("New place")
+
+
+def check_chosen(m):
+    """Its own network on purpose, though a known one is near."""
+    m.air = {1: ("Home", "home-password")}
+    m.restart()
+    m.until_in("Home")
+    m.pi.api("/api/wifi/own", {})
+    m.until(lambda w: w["now"]["kind"] == "own" and w["own"]["chosen"])
+    assert m.wifi()["own"]["password"] == m.own_password()
+    for _ in range(2):
+        m.restart()
+        now, took = m.until(lambda w: w["now"]["kind"] == "own")
+        assert now["own"]["chosen"]
+        time.sleep(90)
+        assert m.wifi()["now"]["kind"] == "own"
+    say(f"Chosen on purpose, its own network is back after a restart, after {took:.0f} s")
+    m.join("Home")
+    m.until_in("Home")
+    m.restart()
+    m.until_in("Home")
+    assert not m.wifi()["own"]["chosen"]
 
 
 def check_cable(m):
@@ -317,7 +338,7 @@ def check_secrets(m):
 
 
 CHECKS = [check_take_over, check_rights, check_going_back, check_secrets, check_kinds, check_lasting,
-          check_own_network, check_late_router, check_cable, check_lost_data]
+          check_own_network, check_late_router, check_chosen, check_cable, check_lost_data]
 
 
 def story(first=0):

@@ -187,6 +187,18 @@ const SHOTS: Shot[] = [
     await open('#/system')(page);
     await page.getByRole('button', { name: 'Another network' }).click();
   }],
+  ['wifi-chosen', {}, async (page) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: 'Use its own network here' }).click();
+    await page.getByText(/uses its own network/).waitFor();
+  }],
+  ['wifi-chosen-lost', {}, async (page, s) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: 'Use its own network here' }).click();
+    await page.getByText('Opening').waitFor();
+    s.setDown(true);
+    await page.getByText('is changing its Wi-Fi').waitFor();
+  }],
   ['wifi-cable', {}, async (page, s) => {
     s.machine.wifi.state = { ...s.machine.wifi.state, cable: true, now: { kind: 'alone' } };
     await open('#/system')(page);
