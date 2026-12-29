@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use twist_api::{
-    Action, Outcome, Problem, Reading, RunDetail, RunPage, RunSummary, Settings, SettingsVersion, StageTimes,
-    Statistics,
+    Action, Outcome, PracticeChoice, Problem, Reading, RunDetail, RunPage, RunSummary, Settings,
+    SettingsVersion, StageTimes, Statistics,
 };
 use twist_machine::calibration::CalibrationData;
 use twist_machine::memory::KnownCube;
@@ -174,6 +174,7 @@ fn kind(action: &Action) -> &'static str {
         Action::Pattern { .. } => "pattern",
         Action::Turns { .. } => "turns",
         Action::Endurance { .. } => "endurance",
+        Action::Practice { .. } => "practice",
     }
 }
 
@@ -470,6 +471,22 @@ impl SqliteStore {
 
     fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What was chosen last on the Practice page. Damage only loses the choice.
+    pub fn practice_choice(&self) -> PracticeChoice {
+        let stored = self
+            .db()
+            .query_row("SELECT value FROM meta WHERE key = 'practice'", [], |r| r.get::<_, String>(0))
+            .ok();
+        stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    pub fn save_practice_choice(&self, choice: &PracticeChoice) -> Result<()> {
+        self.db()
+            .execute("INSERT OR REPLACE INTO meta VALUES ('practice', ?1)", [to_json(choice)?])
+            .map(drop)
+            .map_err(failed)
     }
 
     /// Newest first. `before` is the number of the last run already known.

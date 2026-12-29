@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use twist_api::PracticeSet;
 use twist_cube::{Cube, check::Impossible, notation, notation::NotationError, patterns};
 use twist_solver::{Options, Plan, SolveError, Solver};
 use twist_types::Tips;
@@ -15,6 +16,11 @@ pub trait Planner: Send + Sync {
     fn random(&self) -> Cube;
     fn parse(&self, text: &str) -> Result<notation::Parsed, NotationError>;
     fn patterns(&self) -> Vec<patterns::Pattern>;
+    /// A random cube with one of these cases, held with the last layer on top, and the case. `None` if there
+    /// is no such case.
+    fn practice(&self, set: PracticeSet, cases: &[String]) -> Option<(Option<&'static str>, Cube)> {
+        twist_practice::deal(set, cases, &mut rand::rng())
+    }
     /// Blocks for the time in `options`.
     fn plan(&self, start: &Cube, goal: &Cube, options: &Options) -> Result<Plan, SolveError>;
 }

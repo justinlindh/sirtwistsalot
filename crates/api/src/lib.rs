@@ -125,6 +125,67 @@ api! {
         Turns { text: String },
         /// Read, solve and check in a loop. Stops at the first limit reached.
         Endurance { rounds: Option<u32>, minutes: Option<u32> },
+        /// One of these cases, or of the whole set if there are none, whatever the cube looks like now.
+        /// Everything else about the cube is random. `color` is the cross, by its usual letter, and `None`
+        /// picks one. `handover` is filled in once the run begins.
+        Practice {
+            set: PracticeSet,
+            #[serde(default)]
+            cases: Vec<String>,
+            color: Option<Face>,
+            #[serde(default)]
+            handover: Option<Handover>,
+        },
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum PracticeSet {
+        Pll,
+        Oll,
+        LastLayer,
+        F2l,
+        Cross,
+    }
+
+    /// What a run leaves for a person to go on with.
+    pub struct Handover {
+        /// Such as `PLL T`, or the name of the set if that has no cases.
+        pub case: String,
+        /// The usual way.
+        pub cube: String,
+        /// How to hold it, with the last layer on top. It's the closest to how the cube lies in the machine.
+        pub hold: Orientation,
+    }
+
+    /// One case, to choose it.
+    pub struct PracticeCase {
+        /// Such as `T` or `21`.
+        pub id: String,
+        /// Held with the last layer on top, so U is the color opposite the cross. For the first two layers,
+        /// only the cross, the pairs and the pieces of the pair in front on the right mean anything.
+        pub cube: String,
+    }
+
+    /// Everything the Practice page needs.
+    pub struct Practice {
+        pub pll: Vec<PracticeCase>,
+        pub oll: Vec<PracticeCase>,
+        pub f2l: Vec<PracticeCase>,
+        pub choice: PracticeChoice,
+    }
+
+    /// What was chosen last. It stays until somebody changes it, on whichever screen.
+    #[serde(default)]
+    #[derive(PartialEq)]
+    pub struct PracticeChoice {
+        pub set: PracticeSet,
+        /// The chosen cases of each set. None means all of them.
+        pub pll: Vec<String>,
+        pub oll: Vec<String>,
+        pub f2l: Vec<String>,
+        /// The cross, by its usual letter. `None` is a random one each time.
+        pub color: Option<Face>,
     }
 
     pub struct Plan {
@@ -762,5 +823,17 @@ api! {
         Log(LogLine),
         /// Something about times or sessions is different. Ask for them again.
         TimesChanged,
+    }
+}
+
+impl Default for PracticeChoice {
+    fn default() -> Self {
+        PracticeChoice {
+            set: PracticeSet::Pll,
+            pll: Vec::new(),
+            oll: Vec::new(),
+            f2l: Vec::new(),
+            color: Some(Face::U),
+        }
     }
 }

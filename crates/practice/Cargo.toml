@@ -1,0 +1,17 @@
+[package]
+name = "twist-practice"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+twist-api.workspace = true
+twist-cube.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -932,3 +932,30 @@ async fn page_addresses_give_the_page_with_or_without_a_build() {
     let missing = site.client.get(format!("http://{}/assets/none.js", site.address)).send().await.unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_choice_of_cases_is_kept_and_a_picked_cube_can_be_sent_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let all = site.get("/practice").await;
+    let count = |set: &str| all[set].as_array().unwrap().len();
+    assert_eq!((count("pll"), count("oll"), count("f2l")), (21, 57, 41));
+    assert_eq!((&all["choice"]["set"], &all["choice"]["color"]), (&json!("pll"), &json!("U")));
+
+    let wanted = json!({ "set": "oll", "pll": ["T", "none"], "oll": ["21"], "f2l": [], "color": null });
+    let (status, kept) = site.send(Method::PUT, "/practice/choice", Some(wanted)).await;
+    assert_eq!((status, &kept["pll"]), (StatusCode::OK, &json!(["T"])));
+    drop(site);
+    let site = Site::new(folder.path()).await;
+    assert_eq!(site.get("/practice").await["choice"], kept);
+
+    let action = |cases: Value| json!({ "kind": "practice", "set": "pll", "cases": cases, "color": "F" });
+    let (_, plan) = site.post("/actions/preview", action(json!(["T"]))).await;
+    let handover = &plan["action"]["handover"];
+    assert_eq!((&handover["case"], &handover["hold"]["up"]), (&json!("PLL T"), &json!("B")));
+    assert_eq!(handover["cube"], plan["goal"]);
+    let (_, again) = site.post("/actions/preview", plan["action"].clone()).await;
+    assert_eq!(again["goal"], plan["goal"]);
+    let (status, problem) = site.post("/actions/preview", action(json!(["21"]))).await;
+    assert_eq!((status, &problem["code"]), (StatusCode::NOT_FOUND, &json!("not_found")));
+}

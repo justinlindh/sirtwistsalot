@@ -10,6 +10,7 @@ pub mod mats;
 pub mod mock;
 mod origin;
 mod pictures;
+mod practice;
 mod real;
 mod report;
 pub mod screen;

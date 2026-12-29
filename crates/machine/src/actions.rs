@@ -1,7 +1,8 @@
 //! What each action asks for: a goal, or turns to do literally.
 
-use twist_api::{Action, Plan, Problem};
-use twist_cube::{Cube, Step, Turn, notation::Hold};
+use rand::seq::IndexedRandom;
+use twist_api::{Action, Handover, Plan, Problem};
+use twist_cube::{Cube, Face, Step, Turn, notation::Hold};
 use twist_solver::Options;
 
 use crate::brains::Planner;
@@ -110,11 +111,33 @@ pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Resu
             }
             (Action::Endurance { rounds, minutes }, Aim::Endurance { rounds, minutes })
         }
+        Action::Practice { set, cases, color, handover: Some(handover) } => {
+            let goal = cube(&handover.cube, planner)?;
+            (Action::Practice { set, cases, color, handover: Some(handover) }, Aim::Goal(goal))
+        }
+        Action::Practice { set, cases, color, handover: None } => {
+            let (case, held) = planner
+                .practice(set, &cases)
+                .ok_or_else(|| problem("not_found", "There is no such case.", "Choose the cases again."))?;
+            let hold = way.tipped_up(cross(color).opposite());
+            let goal = hold.unload(&held);
+            let handover = Handover {
+                case: twist_practice::title(set, case),
+                cube: goal.to_string(),
+                hold: hold.to_api(),
+            };
+            (Action::Practice { set, cases, color, handover: Some(handover) }, Aim::Goal(goal))
+        }
     };
     Ok(Prepared { action, aim, note })
 }
 
-fn hold_note(up: twist_cube::Face, front: twist_cube::Face) -> String {
+/// The chosen color, or any.
+fn cross(color: Option<Face>) -> Face {
+    color.or_else(|| Face::ALL.choose(&mut rand::rng()).copied()).unwrap_or(Face::U)
+}
+
+fn hold_note(up: Face, front: Face) -> String {
     format!(
         "What you typed also turns the whole cube. To see the same result, hold it with {} on top and {} in front.",
         color_name(up),
