@@ -1,6 +1,7 @@
 """Takes the machine from one Wi-Fi to another, on the real Raspberry Pi OS with simulated radios. See
 test-wifi.sh."""
 
+import base64
 import json
 import random
 import re
@@ -47,10 +48,17 @@ class Machine:
 
     def start(self):
         self.pi.start()
+        # With them open, the mock draws pictures all the time, which is too much for the emulator.
+        for part in ("lever", "lid"):
+            self.pi.until(lambda: self.pi.api("/api/mock/actions", {"kind": part, "closed": True}))
         self.pi.until_ssh()
-        self.pi.ssh("cat > /tmp/neighborhood.sh <<'END'\n" + Path("/deploy/test/wifi/neighborhood.sh").read_text() + "\nEND")
+        script = base64.b64encode(Path("/deploy/test/wifi/neighborhood.sh").read_bytes()).decode()
+        self.pi.ssh(f"echo {script} | base64 -d > /tmp/neighborhood.sh")
         for radio, network in self.air.items():
             self.neighborhood("on", radio, *network)
+        if self.air:
+            # In the emulator the neighborhood comes so late that the machine may have opened its own.
+            self.root(f"nmcli connection down \"{OWN}\"", check=False)
         return self
 
     def cut_power(self):

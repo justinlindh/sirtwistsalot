@@ -84,6 +84,7 @@ struct Air {
     guests: usize,
     cable: bool,
     own_ip: Option<IpAddr>,
+    silent: bool,
 }
 
 pub struct MockAir {
@@ -114,6 +115,7 @@ impl MockAir {
             guests: 0,
             cable: false,
             own_ip: None,
+            silent: false,
         };
         MockAir { world, air: Mutex::new(air) }
     }
@@ -145,6 +147,11 @@ impl MockAir {
     /// For tests, as if the machine could be reached in its own network.
     pub fn own_ip(&self, ip: IpAddr) {
         self.air().own_ip = Some(ip);
+    }
+
+    /// Whether whatever drives the radio has failed, or isn't there yet.
+    pub fn silent(&self, silent: bool) {
+        self.air().silent = silent;
     }
 
     pub fn guests(&self, guests: usize) {
@@ -206,6 +213,9 @@ impl Drop for Try<'_> {
 impl Radio for MockAir {
     async fn look(&self) -> Result<Look, RadioError> {
         let mut air = self.air();
+        if air.silent {
+            return Err(RadioError("no answer".into()));
+        }
         air.join_by_itself();
         let own = air.link == Link::Own;
         let heard = |n: &Network| Heard { name: n.name.clone(), strength: n.strength, lock: n.lock };

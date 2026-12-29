@@ -267,6 +267,22 @@ async fn what_can_not_work_is_refused_before_anything_changes() {
     assert_eq!(p.air.card().known[0], ("Open Sesame".into(), None));
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_radio_that_answers_late_is_no_trouble() {
+    let p = Place::home();
+    p.air.silent(true);
+    sleep(secs(50)).await;
+    assert_eq!(p.status().now, WifiNow::Alone);
+    p.air.silent(false);
+    assert!(p.until_in("Twist Home").await < secs(5));
+    p.air.silent(true);
+    let took = p.until(|s| s.now == WifiNow::Missing).await;
+    assert!((secs(55)..secs(80)).contains(&took), "{took:?}");
+    assert_eq!(p.keeper.join(wish("Open Sesame", None)).unwrap_err().code, "wifi_missing");
+    p.air.silent(false);
+    p.until_in("Twist Home").await;
+}
+
 /// Cuts the power at random moments, whatever the machine is doing.
 #[tokio::test(start_paused = true)]
 async fn a_power_cut_leaves_the_old_or_the_new() {

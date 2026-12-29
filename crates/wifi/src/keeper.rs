@@ -70,6 +70,8 @@ const WATCHED: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_secs(60);
 /// The radio should end a try by itself. This much later, it's taken to hang.
 const GRACE: Duration = Duration::from_secs(10);
+/// The program is often ready before the Wi-Fi is. That is worth no word.
+const SILENCE: Duration = Duration::from_secs(60);
 
 /// Everything there is to know. The passwords in here are for the touchscreen only.
 #[derive(Clone, Debug)]
@@ -135,7 +137,8 @@ impl Keeper {
             own_closed: false,
             opened: Instant::now(),
             searched: None,
-            own_made: false,
+            tidy: false,
+            heard_of: Instant::now(),
         };
         tokio::spawn(task.run(inbox, nudge.clone()));
         Keeper { status, orders, visits, nudge }
@@ -247,15 +250,14 @@ struct Task {
     own_closed: bool,
     opened: Instant,
     searched: Option<Instant>,
-    own_made: bool,
+    /// Nothing is left of a try that the program's end cut off, and the machine's own network is known.
+    tidy: bool,
+    /// When the radio last answered.
+    heard_of: Instant,
 }
 
 impl Task {
     async fn run(mut self, mut orders: mpsc::Receiver<Order>, nudge: Arc<Notify>) {
-        // Left over if the program ended in the middle of a try.
-        if let Err(e) = self.radio.discard().await {
-            tracing::warn!("the Wi-Fi doesn't answer: {e}");
-        }
         loop {
             tokio::select! {
                 biased;
@@ -297,7 +299,11 @@ impl Task {
     /// Finds out how things are, and tells everybody.
     async fn look(&mut self) -> Option<Look> {
         let look = match self.radio.look().await {
-            Ok(look) => look,
+            Ok(look) => {
+                self.heard_of = Instant::now();
+                look
+            }
+            Err(_) if self.heard_of.elapsed() < SILENCE => return None,
             Err(e) => {
                 if self.told.borrow().now != WifiNow::Missing {
                     tracing::warn!("the Wi-Fi doesn't answer: {e}");
@@ -338,9 +344,9 @@ impl Task {
     async fn round(&mut self, nudge: &Notify) {
         let calm = match self.look().await {
             Some(look) => {
-                // Early, so that somebody without a touchscreen can look up the password at home.
-                if !self.own_made {
-                    self.own_made = self.radio.own().await.is_ok();
+                // Its own network early, so that somebody without a touchscreen can look up the password at home.
+                if !self.tidy {
+                    self.tidy = self.radio.discard().await.is_ok() && self.radio.own().await.is_ok();
                 }
                 self.decide(&look).await;
                 look.cable || matches!(look.link, Link::Joined(_))
@@ -446,7 +452,10 @@ impl Task {
 
     /// Somebody wants another network. If that doesn't work, everything is as before.
     async fn change(&mut self, wish: Wish) {
-        let Some(look) = self.look().await else { return };
+        let Some(look) = self.look().await else {
+            self.tell_failure(&wish.name, words::missing());
+            return;
+        };
         let back = match look.link {
             Link::Joined(name) if name == wish.name && wish.password.is_none() => return,
             Link::Joined(name) => Back::To(name),
