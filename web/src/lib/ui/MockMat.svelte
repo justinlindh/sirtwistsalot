@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { tick } from 'svelte';
   import type { MockMat } from '../api/MockMat';
   import type { MockMatAction } from '../api/MockMatAction';
   import type { MockMatKind } from '../api/MockMatKind';
@@ -17,13 +16,21 @@
 
   const act = (action: MockMatAction) => app.mock({ kind: 'mat', action });
   let pads = $state<HTMLButtonElement>();
+  let justPlugged = $state(false);
 
-  async function plug() {
-    const plugged = !mat.plugged;
-    await act({ kind: 'plug', plugged });
-    await tick();
-    // So that the space bar works at once.
-    if (plugged) pads?.focus();
+  function plug() {
+    justPlugged = !mat.plugged;
+    void act({ kind: 'plug', plugged: justPlugged });
+  }
+  // The space bar works at once. The mat only appears when the machine tells about it, which may be after the answer.
+  $effect(() => {
+    if (!justPlugged || !pads) return;
+    justPlugged = false;
+    pads.focus();
+  });
+  function reset() {
+    pads?.focus();
+    void act({ kind: 'reset' });
   }
   function down() {
     // A real one wants its reset button pressed before the next solve.
@@ -51,7 +58,7 @@
       <button class="button small" aria-pressed={mat.noisy} onclick={() => act({ kind: 'noise', on: !mat.noisy })}>
         Noisy cable{#if mat.noisy}{' '}<b>on</b>{/if}
       </button>
-      <button class="button small" onclick={() => act({ kind: 'reset' })}>Reset</button>
+      <button class="button small" onclick={reset}>Reset</button>
     {/if}
   </div>
   {#if mat.plugged}
