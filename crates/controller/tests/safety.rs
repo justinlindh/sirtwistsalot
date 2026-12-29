@@ -129,6 +129,45 @@ fn s1_drivers_must_be_reset_after_a_restart() {
     assert!(b.is_square());
 }
 
+/// The loop input falls a little sooner than RESET does, and a lid that rattles may close again in between.
+#[test]
+fn s2_a_loop_that_opens_for_a_moment_leaves_the_drivers_in_doubt() {
+    // In the middle of a turn, and with the motors at rest after one.
+    for mid_turn in [true, false] {
+        let mut b = if mid_turn { Bench::mid_turn() } else { Bench::asked() };
+        if !mid_turn {
+            b.run(FAST, vec![turn(Face::R, Amount::Cw)]);
+            b.ms(20);
+        }
+        b.set(|i| (i.loop_closed, i.fault) = (false, true));
+        assert!(!b.motors_on());
+        b.us(2000);
+        b.set(|i| (i.loop_closed, i.fault) = (true, false));
+        b.ms(50);
+        assert_eq!(b.safety(), Bench::stopped(StopReason::PowerLost, true), "{mid_turn}");
+        b.tap();
+        nothing_moves(&mut b, 100);
+        b.cycle_lid();
+        assert_eq!(b.safety(), SafetyState::Ready);
+    }
+}
+
+#[test]
+fn s2_a_lid_switch_that_bounces_while_it_closes_asks_for_nothing() {
+    let mut b = Bench::asked();
+    b.run(FAST, four_turns());
+    b.open_lid();
+    for _ in 0..3 {
+        b.set(|i| *i = Inputs { loop_closed: true, motor_mv: 24_000, fault: false, ..*i });
+        b.us(1500);
+        // The drivers stood at home already, so it makes no difference if they were reset again.
+        b.set(|i| (i.loop_closed, i.fault) = (false, true));
+        b.us(1500);
+    }
+    b.close_lid();
+    assert_eq!(b.safety(), SafetyState::Ready);
+}
+
 /// Starts anew while the motors have power, which is all that the Pico ever sees: the big capacitor is full within
 /// milliseconds, long before it looks for the first time. `drivers` is where they stand.
 fn started_with(traces: Traces, drivers: [i32; 6]) -> Bench {

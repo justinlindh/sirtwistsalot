@@ -92,7 +92,8 @@ pub struct Square {
     slipped: bool,
     /// The motors have held every tip at its counted phase, and nobody could have touched one since.
     held: bool,
-    /// False from a restart until the drivers must have fallen back to home.
+    /// False from a restart, or from a moment that may have reset them, until the drivers must have fallen back to
+    /// home.
     drivers_known: bool,
 }
 
@@ -142,6 +143,11 @@ impl Square {
     pub fn drivers_forgot(&mut self) {
         self.motors.iter_mut().for_each(|m| m.driver = 0);
         self.drivers_known = true;
+    }
+
+    /// They were reset, or nearly. That makes no difference to a driver that stands at home.
+    pub fn drivers_may_have_forgotten(&mut self) {
+        self.drivers_known &= self.motors.iter().all(|m| m.driver == 0);
     }
 
     /// Other tips sit on the shafts at other angles.
