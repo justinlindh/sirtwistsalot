@@ -4,8 +4,23 @@
 	dh $@
 
 # The user has to exist before the service starts.
-execute_before_dh_installsystemd:
+override_dh_installsystemd:
 	dh_installsysusers
+	dh_installsystemd sirtwist.service
 
 override_dh_builddeb:
 	dh_builddeb -- -Zzstd
+
+# These need other names than the files here have.
+execute_after_dh_install:
+	install -D hook debian/sirtwist/usr/lib/sirtwist/initramfs/hooks/sirtwist
+	install -D speak debian/sirtwist/usr/lib/sirtwist/initramfs/scripts/init-top/sirtwist-speak
+	install -D make-room debian/sirtwist/usr/lib/sirtwist/initramfs/scripts/local-premount/sirtwist-make-room
+	install -D lock debian/sirtwist/usr/lib/sirtwist/initramfs/scripts/local-premount/sirtwist-lock
+	install -D protect debian/sirtwist/usr/lib/sirtwist/initramfs/scripts/local-bottom/sirtwist-protect
+	install -D on-pi.sh debian/sirtwist/usr/lib/sirtwist/on-pi
+	install -D --mode=644 -t debian/sirtwist/usr/lib/systemd/system sirtwist-data.service sirtwist-copy.path sirtwist-copy.service
+	install -d debian/sirtwist/usr/lib/systemd/system-shutdown
+	ln -s ../../sirtwist/sirtwist-startup debian/sirtwist/usr/lib/systemd/system-shutdown/sirtwist-startup
+	install -d debian/sirtwist/usr/lib/systemd/system/multi-user.target.wants
+	ln -s ../sirtwist-copy.path debian/sirtwist/usr/lib/systemd/system/multi-user.target.wants/

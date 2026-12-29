@@ -1,0 +1,20 @@
+#!/bin/sh
+# Puts what the two sirtwist scripts need into the initramfs.
+set -e
+if [ "$1" = prereqs ]; then exit 0; fi
+. /usr/share/initramfs-tools/hook-functions
+
+manual_add_modules dm-snapshot loop overlay vfat nls_cp437 nls_ascii nls_iso8859-1
+# The rest comes from busybox.
+for program in dmsetup e2fsck resize2fs sfdisk; do
+    copy_exec "$(command -v $program)" /sbin
+done
+
+# Without it, the touchscreen says less, and that's all.
+if [ -x /usr/lib/sirtwist/sirtwist-startup ]; then
+    copy_exec /usr/lib/sirtwist/sirtwist-startup /sbin/sirtwist-startup
+fi
+
+# Without a keyboard, nobody could answer a prompt. So a start that fails is tried again.
+mkdir -p "$DESTDIR/conf/conf.d"
+echo "panic=10" > "$DESTDIR/conf/conf.d/sirtwist"

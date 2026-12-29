@@ -1,0 +1,55 @@
+#!/bin/sh
+# Lays a file system in memory over the root, which then is never written. Whatever goes wrong
+# here, the Pi still starts, just without protection.
+if [ "$1" = prereqs ]; then
+    # These write to the root at the very first start.
+    echo "set_partuuid imager_fixup"
+    exit 0
+fi
+
+state=$rootmnt/var/lib/sirtwist-card
+device=$(awk -v root="$rootmnt" '$2 == root { print $1 }' /proc/mounts)
+if [ ! -e "$state/protected" ]; then
+    blockdev --setrw "$device"
+    exit 0
+fi
+
+say() {
+    echo "sirtwist: $*" > /dev/kmsg
+    printf 'card\n%s\n' "$*" > /run/sirtwist-startup
+}
+
+if [ -e "$state/open-once" ]; then
+    blockdev --setrw "$device"
+    say "Open for changes until the next start"
+    mount -o remount,rw "$rootmnt" && rm "$state/open-once"
+    mount -o remount,ro "$rootmnt"
+    exit 0
+fi
+
+base=/run/sirtwist-card
+modprobe -q overlay
+mkdir -p $base/root $base/memory
+mount -t tmpfs -o mode=0755,size=50% sirtwist-memory $base/memory
+mkdir $base/memory/upper $base/memory/work
+if ! mount -o move "$rootmnt" $base/root; then
+    blockdev --setrw "$device"
+    exit 0
+fi
+if ! mount -t overlay -o "lowerdir=$base/root,upperdir=$base/memory/upper,workdir=$base/memory/work" \
+    sirtwist-overlay "$rootmnt"; then
+    say "The root can't be protected"
+    mount -o move $base/root "$rootmnt"
+    blockdev --setrw "$device"
+    exit 0
+fi
+
+# The root is mounted already, and the boot partition must neither be written nor be waited for.
+awk '$1 ~ /^#/ || $2 != "/" {
+    if ($2 == "/boot/firmware") $4 = "ro,nofail"
+    print
+}' $base/root/etc/fstab > "$rootmnt/etc/fstab"
+# A swap file would be in memory itself.
+mkdir -p "$rootmnt/etc/rpi/swap.conf.d"
+printf '[Main]\nMechanism=zram\n' > "$rootmnt/etc/rpi/swap.conf.d/90-sirtwist.conf"
+exit 0

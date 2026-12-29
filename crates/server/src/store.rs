@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use twist_api::{
     Action, Outcome, Problem, Reading, RunDetail, RunPage, RunSummary, Settings, SettingsVersion, StageTimes,
     Statistics,
@@ -15,12 +15,14 @@ use twist_api::{
 use twist_machine::calibration::CalibrationData;
 use twist_machine::memory::KnownCube;
 use twist_machine::store::{Result, Saved, Store, StoreError};
+use twist_machine::{Backup, problem, settings};
 use twist_vision::ReadingFrames;
 
 use crate::pictures::{Kind, jpeg};
 
 /// Each entry brings the database from its position to the next version. Only ever add to the end.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE TABLE settings (
         version INTEGER PRIMARY KEY,
@@ -56,9 +58,32 @@ const MIGRATIONS: &[&str] = &["
         body TEXT NOT NULL
     ) STRICT;
     CREATE INDEX readings_by_run ON readings (run, id);
-"];
+",
+    "
+    ALTER TABLE settings ADD COLUMN sum INTEGER;
+    ALTER TABLE calibration ADD COLUMN sum INTEGER;
+",
+];
+
+/// Tells an entry that was damaged on the memory card from a whole one.
+fn checksum(text: &str) -> u32 {
+    const CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC);
+    CRC.checksum(text.as_bytes())
+}
+
+/// What a stored text says, if it's whole. Entries from before there were checksums have none.
+fn whole<T: DeserializeOwned>(text: &str, sum: Option<u32>) -> Option<T> {
+    if sum.is_some_and(|s| s != checksum(text)) {
+        return None;
+    }
+    serde_json::from_str(text).ok()
+}
 
 const SUMMARY: &str = "id, started_at, action, outcome, turns, times, profile, problem, part_of";
+const DATABASE: &str = "sirtwist.db";
+/// The settings and calibration once more, in case the database is damaged. The first line is a
+/// checksum of the rest, which is a backup.
+const COPY: &str = "settings-copy";
 /// Readings outside of runs are only of passing interest.
 const LOOSE_READINGS: i64 = 100;
 
@@ -116,34 +141,106 @@ fn summary(row: &Row) -> rusqlite::Result<RunSummary> {
     })
 }
 
+/// Settings and calibration as a file. Those of a mock would tell a real machine that it's
+/// calibrated, so it says which one it is.
+#[derive(Serialize, Deserialize)]
+pub struct BackupFile {
+    pub machine: String,
+    #[serde(flatten)]
+    pub backup: Backup,
+}
+
+/// Writes a file so that a power cut leaves the old or the new one, but never a part of it. It's
+/// certain to be there only after a [`sync`] of the folder.
+fn replace(folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let unfinished = folder.join(format!("{name}{UNFINISHED}"));
+    let mut file = fs::File::create(&unfinished)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    fs::rename(unfinished, folder.join(name))
+}
+
+const UNFINISHED: &str = ".part";
+
+/// Makes sure that the names in a folder survive a power cut.
+fn sync(folder: &Path) -> std::io::Result<()> {
+    fs::File::open(folder)?.sync_all()
+}
+
+/// Opens the database and brings it to the present version.
+fn open_database(folder: &Path) -> anyhow::Result<Connection> {
+    let mut db = Connection::open(folder.join(DATABASE))?;
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    db.pragma_update(None, "journal_mode", "WAL")?;
+    db.pragma_update(None, "synchronous", "FULL")?;
+    db.pragma_update(None, "foreign_keys", "ON")?;
+    let state: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+    if state != "ok" {
+        return Err(Damaged(state).into());
+    }
+    let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? as usize;
+    if version > MIGRATIONS.len() {
+        anyhow::bail!("the data in {} was written by a newer version of this program", folder.display());
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
+        let change = db.transaction()?;
+        change.execute_batch(sql)?;
+        change.pragma_update(None, "user_version", i as u32 + 1)?;
+        change.commit()?;
+    }
+    Ok(db)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the database is damaged: {0}")]
+struct Damaged(String);
+
+/// Whether the content of the database is at fault, and not the program or the folder.
+fn is_damage(error: &anyhow::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase, SystemIoFailure};
+    let code = error.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code());
+    error.is::<Damaged>() || matches!(code, Some(DatabaseCorrupt | NotADatabase | SystemIoFailure))
+}
+
+/// Moves a damaged database out of the way, in place of an earlier one.
+fn set_aside(folder: &Path) -> std::io::Result<()> {
+    for ending in ["", "-wal", "-shm"] {
+        let to = folder.join(format!("damaged.db{ending}"));
+        let _ = fs::remove_file(&to);
+        match fs::rename(folder.join(format!("{DATABASE}{ending}")), to) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    sync(folder)
+}
+
 pub struct SqliteStore {
     db: Mutex<Connection>,
     mode: String,
+    folder: PathBuf,
     pictures: PathBuf,
+    notice: Option<Problem>,
 }
 
 impl SqliteStore {
     /// Opens the data folder, or creates it. `mode` says which halves of the machine are real.
     /// Data from a mock would tell a real machine that it's calibrated, so the two never mix.
+    /// A damaged database doesn't stop the machine. It starts a new one, with the settings and
+    /// calibration from their copy.
     pub fn open(folder: &Path, mode: &str) -> anyhow::Result<Self> {
         let pictures = folder.join("pictures");
         fs::create_dir_all(&pictures)?;
-        let mut db = Connection::open(folder.join("sirtwist.db"))?;
-        db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "synchronous", "FULL")?;
-        db.pragma_update(None, "foreign_keys", "ON")?;
-        db.busy_timeout(std::time::Duration::from_secs(5))?;
-
-        let version = db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))? as usize;
-        if version > MIGRATIONS.len() {
-            anyhow::bail!("the data in {} was written by a newer version of this program", folder.display());
-        }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
-            let change = db.transaction()?;
-            change.execute_batch(sql)?;
-            change.pragma_update(None, "user_version", i as u32 + 1)?;
-            change.commit()?;
-        }
+        let mut damaged = false;
+        let db = match open_database(folder) {
+            Err(e) if is_damage(&e) => {
+                tracing::error!("{e}. Starting a new one");
+                set_aside(folder)?;
+                damaged = true;
+                open_database(folder)?
+            }
+            opened => opened?,
+        };
 
         db.execute("INSERT OR IGNORE INTO meta VALUES ('mode', ?1)", [mode])?;
         let made_for: String = db.query_row("SELECT value FROM meta WHERE key = 'mode'", [], |r| r.get(0))?;
@@ -165,7 +262,138 @@ impl SqliteStore {
             "UPDATE runs SET outcome = 'failed', problem = ?1 WHERE outcome IS NULL",
             [serde_json::to_string(&cut)?],
         )?;
-        Ok(SqliteStore { db: Mutex::new(db), mode: made_for, pictures })
+        let mut store =
+            SqliteStore { db: Mutex::new(db), mode: made_for, folder: folder.into(), pictures, notice: None };
+        let restored = store.restore_copy()?;
+        store.notice = (damaged || restored).then(|| problem::data_lost(restored));
+        store.clean_up();
+        Ok(store)
+    }
+
+    /// Puts the copied settings and calibration into a database that has none.
+    fn restore_copy(&self) -> anyhow::Result<bool> {
+        let saved = self.load()?;
+        if saved.calibration.is_some() {
+            return Ok(false);
+        }
+        let Some(copy) = self.copy() else { return Ok(false) };
+        let at = twist_machine::wall_clock()();
+        // The calibration comes last, since a copy is only put back where neither is stored.
+        self.insert_settings(&copy.settings, at, &[])?;
+        self.insert_calibration(&copy.calibration, at)?;
+        tracing::warn!("the settings and calibration came back from their copy");
+        Ok(true)
+    }
+
+    /// The copy, if it's whole and belongs to this machine.
+    fn copy(&self) -> Option<Backup> {
+        let text = fs::read_to_string(self.folder.join(COPY)).ok()?;
+        let (sum, text) = text.split_once('\n')?;
+        let copy: Option<BackupFile> = whole(text, Some(sum.parse().ok()?));
+        if copy.is_none() {
+            tracing::error!("the copy of the settings is damaged");
+        }
+        copy.filter(|c| c.machine == self.mode).map(|c| c.backup)
+    }
+
+    fn lost(&self) -> Result<Option<Problem>> {
+        self.choices(&self.db()).map(|(_, _, notice)| notice).map_err(failed)
+    }
+
+    /// Settings, calibration, and what the user should know about them. Whatever can't be read
+    /// comes from the copy, or counts as lost.
+    fn choices(
+        &self,
+        db: &Connection,
+    ) -> rusqlite::Result<(Option<Settings>, Option<CalibrationData>, Option<Problem>)> {
+        let mut query = db.prepare("SELECT version, body, sum FROM settings ORDER BY version DESC")?;
+        let entries = query
+            .query_map([], |r| Ok((r.get(0)?, whole(&r.get::<_, String>(1)?, r.get(2)?))))?
+            .collect::<rusqlite::Result<Vec<(i64, Option<Settings>)>>>()?;
+        let calibration = db
+            .query_row("SELECT body, sum FROM calibration", [], |r| {
+                Ok(whole::<CalibrationData>(&r.get::<_, String>(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let damaged = entries.first().is_some_and(|(_, s)| s.is_none()) || calibration == Some(None);
+        let copy = if damaged { self.copy() } else { None };
+
+        let mut notice = None;
+        let newest = entries.first().map(|(version, _)| *version);
+        let settings = match entries.into_iter().find_map(|(v, s)| Some((v, s?))) {
+            Some((version, settings)) if Some(version) == newest => Some(settings),
+            earlier => newest.map(|version| {
+                let copied = copy.as_ref().map(|c| &c.settings).filter(|s| s.version >= version);
+                if let Some(settings) = copied {
+                    return settings.clone();
+                }
+                tracing::error!("the newest settings are damaged");
+                notice = Some(problem::settings_lost());
+                let earlier = earlier.map_or_else(settings::defaults, |(_, settings)| settings);
+                Settings { version, ..settings::after_a_loss(earlier) }
+            }),
+        };
+        let calibration = match calibration {
+            Some(None) => {
+                let copied = copy.map(|c| c.calibration);
+                if copied.is_none() {
+                    tracing::error!("the calibration is damaged");
+                    notice = Some(problem::calibration_lost());
+                }
+                copied
+            }
+            entry => entry.flatten(),
+        };
+        Ok((settings, calibration, notice))
+    }
+
+    /// A failure costs nothing now, since the database has it all.
+    fn renew_copy(&self) {
+        let write = || -> anyhow::Result<()> {
+            let saved = self.load()?;
+            // What was made up for something lost must not take the place of a real copy.
+            let (None, Some(calibration)) = (self.lost()?, saved.calibration) else { return Ok(()) };
+            let backup = Backup { settings: saved.settings.unwrap_or_else(settings::defaults), calibration };
+            let file = BackupFile { machine: self.mode.clone(), backup };
+            let text = serde_json::to_string_pretty(&file)?;
+            replace(&self.folder, COPY, format!("{}\n{text}", checksum(&text)).as_bytes())?;
+            Ok(sync(&self.folder)?)
+        };
+        if let Err(e) = write() {
+            tracing::error!("copying the settings failed: {e}");
+        }
+    }
+
+    /// Deletes what a power cut left of an unfinished picture. Only the latest run can have one.
+    fn clean_up(&self) {
+        let latest = self.runs_with_pictures().unwrap_or_default().into_iter().max();
+        let Some(folder) = latest.map(|run| self.pictures.join(run.to_string())) else { return };
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().ends_with(UNFINISHED) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// The latest time that's stored anywhere, in Unix milliseconds.
+    pub fn latest_time(&self) -> Result<Option<i64>> {
+        self.db()
+            .query_row(
+                "SELECT max(at) FROM (
+                     SELECT max(started_at + coalesce(total_ms, 0)) AS at FROM runs
+                     UNION ALL SELECT max(saved_at) FROM settings
+                     UNION ALL SELECT max(saved_at) FROM calibration
+                     UNION ALL SELECT max(at) FROM readings)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(failed)
+    }
+
+    /// Replaces what the user is told about the stored data.
+    pub fn with_notice(mut self, notice: Option<Problem>) -> Self {
+        self.notice = notice.or(self.notice);
+        self
     }
 
     /// Which halves of the machine this data comes from.
@@ -315,12 +543,28 @@ impl SqliteStore {
         read().map_err(failed)
     }
 
-    fn write_picture(&self, folder: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-        let unfinished = folder.join(format!("{name}.part"));
-        let mut file = fs::File::create(&unfinished)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(unfinished, folder.join(name))
+    fn insert_settings(&self, settings: &Settings, at: i64, changed: &[String]) -> Result<()> {
+        let body = to_json(settings)?;
+        self.db()
+            .execute(
+                "INSERT INTO settings (version, saved_at, changed, body, sum) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![settings.version, at, to_json(&changed)?, body, checksum(&body)],
+            )
+            .map(drop)
+            .map_err(failed)
+    }
+
+    fn insert_calibration(&self, calibration: &CalibrationData, at: i64) -> Result<()> {
+        let body = to_json(calibration)?;
+        self.db()
+            .execute(
+                "INSERT INTO calibration (id, saved_at, body, sum) VALUES (1, ?1, ?2, ?3)
+                 ON CONFLICT (id) DO UPDATE
+                 SET saved_at = excluded.saved_at, body = excluded.body, sum = excluded.sum",
+                params![at, body, checksum(&body)],
+            )
+            .map(drop)
+            .map_err(failed)
     }
 }
 
@@ -336,14 +580,14 @@ impl Store for SqliteStore {
     fn load(&self) -> Result<Saved> {
         let db = self.db();
         let read = || -> rusqlite::Result<Saved> {
-            let text = |sql: &str| db.query_row(sql, [], |r| r.get::<_, String>(0)).optional();
             let next = |table: &str| {
                 db.query_row(&format!("SELECT coalesce(max(id), 0) + 1 FROM {table}"), [], |r| r.get(0))
             };
-            let settings = text("SELECT body FROM settings ORDER BY version DESC LIMIT 1")?;
-            let calibration = text("SELECT body FROM calibration")?;
+            let (settings, calibration, notice) = self.choices(&db)?;
             // Without it somebody opens the lid once, so damage is no reason to fail.
-            let cube = text("SELECT value FROM meta WHERE key = 'cube'")?;
+            let cube = db
+                .query_row("SELECT value FROM meta WHERE key = 'cube'", [], |r| r.get::<_, String>(0))
+                .optional()?;
             let last_run = db
                 .query_row(
                     &format!(
@@ -354,25 +598,22 @@ impl Store for SqliteStore {
                 )
                 .optional()?;
             Ok(Saved {
-                settings: settings.map(|s| from_json(&s)).transpose()?,
-                calibration: calibration.map(|s| from_json(&s)).transpose()?,
+                settings,
+                calibration,
                 last_run,
                 cube: cube.and_then(|c| serde_json::from_str(&c).ok()),
                 next_run: next("runs")?,
                 next_reading: next("readings")?,
+                notice: self.notice.clone().or(notice),
             })
         };
         read().map_err(failed)
     }
 
     fn save_settings(&self, settings: &Settings, at: i64, changed: &[String]) -> Result<()> {
-        self.db()
-            .execute(
-                "INSERT INTO settings (version, saved_at, changed, body) VALUES (?1, ?2, ?3, ?4)",
-                params![settings.version, at, to_json(&changed)?, to_json(settings)?],
-            )
-            .map(drop)
-            .map_err(failed)
+        self.insert_settings(settings, at, changed)?;
+        self.renew_copy();
+        Ok(())
     }
 
     fn settings_version(&self, version: i64) -> Result<Option<Settings>> {
@@ -385,14 +626,9 @@ impl Store for SqliteStore {
     }
 
     fn save_calibration(&self, calibration: &CalibrationData, at: i64) -> Result<()> {
-        self.db()
-            .execute(
-                "INSERT INTO calibration (id, saved_at, body) VALUES (1, ?1, ?2)
-                 ON CONFLICT (id) DO UPDATE SET saved_at = excluded.saved_at, body = excluded.body",
-                params![at, to_json(calibration)?],
-            )
-            .map(drop)
-            .map_err(failed)
+        self.insert_calibration(calibration, at)?;
+        self.renew_copy();
+        Ok(())
     }
 
     fn save_cube(&self, cube: Option<&KnownCube>) -> Result<()> {
@@ -478,10 +714,10 @@ impl Store for SqliteStore {
             for kind in [Kind::Short, Kind::Long] {
                 let bytes = jpeg(shots, kind).map_err(failed)?;
                 let name = format!("{reading}-{camera}-{}.jpg", kind.name());
-                self.write_picture(&folder, &name, &bytes).map_err(failed)?;
+                replace(&folder, &name, &bytes).map_err(failed)?;
             }
         }
-        Ok(())
+        sync(&folder).and_then(|()| sync(&self.pictures)).map_err(failed)
     }
 
     fn prune_pictures(&self, keep: u32) -> Result<()> {
@@ -512,6 +748,133 @@ mod tests {
         drop(SqliteStore::open(folder.path(), "mock motors and mock cameras").unwrap());
         let e = SqliteStore::open(folder.path(), "real motors and real cameras").err().unwrap();
         assert!(e.to_string().contains("--data"));
+    }
+
+    fn with_settings(folder: &Path) -> Settings {
+        let store = SqliteStore::open(folder, "test").unwrap();
+        let mut settings = settings::defaults();
+        settings.values.insert("run.keep".into(), 77.into());
+        store.save_calibration(&CalibrationData::default(), 5).unwrap();
+        store.save_settings(&settings, 6, &[]).unwrap();
+        settings
+    }
+
+    #[test]
+    fn a_damaged_database_costs_the_history_but_not_the_settings() {
+        // The first page says what kind of file it is, and the second holds a table.
+        for at in [0, 4096] {
+            let folder = tempfile::tempdir().unwrap();
+            let settings = with_settings(folder.path());
+            let path = folder.path().join(DATABASE);
+            let mut bytes = fs::read(&path).unwrap();
+            bytes[at..at + 3000].fill(0x55);
+            fs::write(&path, bytes).unwrap();
+
+            let saved = SqliteStore::open(folder.path(), "test").unwrap().load().unwrap();
+            assert_eq!(saved.settings.unwrap().values, settings.values);
+            assert!(saved.calibration.is_some());
+            assert_eq!(saved.notice.unwrap().message, problem::data_lost(true).message);
+            // The next start has nothing to say.
+            let saved = SqliteStore::open(folder.path(), "test").unwrap().load().unwrap();
+            assert!(saved.settings.is_some() && saved.notice.is_none());
+        }
+    }
+
+    #[test]
+    fn a_damaged_copy_or_one_of_another_machine_is_left_alone() {
+        let folder = tempfile::tempdir().unwrap();
+        with_settings(folder.path());
+        for (copy, mode) in [(None, "real motors"), (Some("{\"machine\": \"te"), "test")] {
+            fs::write(folder.path().join(DATABASE), "nothing like a database, and long enough".repeat(9))
+                .unwrap();
+            copy.inspect(|c| fs::write(folder.path().join(COPY), c).unwrap());
+            let saved = SqliteStore::open(folder.path(), mode).unwrap().load().unwrap();
+            assert!(saved.calibration.is_none());
+            assert_eq!(saved.notice.unwrap().message, problem::data_lost(false).message);
+        }
+    }
+
+    /// Damages the newest entry of a table, as a bad place on the memory card would.
+    fn damage(folder: &Path, table: &str) {
+        let db = Connection::open(folder.join(DATABASE)).unwrap();
+        // Still well-formed, so only the checksum can tell.
+        let sql = format!("UPDATE {table} SET body = replace(body, '4', '5') WHERE saved_at = 6");
+        assert_eq!(db.execute(&sql, []).unwrap(), 1);
+    }
+
+    fn at_full_speed(folder: &Path) {
+        let store = SqliteStore::open(folder, "test").unwrap();
+        for (version, at) in [(1, 5), (2, 6)] {
+            let mut settings = settings::defaults();
+            settings.version = version;
+            settings.values.insert("motion.profile".into(), "Full".into());
+            settings.values.insert("run.keep".into(), 74.into());
+            store.save_settings(&settings, at, &[]).unwrap();
+        }
+        store.save_calibration(&CalibrationData::default(), 6).unwrap();
+    }
+
+    #[test]
+    fn settings_that_cant_be_read_mean_the_slowest_speed() {
+        let folder = tempfile::tempdir().unwrap();
+        at_full_speed(folder.path());
+        damage(folder.path(), "settings");
+        fs::remove_file(folder.path().join(COPY)).unwrap();
+        for _ in 0..2 {
+            let saved = SqliteStore::open(folder.path(), "test").unwrap().load().unwrap();
+            let settings = saved.settings.unwrap();
+            // An earlier version says Full, but the lost one may have said otherwise.
+            assert_eq!(settings.values["motion.profile"], settings::FIRST_RUN);
+            assert_eq!((settings.version, &settings.values["run.keep"]), (2, &74.into()));
+            let notice = saved.notice.unwrap();
+            assert_eq!(notice.code, "settings_lost");
+            assert!(notice.fix.unwrap().contains("Pick a speed"));
+        }
+    }
+
+    #[test]
+    fn a_whole_copy_makes_up_for_a_damaged_entry() {
+        let folder = tempfile::tempdir().unwrap();
+        at_full_speed(folder.path());
+        damage(folder.path(), "settings");
+        damage(folder.path(), "calibration");
+        let saved = SqliteStore::open(folder.path(), "test").unwrap().load().unwrap();
+        let settings = saved.settings.unwrap();
+        let of = |key: &str| settings.values[key].clone();
+        assert_eq!((of("motion.profile"), of("run.keep")), ("Full".into(), 74.into()));
+        assert!(saved.calibration.is_some() && saved.notice.is_none());
+    }
+
+    #[test]
+    fn a_damaged_calibration_is_never_used() {
+        let folder = tempfile::tempdir().unwrap();
+        at_full_speed(folder.path());
+        damage(folder.path(), "calibration");
+        let copy = folder.path().join(COPY);
+        fs::write(&copy, fs::read_to_string(&copy).unwrap().replace('8', "9")).unwrap();
+        let saved = SqliteStore::open(folder.path(), "test").unwrap().load().unwrap();
+        assert!(saved.calibration.is_none());
+        assert_eq!(saved.notice.unwrap().code, "calibration_lost");
+    }
+
+    #[test]
+    fn unfinished_pictures_are_deleted() {
+        let folder = tempfile::tempdir().unwrap();
+        let run = folder.path().join("pictures/3");
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("1-top-long.jpg"), "whole").unwrap();
+        fs::write(run.join("1-top-short.jpg.part"), "ha").unwrap();
+        let store = SqliteStore::open(folder.path(), "test").unwrap();
+        assert_eq!(store.picture_names(3), ["1-top-long.jpg"]);
+        assert_eq!(fs::read_dir(run).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_latest_time_comes_from_anything_stored() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(SqliteStore::open(folder.path(), "test").unwrap().latest_time().unwrap(), None);
+        with_settings(folder.path());
+        assert_eq!(SqliteStore::open(folder.path(), "test").unwrap().latest_time().unwrap(), Some(6));
     }
 
     #[test]

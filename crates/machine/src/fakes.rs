@@ -917,6 +917,7 @@ impl Store for MemoryStore {
             cube: m.cube.clone(),
             next_run: m.begun.iter().max().map_or(1, |n| n + 1),
             next_reading: m.readings.iter().map(|(_, r)| r.id).max().map_or(1, |n| n + 1),
+            notice: None,
         })
     }
 

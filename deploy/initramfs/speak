@@ -1,0 +1,10 @@
+#!/bin/sh
+# Lets the touchscreen show how the start goes on. Runs beside everything else, and nothing waits for
+# it or needs it.
+if [ "$1" = prereqs ]; then exit 0; fi
+
+if [ -x /sbin/sirtwist-startup ]; then
+    printf 'card\n' > /run/sirtwist-startup
+    /sbin/sirtwist-startup speak < /dev/null > /dev/null 2>&1 &
+fi
+exit 0

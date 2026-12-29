@@ -417,6 +417,14 @@ pub fn last_profile<'a>(tips: Tips, profiles: &[Profile], calibration: &'a Calib
     last.unwrap_or(first_choice(tips))
 }
 
+/// Settings that take the place of newer ones that were lost. Nobody knows which speed was chosen last, or
+/// which tips the lost ones named, so the slowest speed counts. It suits both kinds.
+pub fn after_a_loss(mut earlier: Settings) -> Settings {
+    earlier.values.remove("tips");
+    earlier.values.insert("motion.profile".into(), json!(FIRST_RUN));
+    earlier
+}
+
 /// Whether the chosen speed is one that these tips can use.
 pub fn suits_tips(settings: &Settings, tips: Tips) -> bool {
     let chosen = settings.values.get("motion.profile").and_then(Value::as_str);

@@ -108,6 +108,7 @@ impl Site {
             },
             control,
             vitals: Vitals::start(),
+            storage: Default::default(),
             data: folder.into(),
             panel,
             mock_screen,

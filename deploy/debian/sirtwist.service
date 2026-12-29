@@ -1,6 +1,8 @@
 [Unit]
 Description=Sir Twists-a-Lot, a machine that solves Rubik's cubes
 Documentation=https://github.com/justinlindh/sirtwistsalot
+Wants=sirtwist-data.service
+After=sirtwist-data.service
 # Never gives up, since nobody at the machine could tell it to try again.
 StartLimitIntervalSec=0
 
@@ -9,10 +11,12 @@ Type=notify
 Environment=MOTION=mock CAMERAS=mock SCREEN=mock
 EnvironmentFile=-/etc/sirtwist.conf
 # Each kind of machine has a folder of its own, because the program refuses to mix their data.
+# The touchscreen's port changes hands. With or without this, the program starts.
+ExecStartPre=-+/usr/lib/sirtwist/sirtwist-startup release
 ExecStart=/usr/bin/sirtwist serve --motion ${MOTION} --cameras ${CAMERAS} --screen ${SCREEN} \
     --listen 0.0.0.0:80 --control-pi \
     --data /var/lib/sirtwist/motion-${MOTION}-cameras-${CAMERAS} \
-    --tables /var/lib/sirtwist/tables
+    --tables /usr/lib/sirtwist
 # Creating missing solver tables takes a while.
 TimeoutStartSec=15min
 TimeoutStopSec=10

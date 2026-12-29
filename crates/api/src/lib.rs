@@ -392,6 +392,8 @@ api! {
         pub uptime_s: u64,
         pub temperature_c: Option<f32>,
         pub power_warning: bool,
+        /// Whether the machine may be switched off at any moment. `None` if it can't be known.
+        pub power_safe: Option<bool>,
         #[ts(type = "number")]
         pub free_bytes: u64,
         pub link_errors: u32,

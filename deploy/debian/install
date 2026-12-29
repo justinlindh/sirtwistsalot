@@ -1,5 +1,5 @@
 sirtwist usr/bin
-solver-tables.bin var/lib/sirtwist/tables
 sirtwist.conf etc
-boot-settings pico.cfg usr/lib/sirtwist
+boot-settings pico.cfg sirtwist-startup solver-tables.bin usr/lib/sirtwist
+sirtwist-card usr/sbin
 sirtwist.rules usr/share/polkit-1/rules.d

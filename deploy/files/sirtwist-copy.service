@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy of the settings of Sir Twists-a-Lot
+After=sirtwist-data.service
+# The settings are saved after every run, and runs can be short. systemd gives up on a service that
+# is needed so often.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/sirtwist-card copy-changes

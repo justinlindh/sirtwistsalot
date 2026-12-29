@@ -6,7 +6,7 @@ use twist_api::LogLine;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use crate::App;
+use crate::{App, logs};
 
 const RUNS: u32 = 20;
 const RUNS_WITH_PICTURES: usize = 3;
@@ -32,6 +32,9 @@ pub fn write(app: &App, extra: &[(&str, String)]) -> anyhow::Result<Vec<u8>> {
     }
     add("state.json", &serde_json::to_vec_pretty(&app.state_of(app.machine.snapshot()))?)?;
     add("log.txt", log_text(&app.logs.recent()).as_bytes())?;
+    if let Ok(earlier) = std::fs::read(app.data.join(logs::FILE)) {
+        add("earlier-troubles.txt", &earlier)?;
+    }
     for (n, run) in app.store.runs(None, None, RUNS)?.runs.iter().enumerate() {
         let Some(detail) = app.store.run(run.id)? else { continue };
         add(&format!("runs/{}.json", run.id), &serde_json::to_vec_pretty(&detail)?)?;
