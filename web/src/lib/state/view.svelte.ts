@@ -3,6 +3,7 @@
 export const PAGES = [
   { id: 'machine', name: 'Machine' },
   { id: 'times', name: 'Times' },
+  { id: 'practice', name: 'Practice' },
   { id: 'cube', name: 'Cube' },
   { id: 'history', name: 'History' },
   { id: 'cameras', name: 'Cameras' },

@@ -86,8 +86,14 @@ export function actionTitle(action: Action): string {
       return 'Turns';
     case 'endurance':
       return 'Endurance';
+    case 'practice':
+      return 'Practice';
   }
 }
+
+/** For the history, where the case is no secret any more. */
+export const actionInFull = (action: Action): string =>
+  action.kind === 'practice' && action.handover ? `${actionTitle(action)}: ${action.handover.case}` : actionTitle(action);
 
 export const OUTCOMES: Readonly<Record<Outcome, string>> = {
   done: 'Done',

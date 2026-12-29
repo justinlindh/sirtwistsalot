@@ -2,7 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import type { CubeScene } from '../cube3d/scene.ts';
   import { TurnPlayer } from '../cube3d/player.ts';
-  import { type Scheme, USUAL } from '../cube/scheme.ts';
+  import { type Held, type Scheme, UPRIGHT, USUAL } from '../cube/scheme.ts';
   import { prefs } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
   import Net from './Net.svelte';
@@ -13,13 +13,16 @@
     player?: TurnPlayer;
     /** How the cube is held. White up and green in front if left out. */
     scheme?: Scheme;
+    /** Which of its sides are on top and in front. A change tips it over, unless it comes with other colors. */
+    held?: Held;
     label: string;
     /** Called once drawing works, with a function that asks for a new picture. */
     onready?: (draw: () => void) => void;
   }
-  let { cube = null, player, scheme = USUAL, label, onready }: Props = $props();
+  let { cube = null, player, scheme = USUAL, held = UPRIGHT, label, onready }: Props = $props();
 
   const own = new TurnPlayer();
+  let heldWith: Scheme | null = null;
   let host = $state<HTMLDivElement>();
   let scene = $state.raw<CubeScene | null>(null);
   let flat = $state(false);
@@ -60,6 +63,14 @@
   });
   $effect(() => {
     scene?.setLook({ scheme, letters });
+  });
+
+  $effect(() => {
+    if (!scene) return;
+    // Other colors mean another cube, or the same one lying another way, which didn't get there by tipping.
+    const tips = heldWith === scheme && !view.still;
+    heldWith = scheme;
+    scene.hold(held.up, held.front, tips ? performance.now() : null);
   });
 
   // One finger or the mouse turns the view. Outside the cube itself, touch still scrolls the page.

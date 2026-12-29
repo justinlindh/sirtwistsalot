@@ -38,6 +38,7 @@ import { type Held, schemeOf, toMachine, toUsual, WAYS } from '../src/lib/cube/s
 import { COLOR_NAMES } from '../src/lib/cube/colors.ts';
 import { applyTurn, applyTurns, faceOf, FACES, inverse, isFace, OPPOSITE, SOLVED, writeTurn, type Turn } from '../src/lib/cube/cube.ts';
 import { parseNotation, writeTurns } from '../src/lib/cube/notation.ts';
+import { deal, FIRST_CHOICE } from './practice.ts';
 import { cameraOf, faceCorners, HIDDEN, outline, STICKER_RGB } from './picture.ts';
 import { CORNER, defaults, PROFILES, schema, SCHEMA, SLACK, turnMs } from './schema.ts';
 import { between, randomCube, solve } from './solver.ts';
@@ -416,6 +417,8 @@ export class Machine {
     void this.run(long ? { kind: 'scramble', cube: null } : { kind: 'solve' });
   }
 
+  choice = FIRST_CHOICE;
+
   // ---- Runs ----------------------------------------------------------------------------------
 
   private validate(action: Action): void {
@@ -442,6 +445,8 @@ export class Machine {
         return SOLVED;
       case 'scramble':
         return action.cube ?? randomCube();
+      case 'practice':
+        return action.handover?.cube ?? deal(action, this.scheme).cube;
       case 'set_scramble':
         return applyTurns(SOLVED, notation(action.text));
       case 'set_state':
@@ -516,7 +521,8 @@ export class Machine {
     });
   }
 
-  private async run(action: Action): Promise<void> {
+  private async run(asked: Action): Promise<void> {
+    const action = asked.kind === 'practice' ? { ...asked, handover: deal(asked, this.scheme) } : asked;
     const abort = new AbortController();
     const progress: RunProgress = {
       id: this.nextId++,

@@ -10,6 +10,7 @@ import type { CameraId } from '../src/lib/api/CameraId';
 import type { Statistics } from '../src/lib/api/Statistics';
 import { Machine, PATTERNS, Refusal, SCENARIOS, type Options } from './machine.ts';
 import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
+import { practice } from './practice.ts';
 import { draw } from './picture.ts';
 import { Times } from './times.ts';
 
@@ -108,6 +109,8 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if (is('POST', '/api/read')) return done(res, () => machine.read());
     if (is('PUT', '/api/reading/stickers')) return done(res, () => machine.correct(body), await read(req));
     if (is('GET', '/api/patterns')) return json(res, PATTERNS);
+    if (is('GET', '/api/practice')) return json(res, practice(machine.choice));
+    if (is('PUT', '/api/practice/choice')) return json(res, (machine.choice = JSON.parse(await read(req))));
     if (is('POST', '/api/lights')) return done(res, () => machine.lights(body.seconds), await read(req));
 
     if ((m = at(/^\/api\/cameras\/(top|lower)\/stream$/))) return stream(res, m[1] as CameraId);

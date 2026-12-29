@@ -5,7 +5,7 @@
   import { client, problemOf } from '../lib/client.ts';
   import { schemeOf, toMachine } from '../lib/cube/scheme.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { actionTitle, lasting, OUTCOMES, seconds, verdict, whenInText } from '../lib/state/describe.ts';
+  import { actionInFull, lasting, OUTCOMES, seconds, verdict, whenInText } from '../lib/state/describe.ts';
   import Log from '../lib/ui/Log.svelte';
   import Net from '../lib/ui/Net.svelte';
   import Replay from '../lib/ui/Replay.svelte';
@@ -51,7 +51,7 @@
   {:else if run}
     {const s = $derived(run.summary)}
     <div class="stack">
-      <h1>{actionTitle(s.action)}</h1>
+      <h1>{actionInFull(s.action)}</h1>
       <p><strong>{s.outcome === 'done' ? verdict(s) : OUTCOMES[s.outcome]}</strong><span class="muted">, {whenInText(s.started_at)}, with {s.profile}</span></p>
       {#if s.problem}<Trouble problem={lasting(s.problem, s.outcome)} tone={s.outcome === 'done' ? 'note' : 'wrong'} />{/if}
       {#if s.part_of !== null}<p>Part of <a href="#/history/{s.part_of}">an endurance run</a>.</p>{/if}

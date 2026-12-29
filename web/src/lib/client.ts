@@ -9,6 +9,8 @@ import type { MockScenario } from './api/MockScenario';
 import type { Outcome } from './api/Outcome';
 import type { Pattern } from './api/Pattern';
 import type { Plan } from './api/Plan';
+import type { Practice } from './api/Practice';
+import type { PracticeChoice } from './api/PracticeChoice';
 import type { Problem } from './api/Problem';
 import type { RunDetail } from './api/RunDetail';
 import type { RunPage } from './api/RunPage';
@@ -95,6 +97,8 @@ export const client = {
     await send('PUT', '/api/reading/stickers', stickers);
   },
   patterns: () => get<Pattern[]>('/api/patterns'),
+  practice: () => get<Practice>('/api/practice'),
+  choosePractice: async (choice: PracticeChoice) => (await send('PUT', '/api/practice/choice', choice)).json() as Promise<PracticeChoice>,
   lights: (seconds: number) => post('/api/lights', { seconds }),
 
   schema: () => get<SettingDef[]>('/api/settings/schema'),

@@ -6,6 +6,7 @@ import {
   Group,
   HemisphereLight,
   Mesh,
+  Matrix4,
   MeshBasicMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
@@ -43,6 +44,8 @@ interface Sticker {
 const UNKNOWN = '#6f6a62';
 const HOME = { yaw: -0.6, pitch: 0.46 };
 const MAX_PITCH = 1.4;
+/** How long tipping the whole cube over takes. */
+const TIP_MS = 700;
 /** Half the angle that the view covers, and the room that a turning layer needs. */
 const HALF_ANGLE = (14 * Math.PI) / 180;
 const REACH = 2.45;
@@ -96,6 +99,10 @@ export class CubeScene {
   private frames = 0;
   private size: [number, number] = [0, 0];
   private painted: string | null | undefined;
+  /** The way the whole cube is held, and the way it was held before. */
+  private readonly held = new Quaternion();
+  private readonly heldBefore = new Quaternion();
+  private tippedAt = -Infinity;
 
   constructor(host: HTMLElement, player: TurnPlayer) {
     this.host = host;
@@ -189,6 +196,16 @@ export class CubeScene {
     this.draw();
   }
 
+  /** Tips the whole cube over, so that these two sides end up on top and in front. */
+  hold(up: Face, front: Face, now: number | null): void {
+    const [y, z] = [new Vector3(...NORMALS[up]), new Vector3(...NORMALS[front])];
+    const turned = new Matrix4().makeBasis(new Vector3().crossVectors(y, z), y, z).transpose();
+    this.heldBefore.copy(this.held);
+    this.held.setFromRotationMatrix(turned);
+    this.tippedAt = now ?? -Infinity;
+    this.draw();
+  }
+
   /** Asks for a new picture. Cheap to call often. */
   draw(): void {
     if (this.request !== 0) return;
@@ -201,12 +218,14 @@ export class CubeScene {
     const shown = this.player.at(now);
     this.paint(shown.cube);
     this.pose(shown.turns, shown.progress);
+    const tipped = Math.min(1, Math.max(0, (now - this.tippedAt) / TIP_MS));
     this.cube.quaternion
       .setFromAxisAngle(new Vector3(1, 0, 0), this.pitch)
-      .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw));
+      .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw))
+      .multiply(this.heldBefore.clone().slerp(this.held, tipped * tipped * (3 - 2 * tipped)));
     this.renderer.render(this.scene, this.camera);
     this.host.dataset['frames'] = String(++this.frames);
-    if (this.player.moving) {
+    if (this.player.moving || tipped < 1) {
       this.draw();
     } else {
       this.host.dataset['drawing'] = 'false';
