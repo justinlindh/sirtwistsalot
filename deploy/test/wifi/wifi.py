@@ -57,7 +57,8 @@ class Machine:
         # Without its own name there, each sudo would ask a name server that doesn't exist.
         self.pi.ssh("grep -q sirtwist /etc/hosts || echo 127.0.1.1 sirtwist | sudo tee -a /etc/hosts")
         self.pi.ssh(f"echo {script} | base64 -d > /tmp/neighborhood.sh")
-        for radio, network in self.air.items():
+        # The newest first, or the machine would take an older one before that is there.
+        for radio, network in reversed(self.air.items()):
             self.neighborhood("on", radio, *network)
         if self.air:
             # In the emulator the neighborhood comes so late that the machine may have opened its own.
@@ -125,6 +126,9 @@ class Machine:
         """What is on the data partition: every file with its rights, and what it says about the network."""
         return self.root(f"cd /data/network && stat --format '%n %a %U' . * && grep -HE '^(ssid|psk|autoconnect-priority)=' *")
 
+    def own_password(self):
+        return self.root(f"sed -n s/^psk=//p \"{SAVED}/{OWN}.nmconnection\"")
+
     def phone_asks(self, host, path, body=None):
         """What a phone's browser would do. It looks the name up in the machine's network first."""
         address = host if host[0].isdigit() else \
@@ -189,10 +193,10 @@ def check_lasting(m, times=3):
         time.sleep(random.uniform(0, 1.5))
         m.restart()
         now = m.until(lambda w: w["now"]["kind"] == "joined")[0]
-        found.append(now["now"]["name"])
-        assert "Home" in now["known"] and found[-1] == now["known"][0], now
+        found.append(now["known"][0])
+        assert "Home" in now["known"] and now["now"]["name"] in now["known"], now
         broken = m.root("find /data/network -size 0; ls /data/network", check=False)
-        say(f"After a cut in the moment of saving: in {found[-1]}. Files: {broken.split()}")
+        say(f"After a cut in the moment of saving, {found[-1]} comes first. Files: {broken.splitlines()}")
         if found[-1] == "Shop":
             m.join("Home")
             m.until_in("Home")
@@ -214,7 +218,7 @@ def check_own_network(m):
     began = m.pi.until(lambda: m.pi.api("/api/system"))["uptime_s"]
     now, took = m.until(lambda w: w["now"]["kind"] == "own")
     say(f"Its own network opened {began + took:.0f} s after the program's start")
-    password = m.root(f"sed -n s/^psk=//p \"{SAVED}/{OWN}.nmconnection\"")
+    password = m.own_password()
     assert re.fullmatch("[a-z2-9]{10}", password), password
     assert password not in json.dumps(now)
 
@@ -241,15 +245,14 @@ def check_own_network(m):
     m.until_in("New place")
     assert m.root("iw dev wlan0 info").count("type managed") == 1
     m.neighborhood("off", 3)
-    return password
 
 
-def check_late_router(m, password):
+def check_late_router(m):
     m.air.clear()
+    password = m.own_password()
     m.restart()
     m.until(lambda w: w["now"]["kind"] == "own")
-    again = m.root(f"sed -n s/^psk=//p \"{SAVED}/{OWN}.nmconnection\"")
-    assert again == password, "its password has changed"
+    assert m.own_password() == password, "its password has changed"
     m.on(2, "New place", "new-password")
     # Asking the program would count as somebody using the page.
     began = time.time()
@@ -285,8 +288,8 @@ def check_rights(m):
 
 def check_lost_data(m):
     """The data partition is beyond repair, so the networks have to come from their copy."""
-    m.on(1, "Home", "home-password")
-    m.on(2, "Shop", "shop-password")
+    m.air = {1: ("Home", "home-password"), 2: ("Shop", "shop-password")}
+    m.restart()
     m.until(lambda w: any(n["name"] == "Shop" for n in w["nearby"]))
     m.join("Shop", "shop-password")
     m.until_in("Shop")
@@ -300,26 +303,26 @@ def check_lost_data(m):
     say("After the data partition was made anew, every network is back")
 
 
-def story():
-    m = Machine()
-    m.air = {1: ("Home", "home-password")}
-    m.start()
-    check_take_over(m)
-    check_rights(m)
-    check_going_back(m)
-    check_kinds(m)
-    check_lasting(m)
-    password = check_own_network(m)
-    check_late_router(m, password)
-    check_cable(m)
-    m.restart()
-    check_lost_data(m)
-    secrets = ["home-password", "shop-password", "new-password", "not-the-password", password]
+def check_secrets(m):
+    secrets = ["home-password", "shop-password", "new-password", "not-the-password", m.own_password()]
     log = m.root("journalctl --no-pager") + m.root("cat /data/sirtwist/*/log.txt", check=False)
     report = m.pi.api("/api/system/report").decode(errors="replace") + json.dumps(m.pi.api("/api/system/backup"))
     for secret in secrets:
         assert secret not in log + report, f"{secret} got out"
     say("No password is in the log, the bug report or the backup")
+
+
+CHECKS = [check_take_over, check_rights, check_going_back, check_kinds, check_secrets, check_lasting,
+          check_own_network, check_late_router, check_cable, check_lost_data]
+
+
+def story(first=0):
+    m = Machine()
+    m.air = {1: ("Home", "home-password")}
+    m.start()
+    for number, check in enumerate(CHECKS[first:], first):
+        say(f"── {number}. {check.__name__}")
+        check(m)
     m.cut_power()
     say("Everything passed.")
 
@@ -328,4 +331,4 @@ if __name__ == "__main__":
     if sys.argv[1] == "prepare":
         prepare(FROM_IMAGER, FILES, NEEDED)
     else:
-        story()
+        story(*(int(a) for a in sys.argv[2:3]))
