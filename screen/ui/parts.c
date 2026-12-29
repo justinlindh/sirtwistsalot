@@ -243,7 +243,7 @@ void cube_view_fill(CubeView *v, const ScreenLook *look) {
     if (v->drawn && memcmp(cube, v->shown, sizeof cube) == 0) return;
     if (!v->picture) {
         /* It stays. Without enough memory the rest of the page still shows. */
-        v->picture = malloc((size_t)(v->size * v->size) * sizeof *v->picture);
+        v->picture = ui_picture((size_t)(v->size * v->size) * sizeof *v->picture);
         if (!v->picture) return;
         lv_canvas_set_buffer(v->canvas, v->picture, v->size, v->size, LV_COLOR_FORMAT_RGB565);
     }

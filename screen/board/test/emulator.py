@@ -9,6 +9,7 @@ import atexit
 import json
 import os
 import pathlib
+import re
 import socket
 import subprocess
 import sys
@@ -185,7 +186,9 @@ def it_takes_a_new_program_and_keeps_it():
     board = it_starts_and_greets()
     program = (folder / "new.bin").read_bytes()
     begun = time.monotonic()
-    assert board.update(program) == {"Ok": len(program)}
+    taken = board.update(program)
+    assert taken == {"Ok": len(program)}, f"{taken}, {board.repeats} pieces repeated"
+    print("  " + re.findall("Least free.*memory,", board.log.read_text())[-1])
     print(f"  {len(program)} bytes in {time.monotonic() - begun:.0f} s, {board.repeats} pieces repeated")
     assert board.greet(30)["version"] == "new"
     board.hear("Heartbeat")
@@ -201,7 +204,8 @@ def it_takes_a_new_program_and_keeps_it():
 def it_goes_back_if_the_new_one_never_meets_the_pi():
     board = it_starts_and_greets()
     program = (folder / "new.bin").read_bytes()
-    assert board.update(program) == {"Ok": len(program)}
+    taken = board.update(program)
+    assert taken == {"Ok": len(program)}, f"{taken}, {board.repeats} pieces repeated"
     assert board.hear("Hello", seconds=30)["Hello"]["version"] == "new"
     # Nobody answers. It says hello for as long as it waits.
     end = time.monotonic() + 120
@@ -215,7 +219,8 @@ def it_goes_back_if_the_new_one_never_meets_the_pi():
 def it_goes_back_if_the_new_one_loses_power_on_trial():
     board = it_starts_and_greets()
     program = (folder / "new.bin").read_bytes()
-    assert board.update(program) == {"Ok": len(program)}
+    taken = board.update(program)
+    assert taken == {"Ok": len(program)}, f"{taken}, {board.repeats} pieces repeated"
     assert board.hear("Hello", seconds=30)["Hello"]["version"] == "new"
     board.off()
     board = Board(board.flash)
@@ -249,7 +254,8 @@ def it_survives_a_power_cut_in_the_middle():
     board.off()
     board = Board(board.flash)
     assert board.greet()["version"] == "old"
-    assert board.update(program) == {"Ok": len(program)}
+    taken = board.update(program)
+    assert taken == {"Ok": len(program)}, f"{taken}, {board.repeats} pieces repeated"
     assert board.greet(30)["version"] == "new"
     return board
 

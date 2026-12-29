@@ -82,6 +82,9 @@ static void speak(void) {
 }
 
 /* How long the pages take, with the wait for the panel. */
+/* Never from the internal memory, which an update needs for its check. The emulator has no PSRAM. */
+void *ui_picture(size_t bytes) { return heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM); }
+
 static int64_t busiest_us, busy_us, pictures;
 
 static void draw(uint64_t now) {

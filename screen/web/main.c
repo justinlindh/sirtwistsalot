@@ -1,5 +1,6 @@
 /* The touchscreen in the browser: the pages on a picture in memory, which screen.js puts on a canvas. */
 #include <emscripten.h>
+#include <stdlib.h>
 
 #include "lvgl.h"
 #include "screen_core.h"
@@ -40,6 +41,8 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
     changed[3] = y2 - y1;
     lv_display_flush_ready(display);
 }
+
+void *ui_picture(size_t bytes) { return malloc(bytes); }
 
 EMSCRIPTEN_KEEPALIVE uint8_t *web_picture(void) { return picture; }
 EMSCRIPTEN_KEEPALIVE int32_t *web_changed(void) { return changed; }
