@@ -46,8 +46,6 @@ pub(crate) struct Light {
 struct Motors {
     still: Vec<Face>,
     backwards: Vec<Face>,
-    /// It can't be anything else, so no run could work.
-    sure: bool,
 }
 
 impl Motors {
@@ -121,7 +119,7 @@ impl SelfTest {
         self.dark_until.take_if(|until| Instant::now() >= *until).is_some()
     }
 
-    /// Somebody can look inside or is at the guided steps, so what was wrong with a motor may be put right.
+    /// A run came out as planned, or somebody may have put right what was wrong with a motor.
     pub fn forget_motors(&mut self) {
         self.motors = None;
     }
@@ -168,11 +166,6 @@ impl SelfTest {
             Some(camera) => Some(problem::camera_blank(camera)),
             None => None,
         }
-    }
-
-    /// Why no run could work.
-    pub fn blocks(&self) -> Option<Problem> {
-        self.motors.as_ref().filter(|m| m.sure).and_then(Motors::problem)
     }
 }
 
@@ -232,8 +225,8 @@ impl Owner {
         let stuck = self.tuning().stuck_ms;
         let is_stuck = |since: Instant| since.elapsed() >= Duration::from_millis(stuck.into());
         let stuck = test.start_down.is_some_and(is_stuck).then(problem::start_stuck);
-        let unsure = test.motors.as_ref().filter(|m| !m.sure).and_then(Motors::problem);
-        let found = unsure.or_else(|| test.light()).or(stuck)?;
+        let motors = test.motors.as_ref().and_then(Motors::problem);
+        let found = motors.or_else(|| test.light()).or(stuck)?;
         let told = !self.busy && self.blocked().is_some_and(|p| p.code == found.code);
         (!told).then_some(found)
     }
@@ -364,12 +357,11 @@ impl Owner {
                 );
             }
         }
-        let sure = self.tips_must_follow();
-        if still.len() > 1 && !sure {
+        if still.len() > 1 && !self.tips_must_follow() {
             tracing::info!("Self-test: the tips sit loosely on their motors, so nudges show nothing.");
             return;
         }
-        let motors = Motors { still, backwards, sure };
+        let motors = Motors { still, backwards };
         match motors.problem() {
             Some(p) => {
                 self.note(LogLevel::Warn, format!("Self-test: {}", p.message));

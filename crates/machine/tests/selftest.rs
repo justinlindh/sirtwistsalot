@@ -140,20 +140,28 @@ async fn it_happens_again_after_the_next_power_up() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_dead_motor_is_named_until_the_lid_was_opened() {
+async fn a_dead_motor_is_named_and_blocks_nothing() {
     let b = switched_on(MemoryStore::calibrated(), |rig| rig.truth().dead = vec![Face::R]).await;
     wait(3500).await;
-    let blocked = b.machine.snapshot().machine.blocked.unwrap();
-    assert_eq!(blocked.message, "The right motor doesn't turn its tip.");
-    assert_eq!(b.notice(), None, "it's said once");
+    assert_eq!(b.notice().as_deref(), Some("The right motor doesn't turn its tip."));
+    assert_eq!(b.blocked(), None);
     // A second look, the other way.
     assert_eq!(b.nudges().len(), 7);
-    assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "motor_still");
     b.rig.open();
     wait(1000).await;
     b.rig.close();
     wait(500).await;
-    assert_eq!(b.blocked(), None);
+    assert_eq!((b.blocked(), b.notice()), (None, None));
+}
+
+/// It was a false alarm, then.
+#[tokio::test(start_paused = true)]
+async fn a_run_that_comes_out_as_planned_takes_it_back() {
+    let mut b = switched_on(MemoryStore::calibrated(), |rig| rig.truth().dead = vec![Face::R]).await;
+    wait(3500).await;
+    assert!(b.notice().is_some());
+    assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
+    assert_eq!(b.notice(), None);
 }
 
 /// A motor that turns the wrong way is put right there, with the lid closed.
@@ -161,13 +169,13 @@ async fn a_dead_motor_is_named_until_the_lid_was_opened() {
 async fn a_guided_step_takes_back_what_was_wrong_with_a_motor() {
     let b = switched_on(MemoryStore::calibrated(), |rig| rig.truth().dead = vec![Face::R]).await;
     wait(3500).await;
-    assert_eq!(b.blocked().as_deref(), Some("motor_still"));
+    assert!(b.notice().is_some());
     let step = CalibrationStep::Directions;
     b.machine.calibrate(step).await.unwrap();
     wait(200).await;
     b.machine.calibration_input(step, CalibrationInput::Cancel).await.unwrap();
     wait(200).await;
-    assert_eq!(b.blocked(), None);
+    assert_eq!(b.notice(), None);
 }
 
 #[tokio::test(start_paused = true)]
@@ -176,7 +184,8 @@ async fn several_dead_motors_are_named_together() {
         let b = switched_on(MemoryStore::calibrated(), |rig| rig.truth().dead = dead.to_vec()).await;
         wait(5000).await;
         assert!(b.is_tidy());
-        b.machine.snapshot().machine.blocked.unwrap()
+        assert_eq!(b.blocked(), None);
+        b.machine.snapshot().machine.notice.unwrap()
     };
     let two = message(&[Face::U, Face::B]).await;
     assert_eq!(two.message, "The back and upper motors don't turn their tips.");
@@ -197,7 +206,7 @@ async fn loose_corner_tips_raise_no_false_alarm() {
     assert!(b.is_tidy());
     assert_eq!((b.blocked(), b.notice()), (None, None));
 
-    // One alone stands out. It may still be only a loose ring, so runs stay allowed.
+    // One alone stands out.
     let dead = |rig: &Rig| rig.truth().dead = vec![Face::D];
     let b = switched_on(MemoryStore::with_corner_tips(), dead).await;
     wait(4000).await;

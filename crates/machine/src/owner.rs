@@ -946,9 +946,6 @@ impl Owner {
         if self.jammed {
             return Some(problem::look_inside());
         }
-        if let Some(p) = self.self_test.blocks() {
-            return Some(p);
-        }
         if !self.calibration.can_see() {
             return None;
         }

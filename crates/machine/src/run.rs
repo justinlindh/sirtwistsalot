@@ -419,6 +419,7 @@ impl Owner {
                         return Err(self.jam(face));
                     }
                     if cube == Some(goal) {
+                        self.self_test.forget_motors();
                         self.note_angles(&angles, if watched { &steps[steps.len() - 1..] } else { &steps });
                         rec.proven = [(first_look, start), (self.last_look(), goal)]
                             .into_iter()

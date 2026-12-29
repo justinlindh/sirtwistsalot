@@ -213,8 +213,8 @@ When the machine starts, it checks by itself what it can. Nobody has to do anyth
 - **The motors move only if the power has just come on** with the lid and the lever closed, and square is known (section 5.7). It takes about 2 s. If something was open, nothing is made up for later: the first run looks at every tip anyway. A motor that does none of its turns in two tries of a run, 4 or more in all, is named then.
 - **It gives way to everything.** Start, a choice, the lid and Stop end it. A run begins as soon as the last motor is back, which takes less than half a second. The touchscreen's Home page doesn't wait for it.
 - **In doubt it looks again,** with the motor going the other way, before it says that a motor doesn't turn.
-- **It says no more than it knows.** A corner tip has more room on its motor than the nudge uses up, unless a ring carries it. So unless the Square step has found a ring, several tips that don't follow mean nothing, and a single one is only a notice.
-- **What it blocks.** A motor that certainly doesn't turn its tip blocks runs until the lid has been opened. Dead lights and a blank camera are named instead of a cube that can't be seen, and until a photo shows that they work again.
+- **It says no more than it knows.** A corner tip has more room on its motor than the nudge uses up, unless a ring carries it. So unless the Square step has found a ring, several tips that don't follow mean nothing, and only a single one is named.
+- **It never keeps the machine from running.** What it says about a motor is a notice. A run that comes out as planned, an opened lid or a guided step takes it back. Dead lights and a blank camera are named instead of a cube that can't be seen, and until a photo shows that they work again.
 - **What fixes itself is only logged,** such as a tip that has crept on its shaft. The next run corrects it.
 
 ## 5. Safety

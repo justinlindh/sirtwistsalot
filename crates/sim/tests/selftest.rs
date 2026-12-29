@@ -164,12 +164,12 @@ async fn a_stalled_motor_is_named() {
     for face in Face::MOTORS {
         let b = Bench::switched_on(Tips::Claw, |w| w.faults.push(MockFault::StallMotor { face })).await;
         b.over().await;
-        let blocked = b.status().blocked.unwrap();
-        println!("{} {}", blocked.message, blocked.fix.unwrap());
-        assert!(blocked.message.contains(twist_machine::problem::side(face)), "{}", blocked.message);
-        assert_eq!(blocked.code, "motor_still");
+        let notice = b.status().notice.unwrap();
+        println!("{} {}", notice.message, notice.fix.unwrap());
+        assert!(notice.message.contains(twist_machine::problem::side(face)), "{}", notice.message);
+        assert_eq!(notice.code, "motor_still");
     }
-    // One corner tip alone. A run may still work, so that's only a notice.
+    // One corner tip alone.
     let stall = |w: &mut World| w.faults.push(MockFault::StallMotor { face: Face::F });
     let b = Bench::switched_on(Tips::Corner, stall).await;
     b.over().await;
@@ -182,7 +182,7 @@ async fn a_tip_that_is_loose_on_its_motor_is_named() {
     // It has so much room on its shaft that the motor turns without it.
     let b = Bench::switched_on(Tips::Claw, |w| (w.hub_play, w.ring_carries) = (20.0, false)).await;
     b.over().await;
-    assert_eq!(b.told().0.as_deref(), Some("None of the motors turns its tip."));
+    assert_eq!(b.told().1.as_deref(), Some("None of the motors turns its tip."));
 }
 
 #[tokio::test(start_paused = true)]
@@ -196,7 +196,7 @@ async fn a_tip_that_has_crept_is_left_to_the_next_run() {
 async fn a_motor_that_turns_backwards_is_named() {
     let b = Bench::switched_on(Tips::Claw, |w| w.wired_backwards[Face::L.motor()] = true).await;
     b.over().await;
-    assert_eq!(b.told().0.as_deref(), Some("The left motor turns the wrong way."));
+    assert_eq!(b.told().1.as_deref(), Some("The left motor turns the wrong way."));
 }
 
 #[tokio::test(start_paused = true)]
