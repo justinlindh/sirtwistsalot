@@ -11,6 +11,8 @@ Type=notify
 Environment=MOTION=mock CAMERAS=mock SCREEN=mock
 EnvironmentFile=-/etc/sirtwist.conf
 # Each kind of machine has a folder of its own, because the program refuses to mix their data.
+# The touchscreen's port changes hands. With or without this, the program starts.
+ExecStartPre=-+/usr/lib/sirtwist/sirtwist-startup release
 ExecStart=/usr/bin/sirtwist serve --motion ${MOTION} --cameras ${CAMERAS} --screen ${SCREEN} \
     --listen 0.0.0.0:80 --control-pi \
     --data /var/lib/sirtwist/motion-${MOTION}-cameras-${CAMERAS} \

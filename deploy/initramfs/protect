@@ -14,11 +14,14 @@ if [ ! -e "$state/protected" ]; then
     exit 0
 fi
 
-say() { echo "sirtwist: $*" > /dev/kmsg; }
+say() {
+    echo "sirtwist: $*" > /dev/kmsg
+    printf 'card\n%s\n' "$*" > /run/sirtwist-startup
+}
 
 if [ -e "$state/open-once" ]; then
     blockdev --setrw "$device"
-    say "The root is open for changes until the next start"
+    say "Open for changes until the next start"
     mount -o remount,rw "$rootmnt" && rm "$state/open-once"
     mount -o remount,ro "$rootmnt"
     exit 0

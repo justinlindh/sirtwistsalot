@@ -10,6 +10,11 @@ for program in dmsetup e2fsck resize2fs sfdisk; do
     copy_exec "$(command -v $program)" /sbin
 done
 
-# Without a screen, nobody could answer a prompt. So a start that fails is tried again.
+# Without it, the touchscreen says less, and that's all.
+if [ -x /usr/lib/sirtwist/sirtwist-startup ]; then
+    copy_exec /usr/lib/sirtwist/sirtwist-startup /sbin/sirtwist-startup
+fi
+
+# Without a keyboard, nobody could answer a prompt. So a start that fails is tried again.
 mkdir -p "$DESTDIR/conf/conf.d"
 echo "panic=10" > "$DESTDIR/conf/conf.d/sirtwist"

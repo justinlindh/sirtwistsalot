@@ -10,7 +10,16 @@ if [ "$1" = prereqs ]; then exit 0; fi
 . /scripts/functions
 . /scripts/local
 
-say() { echo "sirtwist: $*" > /dev/kmsg; }
+# To the log and to the touchscreen, which has room for 48 letters.
+say() {
+    echo "sirtwist: $*" > /dev/kmsg
+    printf 'card\n%s\n' "$*" > /run/sirtwist-startup
+}
+restart() {
+    echo restart > /run/sirtwist-startup
+    sync
+    reboot -f
+}
 log=/run/sirtwist-room.log
 
 local_device_setup "$ROOT" "root file system" false || exit 0
@@ -49,7 +58,7 @@ note() {
 }
 give_up() {
     say "$*. The card stays as it was"
-    tail -n 5 $log | while read -r line; do say "$line"; done
+    tail -n 5 $log | sed 's/^/sirtwist: /' > /dev/kmsg
     note failed "$tries" "$*"
     leave
 }
@@ -89,7 +98,7 @@ if [ "$step" = shrink ]; then
     sync
     used=$(dmsetup status sirtwist | cut -d' ' -f4)
     case $used in
-    */*) say "Changed sectors: $used" ;;
+    */*) echo "sirtwist: Changed sectors: $used" > /dev/kmsg ;;
     *) failed="there wasn't enough room on the boot partition" ;;
     esac
     close_map
@@ -98,12 +107,12 @@ if [ "$step" = shrink ]; then
 fi
 
 if [ "$step" = merge ]; then
-    open_map snapshot-merge || { say "The merge couldn't start"; sleep 5; reboot -f; }
+    open_map snapshot-merge || { say "The merge couldn't start"; sleep 5; restart; }
     # Done when nothing but the list of changes is left in the snapshot.
     while state=$(dmsetup status sirtwist | cut -d' ' -f4,5); do
         case $state in
         */*) ;;
-        *) say "The merge failed: $state"; sleep 5; reboot -f ;;
+        *) say "The merge failed: $state"; sleep 5; restart ;;
         esac
         [ "${state%%/*}" != "${state##* }" ] || break
         sleep 0.2
@@ -124,7 +133,6 @@ if [ "$step" = partitions ]; then
     note "done" 0
     say "Made room. Starting again"
     umount $boot
-    sync
-    reboot -f
+    restart
 fi
 leave

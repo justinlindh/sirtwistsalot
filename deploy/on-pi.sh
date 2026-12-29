@@ -132,8 +132,10 @@ finish)
     fi
     if [ -n "$new" ] && change_to "$new" $((${tries:-0} + 1)); then
         say "The update is finished."
-        ! is_protected || systemctl --no-block reboot
+        # Tells the caller that the Pi is about to restart.
+        ! is_protected || { systemctl --no-block reboot && exit 1; }
     fi
+    exit 0
     ;;
 next) next ;;
 *)

@@ -22,6 +22,11 @@ cd "$src"
 touch crates/server/src/web.rs # Picks up the new page.
 cargo build --locked --release --target "$arm" --bin sirtwist
 
+# This one also runs in the initramfs, where there are no libraries. Its flags would rebuild everything
+# else, so it has a folder of its own.
+RUSTFLAGS="-C target-feature=+crt-static" CARGO_TARGET_DIR=/work/target-static \
+    cargo build --locked --release --target "$arm" -p twist-startup
+
 # Made new each time, since a change to the solver may change them.
 rm -rf /work/tables
 cargo run --locked --release -p twist-solver --example tables -- /work/tables
@@ -30,7 +35,8 @@ rm -rf /work/package
 mkdir -p /work/package/sirtwist
 cd /work/package/sirtwist
 cp -r "$src/deploy/debian" debian
-cp "$src/deploy/files/"* "$src/deploy/initramfs/"* "$src/deploy/on-pi.sh" "$CARGO_TARGET_DIR/$arm/release/sirtwist" /work/tables/solver-tables.bin .
+cp "$src/deploy/files/"* "$src/deploy/initramfs/"* "$src/deploy/on-pi.sh" "$CARGO_TARGET_DIR/$arm/release/sirtwist" \
+    "/work/target-static/$arm/release/sirtwist-startup" /work/tables/solver-tables.bin .
 cp "$src/LICENSE" debian/copyright
 if [ "$SCREEN_BOARD" = yes ]; then
     cp /src/target/screen-board/{screen-rev1.bin,screen-rev3.bin,screen-licenses.txt} .

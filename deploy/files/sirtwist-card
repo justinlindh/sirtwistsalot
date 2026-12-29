@@ -12,7 +12,12 @@ firmware=/boot/firmware
 room=$firmware/sirtwist-room.img
 data=/data
 
-say() { echo "$*" >&2; }
+on_screen=no                     # Whether the touchscreen shows the steps, as during a start
+note() { [ $on_screen = no ] || printf '%s\n' "$@" 2> /dev/null > /run/sirtwist-startup; }
+say() {
+    echo "$*" >&2
+    note card "$*"
+}
 die() { say "$*"; exit 1; }
 
 is_protected() { [ "$(findmnt --noheadings --output FSTYPE /)" = overlay ] && mountpoint --quiet $lower; }
@@ -109,8 +114,15 @@ adopt() {
 
 # ── Every start ──────────────────────────────────────────────────────────────────────────────────
 
-# Mounts the data partition, whatever it takes. Never fails, and never waits long.
 start() {
+    on_screen=yes
+    if prepare; then note program; else note restart; fi
+    return 0
+}
+
+# Mounts the data partition, whatever it takes. Never waits long, and fails only if the Pi is about to
+# restart.
+prepare() {
     local root=plain kept=kept device source
     if is_protected; then root=protected; elif [ -e $state/protected ]; then root=open; fi
     device=$(partition 3)
@@ -158,11 +170,15 @@ start() {
     mount --bind $data/sirtwist /var/lib/sirtwist
     mount --bind $data/sirtwist.conf /etc/sirtwist.conf
     printf 'root=%s\ndata=%s\n' $root $kept > $report
+    if [ $kept = memory ]; then
+        note "card trouble" "The memory card can't be written." "Switch off and on. If it stays, take a new card."
+    fi
     copy
     if [ $root = protected ] && [ -e $data/packages/pending ]; then
         say "An update was cut off. Finishing it."
-        /usr/lib/sirtwist/on-pi finish
+        /usr/lib/sirtwist/on-pi finish || return 1
     fi
+    return 0
 }
 
 mount_data() {
@@ -330,7 +346,7 @@ in_root() {
 # would also write over the file that the Pi starts from, and a power cut then would leave half of it.
 initramfs() {
     local from=/usr/lib/sirtwist/initramfs sum
-    sum=$(cd $from && find . -type f -exec sha256sum {} + | sort)
+    sum=$(cd $from && find . ../sirtwist-startup -type f -exec sha256sum {} + | sort)
     [ "$sum" != "$(cat $state/initramfs 2> /dev/null)" ] || return 0
     [ -n "$(find /boot -maxdepth 1 -name 'initrd.img-*')" ] || return 0
     cp -r $from/. /etc/initramfs-tools/ || return 1
