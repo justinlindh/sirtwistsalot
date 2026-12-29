@@ -148,8 +148,10 @@
         <a class="button" href="#/cube">Set to…</a>
         <button class="button" onclick={() => open('pattern')}>Pattern</button>
         <button class="button" onclick={() => open('turns')}>Turn faces</button>
-        <button class="button" onclick={() => open('race')}>Race it</button>
-        <button class="button" onclick={() => open('duel')}>Duel</button>
+      </div>
+      <div class="games" role="group" aria-label="Play">
+        <button onclick={() => open('race')}><strong>Race it</strong><span>You against the machine</span></button>
+        <button onclick={() => open('duel')}><strong>Duel</strong><span>Two people, one scramble</span></button>
       </div>
     {:else}
       <div class="panel">
@@ -386,14 +388,45 @@
   .demo {
     margin-top: 8px;
   }
+  /* What can be done with the cube, in one quiet row. */
   .others {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    gap: 8px;
+  }
+  .others .button {
+    padding-inline: 4px;
+    font-size: 0.95rem;
+    white-space: nowrap;
+  }
+  /* What can be played. */
+  .games {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
   }
-  .others .button {
-    min-height: 54px;
-    font-size: 1.05rem;
+  .games button {
+    display: grid;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--raised);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .games button:hover {
+    background: var(--pressed);
+  }
+  .games strong {
+    font-variation-settings: 'wdth' 118;
+    font-size: 1.2rem;
+    font-weight: 800;
+  }
+  .games span {
+    color: var(--muted);
+    font-size: 0.9rem;
   }
   .panel {
     display: grid;

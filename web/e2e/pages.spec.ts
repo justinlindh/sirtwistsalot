@@ -310,3 +310,31 @@ test('every page fits its width and passes the accessibility checks', async ({ p
     expect(violations.map((v) => `${name}: ${v.id} ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(' | ')}`)).toEqual([]);
   }
 });
+
+test('what to do with a cube stands apart from what to play', async ({ page }) => {
+  const games = page.getByRole('group', { name: 'Play' });
+  const others = [
+    page.getByRole('button', { name: 'Scramble', exact: true }),
+    page.getByRole('link', { name: 'Set to…' }),
+    page.getByRole('button', { name: 'Pattern' }),
+    page.getByRole('button', { name: 'Turn faces' }),
+  ];
+  for (const width of [360, 390, 768, 1024, 1280, 1600]) {
+    await page.setViewportSize({ width, height: 900 });
+    const row = await Promise.all(others.map(async (b) => (await b.boundingBox())!));
+    // One row, with every word on one line.
+    expect(new Set(row.map((b) => Math.round(b.y))).size, `${width}`).toBe(1);
+    expect(Math.max(...row.map((b) => b.height)), `${width}`).toBeLessThan(60);
+    for (const [i, b] of row.slice(1).entries()) expect(b.x, `${width}`).toBeGreaterThan(row[i]!.x + row[i]!.width);
+    const cut = await page.locator('.others .button, .games button').evaluateAll((all) => all.filter((b) => b.scrollWidth > b.clientWidth).length);
+    expect(cut, `${width}`).toBe(0);
+    const play = (await games.boundingBox())!;
+    expect(play.y, `${width}`).toBeGreaterThan(row[0]!.y + row[0]!.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}`).toBe(true);
+  }
+  await games.getByRole('button', { name: 'Race it' }).click();
+  await expect(page.getByRole('heading', { name: 'Race the machine' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await games.getByRole('button', { name: 'Duel' }).click();
+  await expect(page.getByRole('heading', { name: 'Duel' })).toBeVisible();
+});

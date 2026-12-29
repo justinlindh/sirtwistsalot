@@ -510,8 +510,8 @@ The page for daily use.
 ```
 ┌───────────────────────────────────┬──────────────────────────────────┐
 │                                   │  [        SOLVE        ]         │
-│                                   │  [ Scramble ]  [ Set to... ]     │
-│          3D cube, live            │  [ Pattern  ]  [ Turn faces ]    │
+│                                   │  Scramble Set to Pattern Turn    │
+│          3D cube, live            │  [ Race it     ]  [ Duel       ] │
 │       drag to look around         │                                  │
 │                                   │  Speed  Careful ▼                │
 │                                   │  Robot tips, for cubes with r…   │
@@ -524,6 +524,7 @@ The page for daily use.
 ```
 
 - The 3D cube shows the last known state and animates each turn as the Pico reports it. Before the first reading it is gray.
+- Below *Solve*, a quiet row of four buttons is about what to do with a cube. Two larger ones below them, *Race it* and *Duel*, are for playing, and say in a few words what they are.
 - **Scramble** shows the sequence first, with *Another* and *Go*.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
