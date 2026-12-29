@@ -289,6 +289,14 @@ impl Screen {
                     self.sessions.truncate(usize::from(*index));
                     self.sessions.push((Pick { revision: *revision, index: *index }, name.to_string()));
                 }
+                if let ToScreen::View(view) = &message {
+                    // Such as a cube that is too far from solved for the pretend planner. It crashes in a task
+                    // of its own, and whoever waits for its result would wait forever.
+                    assert_ne!(
+                        view.title, "Something went wrong",
+                        "the machine crashed. The reason is above"
+                    );
+                }
                 return Some(message);
             }
         }
