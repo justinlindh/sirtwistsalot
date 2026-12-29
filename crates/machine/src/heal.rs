@@ -18,6 +18,9 @@ use crate::square::TIP_LIMIT;
 const HELD: f32 = 1.0;
 /// A tip that turned on its shaft by less than this hasn't.
 const CREPT: f32 = 0.45;
+/// A tip that turned on its shaft once may be loose, and do it again in the middle of a run. So this many runs
+/// look at the tips now and then.
+const UNEASY: u32 = 50;
 /// How far off square the return may leave the tip that was measured. The other five may need the slack that
 /// was used before, so this goes no further from it than necessary.
 const COMPROMISE: f32 = 0.5;
@@ -50,7 +53,9 @@ impl Owner {
             self.center_exactly(face).await?;
             self.send(ToPico::SetSquare { face }).await?;
             let tips = self.tips();
-            self.calibration.set_mut(tips).drift.restart(face.motor());
+            let set = self.calibration.set_mut(tips);
+            set.drift.restart(face.motor());
+            set.uneasy_runs = UNEASY;
         }
         self.settle(face).await?;
         self.confirm_square().await?;

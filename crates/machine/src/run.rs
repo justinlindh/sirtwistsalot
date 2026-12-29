@@ -32,6 +32,8 @@ const TURNS_TO_PROVE: u32 = 6;
 /// At a speed that is new to these tips, the first steps get a look. If it's too much, that shows before the
 /// rest of the run can run into it.
 const FIRST_STEPS: usize = 3;
+/// Steps between two looks while a tip may be loose. A face turns at most twice in so many.
+const FEW_STEPS: usize = 4;
 /// How often one face, and all of them together, may be put right in one run. After that something is broken.
 const MOST_REPAIRS: u32 = 4;
 const MOST_IN_ALL: u32 = 10;
@@ -301,6 +303,7 @@ impl Owner {
         if trouble {
             set.good_runs = 0;
         } else if proof {
+            set.uneasy_runs = set.uneasy_runs.saturating_sub(1);
             set.good_runs = (set.good_runs + 1).min(PROVEN);
             set.good_speed = set.good_speed.max(rec.tuning.profile.speed);
         }
@@ -582,6 +585,7 @@ impl Owner {
     /// Sends the turns to the Pico and waits until it has done them all. It looks after each of the first
     /// steps, as many as `looks`, and returns what must be put right before it can go on. Before the rest it
     /// also reads the cube, if it's known how it began, since a motor that lost a half turn stands square.
+    /// While a tip may be loose, it goes on looking every few steps.
     async fn turn(
         &mut self,
         rec: &mut Record,
@@ -595,8 +599,9 @@ impl Owner {
         }
         self.post(ToPico::Activity(Activity::Reading));
         let (alone, rest) = steps.split_at(looks.min(steps.len()));
+        let uneasy = self.calibration.can_see() && self.calibration.set(rec.tuning.tips).uneasy_runs > 0;
         let mut done = 0;
-        for part in alone.chunks(1).chain(rest.chunks(MAX_STEPS)) {
+        for part in alone.chunks(1).chain(rest.chunks(if uneasy { FEW_STEPS } else { MAX_STEPS })) {
             let result = self.perform_steps(part, done as u32, pace).await;
             let motion = self.motion.take();
             if result.is_err() {
@@ -614,10 +619,10 @@ impl Owner {
             rec.detail.summary.times.total_ms = Some(ms(rec.began.elapsed()));
             result?;
             done += part.len();
-            if done > looks || done == steps.len() {
+            if done == steps.len() || (done > looks && !uneasy) {
                 continue;
             }
-            match self.check_step(&part[0]).await? {
+            match self.check_step(&part[part.len() - 1]).await? {
                 Some(Verdict::Crooked(face, _)) => return Ok(Some(Snag::Tip(face))),
                 Some(Verdict::Lost(face)) => return Ok(Some(Snag::Face(face))),
                 _ => {}

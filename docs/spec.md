@@ -175,7 +175,7 @@ The guided steps in section 6.6 are for the first setup, and for after a part wa
 | The motor stood | Reason | Then |
 |---|---|---|
 | Within 0.9° of a multiple of 3.6° off | It missed steps | Go on at half the speed, and see *Speed* |
-| Somewhere else, 0.45° or more off | The tip has turned on its shaft | Store its square anew |
+| Somewhere else, 0.45° or more off | The tip has turned on its shaft | Store its square anew. It may be loose, so look after every 4 steps in the next 50 runs |
 | Right | The slack has changed | Measure the overshoot and the return of this face, without turning it on, and use them |
 
 One face may be put right 4 times in a run, and all of them together 10 times. After that the run ends and names the likely cause: a loose tip, a cracked finger, a cube that is too stiff or a cable.

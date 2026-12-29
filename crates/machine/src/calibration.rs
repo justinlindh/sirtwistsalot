@@ -83,6 +83,8 @@ pub struct TipSet {
     /// The highest speed of a good run so far, in degrees per second.
     pub good_speed: f32,
     pub drift: Drift,
+    /// Runs left in which to look at the tips now and then, since one of them turned on its shaft.
+    pub uneasy_runs: u32,
     /// An overshoot and a return that were typed into a speed profile and didn't fit.
     pub misfit: Option<Slack>,
     /// Set while the chosen speed is too much.
@@ -250,7 +252,7 @@ impl CalibrationData {
                 let set = self.set_mut(tips);
                 (set.speed, set.good_runs) = (None, 0);
                 set.good_speed = 0.0;
-                (set.drift, set.easing, set.misfit) = (Drift::default(), None, None);
+                (set.drift, set.easing, set.misfit, set.uneasy_runs) = (Drift::default(), None, None, 0);
             }
             CalibrationStep::Speed => self.set_mut(tips).easing = None,
             CalibrationStep::Cameras => drop(self.done.remove(&CalibrationStep::Colors)),
