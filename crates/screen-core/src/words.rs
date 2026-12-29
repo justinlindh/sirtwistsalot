@@ -94,7 +94,7 @@ pub fn clock(clock: Clock) -> String<8> {
     out
 }
 
-/// What to say about a person's time, beside the machine's.
+/// What to say about a person's time. `machine` is its time for the same scramble.
 pub fn verdict(into: &mut [u8], ms: u32, machine: Option<u32>, is_best: bool) {
     if ms < crate::timer::SHORTEST_MS {
         return copy(into, "Too quick to count.");

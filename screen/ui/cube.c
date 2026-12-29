@@ -7,8 +7,8 @@
 /* The cube reaches from -1 to 1 on each axis: x to the right, y up, z to the viewer. */
 #define EYE 6.5f
 /* From above, more of the cube is below its middle than over it. */
-#define ZOOM (CUBE_SIZE * 1.935f)
-#define MIDDLE_Y (CUBE_SIZE * 0.458f)
+#define ZOOM 1.935f
+#define MIDDLE_Y 0.458f
 /* Half a sticker, and what its round corners take off. */
 #define STICKER 0.295f
 #define ROUND 0.085f
@@ -62,7 +62,7 @@ static void paint(uint16_t *from, const uint16_t *end, uint16_t color) {
 }
 
 /* Fills a shape without dents. */
-static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
+static void fill(uint16_t *picture, int size, const Spot *points, int n, uint16_t color) {
     static int32_t left[LOOKS_ALL], right[LOOKS_ALL];
     float top = points[0].y, bottom = top;
     for (int i = 1; i < n; i++) {
@@ -70,11 +70,11 @@ static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
         bottom = fmaxf(bottom, points[i].y);
     }
     int first = (int)fmaxf(ceilf(top * LOOKS - 0.5f), 0);
-    int end = (int)fminf(ceilf(bottom * LOOKS - 0.5f), LOOKS_ALL);
+    int end = (int)fminf(ceilf(bottom * LOOKS - 0.5f), (float)(size * LOOKS));
     if (first >= end) return;
     int first_row = first / LOOKS, end_row = (end + LOOKS - 1) / LOOKS;
     for (int look = first_row * LOOKS; look < end_row * LOOKS; look++) {
-        left[look] = CUBE_SIZE * ONE;
+        left[look] = size * ONE;
         right[look] = 0;
     }
     for (int i = 0; i < n; i++) {
@@ -85,7 +85,7 @@ static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
             b = other;
         }
         int from = (int)fmaxf(ceilf(a.y * LOOKS - 0.5f), 0);
-        int to = (int)fminf(ceilf(b.y * LOOKS - 0.5f), LOOKS_ALL);
+        int to = (int)fminf(ceilf(b.y * LOOKS - 0.5f), (float)(size * LOOKS));
         if (from >= to) continue;
         float slope = (b.x - a.x) / (b.y - a.y);
         /* With 8 more bits, since the steps add up. */
@@ -94,7 +94,7 @@ static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
         for (int look = from; look < to; look++, x += step) {
             int32_t at = x >> 8;
             if (at < left[look]) left[look] = at < 0 ? 0 : at;
-            if (at > right[look]) right[look] = at > CUBE_SIZE * ONE ? CUBE_SIZE * ONE : at;
+            if (at > right[look]) right[look] = at > size * ONE ? size * ONE : at;
         }
     }
     for (int row = first_row; row < end_row; row++) {
@@ -106,7 +106,7 @@ static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
             if (r[i] > outer_right) outer_right = r[i];
             if (r[i] < inner_right) inner_right = r[i];
         }
-        uint16_t *pixels = picture + row * CUBE_SIZE;
+        uint16_t *pixels = picture + row * size;
         int x = outer_left / ONE, stop = (outer_right + ONE - 1) / ONE;
         int full = (inner_left + ONE - 1) / ONE, full_end = inner_right / ONE;
         while (x < stop) {
@@ -127,7 +127,7 @@ static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
 }
 
 typedef struct {
-    float sin_turn, cos_turn, sin_tilt, cos_tilt;
+    float sin_turn, cos_turn, sin_tilt, cos_tilt, size;
 } View;
 
 static Vec turned(const View *v, Vec p) {
@@ -135,12 +135,12 @@ static Vec turned(const View *v, Vec p) {
     return (Vec){x, p.y * v->cos_tilt - z * v->sin_tilt, p.y * v->sin_tilt + z * v->cos_tilt};
 }
 
-static Spot seen(Vec p) {
-    float scale = ZOOM / (EYE - p.z);
-    return (Spot){CUBE_SIZE * 0.5f + p.x * scale, MIDDLE_Y - p.y * scale};
+static Spot seen(const View *v, Vec p) {
+    float scale = v->size * ZOOM / (EYE - p.z);
+    return (Spot){v->size * 0.5f + p.x * scale, v->size * MIDDLE_Y - p.y * scale};
 }
 
-void cube_draw(uint16_t *picture, const CubeColors *colors, float turn, float tilt) {
+void cube_draw(uint16_t *picture, int size, const CubeColors *colors, float turn, float tilt) {
     /* Which way each face looks, and where its columns and its rows go. */
     static const struct {
         Vec out, columns, rows;
@@ -155,8 +155,8 @@ void cube_draw(uint16_t *picture, const CubeColors *colors, float turn, float ti
     static const Spot BEND[CORNER_POINTS] = {{1, 0}, {0.29f, 0.29f}, {0, 1}};
     static const Spot CORNERS[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
 
-    paint(picture, picture + CUBE_SIZE * CUBE_SIZE, to_565(colors->ground, 1));
-    View view = {sinf(turn), cosf(turn), sinf(tilt), cosf(tilt)};
+    paint(picture, picture + size * size, to_565(colors->ground, 1));
+    View view = {sinf(turn), cosf(turn), sinf(tilt), cosf(tilt), (float)size};
     for (int f = 0; f < 6; f++) {
         Vec out = turned(&view, FACES[f].out);
         if (out.z * EYE <= 1) continue;
@@ -165,8 +165,8 @@ void cube_draw(uint16_t *picture, const CubeColors *colors, float turn, float ti
         float light = 0.70f + 0.34f * (shine > 0 ? shine : 0);
 
         Spot points[MOST_POINTS];
-        for (int i = 0; i < 4; i++) points[i] = seen(along(along(out, columns, CORNERS[i].x), rows, CORNERS[i].y));
-        fill(picture, points, 4, to_565(colors->body, 1));
+        for (int i = 0; i < 4; i++) points[i] = seen(&view, along(along(out, columns, CORNERS[i].x), rows, CORNERS[i].y));
+        fill(picture, size, points, 4, to_565(colors->body, 1));
         for (int s = 0; s < 9; s++) {
             Vec middle = along(along(out, columns, (float)(s % 3 - 1) * 2 / 3), rows, (float)(s / 3 - 1) * 2 / 3);
             for (int i = 0; i < MOST_POINTS; i++) {
@@ -174,10 +174,10 @@ void cube_draw(uint16_t *picture, const CubeColors *colors, float turn, float ti
                 /* Every second corner is gone round the other way, so that the points follow each other. */
                 int at = i % CORNER_POINTS;
                 Spot bend = BEND[i / CORNER_POINTS % 2 ? at : CORNER_POINTS - 1 - at];
-                points[i] = seen(along(along(middle, columns, corner.x * (STICKER - bend.x * ROUND)), rows,
+                points[i] = seen(&view, along(along(middle, columns, corner.x * (STICKER - bend.x * ROUND)), rows,
                                        corner.y * (STICKER - bend.y * ROUND)));
             }
-            fill(picture, points, MOST_POINTS, to_565(colors->stickers[f * 9 + s], light));
+            fill(picture, size, points, MOST_POINTS, to_565(colors->stickers[f * 9 + s], light));
         }
     }
 }

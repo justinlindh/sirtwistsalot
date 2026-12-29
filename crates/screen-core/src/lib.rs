@@ -8,7 +8,7 @@ use heapless::Vec;
 use twist_protocol::frame::{self, Decoder};
 use twist_screen::{
     Choice, FromScreen, Health, List, Mode, Name, PROTOCOL_VERSION, Pick, Progress, Race, Refused,
-    SILENCE_MS, Splits, Step, ToScreen, View, Yours,
+    SILENCE_MS, Splits, Step, Table, ToScreen, View, Yours,
 };
 use twist_types::Ring;
 
@@ -22,11 +22,10 @@ mod timer;
 mod update;
 mod words;
 
-use list::Names;
-use look::ListState;
+use list::Shelf;
 pub use look::{
-    HealthRow, Look, ScreenAct, ScreenGadget, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenRing,
-    ScreenStep, ScreenTimer, ScreenTips, SolveRow, SplitRow,
+    HealthRow, Look, RowLook, ScreenAct, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenPlace,
+    ScreenRing, ScreenStep, ScreenTimer, ScreenTips, ScreenWord, SplitRow,
 };
 use startup::Startup;
 use timer::Timer;
@@ -40,9 +39,10 @@ const HEARTBEAT_MS: u64 = 800;
 const ANSWER_MS: u64 = 2000;
 /// An unanswered request shows only after this, so that the buttons don't flicker.
 const ASKING_MS: u64 = 300;
-/// A list with gaps is asked for again after this, and only so many times.
-const LIST_MS: u64 = 1500;
-const LIST_TRIES: u8 = 5;
+/// A refusal goes by itself, a long one later.
+const REFUSAL_MS: u64 = 5000;
+const LONG_REFUSAL_MS: u64 = 8000;
+const LONG_REFUSAL: usize = 60;
 /// Without a touch or a run for this long, the turning cube comes up and the light goes down a little.
 const IDLE_MS: u64 = 3 * 60 * 1000;
 /// Then it goes down further, and in the end out. So nothing glows all night, or burns into the panel.
@@ -106,6 +106,28 @@ impl Seen {
     }
 }
 
+/// The time that was deleted last. It stays in the list until its page closes, so that it can be taken back.
+struct LeftOut {
+    id: u32,
+    ms: u32,
+    /// The list that it was deleted from, and its place there.
+    table: Table,
+    index: u16,
+}
+
+impl LeftOut {
+    /// Whether it has to be put back between the rows of this list, because the Pi has left it out by now.
+    fn is_missing_in(&self, table: &Table) -> bool {
+        table.revision != self.table.revision && self.fits(table)
+    }
+
+    /// Nothing else has changed since.
+    fn fits(&self, table: &Table) -> bool {
+        table.about == self.table.about
+            && (table.revision == self.table.revision || table.count.checked_add(1) == Some(self.table.count))
+    }
+}
+
 pub struct Core {
     version: Name,
     chip: u16,
@@ -119,27 +141,22 @@ pub struct Core {
     hello_at: Option<u64>,
     heartbeat_at: u64,
     seen: Option<Seen>,
-    patterns: Names,
-    speeds: Names,
-    sessions: Names,
-    /// Since when a list has been waited for, and how often it was asked for again.
-    list_since: u64,
-    list_tries: u8,
+    patterns: Shelf,
+    speeds: Shelf,
+    sessions: Shelf,
+    times: Shelf,
+    /// Counts the changes to any rows.
+    rows: u32,
     address: heapless::String<96>,
     request: Option<Request>,
-    notice: Option<Refused>,
+    refusal: Option<(Refused, u64)>,
     /// The page that touches have led to. Others may cover it.
     open: ScreenPage,
     timer: Timer,
     yours: Option<Yours>,
-    /// Of the newest of these, if it has any.
+    /// Of the newest time, if it has any.
     splits: Option<Splits>,
-    /// Counts the changes to `yours`, so that a tap never deletes what has moved under the finger.
-    yours_revision: u16,
-    /// The page that led to the last times.
-    yours_from: ScreenPage,
-    /// The solve that was deleted last, until its page closes.
-    left_out: Option<u32>,
+    left_out: Option<LeftOut>,
     health: Option<Health>,
     gadgets: gadgets::Watch,
     /// As the machine last knew it, however long ago.
@@ -171,20 +188,18 @@ impl Core {
             hello_at: None,
             heartbeat_at: 0,
             seen: None,
-            patterns: Names::new(),
-            speeds: Names::new(),
-            sessions: Names::new(),
-            list_since: 0,
-            list_tries: 0,
+            patterns: Shelf::new(),
+            speeds: Shelf::new(),
+            sessions: Shelf::new(),
+            times: Shelf::new(),
+            rows: 0,
             address: heapless::String::new(),
             request: None,
-            notice: None,
+            refusal: None,
             open: ScreenPage::Home,
             timer: Timer::new(),
             yours: None,
             splits: None,
-            yours_revision: 0,
-            yours_from: ScreenPage::Timer,
             left_out: None,
             health: None,
             gadgets: gadgets::Watch::new(),
@@ -231,14 +246,14 @@ impl Core {
         }
         if self.request.as_ref().is_some_and(|r| now.saturating_sub(r.at) >= ANSWER_MS) {
             self.request = None;
-            self.notice = Some(note("That didn't work.", "The machine didn't answer. Try again."));
+            self.refuse(now, note("That didn't work.", "The machine didn't answer. Try again."));
         }
         if self.link == Link::Greeted && self.seen.is_some() {
             if now.saturating_sub(self.heartbeat_at) >= HEARTBEAT_MS {
                 self.heartbeat_at = now;
                 self.send(&FromScreen::Heartbeat);
             }
-            self.mend_lists(now);
+            self.ask_for_rows(now);
             if let Some(time) = self.timer.due(now) {
                 self.send(&time);
                 self.timer.sent(self.seq, now);
@@ -253,7 +268,10 @@ impl Core {
             self.awake = now;
         }
         self.updates.tick(now, busy || solving);
-        let covered = busy || solving || self.notice.is_some() || !self.is_in_use(now);
+        if self.refusal.as_ref().is_some_and(|(r, at)| now.saturating_sub(*at) >= lasts(r)) {
+            self.refusal = None;
+        }
+        let covered = busy || solving || self.refusal.is_some() || !self.is_in_use(now);
         if self.gadgets.tick(now, covered) {
             self.awake = now;
         }
@@ -296,9 +314,6 @@ impl Core {
     /// The finger lifted.
     pub fn lift(&mut self, now: u64) {
         self.timer.lift(now);
-        if self.timer.is_solving() {
-            self.left_out = None;
-        }
     }
 
     /// The finger is gone, but nobody has lifted it.
@@ -308,85 +323,68 @@ impl Core {
 
     /// Something on the page was tapped. `revision` and `index` name the entry of a list as it was drawn.
     /// Does nothing if the page that has it isn't up anymore.
-    pub fn act(&mut self, now: u64, act: ScreenAct, revision: u16, index: u8) {
+    pub fn act(&mut self, now: u64, act: ScreenAct, revision: u16, index: u16) {
         use ScreenAct as A;
         use ScreenPage as P;
         self.awake = now;
-        match (self.page(now), act) {
+        let page = self.page(now);
+        let pick = Pick { revision, index };
+        match (page, act) {
             (P::Running, A::Stop) => self.send(&FromScreen::Stop),
-            (_, A::Dismiss) => self.notice = None,
-            (_, A::News) => {
-                if self.gadgets.tapped() {
-                    self.open = P::Timer;
+            // These cover everything, and have nothing else to tap.
+            _ if page.place() == ScreenPlace::Nowhere => {}
+            (_, A::GoHome) => self.go(P::Home),
+            (_, A::GoTimer) => self.go(P::Timer),
+            (_, A::GoPlay) => self.go(P::Play),
+            (_, A::Word) => {
+                if self.refusal.take().is_none() && self.gadgets.tapped() {
+                    self.go(P::Timer);
                 }
             }
-            // It covers the page.
-            _ if self.notice.is_some() => {}
-            (P::Home, A::OpenMore) => self.open = P::More,
+            (P::Home, A::OpenSettings) => self.go(P::Settings),
+            (P::Timer, A::OpenTimes) => self.go(P::Times),
+            (P::Play, A::OpenPatterns) => self.go(P::Patterns),
             (P::Home, A::Solve) => self.choose(now, Choice::Solve),
-            (P::Home, A::Scramble) => self.choose(now, Choice::Scramble),
-            (P::More, A::Back) => self.open = P::Home,
-            (P::More, A::OpenPatterns) => self.open = P::Patterns,
-            (P::More, A::OpenSpeed) => self.open = P::Speed,
-            (P::More, A::OpenTimes) => self.open = P::Times,
-            (P::More, A::OpenConnect) => self.open = P::Connect,
-            (P::More, A::OpenTimer) => self.open = P::Timer,
-            (P::More, A::OpenHealth) => self.open = P::Health,
-            (P::Timer | P::Times, A::OpenYours) => {
-                self.yours_from = self.open;
-                self.open = P::Yours;
-            }
-            (P::Yours, A::Back) => {
-                self.left_out = None;
-                self.open = self.yours_from;
-            }
-            (P::Timer, A::Back) => {
-                self.left_out = None;
-                self.timer.clear();
-                self.open = P::More;
-            }
-            (P::Patterns | P::Speed | P::Times | P::Connect | P::Health, A::Back) => self.open = P::More,
-            (P::Timer, A::OpenSessions) => self.open = P::Sessions,
-            (P::Sessions, A::Back) => self.open = P::Timer,
+            (P::Home | P::Timer, A::Scramble) => self.choose(now, Choice::Scramble),
+            (P::Play, A::Race) => self.choose(now, Choice::Race),
             (P::Timer, A::Rest) => self.timer.rest(now),
-            (P::Timer, A::Race) => self.choose(now, Choice::Race),
-            (P::Timer, A::DeleteLast) => {
-                if let Some(id) = self.timer.shown_id() {
-                    self.leave_out(now, id);
+            (P::Patterns, A::Pattern) if self.still_there(now, List::Patterns, pick) => {
+                self.choose(now, Choice::Pattern(pick));
+            }
+            (P::Settings, A::Speed) if self.still_there(now, List::Speeds, pick) => {
+                self.ask(now, &FromScreen::SetSpeed(pick));
+            }
+            (P::Times, A::Session) if self.still_there(now, List::Sessions, pick) => {
+                let chosen = self.sessions.table().and_then(|t| t.chosen);
+                if chosen != Some(index) && self.ask(now, &FromScreen::SetSession(pick)) {
+                    self.change_session();
                 }
             }
-            (P::Yours, A::Delete) if revision == self.yours_revision => {
-                let entry = self.yours.as_ref().and_then(|y| y.recent.get(usize::from(index)));
-                if let Some(id) = entry.map(|s| s.id) {
-                    self.leave_out(now, id);
-                }
-            }
-            (P::Timer | P::Yours, A::Undo) => {
-                if let Some(id) = self.left_out
+            (P::Times, A::NewSession) if self.ask(now, &FromScreen::NewSession) => self.change_session(),
+            (P::Times, A::Delete) => self.leave_out(now, revision, index),
+            (P::Times, A::Undo) => {
+                if let Some(id) = self.left_out.as_ref().map(|l| l.id)
                     && self.ask(now, &FromScreen::Keep { id, keep: true })
                 {
                     self.left_out = None;
+                    self.rows = self.rows.wrapping_add(1);
                 }
-            }
-            (P::Patterns, A::Pattern) => {
-                if self.still_there(List::Patterns, revision, index) {
-                    self.choose(now, Choice::Pattern(Pick { revision, index }));
-                }
-            }
-            (P::Speed, A::Speed) if self.still_there(List::Speeds, revision, index) => {
-                self.ask(now, &FromScreen::SetSpeed(Pick { revision, index }));
-            }
-            (P::Sessions, A::Session)
-                if self.still_there(List::Sessions, revision, index)
-                    && self.ask(now, &FromScreen::SetSession(Pick { revision, index })) =>
-            {
-                // The last time belongs to the session before.
-                self.timer.clear();
-                self.left_out = None;
-                self.open = P::Timer;
             }
             _ => {}
         }
+    }
+
+    fn go(&mut self, page: ScreenPage) {
+        if page != ScreenPage::Times {
+            self.left_out = None;
+        }
+        self.open = page;
+    }
+
+    /// The last time belongs to the session before.
+    fn change_session(&mut self) {
+        self.timer.clear();
+        self.left_out = None;
     }
 
     /// The page to show.
@@ -444,10 +442,17 @@ impl Core {
         *look = Look::EMPTY;
         look.page = self.page(now);
         look.light = self.light(now);
+        look.place = look.page.place();
+        look.is_inside = look.place != ScreenPlace::Nowhere && !look.page.is_top();
         look.asking = self.request.as_ref().is_some_and(|r| now.saturating_sub(r.at) >= ASKING_MS);
         look.patterns = self.patterns.state();
         look.speeds = self.speeds.state();
         look.sessions = self.sessions.state();
+        look.times = self.times.state();
+        if self.times.table().zip(self.left_out.as_ref()).is_some_and(|(t, l)| l.is_missing_in(t)) {
+            look.times.count += 1;
+        }
+        look.rows = self.rows;
         if let Some(percent) = self.updates.progress(now) {
             look.updating = true;
             look.updated_percent = percent;
@@ -457,14 +462,8 @@ impl Core {
         }
         words::copy(&mut look.address, &self.address);
         let asleep = look.page == ScreenPage::Idle;
-        if let Some(notice) = self.notice.as_ref().filter(|_| !asleep && !self.timer.is_busy()) {
-            look.notice = true;
-            words::copy(&mut look.notice_message, &notice.message);
-            words::copy(&mut look.notice_fix, &notice.fix);
-        }
         if let Some(seen) = &self.seen {
-            let speed = seen.view.speed.and_then(|i| self.speeds.get(i));
-            look.fill(&seen.view, seen.time_ms(now), speed);
+            look.fill(&seen.view, seen.time_ms(now));
             if let Some(health) = &self.health {
                 health::look(health, &seen.view, look);
             }
@@ -480,52 +479,80 @@ impl Core {
             look.cube = self.cube;
         }
         if let Some(yours) = &self.yours {
-            look.yours = ListState { revision: self.yours_revision, count: yours.recent.len() as u8 };
             look.your_solves = yours.solves;
-            words::copy(&mut look.your_last, &words::by_hand(yours.recent.first().map(|s| s.ms)));
+            words::copy(&mut look.session_name, &yours.name);
             words::copy(&mut look.your_best, &words::by_hand(yours.best_ms));
-            words::copy(&mut look.your_average, &words::by_hand(yours.average_of_5_ms));
-            let averages = (yours.average_of_5_ms, yours.average_of_12_ms);
-            words::averages(&mut look.your_averages, averages.0, averages.1, yours.best_ms);
-            if let Some(name) = self.sessions.get(yours.entry) {
-                look.session = yours.entry.into();
-                words::copy(&mut look.session_name, name);
+            let numbers = [yours.best_ms, yours.average_of_5_ms, yours.average_of_12_ms];
+            for (into, ms) in look.your_numbers.iter_mut().zip(numbers) {
+                match ms {
+                    Some(ms) => words::copy(into, &words::digits(ms.into())),
+                    None => words::copy(into, "\u{2013}"),
+                }
             }
+            words::averages(&mut look.your_averages, numbers[1], numbers[2], numbers[0]);
         }
-        if self.is_in_use(now) {
+        if look.place != ScreenPlace::Nowhere && !self.timer.is_busy() {
             self.gadgets.look(look);
-            look.signs = !asleep && !look.notice && !self.timer.is_busy();
+            look.signs = true;
+            if let Some((refusal, _)) = &self.refusal {
+                look.word_about = ScreenWord::Refusal;
+                words::join(&mut look.word, &[&refusal.message, " ", &refusal.fix]);
+            }
         }
         if look.page == ScreenPage::Timer {
             let view = self.seen.as_ref().map(|s| &s.view);
-            self.timer.look(now, view, self.splits.as_ref(), self.left_out, look);
+            self.timer.look(now, view, self.splits.as_ref(), look);
         }
-        look.can_undo = self.left_out.is_some();
     }
 
-    /// One of the last times that were taken by hand.
-    pub fn solve(&self, index: u8) -> Option<SolveRow> {
-        let solve = self.yours.as_ref()?.recent.get(usize::from(index))?;
-        let mut row = SolveRow { time: [0; 25], about: [0; 49] };
-        words::copy(&mut row.time, &words::by_hand(Some(solve.ms)));
-        if let Some(case) = &solve.case {
-            words::copy(&mut row.about, case);
-        } else if let Some(ms) = solve.machine_ms {
-            words::join(&mut row.about, &["Race. The machine: ", &words::time(Some(ms))]);
+    /// One row of a list. Without it here, the Pi is asked at once, and `Look::rows` changes when it comes.
+    pub fn row(&mut self, now: u64, list: List, index: u16) -> Option<RowLook> {
+        let mut out = RowLook::EMPTY;
+        let mut index = index;
+        if let (List::Times, Some(left_out)) = (list, &self.left_out) {
+            let table = self.times.table()?;
+            if left_out.fits(table) && index == left_out.index {
+                words::copy(&mut out.time, &words::digits(left_out.ms.into()));
+                out.deleted = true;
+                return Some(out);
+            }
+            if left_out.is_missing_in(table) && index > left_out.index {
+                index -= 1;
+            }
         }
-        Some(row)
+        let found = self.shelf(list).row(index).map(|row| {
+            words::copy(&mut out.name, &row.name);
+            words::copy(&mut out.note, &row.note);
+            if let Some(ms) = row.ms {
+                words::copy(&mut out.time, &words::digits(ms.into()));
+            }
+            if let Some(stickers) = row.picture.and_then(|p| p.stickers()) {
+                out.has_picture = true;
+                out.picture = stickers.map(|f| f.index() as u8);
+            }
+            out
+        });
+        self.ask_for_rows(now);
+        found
     }
 
-    /// The name of an entry, while its list is whole.
-    pub fn entry(&self, list: List, index: u8) -> Option<&str> {
-        self.names(list).get(index)
-    }
-
-    fn names(&self, list: List) -> &Names {
+    fn shelf(&mut self, list: List) -> &mut Shelf {
         match list {
-            List::Patterns => &self.patterns,
-            List::Speeds => &self.speeds,
-            List::Sessions => &self.sessions,
+            List::Patterns => &mut self.patterns,
+            List::Speeds => &mut self.speeds,
+            List::Sessions => &mut self.sessions,
+            List::Times => &mut self.times,
+        }
+    }
+
+    fn ask_for_rows(&mut self, now: u64) {
+        if self.link != Link::Greeted || self.silent(now) {
+            return;
+        }
+        for list in [List::Patterns, List::Speeds, List::Sessions, List::Times] {
+            while let Some(want) = self.shelf(list).due(now) {
+                self.send(&want);
+            }
         }
     }
 
@@ -540,9 +567,10 @@ impl Core {
         self.patterns.clear();
         self.speeds.clear();
         self.sessions.clear();
+        self.times.clear();
         self.address.clear();
         self.request = None;
-        self.notice = None;
+        self.refusal = None;
         self.yours = None;
         self.splits = None;
         self.health = None;
@@ -554,9 +582,10 @@ impl Core {
     /// Whoever solves by hand opens the lid, and may let the machine scramble in between.
     fn go_home_but_to_the_timer(&mut self) {
         self.open = match self.open {
-            ScreenPage::Timer | ScreenPage::Sessions => ScreenPage::Timer,
+            ScreenPage::Timer | ScreenPage::Times => ScreenPage::Timer,
             _ => ScreenPage::Home,
         };
+        self.left_out = None;
     }
 
     fn note_move(&mut self, now: u64, before: ScreenPage) {
@@ -589,13 +618,16 @@ impl Core {
         }
         match message {
             ToScreen::View(view) => self.on_view(now, view),
-            ToScreen::Entry { list, revision, index, count, name } => {
-                let names = match list {
-                    List::Patterns => &mut self.patterns,
-                    List::Speeds => &mut self.speeds,
-                    List::Sessions => &mut self.sessions,
-                };
-                names.add(revision, index, count, name);
+            ToScreen::Table(table) => {
+                self.shelf(table.list).on_table(table);
+                if table.list == List::Times && self.left_out.as_ref().is_some_and(|l| !l.fits(&table)) {
+                    self.left_out = None;
+                }
+            }
+            ToScreen::Rows(rows) => {
+                if self.shelf(rows.list).on_rows(rows) {
+                    self.rows = self.rows.wrapping_add(1);
+                }
             }
             ToScreen::Address { url } => self.address = url,
             ToScreen::Yours(yours) => self.on_yours(now, yours),
@@ -604,14 +636,14 @@ impl Core {
             ToScreen::Gadgets(gadgets) => self.gadgets.hear(now, &gadgets, self.timer.is_solving()),
             ToScreen::Answer { to, refused } => {
                 if self.timer.answered(to) {
-                    self.notice = refused;
+                    self.answered(now, refused);
                     // What the Pi made of it may have come first.
                     if let Some(yours) = self.yours.clone() {
                         self.on_yours(now, yours);
                     }
                 } else if self.request.as_ref().is_some_and(|r| r.seq == to) {
                     self.request = None;
-                    self.notice = refused;
+                    self.answered(now, refused);
                 }
             }
             ToScreen::Hello { .. }
@@ -647,16 +679,13 @@ impl Core {
         }
         if self.link != Link::Greeted {
             self.link = Link::Greeted;
-            self.list_since = now;
-            self.list_tries = 0;
         }
         // Soon after our own it is the answer. Otherwise the Pi has just started, and needs ours.
         if self.hello_at.is_none_or(|at| now.saturating_sub(at) >= HELLO_MS) {
             self.patterns.clear();
             self.speeds.clear();
             self.sessions.clear();
-            self.list_since = now;
-            self.list_tries = 0;
+            self.times.clear();
             self.hello(now);
         }
     }
@@ -685,8 +714,11 @@ impl Core {
             // What was asked for has happened, or no longer matters.
             self.request = None;
         }
+        if covers {
+            self.timer.clear();
+        }
         if covers || new_problem {
-            self.notice = None;
+            self.refusal = None;
             self.go_home_but_to_the_timer();
         }
         if failed {
@@ -704,42 +736,55 @@ impl Core {
     }
 
     fn on_yours(&mut self, now: u64, yours: Yours) {
-        if self.yours.as_ref() != Some(&yours) {
-            self.yours_revision = self.yours_revision.wrapping_add(1);
-        }
         let view = self.seen.as_ref().map(|s| &s.view);
         if self.timer.on_yours(&yours, self.yours.as_ref(), view) {
-            self.left_out = None;
             self.awake = now;
         }
         self.yours = Some(yours);
     }
 
-    fn leave_out(&mut self, now: u64, id: u32) {
-        if self.left_out != Some(id) && self.ask(now, &FromScreen::Keep { id, keep: false }) {
-            self.left_out = Some(id);
+    fn leave_out(&mut self, now: u64, revision: u16, index: u16) {
+        let Some(table) = self.times.table().copied() else { return };
+        // The one that was deleted before may still take up a row.
+        let before = self.left_out.as_ref().filter(|l| l.is_missing_in(&table)).map(|l| l.index);
+        if before == Some(index) {
+            return;
+        }
+        let index = if before.is_some_and(|b| index > b) { index - 1 } else { index };
+        let Some((id, ms)) = self.times.picked(revision, index).and_then(|r| Some((r.id, r.ms?))) else {
+            return;
+        };
+        if self.left_out.as_ref().is_none_or(|l| l.id != id)
+            && self.ask(now, &FromScreen::Keep { id, keep: false })
+        {
+            self.left_out = Some(LeftOut { id, ms, table, index });
+            self.timer.forget(id);
+            self.rows = self.rows.wrapping_add(1);
         }
     }
 
-    /// Asks for everything again if part of a list got lost.
-    fn mend_lists(&mut self, now: u64) {
-        if [&self.patterns, &self.speeds, &self.sessions].iter().all(|l| l.is_whole()) {
-            self.list_since = now;
-            self.list_tries = 0;
-        } else if self.list_tries < LIST_TRIES && now.saturating_sub(self.list_since) >= LIST_MS {
-            self.list_since = now;
-            self.list_tries += 1;
-            self.hello(now);
-        }
-    }
-
-    fn still_there(&mut self, list: List, revision: u16, index: u8) -> bool {
-        let names = self.names(list);
-        if names.state().revision == revision && names.get(index).is_some() {
+    /// Whether the entry is still what was drawn there.
+    fn still_there(&mut self, now: u64, list: List, pick: Pick) -> bool {
+        let shelf = self.shelf(list);
+        if shelf.picked(pick.revision, pick.index).is_some() {
             return true;
         }
-        self.notice = Some(note("The list has just changed.", "Pick again."));
+        if shelf.table().is_some_and(|t| t.revision != pick.revision) {
+            self.refuse(now, note("The list has just changed.", "Pick again."));
+        }
         false
+    }
+
+    fn refuse(&mut self, now: u64, why: Refused) {
+        self.refusal = Some((why, now));
+    }
+
+    fn answered(&mut self, now: u64, refused: Option<Refused>) {
+        if let Some(why) = refused {
+            // It wasn't deleted after all.
+            self.left_out = None;
+            self.refuse(now, why);
+        }
     }
 
     fn choose(&mut self, now: u64, choice: Choice) {
@@ -787,6 +832,12 @@ fn can_start(mode: Mode) -> bool {
 /// Whether the new view leaves the same page up as the old one.
 fn same_page(old: Option<&Seen>, new: &View) -> bool {
     old.is_some_and(|s| is_running(s.view.mode) == is_running(new.mode))
+}
+
+/// How long a refusal can be read.
+fn lasts(refused: &Refused) -> u64 {
+    let long = refused.message.len() + refused.fix.len() > LONG_REFUSAL;
+    if long { LONG_REFUSAL_MS } else { REFUSAL_MS }
 }
 
 /// Both texts are short enough to fit.

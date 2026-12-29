@@ -6,6 +6,7 @@
 pub mod gadgets;
 pub mod herald;
 mod link;
+mod lists;
 mod race;
 pub mod serial;
 pub mod socket;

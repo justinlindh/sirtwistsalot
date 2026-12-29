@@ -9,7 +9,8 @@
 lv_color_t tone(uint32_t rgb);
 
 /* The web page's colors. */
-#define GROUND tone(0x1a1917)
+#define GROUND_RGB 0x1a1917
+#define GROUND tone(GROUND_RGB)
 #define BASE tone(0x100f0e)
 #define RAISED tone(0x262421)
 #define PRESSED tone(0x33302f)
@@ -25,29 +26,30 @@ lv_color_t tone(uint32_t rgb);
 #define STOP tone(0xc62a21)
 #define STOP_PRESSED tone(0xd93a30)
 #define GOOD tone(0x45d287)
-#define WARNING tone(0xf7d02c)
+#define WARNING tone(0xffc247)
+/* On a light ground. */
+#define ACCENT_DARK tone(0xa8430c)
 
 /* The stickers as up, right, front, down, left and back, and one that isn't known. */
 extern const uint32_t STICKERS[7];
 
-/* A button's smallest side. 12 mm are just under 102 pixels here. */
-#define TOUCH 104
-#define MARGIN 16
-#define GAP 12
+/* A button's smallest side, just under 12 mm. */
+#define TOUCH 100
 
 /* Wide and heavy like the web page's titles, or plain. The numbers are heights in pixels. */
 typedef enum {
     WIDE_160,
-    WIDE_104,
-    WIDE_72,
-    WIDE_60,
+    WIDE_112,
+    WIDE_84,
+    WIDE_58,
     WIDE_44,
     WIDE_36,
-    WIDE_30,
-    WIDE_26,
+    WIDE_28,
+    WIDE_24,
     TEXT_30,
     TEXT_26,
-    TEXT_24,
+    TEXT_21,
+    TEXT_18,
     FONTS,
 } Font;
 
@@ -61,22 +63,45 @@ lv_obj_t *box(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h);
 lv_obj_t *column(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t gap);
 /* Text that wraps at width `w`, or stays in one line if that is 0. */
 lv_obj_t *label(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, Font f, lv_color_t color, const char *text);
+/* The same in the color of what it is in, for buttons, whose color changes. */
+lv_obj_t *words(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, Font f, const char *text);
 /* Does `act` when tapped. */
 lv_obj_t *button(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, Kind kind, ScreenAct act);
 /* The same with a text in the middle. */
 lv_obj_t *text_button(lv_obj_t *parent, int32_t x, int32_t y, int32_t w, int32_t h, Kind kind, ScreenAct act,
                       Font f, const char *text);
 /* The entry of a list that a button stands for. */
-void set_entry(lv_obj_t *button, uint16_t revision, uint8_t index);
+void set_entry(lv_obj_t *button, uint16_t revision, uint16_t index);
+void set_act(lv_obj_t *button, ScreenAct act);
 void logo(lv_obj_t *parent, int32_t x, int32_t y, bool large);
+/* Fills it with a color. */
+void paint(lv_obj_t *obj, lv_color_t color, int32_t radius);
+
+/* Drawn with lines, in the text color of what they are in. */
+typedef enum { ICON_HOME, ICON_PRACTICE, ICON_TIMER, ICON_PLAY, ICON_SETTINGS, ICON_CUBE, ICON_MAT, ICON_BACK } Icon;
+lv_obj_t *icon(lv_obj_t *parent, int32_t x, int32_t y, int32_t size, Icon which);
+
+/* The cube in three dimensions, as it stands. */
+typedef struct {
+    lv_obj_t *canvas;
+    uint16_t *picture;
+    int32_t size;
+    uint32_t ground;
+    uint8_t shown[54];
+    bool drawn;
+} CubeView;
+void cube_view_make(CubeView *v, lv_obj_t *parent, int32_t x, int32_t y, int32_t size);
+void cube_view_fill(CubeView *v, const ScreenLook *look);
 
 /* These change only what is different, so that nothing is drawn in vain. */
 void set_text(lv_obj_t *label, const char *text);
 void set_font(lv_obj_t *label, Font f);
 void set_shown(lv_obj_t *obj, bool shown);
 void set_enabled(lv_obj_t *button, bool enabled);
+void set_color(lv_obj_t *obj, lv_color_t color);
+void set_ground(lv_obj_t *obj, lv_color_t color);
 /* The one that is in use, among several to choose from. */
-void set_marked(lv_obj_t *obj, bool marked);
+void set_marked(lv_obj_t *button, bool marked);
 /* Takes the first of `n` fonts, from large to small, with which the text isn't taller than `height`. */
 void fit_text(lv_obj_t *label, const char *text, int32_t width, int32_t height, const Font *fonts, int n);
 

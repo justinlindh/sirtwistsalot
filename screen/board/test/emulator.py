@@ -17,12 +17,11 @@ import zlib
 
 QEMU = os.environ.get("QEMU", "/opt/qemu/bin/qemu-system-riscv32")
 FLASH_SIZE = 16 * 1024 * 1024
-PROTOCOL = 7
+PROTOCOL = 8
 CHUNK = 256
 VIEW = {
     "mode": "Ready", "ring": "blue", "title": "Ready", "detail": "", "cube": None, "steps_done": 0, "steps": 0,
-    "time_ms": None, "counting": False, "tips": "claw", "speed": 0, "solves": 0,
-    "best_ms": None, "average_of_5_ms": None, "mock": False, "starting": False, "clock": None, "race": None,
+    "time_ms": None, "counting": False, "tips": "claw", "best_ms": None, "mock": False, "starting": False, "clock": None, "race": None,
 }  # fmt: skip
 
 folder, stand_in = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -114,7 +113,7 @@ class Board:
         hello = self.hear("Hello", seconds=seconds)["Hello"]
         self.say({"Hello": {"protocol": PROTOCOL, "version": "test"}})
         for name in ["Patterns", "Speeds"]:
-            self.say({"Entry": {"list": name, "revision": 1, "index": 0, "count": 1, "name": "Only one"}})
+            self.say({"Table": {"list": name, "revision": 1, "count": 1, "chosen": None, "about": 0}})
         self.say({"View": VIEW})
         self.greeted = True
         return hello

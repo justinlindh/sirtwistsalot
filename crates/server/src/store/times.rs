@@ -389,17 +389,29 @@ impl SqliteStore {
         Ok(changed > 0)
     }
 
-    /// Of the chosen session, with all that is known of them, and with practice. The newest first.
-    pub fn newest_times(&self, limit: u32) -> Result<Vec<Time>> {
+    /// Of this session, with all that is known of them, and with practice. The newest first.
+    pub fn session_times(&self, session: i64, skip: u32, limit: u32) -> Result<Vec<Time>> {
         let db = self.db();
         let read = || {
             let sql = format!(
-                "SELECT {TIME} FROM times WHERE deleted = 0 AND session = ?1 ORDER BY id DESC LIMIT ?2"
+                "SELECT {TIME} FROM times WHERE deleted = 0 AND session = ?1 ORDER BY id DESC LIMIT ?2 OFFSET ?3"
             );
-            let newest = params![chosen(&db)?, limit];
-            db.prepare_cached(&sql)?.query_map(newest, time)?.collect::<rusqlite::Result<_>>()
+            let rows = params![session, limit, skip];
+            db.prepare_cached(&sql)?.query_map(rows, time)?.collect::<rusqlite::Result<_>>()
         };
         read().map_err(failed)
+    }
+
+    /// How many of these there are.
+    pub fn session_size(&self, session: i64) -> Result<u32> {
+        let sql = "SELECT count(*) FROM times WHERE deleted = 0 AND session = ?1";
+        self.db().query_row(sql, [session], |r| r.get(0)).map_err(failed)
+    }
+
+    /// Of the chosen session, newest first.
+    pub fn newest_times(&self, limit: u32) -> Result<Vec<Time>> {
+        let session = chosen(&self.db()).map_err(failed)?;
+        self.session_times(session, 0, limit)
     }
 
     /// The time that ended the present race, and whether it still counts.

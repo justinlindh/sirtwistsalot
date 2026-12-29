@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-const PROTOCOL = 7;
+export const PROTOCOL = 8;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -21,7 +21,8 @@ export const PATTERNS = [
   'Superflip', 'Stripes', 'Gift box', 'Anaconda', 'Python', 'Tetris',
 ];
 export const SPEEDS = ['First run', 'Careful', 'Normal', 'Fast', 'Größe Zwölf, my own fast one!'];
-export const SESSIONS = ['New cube', 'One-handed', 'New session'];
+export const SESSIONS = ['New cube', 'One-handed'];
+const ROWS = 4;
 const SOLVED = [...'URFDLB'].flatMap((face) => Array(9).fill(face));
 /** A cube with every color on most sides. */
 export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i * 23 + 7) % 54]);
@@ -29,7 +30,7 @@ export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i *
 export const READY = {
   mode: 'Ready', ring: 'blue', title: 'Ready', detail: 'Tap Start on the machine, or choose here.',
   cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, tips: 'claw',
-  speed: 2, solves: 0, best_ms: null, average_of_5_ms: null, mock: false, starting: false,
+  best_ms: null, mock: false, starting: false,
   clock: null, race: null,
 };
 
@@ -37,6 +38,12 @@ export const HEALTH = {
   temperature_c: 52, low_power: false, controller: 'Answers', motor_mv: 24_060, loop_closed: true, top_camera: true,
   lower_camera: true, runs: 128, turns: 2345, free_mb: 45_800, version: '0.1.0',
 };
+
+const row = (more) => ({ id: 0, name: '', note: '', ms: null, picture: null, ...more });
+const named = (names) => names.map((name) => row({ name }));
+/** Nine stickers, by the numbers of their colors. */
+const picture = (stickers) => stickers.reduceRight((all, color) => all * 8 + color, 0);
+export const pictured = (names) => names.map((name, i) => row({ name, picture: picture([0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n * (i + 1)) % 6)) }));
 
 /** Speaks the wire's language with the project's own code. */
 class Wire {
@@ -72,10 +79,19 @@ class Wire {
 /** One browser tab with the touchscreen, and the Pi at the other end of its wire. */
 export class Desk {
   view = READY;
-  lists = { Patterns: PATTERNS, Speeds: SPEEDS, Sessions: SESSIONS };
+  lists = {
+    Patterns: { rows: pictured(PATTERNS), chosen: null, about: 0 },
+    Speeds: { rows: named(SPEEDS), chosen: 2, about: 0 },
+    Sessions: { rows: named(SESSIONS).map((r, i) => ({ ...r, note: `${34 - i * 20} times` })), chosen: 0, about: 0 },
+    Times: { rows: [], chosen: null, about: 1 },
+  };
   revision = 40;
+  /** How long the Pi takes to find rows. */
+  slow = 0;
+  /** How often rows were asked for. */
+  wants = 0;
   address = 'http://sirtwist.local';
-  yours = { solves: 0, best_ms: null, average_of_5_ms: null, average_of_12_ms: null, session: 1, entry: 0, recent: [] };
+  yours = { solves: 0, best_ms: null, average_of_5_ms: null, average_of_12_ms: null, session: 1, name: 'New cube', newest: null };
   health = HEALTH;
   gadgets = { mats: ['Absent', 'Absent'], cubes: [] };
   protocol = PROTOCOL;
@@ -132,9 +148,16 @@ export class Desk {
       this.hellos++;
       this.hello = message.Hello;
       this.greet();
+    } else if (message.Want) {
+      this.wants++;
+      const { list, revision, from } = message.Want;
+      setTimeout(() => {
+        if (revision !== this.revision) this.sendList(list);
+        else this.say({ Rows: { list, revision, from, rows: this.lists[list].rows.slice(from, from + ROWS) } });
+      }, this.slow);
     } else {
       this.asked.push(message);
-      const wants = ['Choose', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
+      const wants = message === 'NewSession' || ['Choose', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }
@@ -144,15 +167,22 @@ export class Desk {
     this.say({ Hello: { protocol: this.protocol, version: 'test' } });
     if (this.protocol !== PROTOCOL) return;
     this.say({ Address: { url: this.address } });
-    for (const list of ['Patterns', 'Speeds', 'Sessions']) this.sendList(list);
+    for (const list of Object.keys(this.lists)) this.sendList(list);
     this.say({ Yours: this.yours });
     this.say({ Health: this.health });
     this.say({ Gadgets: this.gadgets });
     this.show({});
   }
   sendList(list) {
-    const names = this.lists[list];
-    names.forEach((name, index) => this.say({ Entry: { list, revision: this.revision, index, count: names.length, name } }));
+    const { rows, chosen, about } = this.lists[list];
+    this.say({ Table: { list, revision: this.revision, count: rows.length, chosen, about } });
+  }
+  /** Changes a list, and says so. */
+  change(list, more) {
+    this.revision++;
+    this.lists[list] = { ...this.lists[list], ...more };
+    // They share one number here, so all of them are new.
+    for (const each of Object.keys(this.lists)) this.sendList(each);
   }
   say(message) {
     if (this.#speaking) this.#wire.encode(message);
@@ -170,9 +200,12 @@ export class Desk {
   }
   /** What a person has done by hand, from `[ms, the machine's, the case]`, newest first. */
   showYours(solves, average_of_5_ms = null, more = {}) {
-    const recent = solves.map(([ms, machine_ms = null, name = null], i) => ({ id: solves.length - i, ms, machine_ms, case: name }));
+    const all = solves.map(([ms, machine_ms = null, name = null], i) => ({ id: solves.length - i, ms, machine_ms, case: name }));
     const best_ms = solves.length > 0 ? Math.min(...solves.map(([ms]) => ms)) : null;
-    this.yours = { ...this.yours, solves: solves.length, best_ms, average_of_5_ms, recent, ...more };
+    this.yours = { ...this.yours, solves: solves.length, best_ms, average_of_5_ms, newest: all[0] ?? null, ...more };
+    const note = (ms) => (ms === null ? '' : `The machine: ${(ms / 1000).toFixed(2)}`);
+    const rows = all.map((t) => row({ id: t.id, ms: t.ms, name: t.case ?? (t.id % 3 ? 'Mat' : 'Touchscreen'), note: note(t.machine_ms) }));
+    this.change('Times', { rows, about: this.yours.session });
     this.say({ Yours: this.yours });
   }
   /** Which mats are there, and a cube as `[name, battery, where it is]`. */
@@ -183,7 +216,7 @@ export class Desk {
   }
   /** Where the newest time went, from `[name, ms, looking]`. */
   showSplits(parts) {
-    const [{ id }] = this.yours.recent;
+    const { id } = this.yours.newest;
     this.say({ Splits: { id, parts: parts.map(([name, ms, look_ms = null]) => ({ name, ms, look_ms })) } });
   }
   /** The same view again, with its times moved on. */

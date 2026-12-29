@@ -4,7 +4,7 @@ use heapless::Vec;
 use twist_screen::{ByHand, Case, FromScreen, Race, Splits, View, Yours};
 
 use crate::look::{Look, ScreenTimer, SplitRow};
-use crate::{Request, can_start, words};
+use crate::{Request, words};
 
 /// A finger has to rest this long before letting go starts the timer.
 pub(crate) const ARM_MS: u64 = 500;
@@ -24,19 +24,11 @@ enum Hand {
     Solving(u64),
 }
 
-/// What the machine is compared by.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Against {
-    /// The same scramble.
-    Race,
-    Average,
-    Best,
-}
-
 /// The last solve, while its page shows it.
 struct Solve {
     ms: u32,
-    machine: Option<(Against, u32)>,
+    /// The machine's time for the same scramble, in a race.
+    machine: Option<u32>,
     is_best: bool,
     /// If it was practice.
     case: Option<Case>,
@@ -76,18 +68,13 @@ pub struct Timer {
 }
 
 fn newest(yours: Option<&Yours>) -> Option<&ByHand> {
-    yours?.recent.first()
+    yours?.newest.as_ref()
 }
 
-/// What of the machine a new time is compared with.
-fn opponent(view: Option<&View>) -> Option<(Against, u32)> {
-    let view = view?;
-    match view.race {
-        Some(Race::Yours { machine_ms }) => Some((Against::Race, machine_ms)),
-        _ => {
-            let average = view.average_of_5_ms.map(|ms| (Against::Average, ms));
-            average.or(view.best_ms.map(|ms| (Against::Best, ms)))
-        }
+fn opponent(view: Option<&View>) -> Option<u32> {
+    match view?.race {
+        Some(Race::Yours { machine_ms }) => Some(machine_ms),
+        _ => None,
     }
 }
 
@@ -164,6 +151,11 @@ impl Timer {
         self.solve = None;
     }
 
+    /// This one was deleted.
+    pub fn forget(&mut self, id: u32) {
+        self.solve.take_if(|s| s.id == Some(id));
+    }
+
     /// The time to send now, if one is due.
     pub fn due(&self, now: u64) -> Option<FromScreen> {
         let waits = self.asked.as_ref().is_some_and(|r| now.saturating_sub(r.at) < AGAIN_MS);
@@ -212,30 +204,21 @@ impl Timer {
         if self.is_busy() || !all_kept || known.is_none_or(|known| new.id <= known) {
             return false;
         }
-        let raced = new.machine_ms.map(|ms| (Against::Race, ms));
         let is_best = beats(new.ms, before);
-        let mut solve =
-            Solve { ms: new.ms, machine: raced.or(opponent(view)), is_best, case: None, after: 0, id: None };
+        let mut solve = Solve {
+            ms: new.ms,
+            machine: new.machine_ms.or(opponent(view)),
+            is_best,
+            case: None,
+            after: 0,
+            id: None,
+        };
         solve.learn(new);
         self.solve = Some(solve);
         true
     }
 
-    /// What the Pi calls the solve on the page.
-    pub fn shown_id(&self) -> Option<u32> {
-        self.solve.as_ref()?.id
-    }
-
-    /// `left_out` is the solve that was just deleted.
-    pub fn look(
-        &self,
-        now: u64,
-        view: Option<&View>,
-        splits: Option<&Splits>,
-        left_out: Option<u32>,
-        look: &mut Look,
-    ) {
-        let race = view.and_then(|v| v.race);
+    pub fn look(&self, now: u64, view: Option<&View>, splits: Option<&Splits>, look: &mut Look) {
         let (state, ms) = match (self.hand, &self.solve) {
             (Hand::Resting(since), _) if now.saturating_sub(since) >= ARM_MS => (ScreenTimer::Armed, 0),
             (Hand::Resting(_), _) => (ScreenTimer::Resting, 0),
@@ -245,40 +228,22 @@ impl Timer {
         };
         look.timer = state;
         words::copy(&mut look.timer_digits, &words::digits(ms));
-        look.can_undo = left_out.is_some();
-
         if let Some(solve) = &self.solve {
-            let deleted = left_out.is_some() && solve.id == left_out;
-            look.can_delete = solve.id.is_some() && !deleted;
-            if let Some((against, ms)) = solve.machine {
-                let name = match against {
-                    Against::Race | Against::Best => "The machine",
-                    Against::Average => "The machine, on average",
-                };
-                let name = if against == Against::Best { "The machine's best" } else { name };
-                words::copy(&mut look.timer_machine_name, name);
+            if let Some(ms) = solve.machine {
                 // Rounded like everywhere else.
                 words::copy(&mut look.timer_machine, &words::digits(u64::from(ms) + 5));
             }
-            if deleted {
-                words::copy(&mut look.timer_words, "Deleted.");
-            } else if let Some(case) = &solve.case {
+            if let Some(case) = &solve.case {
                 words::join(&mut look.timer_words, &["Practice: ", case]);
             } else {
-                words::verdict(&mut look.timer_words, solve.ms, solve.machine.map(|m| m.1), solve.is_best);
+                words::verdict(&mut look.timer_words, solve.ms, solve.machine, solve.is_best);
             }
-            if let Some(splits) = splits.filter(|s| Some(s.id) == solve.id && !deleted) {
+            if let Some(splits) = splits.filter(|s| Some(s.id) == solve.id) {
                 bars(splits, look);
             }
-        } else if let Some(Race::Yours { machine_ms }) = race {
-            let time = words::time(Some(machine_ms));
-            words::join(
-                &mut look.timer_words,
-                &["Your turn! The machine took ", &time, " for this scramble. Take the cube out."],
-            );
-        }
-        if let Some(view) = view.filter(|v| (race.is_none() || self.solve.is_some()) && !can_start(v.mode)) {
-            words::join(&mut look.timer_why, &["No race yet. ", &view.title, "."]);
+        } else if let Some(machine_ms) = opponent(view) {
+            words::copy(&mut look.timer_machine, &words::digits(u64::from(machine_ms) + 5));
+            words::copy(&mut look.timer_words, "Your turn! Take the cube out. It has the same scramble.");
         }
     }
 }
