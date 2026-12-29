@@ -21,6 +21,7 @@ lv_color_t tone(uint32_t rgb);
 #define ACCENT tone(0xf0752b)
 #define ACCENT_PRESSED tone(0xff8a42)
 #define ON_ACCENT tone(0x17110b)
+#define TROUBLE tone(0xff6a5e)
 #define STOP tone(0xc62a21)
 #define STOP_PRESSED tone(0xd93a30)
 

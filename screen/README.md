@@ -39,7 +39,7 @@ This is needed once per screen. After that the Pi sends updates over the wire by
 1. Build the program: `make screen-board`.
 2. Plug USB into the socket called **USB TO UART**. It's one of the two on the same edge, and the name is printed on the board beside it. The other one, called USB, won't do.
 3. Run `screen/first-load.sh`. It finds the screen, asks its chip which revision it is, and writes the program for that one.
-4. The screen says "Connecting", and after a few seconds "No answer from the machine". That is right, since there is no machine yet. Unplug USB, and connect the machine.
+4. The screen says "Starting", and after a minute "The Raspberry Pi isn't starting". That is right, since there is no machine yet. Unplug USB, and connect the machine.
 
 | If | Then |
 |---|---|
@@ -75,6 +75,7 @@ One task does everything, about every 10 ms: it reads the wire, asks the touch c
 
 - Buttons are at least 104 pixels on each side, which is 12 mm. `button` in `parts.c` refuses smaller ones.
 - Nothing goes into the top 60 pixels between 400 and 640 across. The browser test looks at every page there.
+- What moves by itself goes into a page's `move`. It runs all the time, so it changes only what looks different.
 - The panel shows 65 536 colors. Use `tone`, or dark grays turn green.
 - Text from the Pi can be as long as its field. Fit it with `fit_text`, and look at the longest.
 

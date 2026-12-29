@@ -439,6 +439,28 @@ api! {
         pub faults: Vec<MockFault>,
         pub speed: f32,
         pub scenario: Option<String>,
+        /// Whether the Raspberry Pi runs or starts. Only the touchscreen can tell, since the program itself
+        /// always goes on here.
+        pub pi_on: bool,
+        /// What goes wrong whenever it starts.
+        pub start_trouble: Option<MockStartTrouble>,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum MockStartTrouble {
+        PiSlow,
+        PiSilent,
+        CardSlow,
+        CardFails,
+        CardSilent,
+        ProgramSlow,
+        ProgramFails,
+        ProgramSilent,
+        MotorsSlow,
+        MotorsMissing,
+        CamerasSlow,
+        CamerasMissing,
     }
 
     #[serde(tag = "kind", rename_all = "snake_case")]
@@ -474,6 +496,11 @@ api! {
         FitTips { tips: Tips },
         Fault { fault: MockFault, on: bool },
         Speed { factor: f32 },
+        /// As the buttons on the System page do on the real machine. The power stays on.
+        RestartPi,
+        ShutDownPi,
+        /// From the next start of the Raspberry Pi on.
+        StartTrouble { trouble: Option<MockStartTrouble> },
         Scenario { id: String },
         /// Load a scrambled cube, close everything and press Start.
         Demo,

@@ -15,6 +15,7 @@ twist-cube.workspace = true
 twist-machine.workspace = true
 twist-motion.workspace = true
 twist-protocol.workspace = true
+twist-screen.workspace = true
 twist-types.workspace = true
 twist-vision.workspace = true
 async-trait.workspace = true

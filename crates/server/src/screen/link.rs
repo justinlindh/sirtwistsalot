@@ -14,13 +14,21 @@ use twist_machine::problem::problem;
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
-    Choice, FromScreen, List, PROTOCOL_VERSION, Pick, SILENCE_MS, ToScreen, VIEW_EVERY_MS, View,
+    Choice, FromScreen, List, PROTOCOL_VERSION, Pick, Progress, SILENCE_MS, Starting, ToScreen,
+    VIEW_EVERY_MS, View,
 };
 
 use super::About;
+use super::herald::{self, Ending};
 use super::update::{Outcome, Program, Update};
-use super::view::{Extras, entry, is_idle, is_news, refusal, view};
+use super::view::{Extras, entry, is_idle, is_news, missing_parts, refusal, view};
 use crate::store::SqliteStore;
+
+/// The motor controller and the cameras are there within this time after the program's start, or something is
+/// wrong with them. Then Home says what, instead of keeping people waiting.
+const PARTS_WAIT: Duration = Duration::from_secs(3);
+/// If the program still runs this long after it was told to end, it won't.
+const ENDING_LASTS: Duration = Duration::from_secs(60);
 
 const SHORTEST_GAP: Duration = Duration::from_millis(100);
 const LONGEST_GAP: Duration = Duration::from_millis(VIEW_EVERY_MS as u64);
@@ -56,11 +64,12 @@ pub struct Memory {
     /// How often each version was sent to a screen. One that never takes it isn't worn out.
     tries: HashMap<String, u32>,
     noted_at: Option<Instant>,
+    ending: watch::Receiver<Ending>,
 }
 
 impl Memory {
-    pub fn new(machine: &Machine) -> Self {
-        Memory { lists: Lists::new(machine), tries: HashMap::new(), noted_at: None }
+    pub fn new(machine: &Machine, ending: watch::Receiver<Ending>) -> Self {
+        Memory { lists: Lists::new(machine), tries: HashMap::new(), noted_at: None, ending }
     }
 }
 
@@ -210,6 +219,11 @@ pub struct Link<'a> {
     greeted_at: Option<Instant>,
     /// When something last went out, or there was nothing to send.
     moved_at: Instant,
+    began: Instant,
+    /// The machine has had all of its parts since then, or enough time for them.
+    complete: bool,
+    /// When the screen last heard that this is the end.
+    ending_at: Option<Instant>,
     view: Option<(View, Instant)>,
     /// Something may have changed since the last view.
     changed: bool,
@@ -251,6 +265,9 @@ impl<'a> Link<'a> {
             heard_at: now,
             greeted_at: None,
             moved_at: now,
+            began: now,
+            complete: false,
+            ending_at: None,
             view: None,
             changed: true,
             idle: false,
@@ -293,6 +310,7 @@ impl<'a> Link<'a> {
                 },
                 event = events.recv() => self.on_event(event.ok()),
                 Some(news) = self.inbox.recv() => self.on_news(news),
+                () = herald::next(&mut self.memory.ending) => {}
                 () = sleep_until(wake) => {}
             }
         }
@@ -348,7 +366,13 @@ impl<'a> Link<'a> {
                 wake = wake.min(silent_at);
             }
         }
-        if self.screen.as_ref().is_some_and(|s| s.matches) && self.out.is_empty() {
+        if let Some(words) = self.ending(now) {
+            // Every version understands this, so it needs no greeting.
+            if self.out.is_empty() && self.ending_at.is_none_or(|at| now >= at + LONGEST_GAP) {
+                self.send(&ToScreen::Progress(words));
+                self.ending_at = Some(now);
+            }
+        } else if self.screen.as_ref().is_some_and(|s| s.matches) && self.out.is_empty() {
             let gap = if self.changed { SHORTEST_GAP } else { LONGEST_GAP };
             if self.view.as_ref().is_none_or(|(_, at)| now >= *at + gap) {
                 self.send_view(now);
@@ -362,11 +386,28 @@ impl<'a> Link<'a> {
         self.go_on_updating(now).map_or(wake, |at| wake.min(at))
     }
 
+    fn ending(&self, now: Instant) -> Option<Progress> {
+        let ending = self.memory.ending.borrow();
+        ending.as_ref().filter(|(_, at)| now < *at + ENDING_LASTS).map(|(words, _)| words.clone())
+    }
+
+    /// What the machine still waits for, right after its start.
+    fn missing(&mut self, now: Instant, machine: &Snapshot) -> Option<Starting> {
+        let missing = missing_parts(machine).filter(|_| !self.complete && now < self.began + PARTS_WAIT);
+        self.complete |= missing.is_none();
+        missing
+    }
+
     fn send_view(&mut self, now: Instant) {
         self.changed = false;
-        let new = self.look(&self.machine.snapshot());
+        let snapshot = self.machine.snapshot();
+        let missing = self.missing(now, &snapshot);
+        let new = View { starting: missing.is_some(), ..self.look(&snapshot) };
         let due = self.view.as_ref().is_none_or(|(old, at)| now >= *at + LONGEST_GAP || is_news(old, &new));
         if due {
+            if let Some(starting) = missing {
+                self.send(&ToScreen::Progress(Progress::Starting(starting)));
+            }
             self.send(&ToScreen::View(new.clone()));
             self.view = Some((new, now));
         }

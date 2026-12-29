@@ -8,6 +8,7 @@ use twist_api::{MockAction, MockScenario, MockState, Problem, Tips};
 use twist_machine::hardware::{CameraSource, MotionLink};
 use twist_sim::cameras::{self, MockCameras};
 use twist_sim::machine::MockMachine;
+use twist_sim::pi::{self, Said};
 use twist_sim::pico::MockPico;
 use twist_sim::world::{SharedWorld, World};
 use twist_vision::Calibration;
@@ -19,6 +20,8 @@ pub struct Mock {
     pub link: Arc<dyn MotionLink>,
     pub cameras: Arc<dyn CameraSource>,
     pub panel: Arc<dyn Panel>,
+    /// What the mock touchscreen hears of its Raspberry Pi.
+    pub pi: watch::Receiver<Said>,
     /// What the guided steps would have found out about the mock cameras.
     pub vision: Calibration,
     pub focus: [f32; 2],
@@ -50,6 +53,7 @@ pub fn start(speed: f32) -> anyhow::Result<Mock> {
     Ok(Mock {
         panel: Arc::new(Hands(MockMachine::start(world.clone(), link.clone()))),
         link,
+        pi: pi::start(world.clone()),
         cameras: Arc::new(MockCameras::new(world)),
         vision: cameras::calibration(Tips::Claw),
         focus: config.focus,

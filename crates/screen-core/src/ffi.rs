@@ -235,7 +235,7 @@ mod tests {
             assert_eq!(screen_send(bytes.as_mut_ptr(), bytes.len()), 0);
             screen_look(10, core::ptr::null_mut());
             screen_look(10, &mut look);
-            assert_eq!(look.page, ScreenPage::Connecting);
+            assert_eq!(look.page, ScreenPage::Startup);
             for list in 0..=u8::MAX {
                 assert!(!screen_entry(list, 0, bytes.as_mut_ptr(), bytes.len()));
             }

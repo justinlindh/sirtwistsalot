@@ -169,6 +169,8 @@ export class Machine {
       faults: [],
       speed: options.speed ?? 1,
       scenario: null,
+      pi_on: true,
+      start_trouble: null,
     };
     this.seen = fresh ? null : this.held;
     this.notice = options.notice ?? null;
@@ -1000,7 +1002,15 @@ export class Machine {
         this.mockState = { ...m, heat_tripped: action.tripped };
         break;
       case 'power':
-        this.mockState = { ...m, power_on: action.on };
+        this.mockState = { ...m, power_on: action.on, pi_on: action.on };
+        break;
+      case 'restart_pi':
+        break;
+      case 'shut_down_pi':
+        this.mockState = { ...m, pi_on: false };
+        break;
+      case 'start_trouble':
+        this.mockState = { ...m, start_trouble: action.trouble };
         break;
       case 'start':
         return this.press(action.pressed);
@@ -1099,7 +1109,7 @@ export class Machine {
     this.cancelWaiting();
     this.session = null;
     this.mockState = {
-      ...this.mockState, lid_closed: true, lever_closed: true, heat_tripped: false, power_on: true,
+      ...this.mockState, lid_closed: true, lever_closed: true, heat_tripped: false, power_on: true, pi_on: true,
       cube: randomCube(), faults: [],
     };
     this.hold(pick(WAYS));

@@ -21,6 +21,7 @@ twist-machine.workspace = true
 twist-protocol.workspace = true
 twist-screen.workspace = true
 twist-sim.workspace = true
+twist-startup.workspace = true
 twist-types.workspace = true
 twist-vision.workspace = true
 anyhow.workspace = true
@@ -44,6 +45,7 @@ zip.workspace = true
 
 [dev-dependencies]
 rand.workspace = true
+twist-screen-core.workspace = true
 twist-cube.workspace = true
 twist-machine = { workspace = true, features = ["fakes"] }
 reqwest.workspace = true

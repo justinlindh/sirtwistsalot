@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-const PROTOCOL = 1;
+const PROTOCOL = 2;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -28,7 +28,7 @@ export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i *
 export const READY = {
   mode: 'Ready', ring: 'blue', title: 'Ready', detail: 'Tap Start on the machine, or choose here.',
   cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, waiting_ms: 0, tips: 'claw',
-  speed: 2, solves: 0, best_ms: null, average_of_5_ms: null, mock: false,
+  speed: 2, solves: 0, best_ms: null, average_of_5_ms: null, mock: false, starting: false,
 };
 
 /** Speaks the wire's language with the project's own code. */
@@ -69,6 +69,8 @@ export class Desk {
   revision = 40;
   address = 'http://sirtwist.local';
   protocol = PROTOCOL;
+  /** Whether the program runs that answers a greeting. Before that, only `progress` is said. */
+  runs = true;
   /** What a request gets: `null` for yes, a refusal, or `undefined` for no answer at all. */
   answer = null;
   /** All that the screen has asked for, without greetings and heartbeats. */
@@ -81,9 +83,10 @@ export class Desk {
   #wire = new Wire();
   #sending = Promise.resolve();
 
-  static async open(browser, address, { width = 800, clock = false, plugged = true } = {}) {
+  static async open(browser, address, { width = 800, clock = false, plugged = true, runs = true } = {}) {
     const desk = new Desk();
     desk.plug(plugged);
+    desk.runs = runs;
     desk.page = await browser.newPage({ viewport: { width: 1000, height: 640 } });
     desk.page.on('pageerror', (error) => desk.errors.push(error.message));
     desk.page.on('console', (line) => line.type() === 'error' && desk.errors.push(line.text()));
@@ -108,7 +111,7 @@ export class Desk {
       globalThis.screenPart = await createScreen({ canvas, send: (b) => globalThis.toPi([...b]) });
       globalThis.loadMs = performance.now() - begun;
     }, width);
-    desk.timer = setInterval(() => desk.#speaking && desk.hellos > 0 && desk.repeat(), 1000);
+    desk.timer = setInterval(() => desk.#speaking && desk.runs && desk.hellos > 0 && desk.repeat(), 1000);
     return desk;
   }
 
@@ -127,6 +130,7 @@ export class Desk {
     }
   }
   greet() {
+    if (!this.runs) return;
     this.say({ Hello: { protocol: this.protocol, version: 'test' } });
     if (this.protocol !== PROTOCOL) return;
     this.say({ Address: { url: this.address } });
@@ -139,6 +143,11 @@ export class Desk {
   }
   say(message) {
     if (this.#speaking) this.#wire.encode(message);
+  }
+  /** One word about the start or the end of the machine. The first steps count as done by default. */
+  progress(what) {
+    const starting = { card: 'Done', program: 'Done', motors: 'Waiting', cameras: 'Waiting', about: '', trouble: null };
+    this.say({ Progress: typeof what === 'string' ? what : { Starting: { ...starting, ...what } } });
   }
   /** Changes the view, and sends all of it. */
   show(change) {

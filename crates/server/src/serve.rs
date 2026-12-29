@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use clap::{Args, ValueEnum};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use twist_api::{CalibrationStep, Mode, Tips};
 use twist_machine::brains::{RealPlanner, RealReader};
 use twist_machine::calibration::{CalibrationData, PROVEN, STEPS};
@@ -16,10 +17,11 @@ use twist_machine::{Machine, Parts, settings, wall_clock};
 use crate::logs::Logs;
 use crate::mock::{self, Mock};
 use crate::screen::About;
+use crate::screen::herald::Herald;
 use crate::screen::socket::SocketPort;
 use crate::store::SqliteStore;
 use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
-use crate::{App, real, router, screen, systemd};
+use crate::{App, real, router, systemd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Half {
@@ -104,12 +106,33 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
     let (motion, cameras) = options.halves();
     let any_mock = motion == Half::Mock || cameras == Half::Mock;
     let mock_screen = options.mock || (any_mock && options.screen == Half::Mock);
+    let mock = any_mock.then(|| mock::start(options.mock_speed)).transpose()?;
+    let mock_screen = mock.as_ref().filter(|_| mock_screen).map(|m| Arc::new(SocketPort::of(m.pi.clone())));
+    // First of all, so that the screen shows how the rest goes on.
+    let port = mock_screen.clone().map_or_else(real::screen, |port| port);
+    let mut herald = Some(Herald::start(port));
+    let result = run(options, logs, mock, mock_screen, &mut herald).await;
+    if let (Err(_), Some(herald)) = (&result, herald) {
+        herald.fail().await;
+    }
+    result
+}
+
+/// Takes the herald once everything is there.
+async fn run(
+    options: Options,
+    logs: Logs,
+    mock: Option<Mock>,
+    mock_screen: Option<Arc<SocketPort>>,
+    herald: &mut Option<Herald>,
+) -> anyhow::Result<()> {
+    let (motion, cameras) = options.halves();
+    let any_mock = mock.is_some();
     let data = options.data.unwrap_or_else(|| if any_mock { "data" } else { "/var/lib/sirtwist" }.into());
     let listen = options.listen.unwrap_or_else(|| {
         if any_mock { SocketAddr::from(([127, 0, 0, 1], 8080)) } else { SocketAddr::from(([0, 0, 0, 0], 80)) }
     });
 
-    let mock = any_mock.then(|| mock::start(options.mock_speed)).transpose()?;
     let link = match &mock {
         Some(m) if motion == Half::Mock => m.link.clone(),
         _ => real::link()?,
@@ -126,6 +149,9 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
         set_up_mock(&*store, m, motion, cameras)?;
     }
     tracing::info!("Loading the solver. The first time takes longer.");
+    if let Some(herald) = &herald {
+        herald.say("Loading the solver.");
+    }
     let tables = options.tables.unwrap_or_else(|| data.join("tables"));
     let planner = tokio::task::spawn_blocking(move || RealPlanner::load(&tables)).await??;
     let machine = Machine::start(Parts {
@@ -145,16 +171,18 @@ pub async fn serve(options: Options, logs: Logs) -> anyhow::Result<()> {
     let listener = TcpListener::bind(listen).await.map_err(|e| {
         anyhow::anyhow!("can't listen on {listen}: {e}. Choose another address with --listen")
     })?;
-    let mock_screen = mock_screen.then(|| Arc::new(SocketPort::default()));
-    let port = mock_screen.clone().map_or_else(real::screen, |port| port);
     let about = About {
         version: env!("CARGO_PKG_VERSION").into(),
         url: url(listener.local_addr()?),
         mock: any_mock,
         programs: mock_screen.is_none().then(|| SCREEN_PROGRAMS.into()),
     };
+    let (control, screen) = match herald.take() {
+        Some(h) => (h.announcing(control), h.hand_over(machine.clone(), store.clone(), about)),
+        None => (control, watch::channel(None).1),
+    };
     let app = App {
-        screen: screen::start(machine.clone(), store.clone(), port, about),
+        screen,
         machine: machine.clone(),
         store,
         logs,

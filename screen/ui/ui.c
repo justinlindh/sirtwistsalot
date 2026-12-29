@@ -44,6 +44,7 @@ static void draw(void) {
     old = look;
     screen_look(time_now, &look);
     bool lit = time_now / BLINK_MS % 2 == 0;
+    if (pages[look.page].move) pages[look.page].move(time_now);
     if (filled && lit == was_lit && memcmp(&look, &old, sizeof look) == 0) return;
     if (look.page != old.page || look.notice != old.notice) drop_finger();
     filled = true;

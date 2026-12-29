@@ -2058,6 +2058,7 @@ name = "twist-screen"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "postcard",
  "serde",
  "twist-protocol",
  "twist-types",
@@ -2107,7 +2108,9 @@ dependencies = [
  "twist-machine",
  "twist-protocol",
  "twist-screen",
+ "twist-screen-core",
  "twist-sim",
+ "twist-startup",
  "twist-types",
  "twist-vision",
  "zip",
@@ -2129,6 +2132,7 @@ dependencies = [
  "twist-machine",
  "twist-motion",
  "twist-protocol",
+ "twist-screen",
  "twist-types",
  "twist-vision",
 ]
@@ -2142,6 +2146,16 @@ dependencies = [
  "twist-cube",
  "twist-motion",
  "twist-types",
+]
+
+[[package]]
+name = "twist-startup"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "tempfile",
+ "twist-protocol",
+ "twist-screen",
 ]
 
 [[package]]

@@ -1,0 +1,22 @@
+[package]
+name = "twist-startup"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sirtwist-startup"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+twist-protocol.workspace = true
+twist-screen.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
+tempfile.workspace = true

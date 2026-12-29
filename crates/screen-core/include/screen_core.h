@@ -12,9 +12,9 @@ enum ScreenPage
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-  // Before the first view.
-  SCREEN_PAGE_CONNECTING,
-  // Nothing heard from the Pi for a while.
+  // Until the program on the Pi runs, and once the machine shuts down.
+  SCREEN_PAGE_STARTUP,
+  // Nothing heard for a while from a Pi whose program did run.
   SCREEN_PAGE_SILENT,
   // The Pi and the screen need the same version.
   SCREEN_PAGE_MISMATCH,
@@ -93,6 +93,24 @@ enum ScreenTips
 typedef enum ScreenTips ScreenTips;
 #else
 typedef uint8_t ScreenTips;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenStep
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_STEP_WAITING,
+  SCREEN_STEP_UNDER_WAY,
+  SCREEN_STEP_DONE,
+  SCREEN_STEP_TROUBLE,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenStep ScreenStep;
+#else
+typedef uint8_t ScreenStep;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -212,6 +230,16 @@ typedef struct ScreenLook {
   // A new program for the screen is coming in.
   bool updating;
   uint8_t updated_percent;
+  // Whether the startup page has its list. Without it the machine is shutting down.
+  bool start_has_steps;
+  // Power, Raspberry Pi, memory card, program, motors and cameras.
+  ScreenStep start_steps[6];
+  // How long each has been under way, or 0 while that isn't worth a word.
+  uint16_t start_seconds[6];
+  // The two texts are what happened, and what to do about it.
+  bool start_trouble;
+  uint8_t start_title[97];
+  uint8_t start_text[97];
 } ScreenLook;
 
 #ifdef __cplusplus
