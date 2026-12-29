@@ -198,6 +198,25 @@ The limits in all are what 4° more slack than drawn would need. One picture cou
 
 An overshoot and a return that somebody typed into a profile are used until they leave a tip crooked. Then the measured ones take their place.
 
+### 4.5 Self-test
+
+When the machine starts, it checks by itself what it can. Nobody has to do anything for it or wait for it. When all is well it says nothing, apart from a line in the log.
+
+| What | How | If it's wrong |
+|---|---|---|
+| Motor controller, power, drivers, lid | Their reports | As at any other time |
+| Cameras | They answer, and their first picture isn't blank | "The top camera's picture is blank." |
+| Lights | The first loading photo is brighter than one taken just before the lights went on | "The lights inside don't come on." |
+| Start | It hasn't been down for longer than `button.stuck_ms`. This one counts at any time | "The Start button is stuck down." |
+| Motors and tips | Right after a power-up, each motor goes 2.25° off square and back, one after the other. A picture at the far end shows if its tip has followed by half of that or more | "The right motor doesn't turn its tip.", or "turns the wrong way" |
+
+- **The motors move only if the power has just come on** with the lid and the lever closed, and square is known (section 5.7). It takes about 2 s. If something was open, nothing is made up for later: the first run looks at every tip anyway. A motor that does none of its turns in two tries of a run, 4 or more in all, is named then.
+- **It gives way to everything.** Start, a choice, the lid and Stop end it. A run begins as soon as the last motor is back, which takes less than half a second. The touchscreen's Home page doesn't wait for it.
+- **In doubt it looks again,** with the motor going the other way, before it says that a motor doesn't turn.
+- **It says no more than it knows.** A corner tip has more room on its motor than the nudge uses up, unless a ring carries it. So unless the Square step has found a ring, several tips that don't follow mean nothing, and a single one is only a notice.
+- **What it blocks.** A motor that certainly doesn't turn its tip blocks runs until the lid has been opened. Dead lights and a blank camera are named instead of a cube that can't be seen, and until a photo shows that they work again.
+- **What fixes itself is only logged,** such as a tip that has crept on its shaft. The next run corrects it.
+
 ## 5. Safety
 
 ### 5.1 Rules the Pico enforces
@@ -289,7 +308,7 @@ The self-test (section 4.5) moves each motor a little way and back without anybo
 | A finger of a corner tip | 2.5° | Beyond this it touches the layers beside its own |
 | What the cameras can be wrong by between two pictures | 0.8° | The angle must be clearly larger |
 
-The nudge gives way to everything. The machine counts as ready meanwhile, and the ring says so. A press of Start isn't a stop then: the motor goes back while the button is down.
+The nudge gives way to everything. The machine counts as ready meanwhile, and the ring says so. A press of Start isn't a stop then. The motor goes back as soon as the button is down, and letting go starts the run.
 
 ## 6. Web page
 
@@ -596,8 +615,9 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
 │ Load it  Up [any ▼]  Front [any ▼]     Tips [claw|corner]            │
 │ Faults  [Stall Right] [Trip driver] [Blow MOTORS fuse]               │
-│         [Stick motor switch] [Unplug top camera] [Dim lights]        │
-│         [Misread sticker] [Freeze Pi link] [Cut power now]           │
+│         [Stick motor switch] [Unplug top camera] [Cover top camera]  │
+│         [Dim lights] [Cut lights] [Misread sticker] [Freeze Pi link] │
+│         [Cut power now]                                              │
 │ Scenario [First power-up ▼] [Play]                                   │
 │ Touchscreen [Plug in] [Switch off and on] [Restart Pi] [Shut down Pi]│
 │             [The next start works ▼]   (its picture)                 │

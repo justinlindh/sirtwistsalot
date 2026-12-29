@@ -64,6 +64,8 @@ pub(crate) struct SelfTest {
     dark: Option<[Glow; 2]>,
     lights_dead: bool,
     blind: Option<CameraId>,
+    /// A camera whose last picture was blank. A hand can do that, so the next one decides.
+    blank: Option<CameraId>,
     motors: Option<Motors>,
     /// The motors have had their turn since the power came on.
     tried: bool,
@@ -82,6 +84,7 @@ impl SelfTest {
             dark: None,
             lights_dead: false,
             blind: None,
+            blank: None,
             motors: None,
             tried: false,
             trying: false,
@@ -128,7 +131,7 @@ impl SelfTest {
     /// Says what is new.
     pub fn judge_light(&mut self, light: &Light, lit_since: Option<Instant>) -> Option<Problem> {
         self.dark_until = None;
-        let before = self.light();
+        let told = self.light();
         let fresh = light.dark.filter(|(_, taken)| lit_since.is_some_and(|since| since >= *taken));
         self.dark = fresh.map(|(glow, _)| glow).or(self.dark);
         let brighter = |dark: &[Glow; 2]| {
@@ -140,12 +143,14 @@ impl SelfTest {
         } else if fresh.is_some() {
             self.lights_dead = true;
         }
-        self.blind = match blank {
+        let blank = match blank {
             [true, false] => Some(CameraId::Top),
             [false, true] => Some(CameraId::Lower),
             _ => None,
         };
-        self.light().filter(|now| before.is_none_or(|b| b.code != now.code))
+        let before = std::mem::replace(&mut self.blank, blank);
+        self.blind = blank.filter(|_| fresh.is_some() || blank == before || blank == self.blind);
+        self.light().filter(|now| told.is_none_or(|t| t.code != now.code))
     }
 
     /// Why the pictures show nothing.
@@ -251,7 +256,10 @@ impl Owner {
         self.post(ToPico::EndNudges);
         self.self_test.trying = false;
         self.until_back().await;
-        self.light_run(false);
+        self.lit_for_run = false;
+        if !self.is_occupied() {
+            self.set_lights();
+        }
         if self.status.is_none_or(|s| s.safety != SafetyState::Ready) {
             self.self_test.cut_off = true;
         }
@@ -411,6 +419,12 @@ mod tests {
         assert_eq!(judge(full, full, Some(later)).as_deref(), Some("lights_dead"));
         assert_eq!(judge(glow(0.8, 0.5), glow(0.81, 0.5), Some(later)), None, "too bright to tell");
         assert_eq!(judge(black, [black[0], full[1]], Some(later)).as_deref(), Some("camera_blank"));
+        // One blank picture in between may be a hand.
+        let mut test = SelfTest::new();
+        let mut see = |lit| test.judge_light(&Light { dark: None, lit }, Some(later)).map(|p| p.code);
+        assert_eq!((see([black[0], full[1]]), see(full)), (None, None));
+        assert_eq!(see([black[0], full[1]]), None);
+        assert_eq!(see([black[0], full[1]]).as_deref(), Some("camera_blank"));
         // The lights were on before that picture was over, or never.
         assert_eq!(judge(full, full, Some(begin - Duration::from_millis(1))), None);
         assert_eq!(judge(full, full, None), None);

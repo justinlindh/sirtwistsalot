@@ -224,7 +224,7 @@ pub(crate) struct Owner {
     loading_until: Option<Instant>,
     lights_until: Option<Instant>,
     /// The lights stay on for everybody to watch.
-    lit_for_run: bool,
+    pub lit_for_run: bool,
     /// When the Pico turns the lights off by itself.
     lit_until: Option<Instant>,
     /// Since when the Pico has reported the lights on.
@@ -758,7 +758,7 @@ impl Owner {
         basic.iter().any(|key| new.values.get(*key) != self.settings.values.get(*key))
     }
 
-    fn is_occupied(&self) -> bool {
+    pub fn is_occupied(&self) -> bool {
         self.busy || self.job.is_some()
     }
 
@@ -1431,6 +1431,9 @@ impl Owner {
             tracing::warn!("Self-test: {}", p.message);
         }
         if compared {
+            if photo.light.is_some_and(|l| l.dark.is_some()) && self.self_test.light().is_none() {
+                tracing::info!("Self-test: the lights and both cameras work.");
+            }
             // The lights have waited for this.
             self.set_lights();
         }
