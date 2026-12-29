@@ -109,6 +109,15 @@ pub fn driver_fault() -> Problem {
     )
 }
 
+/// Too short for the motor drivers to forget where they were, so only the lid resets them for sure.
+pub fn off_briefly(knows_the_cube: bool) -> Problem {
+    let fix = match knows_the_cube {
+        true => "Open the lid once and close it again.",
+        false => "Open the lid and the lever, take your hands out for two seconds, then close them.",
+    };
+    problem("off_briefly", "The power was off only briefly.", fix)
+}
+
 pub fn needs_lid() -> Problem {
     problem("needs_lid", "The machine was stopped.", "Open the lid and the lever, then close them again.")
 }

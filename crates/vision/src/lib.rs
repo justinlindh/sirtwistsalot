@@ -32,7 +32,7 @@ use twist_types::Tips;
 
 pub use glow::{Glow, Scene, glow};
 pub use kind::{kinds, unmeasurable};
-pub use known::recognize;
+pub use known::{Recognized, recognize};
 pub use loading::LoadingWatch;
 
 /// 8-bit sRGB, row by row, with no padding.

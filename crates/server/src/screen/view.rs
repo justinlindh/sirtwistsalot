@@ -356,7 +356,7 @@ fn short_title(p: &Problem) -> Option<&'static str> {
         "power_lost" => "Stopped: the motors lost power",
         "switch_stuck" => "Danger: the motor switch is stuck",
         "driver_fault" => "A motor driver shut itself off",
-        "needs_lid" => "Open and close the lid",
+        "needs_lid" | "off_briefly" => "Open and close the lid",
         "stopped" => "Stopped",
         "camera_missing" => "A camera doesn't answer",
         "camera_timeout" => "The cameras took too long",

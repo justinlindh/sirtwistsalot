@@ -910,6 +910,9 @@ impl Owner {
     ) -> Result<Option<Snag>, Halt> {
         let (looks, uneasy) = (looks.min(steps.len()), self.is_uneasy(rec));
         let (mut pace, mut done) = (pace, 0);
+        if let Some(start) = start {
+            self.remember_run(start, steps.to_vec());
+        }
         while done < steps.len() {
             let size = match uneasy {
                 _ if done < looks => 1,

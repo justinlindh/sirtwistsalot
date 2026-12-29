@@ -3,8 +3,8 @@ use twist_cube::check::Impossible;
 use twist_cube::{Amount, Turn};
 use twist_machine::orientation::Orientation;
 use twist_vision::{
-    Loading, LoadingWatch, Reading, Unreadable, check_loading, face_errors, kinds, learn_colors, orientation,
-    read, recognize, tip_errors, unmeasurable,
+    Loading, LoadingWatch, Reading, Recognized, Unreadable, check_loading, face_errors, kinds, learn_colors,
+    orientation, read, recognize, tip_errors, unmeasurable,
 };
 
 use super::scene::Material;
@@ -1159,12 +1159,14 @@ fn lying(by_color: &Cube, up: Face, front: Face) -> World {
 
 /// What the cameras say about `there` if `before` is remembered.
 fn is_same(kind: Kind, before: &World, there: &World, noise: &mut Noise) -> Option<bool> {
+    let cubes = [before.cube.unwrap()];
     let mut world = closed(kind, there.cube.unwrap());
     (world.up, world.front) = (there.up, there.front);
     // As a run leaves them.
     loose_faces(&mut world, noise, 3.0, 3.0);
     let frames = shoot(&world, noise.next());
-    recognize(&frames, &calibration(kind), before.up, before.front, &before.cube.unwrap(), SURE)
+    let found = recognize(&frames, &calibration(kind), before.up, before.front, &cubes, SURE)?;
+    Some(found != Recognized::Other)
 }
 
 /// Compares every way of lying with one that is remembered.
@@ -1572,4 +1574,58 @@ fn a_cube_that_was_turned_round_has_not_stayed() {
 #[ignore = "takes minutes: cargo test --release -p twist-sim --lib -- --ignored --nocapture many_cubes_turned_round"]
 fn many_cubes_turned_round_have_not_stayed() {
     turned_round_is_noticed(400, 8);
+}
+
+/// The power went in the middle of a turn. The cube is known to be one of a few, and may have been put back in
+/// another way since.
+fn remember_cubes_in_a_turn(kind: Kind, cubes: u64, seed: u64) {
+    println!("seed {seed}");
+    let mut noise = Noise::new(seed);
+    let ways: Vec<_> = orientation::all().collect();
+    let calibration = calibration(kind);
+    let (mut unclear, mut others) = (0, 0);
+    for n in 0..cubes {
+        let (up, front) = ways[noise.next() as usize % ways.len()];
+        let before = lying(&scrambled(&mut noise), up, front);
+        let side = Face::ALL[noise.next() as usize % 6];
+        let sides = if n % 2 == 0 { vec![side] } else { vec![side, side.opposite()] };
+        let known = [scrambled(&mut noise), before.cube.unwrap(), scrambled(&mut noise)];
+        let mut found = |there: &World| {
+            let mut world = closed(kind, there.cube.unwrap());
+            (world.up, world.front) = (there.up, there.front);
+            loose_faces(&mut world, &mut noise, 2.0, 2.0);
+            for side in &sides {
+                // Beyond an eighth of a turn it would be the next state of the run.
+                let far = 6.0 + (noise.next() % 36) as f32;
+                world.turning[side.motor()] = if noise.next().is_multiple_of(2) { far } else { -far };
+            }
+            recognize(&shoot(&world, noise.next()), &calibration, up, front, &known, SURE)
+        };
+        match found(&before) {
+            None => unclear += 1,
+            it => assert_eq!(it, Some(Recognized::This(1)), "cube {n}, {sides:?}"),
+        }
+        for way in ways.iter().filter(|way| **way != (up, front)) {
+            let by_color = twist_machine::orientation::Orientation::new(up, front).unwrap();
+            let there = lying(&by_color.unload(&before.cube.unwrap()), way.0, way.1);
+            let it = found(&there);
+            others += u32::from(it == Some(Recognized::Other));
+            assert!(matches!(it, None | Some(Recognized::Other)), "cube {n}, {way:?}, {sides:?}");
+        }
+    }
+    println!("{kind:?}: {unclear} of {cubes} unclear, {others} of {} plainly another", 23 * cubes);
+    assert!(unclear * 10 <= cubes);
+}
+
+#[test]
+fn a_cube_in_the_middle_of_a_turn_is_told_from_one_lying_another_way() {
+    remember_cubes_in_a_turn(Kind::DEMO, 4, 5);
+}
+
+#[test]
+#[ignore = "takes minutes: cargo test -p twist-sim --lib -- --ignored --nocapture many_cubes_in_the_middle"]
+fn many_cubes_in_the_middle_of_a_turn_are_told_from_ones_lying_another_way() {
+    for kind in KINDS {
+        remember_cubes_in_a_turn(kind, 30, 6);
+    }
 }
