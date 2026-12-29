@@ -22,8 +22,9 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 | 4 | Smart cube: connection and a live cube on the screen | (groundwork) | A GAN cube |
 | 5 | A clock that runs by itself, and a solve in four bars | 11, 12 | Steps 1 and 4 |
 | 6 | Watch yourself, then Puppet | 13, 15 | Step 4, a new message to the Pico |
+| 7 | Duel: two people, two cubes, the same scramble | 22 | Steps 1 and 3, a second mat or something that stands in for it |
 
-Steps 1 to 4 don't depend on each other and can be built at the same time, once section 4 is agreed. Left for later, but allowed for: inspection, +2 and DNF, players, two mats, the coach and the rest of the list.
+Steps 1 to 4 don't depend on each other and can be built at the same time, once section 4 is agreed. Left for later, but allowed for: inspection, +2 and DNF, players, the coach and the rest of the list.
 
 ## 3. Decisions
 
@@ -213,7 +214,20 @@ A simulated cube that speaks the real packets. It's turned in the mock panel, or
 - It aims at a quarter of a second from hand to motor. A test with the first real cube says if that's within reach, before the rest gets built.
 - Both cubes begin solved, or the machine first brings its own to the state of the one in the hand.
 
-## 11. Who builds what
+## 11. Step 7: Duel
+
+1. Tap **Duel** and put in the first cube. The machine scrambles it.
+2. Take it out, put in the second one. It gets the very same scramble.
+3. Both players put their hands down. Each clock starts when that player lets go, and stops at that player's touch.
+4. The screen shows both times side by side, and who won. **Again** begins the next round, and the score stays until somebody leaves.
+
+- Each player needs a clock: a mat, a smart cube, or half of the touchscreen.
+- The scramble stays off the screen until both are done, so nobody gets a head start by looking at it.
+- Both times are kept with a player's name if there is one. The machine can join as a third, and shows its time last.
+
+**Done when** two mats in the mock run a duel of ten rounds without a time landing on the wrong side.
+
+## 12. Who builds what
 
 | Package | Owns | Must not touch |
 |---|---|---|
@@ -223,10 +237,11 @@ A simulated cube that speaks the real packets. It's turned in the mock panel, or
 | C. Smart cubes | A new crate `smartcube`, the connection, the simulated cube, the live cube | `deploy`, but lists what the package for the Pi needs |
 | S. Touchscreen | The pages of all four on the touchscreen, one after the other | – |
 | B. Bars and playback | Steps 5 and 6 | Starts when T and C are merged |
+| D. Duel | Step 7 | Starts when T, M and the touchscreen's part of T are merged |
 
 Section 4 comes first, as a small change of its own, since T, P, M and C all rely on it. The rules for working are those in [AGENTS.md](../AGENTS.md).
 
-## 12. To decide
+## 13. To decide
 
 1. **The mat's time or the cube's,** if both are there? Proposed: the mat's, as in competitions.
 2. **Should practice say the case's name** before the solve? Proposed: no, but one tap shows it.
