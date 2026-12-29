@@ -83,7 +83,7 @@ enum Input {
     Cameras,
     Photo(Photo),
     /// The machine without its lights, and the opening that this belongs to.
-    Dark(u64, Scene),
+    Dark(u64, Option<Scene>),
     /// From the cube that the machine follows. `None` once nothing more can come.
     Hand(Option<HandNews>),
     /// The Pico didn't take the steps from this one on.
@@ -102,7 +102,7 @@ struct Inputs {
     top: Option<watch::Receiver<bool>>,
     lower: Option<watch::Receiver<bool>>,
     photos: mpsc::UnboundedReceiver<Photo>,
-    dark: mpsc::UnboundedReceiver<(u64, Scene)>,
+    dark: mpsc::UnboundedReceiver<(u64, Option<Scene>)>,
     hand: Option<mpsc::UnboundedReceiver<HandNews>>,
     refused: mpsc::UnboundedReceiver<u16>,
     found: mpsc::UnboundedReceiver<(u64, Option<Vec<Step>>)>,
@@ -252,7 +252,7 @@ pub(crate) struct Owner {
     camera_up: [watch::Receiver<bool>; 2],
     outbox: mpsc::UnboundedSender<Sending>,
     photo_done: mpsc::UnboundedSender<Photo>,
-    dark_done: mpsc::UnboundedSender<(u64, Scene)>,
+    dark_done: mpsc::UnboundedSender<(u64, Option<Scene>)>,
     refusals: mpsc::UnboundedSender<u16>,
     ways: mpsc::UnboundedSender<(u64, Option<Vec<Step>>)>,
     alive: Arc<Mutex<Instant>>,
@@ -290,6 +290,8 @@ pub(crate) struct Owner {
     watch: Option<Box<dyn Watch>>,
     opening: u64,
     photo_running: bool,
+    /// A picture in the dark is on its way, so it's too early for the next one.
+    pub scene_running: bool,
     /// The lid is closed, and one last photo has been taken.
     pub looked_again: bool,
     /// Which way round the cube is, as last told to everybody.
@@ -470,6 +472,7 @@ impl Machine {
             watch,
             opening: 0,
             photo_running: false,
+            scene_running: false,
             looked_again: false,
             shown: None,
             jammed: false,
@@ -829,10 +832,13 @@ impl Owner {
             Input::Link(up) => self.on_link(up),
             Input::Cameras => self.on_cameras(),
             Input::Photo(photo) => self.on_photo(photo),
-            Input::Dark(opening, scene) if opening == self.opening && self.loading_until.is_none() => {
-                self.note_scene(scene);
+            Input::Dark(opening, scene) => {
+                self.scene_running = false;
+                let counts = opening == self.opening && self.loading_until.is_none();
+                if let Some(scene) = scene.filter(|_| counts) {
+                    self.note_scene(scene);
+                }
             }
-            Input::Dark(..) => {}
             Input::Hand(news) => self.on_hand(news),
             Input::Refused(from) => self.on_refused(from),
             Input::Found(id, way) => self.on_found(id, way),
@@ -1726,10 +1732,9 @@ impl Owner {
     /// Takes a picture as it is, only to see if something moves.
     pub fn take_scene(&mut self) {
         let (cameras, done, opening) = (self.cameras.clone(), self.dark_done.clone(), self.opening);
+        self.scene_running = true;
         self.helpers.spawn(async move {
-            if let Ok(frames) = cameras.read().await {
-                let _ = done.send((opening, Scene::of(&frames)));
-            }
+            let _ = done.send((opening, cameras.read().await.ok().map(|frames| Scene::of(&frames))));
         });
     }
 
