@@ -14,7 +14,9 @@ use crate::problem::problem;
 
 pub const FIRST_RUN: &str = "First run";
 /// The built-in profile for ordinary cubes: a quarter turn takes about a second.
-pub const CORNER_TIPS: &str = "Corner tips";
+pub const STANDARD_TIPS: &str = "Standard tips";
+/// What the Speed step calls the profile that it suggests for them.
+pub const MEASURED_STANDARD: &str = "Measured, standard tips";
 const MOST_PROFILES: usize = 50;
 
 /// Which numbers a profile holds, by the keys of their definitions.
@@ -24,7 +26,7 @@ const PROFILE_KEYS: [&str; 5] =
 pub fn built_in_profiles() -> Vec<Profile> {
     [
         (FIRST_RUN, 180.0, 1000.0, 350),
-        (CORNER_TIPS, 200.0, 800.0, 80),
+        (STANDARD_TIPS, 200.0, 800.0, 80),
         ("Careful", 720.0, 8000.0, 60),
         ("Fast", 2400.0, 60_000.0, 15),
         ("Full", 4500.0, 220_000.0, 8),
@@ -51,7 +53,7 @@ fn suits(profile: &Profile, tips: Tips) -> bool {
 fn first_choice(tips: Tips) -> &'static str {
     match tips {
         Tips::Claw => FIRST_RUN,
-        Tips::Corner => CORNER_TIPS,
+        Tips::Corner => STANDARD_TIPS,
     }
 }
 
@@ -117,7 +119,7 @@ pub fn schema(profiles: &[Profile], tips: Tips) -> Vec<SettingDef> {
         "",
         SettingKind::Bool,
         json!(false),
-        "Saves time when two opposite faces follow each other. Never used with corner tips.",
+        "Saves time when two opposite faces follow each other. Never used with standard tips.",
         "",
     );
     add(
@@ -477,8 +479,8 @@ pub fn edit(current: &Settings, new: Settings, calibration: &CalibrationData) ->
         ));
     } else if !usable {
         return Err(invalid(
-            format!("The profile “{selected}” is too fast for corner tips."),
-            format!("Choose “{CORNER_TIPS}”."),
+            format!("The profile “{selected}” is too fast for standard tips."),
+            format!("Choose “{STANDARD_TIPS}”."),
         ));
     } else if chosen_now && !calibration.may_run(tips) && selected != FIRST_RUN {
         return Err(problem(
@@ -503,9 +505,24 @@ pub fn edit(current: &Settings, new: Settings, calibration: &CalibrationData) ->
     Ok(Settings { version: current.version + 1, values, profiles })
 }
 
+/// The present name of a speed profile, which may be stored with another one.
+pub fn profile_name(stored: &str) -> &str {
+    match stored {
+        "Corner tips" => STANDARD_TIPS,
+        "Measured, corner tips" => MEASURED_STANDARD,
+        name => name,
+    }
+}
+
 /// Makes stored settings fit this version of the program. Unknown keys go, and missing or
 /// unusable ones get their default.
-pub fn repair(stored: Settings) -> Settings {
+pub fn repair(mut stored: Settings) -> Settings {
+    for p in &mut stored.profiles {
+        p.name = profile_name(&p.name).into();
+    }
+    if let Some(Value::String(name)) = stored.values.get_mut("motion.profile") {
+        *name = profile_name(name).into();
+    }
     let mut out = defaults();
     out.version = stored.version.max(1);
     for p in stored.profiles {
@@ -691,7 +708,7 @@ mod tests {
     #[test]
     fn corner_tips_start_at_about_one_quarter_turn_per_second() {
         let mut settings = defaults();
-        settings.values.insert("motion.profile".into(), json!(CORNER_TIPS));
+        settings.values.insert("motion.profile".into(), json!(STANDARD_TIPS));
         let mut data = CalibrationData { tips: Some(Tips::Corner), ..CalibrationData::default() };
         for step in crate::calibration::STEPS {
             data.finish(step, Tips::Corner, 1, String::new());

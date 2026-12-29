@@ -1,6 +1,8 @@
 //! What the cameras look at: the cube, the tips, the motors, the machine around them, and the light.
 
-use twist_api::{CameraId, MockFault};
+use std::f32::consts::FRAC_1_SQRT_2;
+
+use twist_api::{CameraId, Filament, MockFault};
 use twist_types::{Face, Tips};
 use twist_vision::design::{self, TipShape};
 use twist_vision::orientation;
@@ -12,10 +14,22 @@ use crate::world::World;
 /// Half the width of a sticker, and the radius of its corners.
 const STICKER: f32 = 8.45;
 const STICKER_RADIUS: f32 = 2.1;
-/// Half the width of a robot cap, how far it stands out, its notched corners, and its dot's radius.
-const CAP: f32 = 8.3;
-const CAP_HEIGHT: f32 = 0.8;
-const NOTCH: f32 = 2.7;
+/// Half the width of a robot cap, and how much of each side its cut corners take. It lies flush in its face.
+const CAP: f32 = 9.5;
+const CUT: f32 = 4.3;
+/// How deep the cap reaches into the face.
+const CAP_DEPTH: f32 = 2.4;
+/// The indent at each cut corner is open to the outside. How far from the middle it begins, half its width, and
+/// its depth.
+const INDENT_FROM: f32 = 9.0;
+const INDENT: f32 = 2.25;
+const INDENT_DEPTH: f32 = 1.5;
+/// The arms of a claw reach into the indents. How far from the axis they begin, half their width, and how far
+/// they reach beyond the body.
+const ARM_FROM: f32 = 9.2;
+const ARM: f32 = 2.05;
+const ARM_LENGTH: f32 = 2.2;
+/// The radius of the dot on some robot caps.
 const DOT: f32 = 5.0;
 /// A face further off square than this, in degrees, is between two positions.
 const LOOSE: f32 = 10.0;
@@ -37,8 +51,7 @@ const INSIDE: f32 = 150.0;
 const FLOOR: f32 = -112.0;
 const LID: f32 = 126.0;
 
-/// The share of light left when the lights are off, and when they are dim.
-const LIGHTS_OFF: f32 = 0.0012;
+/// The share of light left when the lights are dim.
 const LIGHTS_DIM: f32 = 0.045;
 
 /// How much light each color reflects, in linear light, in the order U R F D L B.
@@ -114,7 +127,7 @@ pub enum Material {
         colors: [[f32; 3]; 9],
         beyond: [[[f32; 3]; 3]; 4],
     },
-    /// The top of a robot cap with its notches, and the color of its dot.
+    /// A robot cap with its indents, and the color of its dot.
     Cap {
         base: [f32; 3],
         dot: [f32; 3],
@@ -125,6 +138,7 @@ pub enum Material {
     },
     /// The side of a tip. `bend` is how far its direction leans at its edges, where it is round.
     Tip {
+        look: TipLook,
         half: f32,
         bend: f32,
     },
@@ -155,6 +169,44 @@ pub struct Light {
     pub level: [f32; 3],
     /// The tips, which shade and tint what is next to them.
     pub tip: TipShape,
+}
+
+/// What light does on the plastic of a tip.
+#[derive(Clone, Copy, Debug)]
+pub struct TipLook {
+    color: [f32; 3],
+    gloss: f32,
+    /// How small the reflections of the lamps are. Matte plastic smears them.
+    sharpness: f32,
+    /// The share of the light that comes from all over the inside, whichever way the surface faces.
+    milky: f32,
+    /// The share that comes from what is behind.
+    clear: f32,
+}
+
+impl TipLook {
+    fn of(filament: Filament, tips: Tips) -> Self {
+        let matte = |color| TipLook { color, gloss: 0.03, sharpness: 40.0, milky: 0.0, clear: 0.0 };
+        match filament {
+            Filament::AsDrawn => TipLook { gloss: 0.35, sharpness: 700.0, ..matte(design::tip(tips).color) },
+            Filament::Black => matte([0.022, 0.022, 0.024]),
+            Filament::White => matte([0.80, 0.80, 0.78]),
+            Filament::AvocadoGreen => matte([0.16, 0.22, 0.05]),
+            Filament::Violet => matte([0.17, 0.06, 0.38]),
+            Filament::BabyBlue => matte([0.32, 0.55, 0.78]),
+            Filament::ClearBlue => {
+                TipLook { gloss: 0.5, sharpness: 500.0, milky: 0.5, clear: 0.3, ..matte([0.38, 0.62, 0.80]) }
+            }
+            Filament::BlackAbs => TipLook { gloss: 0.12, sharpness: 200.0, ..matte([0.018, 0.018, 0.020]) },
+        }
+    }
+}
+
+impl Material {
+    /// The share of what is behind that shows through.
+    pub fn clear(&self) -> f32 {
+        if let Material::Tip { look, .. } = self { look.clear } else { 0.0 }
+    }
 }
 
 impl Light {
@@ -206,6 +258,20 @@ impl Light {
         std::array::from_fn(|i| color[i] * light[i] + glint)
     }
 
+    fn on_tip(&self, look: &TipLook, point: V3, normal: V3, to_camera: V3) -> [f32; 3] {
+        let light = self.arriving(point, normal);
+        // Milky plastic spreads what falls on it from all sides.
+        let around = Face::ALL
+            .map(|face| self.arriving(point, Frame::of(face).out))
+            .into_iter()
+            .fold([0.0; 3], |sum, light| add(sum, scale(light, 1.0 / 6.0)));
+        let glint = look.gloss * self.glints(point, normal, to_camera, look.sharpness);
+        std::array::from_fn(|i| {
+            look.color[i] * (light[i] * (1.0 - look.milky) + around[i] * look.milky) * (1.0 - look.clear)
+                + glint
+        })
+    }
+
     /// The tip shades the middle of the face, and tints what is next to it.
     fn beside_tip(&self, light: [f32; 3], u: f32, v: f32) -> [f32; 3] {
         let away = rounded(u, v, self.tip.half, self.tip.radius).max(0.0);
@@ -226,6 +292,7 @@ impl Light {
         // How much of the pixel lies inside an outline, from the distance outside it.
         let cover = |outside: f32| (0.5 - outside / pixel).clamp(0.0, 1.0);
         let lean = |a: f32, b: f32| unit(add(frame.out, add(scale(frame.right, a), scale(frame.down, b))));
+        let sideways = |a: f32, b: f32| add(scale(frame.right, a), scale(frame.down, b));
         let color = match material {
             Material::Plain { color, gloss } => self.surface(*color, *gloss, point, frame.out, to_camera),
             Material::Stickers(colors) => {
@@ -292,17 +359,34 @@ impl Light {
                 self.beside_tip(out, u, v)
             }
             Material::Cap { base, dot } => {
-                let corner = (u.abs() - CAP).hypot(v.abs() - CAP);
-                let notch = cover(corner - NOTCH);
-                let on_dot = cover(u.hypot(v) - DOT);
-                let color = std::array::from_fn(|i| {
-                    (base[i] * (1.0 - on_dot) + dot[i] * on_dot) * (1.0 - notch) + BLACK_PLASTIC[i] * notch
-                });
-                self.surface(color, 0.4 * (1.0 - notch), point, frame.out, to_camera)
+                // How far the line of sight goes to the side for each millimeter that it goes down.
+                let down = super::geometry::dot(to_camera, frame.out).max(1e-3);
+                let aside = [
+                    -super::geometry::dot(to_camera, frame.right) / down,
+                    -super::geometry::dot(to_camera, frame.down) / down,
+                ];
+                let mut sum = [0.0; 3];
+                for [a, b] in [[-0.25, -0.25], [0.25, -0.25], [0.25, 0.25], [-0.25, 0.25]] {
+                    let (u, v) = (u + a * pixel, v + b * pixel);
+                    let on = match look_into_cap([u, v], aside) {
+                        Depth::Top => {
+                            let on_dot = cover(u.hypot(v) - DOT);
+                            let color = std::array::from_fn(|i| base[i] * (1.0 - on_dot) + dot[i] * on_dot);
+                            self.surface(color, 0.4, point, frame.out, to_camera)
+                        }
+                        // Less light finds its way down there.
+                        Depth::Floor => self.surface(scale(*base, 0.4), 0.0, point, frame.out, to_camera),
+                        Depth::Wall([a, b]) => {
+                            self.surface(scale(*base, 0.28), 0.0, point, sideways(a, b), to_camera)
+                        }
+                        Depth::Hole => scale(BLACK_PLASTIC, 0.3),
+                    };
+                    sum = add(sum, scale(on, 0.25));
+                }
+                sum
             }
-            Material::Tip { half, bend } => {
-                let normal = lean(bend * u / half, 0.0);
-                self.surface(self.tip.color, 0.35, point, normal, to_camera)
+            Material::Tip { look, half, bend } => {
+                self.on_tip(look, point, lean(bend * u / half, 0.0), to_camera)
             }
             Material::PlateFront => {
                 let screw = (u.abs() - 15.5).hypot(v.abs() - 15.5);
@@ -320,6 +404,50 @@ impl Light {
         };
         std::array::from_fn(|i| color[i] * self.level[i])
     }
+}
+
+/// What a line of sight meets in a robot cap.
+enum Depth {
+    Top,
+    Floor,
+    /// A wall that faces this way, across and down.
+    Wall([f32; 2]),
+    /// Nothing but the dark inside of the cube.
+    Hole,
+}
+
+/// Follows a line of sight that enters a robot cap at this place.
+fn look_into_cap([u, v]: [f32; 2], aside: [f32; 2]) -> Depth {
+    // The corners are all alike, so one is enough: across and along its diagonal.
+    let place = |u: f32, v: f32| {
+        let (a, b) = (u.abs(), v.abs());
+        let (along, across) = ((a + b) * FRAC_1_SQRT_2, (a - b) * FRAC_1_SQRT_2);
+        let outside = a > CAP || b > CAP || a + b > 2.0 * CAP - CUT;
+        (outside, along > INDENT_FROM && across.abs() < INDENT, along, across)
+    };
+    let solid = |depth: f32, outside: bool, indent: bool| !outside && (!indent || depth >= INDENT_DEPTH);
+    let (outside, indent, ..) = place(u, v);
+    if solid(0.0, outside, indent) {
+        return Depth::Top;
+    }
+    let mut was_indent = indent && !outside;
+    for n in 1..=(CAP_DEPTH / 0.1) as i32 {
+        let depth = n as f32 * 0.1;
+        let (u, v) = (u + aside[0] * depth, v + aside[1] * depth);
+        let (outside, indent, along, across) = place(u, v);
+        if solid(depth, outside, indent) {
+            if indent && was_indent {
+                return Depth::Floor;
+            }
+            let outward = [u.signum() * FRAC_1_SQRT_2, v.signum() * FRAC_1_SQRT_2];
+            // The walls beside an indent face each other, and all others face outward.
+            let beside = was_indent && along > INDENT_FROM;
+            let turn = -across.signum();
+            return Depth::Wall(if beside { [outward[0] * turn, -outward[1] * turn] } else { outward });
+        }
+        was_indent = indent && !outside;
+    }
+    Depth::Hole
 }
 
 /// How far a point is outside a rounded square. Negative inside.
@@ -340,12 +468,12 @@ impl Scene {
         room(&mut shapes, id);
         if id == CameraId::Top {
             // The lower motor stands in the deck's opening, and the others on the deck.
-            drive(&mut shapes, world, Face::D, false);
+            drive(&mut shapes, world, camera, Face::D, false);
             deck(&mut shapes, id);
         }
         for face in Face::ALL {
             if camera_of(face) != id && face != Face::D {
-                drive(&mut shapes, world, face, false);
+                drive(&mut shapes, world, camera, face, false);
             }
         }
         if let Some(cube) = &world.cube {
@@ -364,28 +492,34 @@ impl Scene {
         }
         for face in Face::ALL {
             if camera_of(face) == id && face != Face::D {
-                drive(&mut shapes, world, face, true);
+                drive(&mut shapes, world, camera, face, true);
             }
         }
         if id == CameraId::Lower {
             deck(&mut shapes, id);
-            drive(&mut shapes, world, Face::D, true);
+            drive(&mut shapes, world, camera, Face::D, true);
         }
         let dim = world.faults.contains(&MockFault::DimLights);
         let dark = !world.lights_on || world.faults.contains(&MockFault::DeadLights);
         let level = match (dark, dim) {
             _ if world.faults.contains(&MockFault::CameraCovered { camera: id }) => 0.0,
-            (true, _) => LIGHTS_OFF,
+            (true, _) => world.room_light,
             (false, true) => LIGHTS_DIM,
             (false, false) => 1.0,
         };
-        Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip: tip_shape(world) } }
+        let look = TipLook::of(world.filament, world.tips);
+        let tip = TipShape { color: look.color, ..design::tip(world.tips) };
+        Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip } }
     }
 }
 
-fn tip_shape(world: &World) -> TipShape {
-    let shape = design::tip(world.tips);
-    TipShape { color: world.tip_color.unwrap_or(shape.color), ..shape }
+/// The kind of tip on this motor.
+fn tips_on(world: &World, face: Face) -> Tips {
+    match world.tips {
+        tips if !world.has(&MockFault::OddTip { face }) => tips,
+        Tips::Claw => Tips::Corner,
+        Tips::Corner => Tips::Claw,
+    }
 }
 
 /// The color that a sticker is most easily taken for.
@@ -520,12 +654,8 @@ fn cap(
     if !camera.sees(&frame) {
         return;
     }
-    prism(shapes, &frame, &square(CAP, NOTCH), [0.0, CAP_HEIGHT], |_| Material::Plain {
-        color: scale(base, 0.8),
-        gloss: 0.0,
-    });
-    let top = Frame { origin: frame.at(0.0, 0.0, CAP_HEIGHT), ..frame };
-    shapes.push(Shape { frame: top, corners: square(CAP, 0.0), material: Material::Cap { base, dot } });
+    // As far as its own piece goes. The rest lies under the edges of the pieces beside it.
+    shapes.push(Shape { frame, corners: square(PITCH / 2.0, 0.0), material: Material::Cap { base, dot } });
 }
 
 /// A square outline with cut corners, clockwise from the top left.
@@ -575,27 +705,28 @@ fn standoff(world: &World, face: Face) -> Option<f32> {
 }
 
 /// A face's tip, hub, plate and motor. The tip comes first where it is the part furthest from the camera.
-fn drive(shapes: &mut Vec<Shape>, world: &World, face: Face, tip_first: bool) {
+fn drive(shapes: &mut Vec<Shape>, world: &World, camera: &Camera, face: Face, tip_first: bool) {
     let Some(out) = standoff(world, face) else { return };
     let frame = Frame::of(face);
     if tip_first {
-        tip(shapes, world, face, out);
+        tip(shapes, world, camera, face, out);
     }
     motor(shapes, &frame, face, out, tip_first);
     if !tip_first {
-        tip(shapes, world, face, out);
+        tip(shapes, world, camera, face, out);
     }
 }
 
-fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face, out: f32) {
+fn tip(shapes: &mut Vec<Shape>, world: &World, camera: &Camera, face: Face, out: f32) {
     let frame = Frame::of(face);
     // The tip holds the face, so it turns along with it.
     let turned = world.turning[face.motor()] + world.tip_error[face.motor()];
     let frame = frame.turned(frame.out, turned);
     // Straight sides, with each round edge in a few flat pieces that are shaded as one curve.
     const PIECES: usize = 8;
-    let shape = tip_shape(world);
-    let plain = || Material::Plain { color: shape.color, gloss: 0.1 };
+    let tips = tips_on(world, face);
+    let (shape, look) = (design::tip(tips), TipLook::of(world.filament, tips));
+    let plain = || Material::Plain { color: look.color, gloss: look.gloss * 0.3 };
     let middle = shape.half - shape.radius;
     let mut outline = Vec::with_capacity(4 * (PIECES + 1));
     for (quarter, [u, v]) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].into_iter().enumerate() {
@@ -607,24 +738,76 @@ fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face, out: f32) {
     }
     let bend = (std::f32::consts::FRAC_PI_4 / PIECES as f32).tan();
     let height = [out + design::TIP_START, out + design::TIP_END];
-    if shape.fingers > 0.0 {
-        // What reaches between the pieces of a cube is out of sight.
-        let reach = height[0] - shape.fingers;
-        let first = if world.cube.is_some() { reach.max(0.0) } else { reach };
-        for [u, v] in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]] {
+    let corners = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
+    let (fingers, length) = match tips {
+        Tips::Claw => (corners.map(|corner| arm(corner, &outline)), ARM_LENGTH),
+        Tips::Corner => {
             let at = shape.half - FINGER;
-            let finger = rectangle([u * at - FINGER, u * at + FINGER], [v * at - FINGER, v * at + FINGER]);
+            let finger = |[u, v]: [f32; 2]| {
+                rectangle([u * at - FINGER, u * at + FINGER], [v * at - FINGER, v * at + FINGER])
+            };
+            (corners.map(finger), shape.fingers)
+        }
+    };
+    // What reaches into the cube is out of sight.
+    let reach = height[0] - length;
+    let first = if world.cube.is_some() { reach.max(0.0) } else { reach };
+    let mut fingers: Vec<_> = fingers.into_iter().filter(|_| first < height[0]).collect();
+    let away = |finger: &Vec<[f32; 2]>| {
+        let to = sub(camera.pos, frame.at(finger[0][0], finger[0][1], first));
+        dot(to, to)
+    };
+    fingers.sort_by(|a, b| away(b).total_cmp(&away(a)));
+    let mut hold = |shapes: &mut Vec<Shape>| {
+        for finger in fingers.drain(..) {
             prism(shapes, &frame, &finger, [first, height[0]], |_| plain());
             shapes.push(Shape { frame: facing_in(&frame, first), corners: finger, material: plain() });
         }
+    };
+    // From the cube's side the fingers are in front of the body.
+    let in_front = camera.sees(&facing_in(&frame, height[0]));
+    if !in_front {
+        hold(shapes);
     }
     prism(shapes, &frame, &outline, height, |half| Material::Tip {
+        look,
         half,
         bend: if half < shape.radius { bend } else { 0.0 },
     });
     shapes.push(Shape { frame: facing_in(&frame, height[0]), corners: outline.clone(), material: plain() });
     let top = Frame { origin: frame.at(0.0, 0.0, height[1]), ..frame };
     shapes.push(Shape { frame: top, corners: outline, material: plain() });
+    if in_front {
+        hold(shapes);
+    }
+}
+
+/// The outline of a claw's arm in this corner: what lies within the claw's own outline.
+fn arm([u, v]: [f32; 2], outline: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    // Along the diagonal, and across it.
+    let place = |along: f32, across: f32| {
+        [u * (along - across * u * v) * FRAC_1_SQRT_2, v * (along + across * u * v) * FRAC_1_SQRT_2]
+    };
+    let mut arm = vec![place(ARM_FROM, -ARM), place(20.0, -ARM), place(20.0, ARM), place(ARM_FROM, ARM)];
+    for (n, a) in outline.iter().enumerate() {
+        let b = outline[(n + 1) % outline.len()];
+        // Positive on the side where the axis is.
+        let side = |p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        let inner = side([0.0, 0.0]).signum();
+        let old = std::mem::take(&mut arm);
+        for (i, p) in old.iter().enumerate() {
+            let q = old[(i + 1) % old.len()];
+            let (from, to) = (side(*p) * inner, side(q) * inner);
+            if from >= 0.0 {
+                arm.push(*p);
+            }
+            if (from >= 0.0) != (to >= 0.0) {
+                let share = from / (from - to);
+                arm.push([p[0] + (q[0] - p[0]) * share, p[1] + (q[1] - p[1]) * share]);
+            }
+        }
+    }
+    arm
 }
 
 /// A plane across a face's axis, seen from the cube.

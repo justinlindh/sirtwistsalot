@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep};
-use twist_api::{Action, Event, MockAction, Outcome, RunSummary, SafetyState};
+use twist_api::{Action, Event, Face, Filament, MockAction, MockFault, Outcome, RunSummary, SafetyState};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::calibration::{PROVEN, STEPS};
 use twist_machine::fakes::MemoryStore;
@@ -156,4 +156,111 @@ async fn many_swaps_just_work() {
     }
     waits.sort_unstable();
     println!("longest waits before the first turn: {waits:?}");
+}
+
+/// Somebody takes a long time, and even goes away for a while. The lights are off by then, but not in the room.
+#[tokio::test(start_paused = true)]
+async fn a_swap_with_a_long_break_needs_no_second_opening() {
+    let bench = Bench::new(9);
+    bench.swap(None).await;
+    bench.world.lock().room_light = 0.03;
+    bench.act(MockAction::Lid { closed: false });
+    bench.act(MockAction::Lever { closed: false });
+    sleep(Duration::from_secs(1)).await;
+    bench.act(MockAction::TakeCube);
+    sleep(Duration::from_secs(122)).await;
+    assert!(!bench.world.lock().lights_on);
+    bench.act(MockAction::FitTips { tips: Tips::Corner });
+    sleep(Duration::from_secs(2)).await;
+    assert!(bench.world.lock().lights_on, "the swap was seen by the light of the room");
+    bench.act(MockAction::PutCube { scrambled: true, up: None, front: None });
+    sleep(Duration::from_secs(2)).await;
+    bench.act(MockAction::Lever { closed: true });
+    bench.act(MockAction::Lid { closed: true });
+    sleep(Duration::from_secs(1)).await;
+    let (run, _) = bench.run(Action::Solve).await;
+    assert!(run.outcome == Outcome::Done && run.problem.is_none(), "{:?}", run.problem);
+}
+
+/// The colors that work, first with one kind and then with the other.
+#[tokio::test(start_paused = true)]
+async fn tips_in_other_colors_just_work() {
+    let bench = Bench::new(5);
+    for (filament, tips) in [
+        (Filament::AvocadoGreen, Tips::Corner),
+        (Filament::White, Tips::Claw),
+        (Filament::Violet, Tips::Corner),
+        (Filament::BabyBlue, Tips::Claw),
+    ] {
+        bench.world.lock().filament = filament;
+        bench.swap(Some(tips)).await;
+        let (run, first) = bench.run(Action::Solve).await;
+        println!("{filament:?} {tips:?}: {:?}, {first:?} until the first turn", run.outcome);
+        assert!(run.outcome == Outcome::Done && run.problem.is_none(), "{:?}", run.problem);
+        assert!(bench.world.lock().cube.unwrap().is_solved());
+        assert!(first < Duration::from_secs(5));
+    }
+    assert_eq!(bench.world.lock().jams, 0);
+}
+
+/// Their angle can't be measured, so nothing moves, and the machine says why. Translucent ones aren't in here,
+/// since what shows through them differs from cube to cube.
+#[tokio::test(start_paused = true)]
+async fn black_tips_are_named_and_nothing_moves() {
+    for filament in [Filament::Black, Filament::BlackAbs] {
+        let bench = Bench::new(11);
+        bench.world.lock().filament = filament;
+        bench.swap(Some(Tips::Claw)).await;
+        let (run, _) = bench.run(Action::Solve).await;
+        let said = run.problem.map(|p| p.code);
+        println!("{filament:?}: {:?} {said:?}, {} jams", run.outcome, bench.world.lock().jams);
+        assert!(run.outcome == Outcome::Failed && said.as_deref() == Some("tips_unreadable"), "{said:?}");
+        assert_eq!(bench.world.lock().jams, 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_odd_tip_is_seen_and_named() {
+    let bench = Bench::new(7);
+    for tips in [Tips::Claw, Tips::Corner] {
+        bench.act(MockAction::Fault { fault: MockFault::OddTip { face: Face::L }, on: true });
+        bench.swap(Some(tips)).await;
+        let said = bench.machine.snapshot().machine.blocked.unwrap();
+        println!("{} {}", said.message, said.fix.unwrap());
+        assert!(said.code == "odd_tip" && said.message.contains("left"));
+        assert_eq!(bench.machine.act(Action::Solve).await.unwrap_err().code, "odd_tip");
+        bench.act(MockAction::Fault { fault: MockFault::OddTip { face: Face::L }, on: false });
+        bench.swap(None).await;
+        assert_eq!(bench.run(Action::Solve).await.0.outcome, Outcome::Done);
+    }
+}
+
+/// Whole runs with tips of each color, with both kinds. Says how each ended and what the log had to say.
+#[tokio::test(start_paused = true)]
+#[ignore = "takes minutes"]
+async fn runs_with_each_filament() {
+    use Filament::{AsDrawn, AvocadoGreen, BabyBlue, Black, BlackAbs, ClearBlue, Violet, White};
+    for filament in [AsDrawn, White, AvocadoGreen, Violet, BabyBlue, Black, BlackAbs, ClearBlue] {
+        for tips in [Tips::Claw, Tips::Corner] {
+            let bench = Bench::new(11);
+            bench.act(MockAction::TipFilament { filament });
+            bench.swap(Some(tips)).await;
+            let mut ends = Vec::new();
+            for n in 0..6 {
+                let action = if n % 2 == 0 { Action::Scramble { cube: None } } else { Action::Solve };
+                if let Some(p) = bench.machine.snapshot().machine.blocked {
+                    ends.push(p.code);
+                    break;
+                }
+                let (run, first) = bench.run(action).await;
+                let code = run.problem.map_or("done".into(), |p| p.code);
+                ends.push(format!(
+                    "{code} {:.1}+{:.0}",
+                    first.as_secs_f32(),
+                    run.times.total_ms.unwrap_or(0) as f32 / 1000.0
+                ));
+            }
+            println!("F {filament:?} {tips:?}: {ends:?}, jams {}", bench.world.lock().jams);
+        }
+    }
 }

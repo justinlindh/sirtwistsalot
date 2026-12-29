@@ -86,15 +86,15 @@ test.describe('a cube with yellow up and red in front', () => {
 });
 
 test('names the tips that the machine sees, and offers nothing to set', async ({ page, standIn }) => {
-  await expect(page.getByText('Claw tips, for a cube with robot caps')).toBeVisible();
+  await expect(page.getByText('Robot tips, for cubes with robot caps')).toBeVisible();
   openUp(standIn);
   standIn.machine.mock({ kind: 'take_cube' });
   standIn.machine.mock({ kind: 'fit_tips', tips: 'corner' });
-  await expect(page.getByText('Corner tips, for ordinary cubes')).toBeVisible();
+  await expect(page.getByText('Standard tips, for ordinary cubes')).toBeVisible();
   // The machine switched to a profile that these tips can use, and the fast ones are gone.
   const speed = page.getByLabel('Speed', { exact: true });
-  await expect(speed).toHaveValue('Corner tips');
-  await expect(speed.locator('option')).toHaveText(['First run', 'Corner tips']);
+  await expect(speed).toHaveValue('Standard tips');
+  await expect(speed.locator('option')).toHaveText(['First run', 'Standard tips']);
   await open(page, 'Tune');
   await expect(page.getByText('With an overshoot of 8° and a return of 11.5°, usual for the fitted tips, not measured yet.')).toBeVisible();
   await expect(page.getByLabel('Tips', { exact: true })).toHaveCount(0);
@@ -120,14 +120,16 @@ test('the mock takes a cube any way round, and swaps the tips', async ({ page, s
   await page.getByRole('button', { name: 'Lever out' }).click();
   await page.getByRole('button', { name: 'Lid open' }).click();
   await expect.poll(() => standIn.machine.state().orientation).toEqual({ up: 'D', front: 'R' });
-  await expect(page.getByRole('button', { name: 'Swap tips claw' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Swap tips robot' })).toBeDisabled();
   await expect(page.getByText('To swap the tips, take the cube out and leave everything open.')).toBeVisible();
   await page.getByRole('button', { name: 'Lid closed' }).click();
   await page.getByRole('button', { name: 'Lever in' }).click();
   await page.getByRole('button', { name: 'Take out' }).click();
-  await page.getByRole('button', { name: 'Swap tips claw' }).click();
-  await expect(page.getByRole('button', { name: 'Swap tips corner' })).toBeVisible();
-  await expect(page.getByText('Corner tips, for ordinary cubes')).toBeVisible();
+  await page.getByRole('button', { name: 'Swap tips robot' }).click();
+  await expect(page.getByRole('button', { name: 'Swap tips standard' })).toBeVisible();
+  await page.getByLabel('Printed in').selectOption('avocado green');
+  await expect.poll(() => standIn.machine.state().mock?.filament).toBe('avocado_green');
+  await expect(page.getByText('Standard tips, for ordinary cubes')).toBeVisible();
 });
 
 test('carries the machine’s name plate, and can be put on a home screen', async ({ page, request, standIn }) => {

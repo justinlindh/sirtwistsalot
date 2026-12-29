@@ -84,7 +84,7 @@ A cube may be put in any way round. The cameras watch it go in and see which col
 
 Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
 
-There are two sets of tips. Orange claws hold robot caps, and yellow corner tips hold the center pieces of an ordinary cube. They hide different places and turn at different speeds, so the software looks which are fitted (section 4.7).
+There are two sets of tips. Claws hold robot caps, and corner tips hold the center pieces of an ordinary cube. Whoever uses the machine reads their names by the cube they're for: claws are called **Robot tips**, and corner tips **Standard tips**. The code, the API and this document call them claw and corner. They can be printed in most colors (section 4.7). They hide different places and turn at different speeds, so the software looks which are fitted (section 4.7).
 
 The tips also cover part of the two edge stickers beside each hidden corner, and the rim of the deck's opening covers the lower camera's view of the corner `URF`. What is left of each sticker follows from the camera's position and the sizes in `crates/vision/src/design.rs`, which come from the 3D design.
 
@@ -234,13 +234,15 @@ Whoever switches the machine on with a cube inside and the lid closed can start 
 
 Nobody tells the machine which tips are on its motors, and nobody has to do anything before or after a swap. Every picture that is taken anyway is also asked for that: the loading photos, one more photo right after the lid was closed, and every look in a run.
 
-Until a picture has shown them, the limits of corner tips count, since claw speed on corner tips can break their fingers or a cube. If the stored settings are lost, the slowest speed counts until somebody picks one.
+Until a picture has shown them, the limits of Standard tips count, since the speed of Robot tips can break their fingers or a cube. The first picture that shows all of them ends that, and the chosen speed stays if it suits them. If the stored settings are lost, the slowest speed counts until somebody picks one, whichever tips a picture shows meanwhile.
 
 - **How.** Between its two outlines a claw is 21.9 mm wide as its camera sees it, and a corner tip 24.6 mm. The pictures are parted into tip and background once at each width, and the better one counts. Color plays no part. A corner tip more than 14° off square looks as narrow as a claw, so there the answer is "can't tell".
 - **All six count together.** At least four must be seen, and all of them alike. In doubt the last known ones stay in use, and the next picture is asked again.
 - **Then** the speed last used with these tips, their slack, their calibration and their kind of cube are in use at once. It goes to the log, and the page and the touchscreen name the tips. There is no message.
 - **One odd tip.** Two pictures in a row must show it, with the lid closed. Then nothing moves, and the machine says which side has it.
 - **The wrong ones in a run.** If a look in a run shows other tips than the ones in use, that comes before any verdict such as a jam. The run changes over, finds square, reads the cube and goes on to the same goal. Nothing that it had learned is kept. The same goes for a run in which no picture confirmed the tips.
+
+**Any color, but not black.** Nothing about the tips is learned or set. Each picture shows their color, and the angle comes from how the light changes around the edge. Matte white, green, violet and light blue plastic work as well as orange and yellow. Black gives back less light than the lamps' reflections on it, and translucent plastic shows what is behind it. Then the kind can still be told, but not the angle, and with translucent tips often not how the cube lies. If two tips or more are plainly there without showing how they stand, nothing moves, and the machine says that it can't measure these tips. It says the same if a run fails over the angle of black ones.
 
 **Square after a swap.** Tips click onto the same hubs, so a motor's square for one set is a fixed angle away from its square for the other. The machine keeps that angle once it knows it. So after a swap it moves each motor by it, looks at all six tips in one picture, corrects those that are more than 1.2° off, and looks again. A tip without a rubber ring hangs back behind its hub, so its hub pushes it. The first time a set is used, the first look gives the angle, and no guided step is needed. If a tip is more than 10° off or a face more than 3°, square is found the thorough way.
 
@@ -316,7 +318,7 @@ The web page uses the same colors for the same states.
 
 - **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving.
 - **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
-- **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, for at most 2 minutes.
+- **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, until nothing has moved in the pictures for 2 minutes. So there is time to swap six tips. After that the cameras look once a second without the lights. If something moves by the light of the room, or somebody presses Start or chooses something, the lights come back. All of it ends 20 minutes after the machine was opened. The Pi renews the lights, and the Pico still turns them off by itself after 2 minutes.
 
 ### 5.7 Movement in the self-test
 
@@ -366,7 +368,8 @@ The page for daily use.
 │                                   │  [ Scramble ]  [ Set to... ]     │
 │          3D cube, live            │  [ Pattern  ]  [ Turn faces ]    │
 │       drag to look around         │                                  │
-│                                   │  Speed  Careful ▼   Tips  Claw   │
+│                                   │  Speed  Careful ▼                │
+│                                   │  Robot tips, for cubes with r…   │
 │                                   ├──────────────────────────────────┤
 │                                   │  Top camera     Lower camera     │
 │                                   │  [ picture ]    [ picture ]      │
@@ -485,12 +488,12 @@ Built-in profiles. The numbers are starting points from the design's estimate, t
 | Profile | Speed | Acceleration | Settle | Quarter turn |
 |---|---|---|---|---|
 | First run | 180 °/s | 1000 °/s² | 350 ms | 0.68 s |
-| Corner tips | 200 °/s | 800 °/s² | 80 ms | 0.70 s |
+| Standard tips | 200 °/s | 800 °/s² | 80 ms | 0.70 s |
 | Careful | 720 °/s | 8000 °/s² | 60 ms | 0.22 s |
 | Fast | 2400 °/s | 60 000 °/s² | 15 ms | 0.08 s |
 | Full | 4500 °/s | 220 000 °/s² | 8 ms | 0.04 s |
 
-The times are for the quarter turn alone, without overshoot, return and settling. With them, *Corner tips* does a little less than one quarter turn per second.
+The times are for the quarter turn alone, without overshoot, return and settling. With them, *Standard tips* does a little less than one quarter turn per second. In stored settings, *Corner tips* means the same profile.
 
 With corner tips the firmware limits speed to 360 °/s, and always turns one face at a time. Only profiles within the limits of the fitted tips can be chosen.
 
@@ -628,6 +631,7 @@ The two halves can be mixed: `--motion mock --cameras real`, and the reverse. Th
 - Cameras render the cube in perspective from the two real viewpoints. The pictures include tips and motors that hide what they really hide, uneven light with the bottom at about an eighth of the front, sensor noise, slight blur, and glossy highlights. Both exposures behave as on the machine: too bright in one, too dark in the other.
 - Motors have an electrical phase, so the square logic is exercised. Acceleration above a set limit makes a motor slip.
 - Either kind of tips can be fitted, whatever the software believes. Both have slack, from side to side: 7° between tip and face for claws, and for corner tips 11° there plus 4° between the motor's hub and the tip. A rubber ring may carry the tip along with the hub. The mock can be set to any of this.
+- The tips can be of another color: matte black, white, avocado green, violet or baby blue, translucent blue, or black with a slight shine. One motor can have a tip of the other kind.
 - Things wear, on request: tips creep around their shafts or slip back with every turn, slack grows, motors miss steps above a top speed, and the light and the cube's shades change. `crates/sim/tests/healing.rs` counts how many runs in a row the software manages then.
 - A corner tip more than 2.5° from square catches the layers beside it. A layer up to 5° from square is pulled into line when a face beside it turns, if its own motor leaves it room. Beyond either limit the motor slips instead, and the mock says so in its log.
 
@@ -640,11 +644,12 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Lid [open|closed]   Lever [out|in]   Heat [ok|tripped]  (START)      │
 │ Power [on|off]    Ring ●                                             │
 │ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
-│ Load it  Up [any ▼]  Front [any ▼]     Tips [claw|corner]            │
+│ Load it  Up [any ▼]  Front [any ▼]                                   │
+│ Tips [robot|standard]  Printed in [orange or yellow ▼]               │
 │ Faults  [Stall Right] [Trip driver] [Blow MOTORS fuse]               │
 │         [Stick motor switch] [Unplug top camera] [Cover top camera]  │
 │         [Dim lights] [Cut lights] [Misread sticker] [Freeze Pi link] │
-│         [Cut power now]                                              │
+│         [Odd left tip] [Cut power now]                               │
 │ Scenario [First power-up ▼] [Play]                                   │
 │ Touchscreen [Plug in] [Switch off and on] [Restart Pi] [Shut down Pi]│
 │             [The next start works ▼]   (its picture)                 │
@@ -654,7 +659,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 - START works like the real one: click to tap, press and hold to scramble, and press during a run to stop.
 - A **MOCK** badge is always visible in the top bar.
 - A cube goes in any way round. What isn't chosen is picked at random.
-- The tips can be swapped only while the lid and lever are open and there is no cube inside.
+- The tips can be swapped, and their color changed, only while the lid and lever are open and there is no cube inside. The software finds out from the pictures.
 - *Demo* loads a scrambled cube any way round, closes the lever and lid and presses Start, so a visitor sees a solve with one click.
 - Scenarios are scripts of these same actions. The automated tests use them too.
 
@@ -684,7 +689,7 @@ If the state is impossible or a confidence is below `vision.min_confidence`, tak
 
 The tips cover the centers during a run, so a reading can't tell which way round the cube is. A wrong orientation could still look possible. Only the loading photos show it, so no run starts without them, unless the cube is the one that was inside before (section 4.6).
 
-Tips are checked with the same pictures: the way brightness changes around each tip's edge gives how far it is from square. Tips have play, so the faces are measured on their own, from the dark borders or gaps between the pieces. A reading allows for faces up to 5° and tips up to 10° off square.
+The tips' own color doesn't matter. White light on top of it counts as glare, and so does anything much brighter than the rest of a flat side. Tips are checked with the same pictures: the way brightness changes around each tip's edge gives how far it is from square. Tips have play, so the faces are measured on their own, from the dark borders or gaps between the pieces. A reading allows for faces up to 5° and tips up to 10° off square.
 
 ## 11. On the Raspberry Pi
 

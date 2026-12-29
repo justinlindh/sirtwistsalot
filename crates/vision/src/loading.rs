@@ -6,15 +6,16 @@
 use twist_cube::Face;
 
 use crate::color::Look;
-use crate::design::{self, LEVER_TRAVEL, TIP_END};
+use crate::design::LEVER_TRAVEL;
 use crate::faces;
+use crate::kind::stands_back;
 use crate::learn::{shade_of, stay_apart};
 use crate::map::{Axes, Projection, behind_corners, seen_from_top};
 use crate::orientation;
 use crate::reading::{overall_gain, through_glare};
 use crate::sample::{CAP_REACH, Regions};
 use crate::window::square;
-use crate::{Calibration, Loading, ReadingFrames, Shots};
+use crate::{Calibration, Loading, ReadingFrames};
 
 const SIDES: [Face; 4] = [Face::F, Face::R, Face::B, Face::L];
 /// Below this the pictures are too dark to say anything.
@@ -217,7 +218,7 @@ fn photo(frames: &ReadingFrames, calibration: &Calibration) -> Photo {
     }
     let back = |face: Face, camera: &Projection| {
         let shots = if seen_from_top(face) { &frames.top } else { &frames.lower };
-        SIDES.contains(&face) && tip_stands_back(shots, camera, face, calibration)
+        SIDES.contains(&face) && stands_back(shots, camera, face, calibration)
     };
     let regions = Regions::measure_with(frames, calibration, &[0.0; 6], |face, camera| {
         if back(face, camera) { LEVER_TRAVEL } else { 0.0 }
@@ -288,34 +289,6 @@ fn own_colors(regions: &Regions, stickers: &Stickers, calibration: &Calibration)
         shade_of(own.map(|(_, region)| region), usual).unwrap_or(usual)
     });
     stay_apart(&references).then(|| references.map(Look::new))
-}
-
-/// Looks for the outer end of a tip where it only reaches with the lever open. With the lever closed
-/// there is the pale hub instead.
-fn tip_stands_back(shots: &Shots, camera: &Projection, face: Face, calibration: &Calibration) -> bool {
-    let axes = Axes::of(face);
-    let (sin, cos) = axes.toward(camera.position).to_radians().sin_cos();
-    let half = design::tip(calibration.tips).half;
-    let (mut tip, mut all) = (0, 0);
-    for row in 0..5 {
-        let height = TIP_END + 4.0 + row as f32 * (LEVER_TRAVEL - 5.0) / 4.0;
-        for aside in [-0.4f32, -0.2, 0.0, 0.2, 0.4] {
-            // Next to the edge that points at the camera, on either side of it.
-            let [u, v] = [(cos, (-aside).max(0.0)), (sin, aside.max(0.0))]
-                .map(|(way, back)| way.signum() * half * (1.0 - back));
-            let at = camera.at(axes.place(u, v, height));
-            // The hue alone matters, so the exposures needn't be brought in line.
-            let seen = shots.light(at, 1.0);
-            all += 1;
-            tip += usize::from(seen.is_some_and(looks_like_a_tip));
-        }
-    }
-    tip * 10 >= all * 7
-}
-
-/// Orange and yellow both have much red, some green and hardly any blue.
-fn looks_like_a_tip([r, g, b]: [f32; 3]) -> bool {
-    r > 0.01 && b < 0.4 * r && g < 0.9 * r && g > 0.08 * r
 }
 
 #[cfg(test)]

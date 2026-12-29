@@ -361,7 +361,7 @@ static void more_fill(const ScreenLook *look, bool lit) {
         lv_snprintf(text, sizeof text, "Loading");
     }
     set_text(more.patterns, text);
-    const char *tips = look->tips == SCREEN_TIPS_CORNER ? "Corner tips" : "Claw tips";
+    const char *tips = look->tips == SCREEN_TIPS_CORNER ? "Standard tips" : "Robot tips";
     lv_snprintf(text, sizeof text, "%s%s%s", str(look->speed_name), look->speed_name[0] ? "\n" : "", tips);
     set_text(more.speed, text);
     lv_snprintf(text, sizeof text, "Best %s", str(look->best));
@@ -479,8 +479,8 @@ static void tip_picture(lv_obj_t *parent, int32_t x, int32_t y, bool corner) {
     }
 }
 
-static const char *const TIP_NAMES[] = {"Claw tips", "Corner tips"};
-static const char *const TIP_USES[] = {"for a cube with robot caps", "for ordinary cubes"};
+static const char *const TIP_NAMES[] = {"Robot tips", "Standard tips"};
+static const char *const TIP_USES[] = {"for cubes with robot caps", "for ordinary cubes"};
 
 static struct {
     Choices speeds;

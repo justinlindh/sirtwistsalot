@@ -18,7 +18,7 @@ use crate::brains::Seen;
 use crate::calibration::{name, quad_is_sound};
 use crate::owner::{Halt, Owner, POWER_OFF_MV, POWER_ON_MV};
 use crate::problem::{self, problem, side};
-use crate::settings::{Pace, accel_share};
+use crate::settings::{MEASURED_STANDARD, Pace, accel_share};
 use crate::square::{Verdict, judge};
 use crate::tips::MOST_CHANGES;
 
@@ -29,7 +29,6 @@ const PATIENCE: Duration = Duration::from_secs(600);
 /// Lens positions to try, in dioptres.
 const FOCUS: std::ops::RangeInclusive<u32> = 3..=14;
 const MEASURED: &str = "Measured";
-const MEASURED_CORNER: &str = "Measured, corner tips";
 
 type Guided = Result<String, Halt>;
 
@@ -78,6 +77,9 @@ impl Owner {
         }
         self.watch_stops = false;
         self.lights_for(Duration::ZERO);
+        if let Err(Halt::Failed(p)) = result {
+            result = Err(Halt::Failed(self.blame_color(p).await));
+        }
         match result {
             Ok(text) => {
                 self.note(LogLevel::Info, format!("Calibration: {} done. {text}", name(step)));
@@ -327,7 +329,7 @@ impl Owner {
         self.watch_stops = false;
         let cube = match self.calibration.tips {
             Some(tips) => problem::matching_cube(tips),
-            None => "a cube, with robot caps for claw tips and without for corner tips",
+            None => "a cube, with robot caps for robot tips and without for standard tips",
         };
         self.say(
             format!("Put in {cube}. Any way round will do. Push the lever in and close the lid."),
@@ -548,7 +550,7 @@ impl Owner {
         let speed = (good * 0.7 / 10.0).round() * 10.0;
         let name = match tuning.tips {
             Tips::Claw => MEASURED,
-            Tips::Corner => MEASURED_CORNER,
+            Tips::Corner => MEASURED_STANDARD,
         };
         let profile = Profile {
             name: name.into(),

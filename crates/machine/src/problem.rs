@@ -132,10 +132,11 @@ pub fn matching_cube(tips: Tips) -> &'static str {
     }
 }
 
+/// As people read it. The API has names of its own.
 pub fn tips_name(tips: Tips) -> &'static str {
     match tips {
-        Tips::Claw => "claw",
-        Tips::Corner => "corner",
+        Tips::Claw => "robot",
+        Tips::Corner => "standard",
     }
 }
 
@@ -156,17 +157,22 @@ pub fn same_caps(up: &str, front: &str) -> Problem {
     )
 }
 
-/// One motor has a tip of this kind, and the others don't.
-pub fn odd_tip(face: Face, odd: Tips) -> Problem {
-    let others = match odd {
-        Tips::Claw => Tips::Corner,
-        Tips::Corner => Tips::Claw,
-    };
+/// One motor has a tip of another kind than the others.
+pub fn odd_tip(face: Face, odd: Tips, others: Tips) -> Problem {
     let (odd, others) = (tips_name(odd), tips_name(others));
     problem(
         "odd_tip",
         format!("The {} side has a {odd} tip, and the others have {others} tips.", side(face)),
         format!("Open the machine and put a {others} tip there."),
+    )
+}
+
+/// Black tips, or ones that light shines through.
+pub fn tips_unreadable() -> Problem {
+    problem(
+        "tips_unreadable",
+        "The cameras can't measure these tips. They are too dark, or light shines through them.",
+        "Use tips in a matte color that isn't black, such as green, violet or white.",
     )
 }
 

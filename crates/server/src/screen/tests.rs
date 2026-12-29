@@ -498,6 +498,23 @@ async fn tips_and_speed_go_through_the_same_checks_as_on_the_web_page() {
     assert_eq!(s.view(|_| true).await.tips, Tips::Corner);
 }
 
+/// Tips are often swapped while nobody has plugged in a screen.
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_comes_later_offers_only_what_the_tips_can_do() {
+    let b = Bench::ready("R U F").await;
+    let mut s = b.plug_in();
+    s.hello().await;
+    assert!(s.list(List::Speeds).await.1.contains(&"Fast".into()));
+    drop(s);
+    wait(3000).await;
+    b.rig.open();
+    b.rig.truth().tips = [Some(Tips::Corner); 6];
+    wait(1000).await;
+    let mut s = b.plug_in();
+    s.hello().await;
+    assert_eq!(s.list(List::Speeds).await.1, ["First run", "Standard tips"]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_view_comes_on_every_change_but_never_too_often() {
     let m = Mocked::used("R U F L D B").await;
@@ -745,7 +762,8 @@ async fn an_update_waits_while_the_machine_is_in_use() {
     let mut s = m.plug_in();
     let run = m.solve(async {
         s.hello().await;
-        assert!(!begins(&s.collect(2000).await));
+        // Well within the run.
+        assert!(!begins(&s.collect(1200).await));
     });
     assert_eq!(run.await.outcome, Outcome::Done);
     let mut flash = Flash::default();

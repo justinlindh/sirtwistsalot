@@ -47,7 +47,7 @@ async fn other_tips_bring_their_own_speed_and_slack_without_a_word() {
     assert_eq!(b.blocked(), None);
     assert!(b.machine.snapshot().machine.notice.is_none());
     let run = b.run(Action::Solve).await;
-    assert_eq!((run.outcome, run.profile.as_str(), code(&run.problem)), (Outcome::Done, "Corner tips", ""));
+    assert_eq!((run.outcome, run.profile.as_str(), code(&run.problem)), (Outcome::Done, "Standard tips", ""));
     let used = speed(&b);
     assert_eq!((used.speed, used.overshoot_deg, used.return_deg), (200.0, 8.0, 13.0));
     assert!(b.truth().is_solved());
@@ -69,8 +69,8 @@ async fn one_odd_tip_is_named_and_nothing_moves() {
     tips[Face::L.motor()] = Some(Tips::Claw);
     swap(&b, tips, scrambled("R")).await;
     let said = b.machine.snapshot().machine.blocked.unwrap();
-    assert_eq!(said.message, "The left side has a claw tip, and the others have corner tips.");
-    assert_eq!(said.fix.unwrap(), "Open the machine and put a corner tip there.");
+    assert_eq!(said.message, "The left side has a robot tip, and the others have standard tips.");
+    assert_eq!(said.fix.unwrap(), "Open the machine and put a standard tip there.");
     assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "odd_tip");
     assert!(!moved(&b));
 
@@ -104,7 +104,7 @@ async fn a_jam_with_the_wrong_tips_is_no_jam_and_teaches_nothing() {
     b.rig.truth().tips = CORNERS;
     let run = b.ended().await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Done, ""));
-    assert_eq!((run.profile.as_str(), speed(&b).speed), ("Corner tips", 200.0));
+    assert_eq!((run.profile.as_str(), speed(&b).speed), ("Standard tips", 200.0));
     assert!(b.truth().is_solved());
 
     let after = b.machine.backup().await.unwrap().calibration.sets;
@@ -147,7 +147,7 @@ async fn tips_that_were_swapped_while_the_machine_was_off_are_noticed_when_it_st
     let machine = rig.machine(std::sync::Arc::new(MemoryStore::calibrated()));
     rig.truth().tips = CORNERS;
     wait(500).await;
-    assert_eq!(machine.snapshot().settings.values["motion.profile"], "Corner tips");
+    assert_eq!(machine.snapshot().settings.values["motion.profile"], "Standard tips");
 }
 
 #[tokio::test(start_paused = true)]
@@ -156,7 +156,7 @@ async fn a_backup_from_the_time_of_other_tips_changes_nothing_on_the_motors() {
     let backup = b.machine.backup().await.unwrap();
     swap(&b, CORNERS, scrambled("R")).await;
     b.machine.restore(backup).await.unwrap();
-    assert_eq!(b.run(Action::Solve).await.profile, "Corner tips");
+    assert_eq!(b.run(Action::Solve).await.profile, "Standard tips");
     swap(&b, CLAWS, scrambled("R")).await;
     assert_eq!(b.run(Action::Solve).await.profile, "Careful");
 }
@@ -169,5 +169,60 @@ async fn earlier_settings_can_be_restored_with_other_tips_on() {
     b.set("button.hold_ms", 800.into()).await.unwrap();
     let restored = b.machine.restore_settings(version).await.unwrap();
     assert_eq!(restored.values["button.hold_ms"], 700);
-    assert_eq!(restored.values["motion.profile"], "Corner tips");
+    assert_eq!(restored.values["motion.profile"], "Standard tips");
+}
+
+/// A machine that nobody has told anything about its tips goes by the slow ones, until a picture shows them.
+#[tokio::test(start_paused = true)]
+async fn unknown_tips_are_taken_for_the_slow_ones_until_the_first_picture() {
+    for (tips, profile, speed_then) in [(CLAWS, "Careful", 720.0), (CORNERS, "Standard tips", 200.0)] {
+        let store = MemoryStore::calibrated();
+        store.memory().calibration.as_mut().unwrap().tips = None;
+        let rig = Rig::default();
+        let machine = rig.machine(std::sync::Arc::new(store.clone()));
+        rig.truth().tips = UNSEEN;
+        let events = machine.subscribe().1;
+        let mut b = Bench { rig, store, machine, events };
+        wait(500).await;
+        assert_eq!(b.rig.truth().config.as_ref().unwrap().tips, Tips::Corner);
+        b.rig.truth().tips = tips;
+        b.load(scrambled("R U")).await;
+        assert_eq!(b.blocked(), None);
+        let run = b.run(Action::Solve).await;
+        assert_eq!((run.outcome, run.profile.as_str()), (Outcome::Done, profile));
+        assert_eq!(speed(&b).speed, speed_then);
+        b.machine.flush().await;
+        assert_eq!(b.store.memory().calibration.as_ref().unwrap().tips, tips[0], "it's stored");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_lost_settings_no_swap_brings_back_a_higher_speed() {
+    let store = MemoryStore::calibrated();
+    {
+        let mut m = store.memory();
+        m.notice = Some(twist_machine::problem::settings_lost());
+        m.settings[0].values.insert("motion.profile".into(), "First run".into());
+        let sets = &mut m.calibration.as_mut().unwrap().sets;
+        (sets.claw.profile, sets.corner.profile) = (Some("Full".into()), Some("Standard tips".into()));
+    }
+    let mut b = Bench::open(store).await;
+    for tips in [CORNERS, CLAWS] {
+        swap(&b, tips, scrambled("R")).await;
+        assert_eq!(b.run(Action::Solve).await.profile, "First run");
+        assert_eq!(b.machine.snapshot().machine.notice.unwrap().code, "settings_lost");
+    }
+    // Once somebody picks a speed, everything is as usual, and what was remembered is still there.
+    b.set("motion.profile", "Careful".into()).await.unwrap();
+    swap(&b, CORNERS, scrambled("R")).await;
+    assert_eq!(b.run(Action::Solve).await.profile, "Standard tips");
+}
+
+/// The power went between the two things that a swap stores.
+#[tokio::test(start_paused = true)]
+async fn a_speed_that_does_not_suit_the_stored_tips_is_replaced_at_the_start() {
+    let store = MemoryStore::calibrated();
+    store.memory().calibration.as_mut().unwrap().tips = Some(Tips::Corner);
+    let b = Bench::open(store).await;
+    assert_eq!(b.machine.snapshot().settings.values["motion.profile"], "Standard tips");
 }

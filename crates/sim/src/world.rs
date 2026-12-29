@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use twist_api::{Face, MockFault, MockStartTrouble, Tips};
+use twist_api::{Face, Filament, MockFault, MockStartTrouble, Tips};
 use twist_cube::Cube;
 
 #[derive(Clone, Debug)]
@@ -53,8 +53,9 @@ pub struct World {
     pub wired_backwards: [bool; 6],
     /// The tips that are really on the motors, whatever the software believes.
     pub tips: Tips,
-    /// How much light they reflect, if they aren't printed in the usual colors. Linear.
-    pub tip_color: Option<[f32; 3]>,
+    pub filament: Filament,
+    /// The light of the room that gets in, as a share of the machine's own.
+    pub room_light: f32,
     /// Slack between a tip and its face, from side to side in degrees.
     pub play: f32,
     /// Slack between a motor's hub and its tip, from side to side in degrees.
@@ -104,7 +105,8 @@ impl Default for World {
             shades: None,
             wired_backwards: [false; 6],
             tips: Tips::Claw,
-            tip_color: None,
+            filament: Filament::AsDrawn,
+            room_light: 0.0012,
             play: slack(Tips::Claw).0,
             hub_play: slack(Tips::Claw).1,
             ring_carries: true,

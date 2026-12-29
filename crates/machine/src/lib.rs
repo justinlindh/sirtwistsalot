@@ -11,6 +11,7 @@ mod handle;
 pub mod hardware;
 mod heal;
 pub mod memory;
+mod movement;
 pub mod orientation;
 mod owner;
 pub mod problem;

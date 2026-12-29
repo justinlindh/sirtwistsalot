@@ -567,6 +567,8 @@ impl<'a> Link<'a> {
             }
             self.update = None;
         }
+        // The tips or the profiles may have changed while there was no screen.
+        self.check_speeds();
         self.screen = Some(Screen { version, chip, matches });
         self.greet();
         if matches {

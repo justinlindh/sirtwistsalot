@@ -156,7 +156,7 @@ impl<'a> View<'a> {
             }
             if touches {
                 near.push((s, fills));
-                if fills {
+                if fills && s.shape.material.clear() == 0.0 {
                     break;
                 }
             }
@@ -165,26 +165,38 @@ impl<'a> View<'a> {
 
     fn pixel(&self, near: &[(&Projected, bool)], x: f32, y: f32) -> [f32; 3] {
         let mut on_edge = false;
-        let mut hit = None;
         for (s, fills) in near {
             let inside = if *fills { f32::MAX } else { s.inside(x, y) };
             on_edge |= inside.abs() < 0.71;
-            if inside >= 0.0 {
-                hit = Some(*s);
+            if inside >= 0.0 && s.shape.material.clear() == 0.0 {
                 break;
             }
         }
         if !on_edge {
-            return hit.map_or([0.0; 3], |s| s.color(&self.camera, self.light, x, y));
+            return self.color(near, x, y);
         }
+        let spread = SPREAD.map(|[dx, dy]| self.color(near, x + dx, y + dy));
+        scale(spread.into_iter().fold([0.0; 3], add), 0.25)
+    }
+
+    /// The nearest shape, and whatever shows through it.
+    fn color(&self, near: &[(&Projected, bool)], x: f32, y: f32) -> [f32; 3] {
         let mut sum = [0.0; 3];
-        for [dx, dy] in SPREAD {
-            let (x, y) = (x + dx, y + dy);
-            if let Some((s, _)) = near.iter().find(|(s, fills)| *fills || s.inside(x, y) >= 0.0) {
-                sum = add(sum, s.color(&self.camera, self.light, x, y));
+        let mut share = 1.0;
+        let mut behind_tip = false;
+        for (s, _) in near.iter().filter(|(s, fills)| *fills || s.inside(x, y) >= 0.0) {
+            let clear = s.shape.material.clear();
+            // A tip is one body, so only its first side counts.
+            if clear > 0.0 && std::mem::replace(&mut behind_tip, true) {
+                continue;
+            }
+            sum = add(sum, scale(s.color(&self.camera, self.light, x, y), share));
+            share *= clear;
+            if share == 0.0 {
+                break;
             }
         }
-        scale(sum, 0.25)
+        sum
     }
 
     /// The topmost shape at a pixel position, and the place on it.

@@ -433,6 +433,7 @@ api! {
         pub front: Face,
         /// The tips that are really on the motors.
         pub tips: Tips,
+        pub filament: Filament,
         pub faults: Vec<MockFault>,
         pub speed: f32,
         pub scenario: Option<String>,
@@ -476,7 +477,28 @@ api! {
         DimLights,
         DeadLights,
         MisreadSticker { index: u8 },
+        /// One motor has a tip of the other kind.
+        OddTip { face: Face },
         LinkFrozen,
+    }
+
+    /// What the tips are printed in.
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, Default, PartialEq, Eq)]
+    pub enum Filament {
+        /// Orange claws and yellow corner tips.
+        #[default]
+        AsDrawn,
+        /// Matte PETG, like the next four.
+        Black,
+        White,
+        AvocadoGreen,
+        Violet,
+        BabyBlue,
+        /// Translucent light blue PETG.
+        ClearBlue,
+        /// Black ABS, which shines a little.
+        BlackAbs,
     }
 
     #[serde(tag = "kind", rename_all = "snake_case")]
@@ -496,6 +518,8 @@ api! {
         TurnByHand { text: String },
         /// Swap the tips on all six motors. Doesn't change what the software believes is fitted.
         FitTips { tips: Tips },
+        /// Swap them for ones of the same kind, printed in something else.
+        TipFilament { filament: Filament },
         Fault { fault: MockFault, on: bool },
         Speed { factor: f32 },
         /// As the buttons on the System page do on the real machine. The power stays on.

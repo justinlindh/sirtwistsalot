@@ -9,6 +9,7 @@ use twist_vision::{Calibration as Vision, Quad};
 
 use crate::drift::{Drift, Easing};
 use crate::problem::problem;
+use crate::settings::profile_name;
 
 pub const STEPS: [CalibrationStep; 6] = [
     CalibrationStep::Cutoffs,
@@ -219,12 +220,16 @@ impl CalibrationData {
         if step == CalibrationStep::Speed { &mut set.speed } else { &mut set.square }
     }
 
-    /// Takes over data in which these steps were stored for whichever tips were fitted.
+    /// Takes over data in which these steps were stored for whichever tips were fitted, and profiles with other
+    /// names.
     pub fn sort_by_set(mut self, tips: Tips) -> Self {
         for step in [CalibrationStep::Square, CalibrationStep::Speed] {
             if let Some(done) = self.done.remove(&step) {
                 *self.slot(step, tips) = Some(done);
             }
+        }
+        for set in [&mut self.sets.claw, &mut self.sets.corner] {
+            set.profile = set.profile.take().map(|name| profile_name(&name).into());
         }
         self
     }
@@ -252,7 +257,7 @@ impl CalibrationData {
     /// are set up, the machine finds the square of a second set by itself.
     pub fn may_run(&self, tips: Tips) -> bool {
         let square = |tips| self.is_done(CalibrationStep::Square, tips);
-        let any = self.can_see() && [Tips::Claw, Tips::Corner].into_iter().any(square);
+        let any = self.can_see() && Tips::ALL.into_iter().any(square);
         STEPS[..2].iter().all(|s| self.is_done(*s, tips)) && (square(tips) || any)
     }
 

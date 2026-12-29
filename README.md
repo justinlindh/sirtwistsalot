@@ -53,7 +53,7 @@ The Pi decides what to turn. The Pico decides whether it's safe, and times every
 | Controllers | Raspberry Pi 5 and Raspberry Pi Pico 2 |
 | Cameras | Two Raspberry Pi Camera Module 3 |
 | Touchscreen | Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3, which tilts up to 30°. It only chooses and shows things. What you pick there waits for the start button |
-| Cube | A 56 mm GAN with robot caps, held by claw tips. Corner tips fit ordinary cubes, at a slower pace |
+| Cube | A 56 mm GAN with robot caps, held by robot tips. Standard tips fit ordinary cubes, at a slower pace |
 | Cutoffs | Lid, lever and heat switch each cut the motors' power in hardware |
 | Power switch | On the back. It turns everything off |
 | Frame | 3D printed, with clear polycarbonate panes |

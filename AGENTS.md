@@ -59,7 +59,7 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 ## Easy to get wrong
 
 - On the machine, only `/var/lib/sirtwist` and `/etc/sirtwist.conf` outlast a restart. The power can go at any moment, so a file is written to a temporary name, synced and renamed, and then its folder is synced.
-- Until a picture has shown the tips, the corner tips count as fitted. Without calibration nothing turns.
+- Until a picture has shown the tips, the Standard tips (`Tips::Corner`) count as fitted. Without calibration nothing turns.
 - Messages to the Pico are encoded with `postcard`, which can't read enums tagged with `#[serde(tag = ...)]`. That form is fine in `api`, but never in `types` or `protocol`.
 - `ts-rs` turns 64-bit numbers into `bigint`, but JSON delivers plain numbers. Mark such fields `#[ts(type = "number")]`.
 - There are two face orders: `Face::ALL` for stickers, and `Face::MOTORS` for pins and per-motor arrays. Use `index()` and `motor()`, never a cast.

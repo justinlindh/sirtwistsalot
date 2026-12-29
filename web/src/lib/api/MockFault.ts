@@ -2,4 +2,4 @@
 import type { CameraId } from "./CameraId";
 import type { Face } from "./Face";
 
-export type MockFault = { "kind": "stall_motor", face: Face, } | { "kind": "driver_fault" } | { "kind": "motor_fuse" } | { "kind": "switch_stuck" } | { "kind": "camera_unplugged", camera: CameraId, } | { "kind": "camera_covered", camera: CameraId, } | { "kind": "dim_lights" } | { "kind": "dead_lights" } | { "kind": "misread_sticker", index: number, } | { "kind": "link_frozen" };
+export type MockFault = { "kind": "stall_motor", face: Face, } | { "kind": "driver_fault" } | { "kind": "motor_fuse" } | { "kind": "switch_stuck" } | { "kind": "camera_unplugged", camera: CameraId, } | { "kind": "camera_covered", camera: CameraId, } | { "kind": "dim_lights" } | { "kind": "dead_lights" } | { "kind": "misread_sticker", index: number, } | { "kind": "odd_tip", face: Face, } | { "kind": "link_frozen" };

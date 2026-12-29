@@ -71,6 +71,8 @@ pub trait Reader: Send + Sync {
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6];
     /// How much light there is for the top and the lower camera.
     fn glow(&self, frames: &ReadingFrames) -> [Glow; 2];
+    /// Whether the tips are too dark or too clear for their angles to be right.
+    fn tips_unmeasurable(&self, frames: &ReadingFrames, calibration: &Calibration) -> bool;
     /// Which tips are on the motors, in `Face::MOTORS` order, whichever ones the calibration is for. `None`
     /// where it can't be told.
     fn kinds(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<Tips>; 6];
@@ -176,6 +178,10 @@ impl Reader for RealReader {
 
     fn glow(&self, frames: &ReadingFrames) -> [Glow; 2] {
         twist_vision::glow(frames)
+    }
+
+    fn tips_unmeasurable(&self, frames: &ReadingFrames, calibration: &Calibration) -> bool {
+        twist_vision::unmeasurable(frames, calibration)
     }
 
     fn kinds(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<Tips>; 6] {

@@ -3,11 +3,12 @@
 //! Each set of tips has its own slack, speed, calibration and kind of cube. The pictures show which set is
 //! fitted, so every picture that is taken anyway is also asked for that.
 
-use twist_api::CalibrationStep;
+use twist_api::{CalibrationStep, Problem, Settings};
 use twist_protocol::LogLevel;
 use twist_types::{Face, Tips};
 use twist_vision::Calibration;
 
+use crate::brains::Angles;
 use crate::calibration::{Done, Slack, TipSets};
 use crate::owner::{Halt, Owner};
 use crate::problem;
@@ -16,6 +17,8 @@ use crate::square::FACE_FINE;
 
 /// This many tips must be seen, and all of them alike.
 const ENOUGH: usize = 4;
+/// One tip that can't be measured may stand between two square positions. So many hardly ever do.
+const UNREADABLE: usize = 2;
 /// How often a run may start over because other tips were found. More would mean that the pictures contradict
 /// each other.
 pub(crate) const MOST_CHANGES: u32 = 2;
@@ -41,20 +44,33 @@ pub(crate) enum Fitted {
     /// Too few can be seen.
     Unsure,
     All(Tips),
-    /// This one is of another kind than most.
-    Odd(Face, Tips),
+    Odd(OddTip),
+}
+
+/// One tip is of another kind than most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OddTip {
+    pub face: Face,
+    pub kind: Tips,
+    pub others: Tips,
+}
+
+impl OddTip {
+    pub fn problem(self) -> Problem {
+        problem::odd_tip(self.face, self.kind, self.others)
+    }
 }
 
 impl Fitted {
     pub fn new(kinds: &[Option<Tips>; 6]) -> Self {
-        let count = |tips| kinds.iter().filter(|k| **k == Some(tips)).count();
-        let (claws, corners) = (count(Tips::Claw), count(Tips::Corner));
-        let (most, few) =
-            if claws >= corners { (Tips::Claw, Tips::Corner) } else { (Tips::Corner, Tips::Claw) };
-        let odd = Face::MOTORS.into_iter().find(|f| kinds[f.motor()] == Some(few));
-        match odd {
-            _ if claws + corners < ENOUGH => Fitted::Unsure,
-            Some(face) => Fitted::Odd(face, few),
+        let count = |tips: &Tips| kinds.iter().filter(|k| **k == Some(*tips)).count();
+        let most = Tips::ALL.into_iter().max_by_key(count).unwrap_or_default();
+        if kinds.iter().flatten().count() < ENOUGH {
+            return Fitted::Unsure;
+        }
+        let odd = |face: Face| kinds[face.motor()].filter(|kind| *kind != most).map(|kind| (face, kind));
+        match Face::MOTORS.into_iter().find_map(odd) {
+            Some((face, kind)) => Fitted::Odd(OddTip { face, kind, others: most }),
             None => Fitted::All(most),
         }
     }
@@ -67,7 +83,7 @@ pub(crate) struct TipsSeen {
     pub sure: bool,
     /// A picture has been asked for them, whatever came of it.
     pub looked: bool,
-    pub odd: Option<(Face, Tips)>,
+    pub odd: Option<OddTip>,
     /// What had been learned about the tips before they came into doubt.
     pub before: Option<TipSets>,
 }
@@ -101,20 +117,35 @@ impl Owner {
                 if tips != self.tips() {
                     self.change_tips(tips);
                 }
-                self.calibration.tips = Some(tips);
+                self.now_known(tips);
                 self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
             }
-            Fitted::Odd(face, tips) => {
+            Fitted::Odd(odd) => {
                 // While the machine is open, somebody may be in the middle of a swap.
                 let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
-                self.seen_tips.odd = closed.then_some((face, tips));
+                self.seen_tips.odd = closed.then_some(odd);
                 self.seen_tips.sure = false;
             }
         }
     }
 
+    /// They were only taken for these before.
+    fn now_known(&mut self, tips: Tips) {
+        if self.calibration.tips.replace(tips).is_none() {
+            self.save_calibration();
+            if !settings::suits_tips(&self.settings, tips) {
+                drop(self.adopt_settings(settings::change_tips(&self.settings, tips, &self.calibration)));
+            }
+        }
+    }
+
     /// Goes by a picture from a run or a guided step, which must not go on with the wrong tips.
-    pub async fn check_tips(&mut self, kinds: [Option<Tips>; 6]) -> Result<(), Halt> {
+    pub async fn check_tips(&mut self, angles: &Angles, kinds: [Option<Tips>; 6]) -> Result<(), Halt> {
+        // They are plainly there, but don't show how they stand.
+        let there = |i: &usize| kinds[*i].is_some() && angles.tips[*i].is_none();
+        if (0..6).filter(there).count() >= UNREADABLE {
+            return Err(Halt::Failed(problem::tips_unreadable()));
+        }
         let mut fitted = Fitted::new(&kinds);
         if matches!(fitted, Fitted::Odd(..)) {
             let (reader, frames, calibration) =
@@ -124,16 +155,26 @@ impl Owner {
         match fitted {
             Fitted::Unsure => Ok(()),
             Fitted::All(tips) if tips == self.tips() => {
-                self.calibration.tips = Some(tips);
+                self.now_known(tips);
                 self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
                 Ok(())
             }
             Fitted::All(tips) => Err(Halt::OtherTips(tips)),
-            Fitted::Odd(face, tips) => {
-                self.seen_tips.odd = Some((face, tips));
-                Err(Halt::Failed(problem::odd_tip(face, tips)))
+            Fitted::Odd(odd) => {
+                self.seen_tips.odd = Some(odd);
+                Err(Halt::Failed(odd.problem()))
             }
         }
+    }
+
+    /// Names the color of the tips as the reason why something about them went wrong, if it is.
+    pub async fn blame_color(&mut self, problem: Problem) -> Problem {
+        let about_tips = ["square_not_found", "tip_not_seen", "loose_tip", "motor_slips", "jam"];
+        let frames = self.last_frames.clone();
+        let Some(frames) = frames.filter(|_| about_tips.contains(&&*problem.code)) else { return problem };
+        let (reader, calibration) = (self.reader.clone(), self.vision());
+        let dark = tokio::task::spawn_blocking(move || reader.tips_unmeasurable(&frames, &calibration));
+        if self.through(dark).await.unwrap_or(false) { problem::tips_unreadable() } else { problem }
     }
 
     /// Uses everything that belongs to these tips from here on, and forgets what was learned about the others
@@ -144,18 +185,29 @@ impl Owner {
         }
         let name = problem::tips_name(tips);
         self.note(LogLevel::Info, format!("The pictures show {name} tips. Using what belongs to them."));
-        let (old, profile) = (self.tips(), self.settings.values.get("motion.profile"));
-        self.calibration.set_mut(old).profile = profile.and_then(|p| p.as_str()).map(String::from);
+        let old = self.calibration.tips;
+        // Nobody has chosen a speed for certain tips if they were unknown, or if the settings were lost.
+        let chosen_for = old.filter(|_| !self.has_lost_settings());
+        if let Some(old) = chosen_for {
+            let profile = self.settings.values.get("motion.profile").and_then(|p| p.as_str());
+            self.calibration.set_mut(old).profile = profile.map(String::from);
+        }
         (self.calibration.tips, self.calibration.fresh_tips) = (Some(tips), true);
         // These tips sit on their motors at other angles.
         self.suspects = None;
         self.failures.remove(&CalibrationStep::Square);
         self.failures.remove(&CalibrationStep::Speed);
         self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
-        // First, since the choice of speeds depends on them.
+        // First, since the choice of speeds depends on them. If the power goes in between, the next start chooses
+        // a speed that suits them.
         self.publish_machine();
-        drop(self.adopt_settings(settings::change_tips(&self.settings, tips, &self.calibration)));
         self.save_calibration();
+        let keeps_speed = chosen_for.is_none() && settings::suits_tips(&self.settings, tips);
+        let new = match keeps_speed {
+            true => Settings { version: self.settings.version + 1, ..self.settings.clone() },
+            false => settings::change_tips(&self.settings, tips, &self.calibration),
+        };
+        drop(self.adopt_settings(new));
         self.configure();
     }
 
@@ -289,6 +341,9 @@ mod tests {
         assert_eq!(Fitted::new(&[None, corner, None, corner, None, corner]), Fitted::Unsure);
         let mut kinds = [corner; 6];
         kinds[Face::L.motor()] = claw;
-        assert_eq!(Fitted::new(&kinds), Fitted::Odd(Face::L, Tips::Claw));
+        assert_eq!(
+            Fitted::new(&kinds),
+            Fitted::Odd(OddTip { face: Face::L, kind: Tips::Claw, others: Tips::Corner })
+        );
     }
 }

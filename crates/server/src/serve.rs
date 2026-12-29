@@ -93,7 +93,7 @@ pub(crate) fn set_up_mock(store: &dyn Store, mock: &Mock, motion: Half, cameras:
     for step in STEPS {
         let of_cameras = matches!(step, CalibrationStep::Cameras | CalibrationStep::Colors);
         if (if of_cameras { cameras } else { motion }) == Half::Mock {
-            for tips in [Tips::Claw, Tips::Corner] {
+            for tips in Tips::ALL {
                 data.finish(step, tips, at, "Set up for the mock machine.".into());
                 data.set_mut(tips).good_runs = PROVEN;
             }

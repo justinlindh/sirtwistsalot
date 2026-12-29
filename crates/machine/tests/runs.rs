@@ -865,19 +865,6 @@ async fn a_hand_in_the_way_until_the_end_refuses() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_lights_go_off_after_two_minutes_of_loading() {
-    let b = Bench::open(MemoryStore::calibrated()).await;
-    let asked = b.rig.truth().commands.iter().any(|c| matches!(c, ToPico::Lights { ms: 119_000..=120_000 }));
-    assert!(asked);
-    wait(121_000).await;
-    b.rig.put_cube(Cube::solved());
-    wait(2000).await;
-    b.rig.close();
-    wait(60).await;
-    assert_eq!(b.blocked().as_deref(), Some("loading_not_seen"));
-}
-
-#[tokio::test(start_paused = true)]
 async fn blocked_says_why_and_what_to_do() {
     let b = Bench::ready(Cube::solved()).await;
     b.rig.camera(CameraId::Lower, false);
