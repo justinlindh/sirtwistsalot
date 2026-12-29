@@ -3,11 +3,14 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
 
-import { HEALTH, MIXED, PATTERNS, pictured, PROTOCOL, start } from './pi.js';
+import { HEALTH, MIXED, named, PATTERNS, pictured, PROTOCOL, READY, start } from './pi.js';
 
 /** Where to touch, in the screen's pixels. */
-const PLACE = { home: [66, 60], timer: [66, 268], play: [66, 372] };
-const HOME = { solve: [268, 360], scramble: [506, 360], settings: [732, 60] };
+const PLACE = { home: [66, 60], practice: [66, 164], timer: [66, 268], play: [66, 372] };
+const HOME = { solve: [268, 360], scramble: [506, 360], settings: [732, 60], part: [698, 360], again: [460, 371] };
+const PART = { onePair: [460, 262], f2l: [460, 372] };
+const PRACTICE = { pll: [193, 262], f2l: [459, 262], cross: [592, 262], next: [288, 372], which: [537, 372], pick: [707, 372] };
+const PICK = { first: [182, 146], next: [350, 372], clear: [682, 372] };
 const PLAY = { race: [682, 75], patterns: [238, 355] };
 const TIMER = { pad: [460, 150], next: [340, 370], times: [690, 370] };
 /** On the page with the times. */
@@ -77,7 +80,7 @@ async function changes(work) {
 async function picture(name) {
   await desk.shot(name);
   // The cube comes out while this page is up.
-  if (name.startsWith('timer') || name.startsWith('race')) await handleIsClear(name);
+  if (['timer', 'race', 'practice', 'pick', 'part'].some((page) => name.startsWith(page))) await handleIsClear(name);
 }
 
 test('it greets the Pi and keeps in touch', async () => {
@@ -231,6 +234,8 @@ test('every place is one tap away', async () => {
   await picture('play');
   await desk.tap(...PLACE.timer);
   await picture('timer');
+  await desk.tap(...PLACE.practice);
+  await picture('practice');
   await desk.tap(...PLACE.home);
   await desk.tap(...HOME.settings);
   await picture('settings');
@@ -313,6 +318,150 @@ test('settings: speed, how the machine is, and its address', async () => {
   await picture('settings-with-the-lid-open');
   await asked({ SetSpeed: { revision: 40, index: 0 } });
 });
+
+const group = (name, note, mark = 'Plain') => ({ ...named([name])[0], note, mark });
+const F2L_GROUPS = [
+  ['Ready to go in', '3 of 4 cases', 'Partly'], ['Both on top', '19 of 20 cases', 'Partly'], ['Corner in its slot', '6 cases'],
+  ['Edge in its slot', '6 cases'], ['Both in, but wrong', '5 cases'],
+].map((g) => group(...g));
+const CASE = {
+  run: 1, by: { Set: 'Pll' }, case: 'Ja', up: 'D', front: 'F', solved: null,
+  cube: MIXED.map((f, i) => (i < 9 ? 'D' : f)),
+};
+
+test('practice: one tap for the next case, and its name only for whoever asks', async () => {
+  await open();
+  await desk.tap(...PLACE.practice);
+  assert.equal(await changes(() => desk.tap(...PRACTICE.which)), false, 'there is nothing to tell yet');
+  await desk.tap(...PRACTICE.next);
+  await desk.tap(...PRACTICE.cross);
+  await asked({ Choose: { Practice: 'Pll' } }, { Choose: { Practice: 'Cross' } });
+  desk.showPractice({ left: CASE });
+  desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid', detail: '' });
+  await desk.settle(600);
+  await picture('practice-your-turn');
+  await desk.tap(...PRACTICE.which);
+  await picture('practice-which');
+  await desk.tap(...PRACTICE.f2l);
+  assert.deepEqual(desk.asked.at(-1), { SetPractice: 'F2l' });
+  desk.showPractice({ set: 'F2l', picked: 12 });
+  await picture('practice-another-kind');
+  const solved = { ms: 2840, solves: 12, best_ms: 2840, average_of_5_ms: 3080 };
+  desk.showPractice({ set: 'Pll', picked: 0, left: { ...CASE, solved } });
+  await picture('practice-solved');
+  const longest = { ms: 4_294_967_295, solves: 12, best_ms: 4_294_967_295, average_of_5_ms: 4_294_967_295 };
+  desk.showPractice({ left: { ...CASE, by: { Set: 'LastLayer' }, case: 'W'.repeat(8), solved: longest } });
+  await picture('practice-worst');
+});
+
+test('cases are picked, one by one or in groups', async () => {
+  await open();
+  await desk.tap(...PLACE.practice);
+  await desk.tap(...PRACTICE.pick);
+  await picture('pick');
+  assert.equal(await changes(() => desk.tap(...PICK.clear)), false, 'nothing is picked');
+  await desk.tap(...PICK.first);
+  await asked({ PickCase: { revision: 40, index: 0 } });
+  const { rows } = desk.lists.Cases;
+  desk.change('Cases', { rows: rows.map((r, i) => (i % 5 === 0 ? { ...r, mark: 'Picked' } : r)) });
+  desk.showPractice({ picked: 5 });
+  await picture('pick-some');
+  await desk.drag([460, 280], [460, 90]);
+  await picture('pick-scrolled');
+  await desk.tap(...PICK.clear);
+  await desk.tap(...PICK.next);
+  await asked({ PickCase: { revision: 40, index: 0 } }, 'ClearCases', { Choose: { Practice: 'Pll' } });
+
+  const oll = [['Dot', '8 cases', 'Picked'], ['Line', '3 of 15 cases', 'Partly'], ['L shape', '27 cases', 'Plain'], ['Cross', '7 cases', 'Plain']];
+  desk.change('Cases', { rows: oll.map((g) => group(...g)), about: 1 });
+  desk.showPractice({ set: 'Oll', picked: 11 });
+  await picture('pick-oll');
+  desk.change('Cases', { rows: F2L_GROUPS, about: 2 });
+  desk.showPractice({ set: 'F2l', picked: 0 });
+  await picture('pick-f2l');
+  desk.change('Cases', { rows: [], about: 3 });
+  desk.showPractice({ set: 'Cross' });
+  await picture('pick-nothing');
+});
+
+test('solve part of it', async () => {
+  await open();
+  await desk.tap(...HOME.part);
+  await picture('part');
+  await desk.tap(...PART.onePair);
+  await asked({ Choose: { SolveUpTo: 'OnePair' } });
+  desk.showPractice({ left: { ...CASE, by: { Stop: 'OnePair' }, case: null } });
+  desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid', detail: '' });
+  await desk.settle(600);
+  await picture('part-done');
+  await desk.tap(...PART.f2l);
+  assert.equal(desk.asked.length, 1, 'nothing can turn now');
+});
+
+test('what was used last is one tap away on home', async () => {
+  await open();
+  desk.showAgain(['PLL practice', 'The next case', 'Practice']);
+  await picture('home-again');
+  desk.show({ mode: 'Done', ring: 'green', title: 'Ready to practice', detail: 'PLL is on the cube.', cube: MIXED, time_ms: 3420 });
+  await picture('home-again-done');
+  desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid', detail: 'Push the lever in and close the lid. If both are closed, let the machine cool down.', cube: null });
+  await picture('home-again-blocked');
+  desk.showAgain(['W'.repeat(32), 'W'.repeat(24), 'Home']);
+  desk.show({ mode: 'Ready', title: 'W'.repeat(48), detail: 'W'.repeat(96), time_ms: 4_294_967_295 });
+  await desk.settle(600);
+  await picture('home-again-worst');
+  await desk.tap(...HOME.again);
+  await asked({ Choose: 'Again' });
+});
+
+for (const small of [18, 20, 22]) {
+  test(`no page gets too tight with the smallest letters at ${small} pixels`, async () => {
+    await open({}, { small });
+    const tight = [];
+    const check = async (name) => {
+      const found = await desk.tight();
+      if (found) tight.push(`${name}: ${found}`);
+      await desk.shot(`letters-${small}-${name}`);
+    };
+    desk.showYours([[24_310, 3420], [31_050], [28_990, null, 'F2L 41'], [30_100], [27_300], [26_020, 3100]], 27_100);
+    await check('home');
+    desk.showAgain(['Solve up to three pairs', 'The rest is yours', 'Part']);
+    const lid = { title: 'Close the lever and the lid', detail: 'Push the lever in and close the lid. If both are closed, let the machine cool down.' };
+    desk.show({ mode: 'Blocked', ring: 'dark', ...lid, cube: null });
+    await check('home-again');
+    desk.show({ mode: 'Ready', ...READY });
+    desk.health = { ...HEALTH, controller: 'Missing', top_camera: false, lower_camera: false, low_power: true, temperature_c: 85, runs: 12_345, turns: 234_567 };
+    desk.address = 'http://192.168.100.151:8080';
+    desk.greet();
+    await desk.settle(600);
+    await desk.tap(...HOME.settings);
+    await check('settings');
+    await desk.tap(...PLACE.home);
+    await desk.tap(...HOME.part);
+    desk.showPractice({ left: { ...CASE, by: { Stop: 'ThreePairs' }, case: null } });
+    await check('part');
+    await desk.tap(...PLACE.practice);
+    const solved = { ms: 12_840, solves: 12, best_ms: 12_840, average_of_5_ms: 13_080 };
+    desk.showPractice({ set: 'Oll', picked: 57, left: { ...CASE, by: { Set: 'Oll' }, case: '57', solved } });
+    await check('practice');
+    await desk.tap(...PRACTICE.pick);
+    await check('pick');
+    desk.change('Cases', { rows: F2L_GROUPS, about: 2 });
+    desk.showPractice({ set: 'F2l', picked: 41 });
+    await check('pick-groups');
+    await desk.tap(...PLACE.timer);
+    await check('timer');
+    await desk.tap(...TIMER.times);
+    await check('times');
+    await desk.tap(...PLACE.play);
+    await check('play');
+    await desk.tap(...PLAY.patterns);
+    await check('patterns');
+    desk.show({ mode: 'Turning', title: 'Turning', detail: 'Solve up to three pairs', steps: 19, steps_done: 7, time_ms: 2310, mock: true });
+    await check('running');
+    assert.deepEqual(tight, []);
+  });
+}
 
 test('home speaks of health only when something is wrong', async () => {
   await open();
@@ -459,7 +608,7 @@ test('the timer', async () => {
   await picture('timer-solved');
   assert.equal(desk.asked.length, 1);
   await desk.tap(...TIMER.next);
-  assert.deepEqual(desk.asked.at(-1), { Choose: 'Scramble' });
+  assert.deepEqual(desk.asked.at(-1), { Choose: 'Next' });
   desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: 'Scramble', steps: 20, steps_done: 3, time_ms: 300, counting: true });
   await desk.settle();
   desk.show({ mode: 'Done', ring: 'green', title: 'Done', detail: 'Scramble', steps: 0, time_ms: 1200, counting: false });
@@ -496,7 +645,7 @@ test('sessions', async () => {
   await asked({ SetSession: { revision: 41, index: 1 } });
   await desk.tap(...NEW_SESSION);
   assert.equal(desk.asked.at(-1), 'NewSession');
-  const names = Array.from({ length: 60 }, (_, i) => ({ id: 0, name: `One-handed, every evening ${100 + i}`, note: '9 times', ms: null, picture: null }));
+  const names = Array.from({ length: 60 }, (_, i) => ({ ...named([`One-handed, every evening ${100 + i}`])[0], note: '9 times' }));
   desk.change('Sessions', { rows: names, chosen: 30 });
   desk.showYours([[41_000]], null, { session: 7, name: names[30].name });
   await picture('times-of-one-of-many-sessions');

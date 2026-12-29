@@ -17,12 +17,13 @@ async function compile() {
 /**
  * Runs the touchscreen on a canvas of any size on the page.
  *
- * @param {{ canvas: HTMLCanvasElement, send: (bytes: Uint8Array) => void }} options `send` gets the bytes
- *   for the Pi.
- * @returns {Promise<{ receive(bytes: Uint8Array): void, destroy(): void }>} `receive` takes the bytes from
- *   the Pi, in pieces of any size.
+ * @param {{ canvas: HTMLCanvasElement, send: (bytes: Uint8Array) => void, small?: number }} options `send` gets the bytes
+ *   for the Pi. `small` is the size of the smallest letters, to try another one.
+ * @returns {Promise<{ receive(bytes: Uint8Array): void, destroy(): void, tight(): string }>} `receive` takes
+ *   the bytes from the Pi, in pieces of any size. `tight` says which text on the page is cut off or covers
+ *   something, for tests.
  */
-export default async function createScreen({ canvas, send }) {
+export default async function createScreen({ canvas, send, small = 0 }) {
   compiled ??= compile().catch((error) => {
     // The next try may have more luck.
     compiled = undefined;
@@ -117,7 +118,7 @@ export default async function createScreen({ canvas, send }) {
   }
 
   c._initialize?.();
-  call((now) => c.web_start(now));
+  call((now) => c.web_start(now, small));
   draw();
 
   return {
@@ -132,5 +133,10 @@ export default async function createScreen({ canvas, send }) {
       }
     },
     destroy,
+    tight() {
+      const at = c.web_tight();
+      const bytes = new Uint8Array(c.memory.buffer, at);
+      return new TextDecoder().decode(bytes.slice(0, bytes.indexOf(0)));
+    },
   };
 }

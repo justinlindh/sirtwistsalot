@@ -35,6 +35,7 @@ use crate::store::SqliteStore;
 use crate::system::Vitals;
 
 mod extras;
+mod practice;
 mod startup;
 
 async fn wait(ms: u64) {
@@ -345,6 +346,16 @@ impl Screen {
                 return refused;
             }
         }
+    }
+
+    async fn find<T>(&mut self, pick: impl Fn(ToScreen) -> Option<T>) -> T {
+        for _ in 0..2000 {
+            if let Some(found) = pick(self.next().await) {
+                return found;
+            }
+            self.send(FromScreen::Heartbeat).await;
+        }
+        panic!("nothing like that comes")
     }
 
     /// The next table of this list that fits, with all of its rows.

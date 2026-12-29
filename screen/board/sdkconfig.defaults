@@ -16,7 +16,7 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
 CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
 
-# Frames, fonts and widgets live in the PSRAM. The program runs from there as well, so that it doesn't have
+# Frames, large pictures and fonts live in the PSRAM, and widgets once the internal memory is full. The program runs from there as well, so that it doesn't have
 # to stop while an update is written to the flash.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_SPEED_200M=y

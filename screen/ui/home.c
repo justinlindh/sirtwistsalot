@@ -10,11 +10,19 @@
 #define CUBE 244
 #define GO_Y 272
 #define GO_H 140
+/* Once something was used, it has the last row, and everything above it is less tall. */
+#define AGAIN_H 102
+#define LOW_GO_H 114
+#define LOW_GO_Y (PAGE_H - AGAIN_H - GAP - LOW_GO_H)
+#define LOW_STATUS_H (LOW_GO_Y - GAP)
+#define LOW_CUBE 176
+#define NAME_W 420
 #define GEAR_W 112
 
 static struct {
-    lv_obj_t *column, *title, *detail, *time, *gear, *why, *solve, *scramble;
-    CubeView cube;
+    lv_obj_t *column, *title, *detail, *time, *gear, *why, *solve, *scramble, *part;
+    lv_obj_t *again, *name, *note;
+    CubeView cube, low_cube;
 } home;
 
 lv_obj_t *home_make(void) {
@@ -23,12 +31,12 @@ lv_obj_t *home_make(void) {
     lv_obj_set_style_border_width(home.column, 8, 0);
     lv_obj_set_style_border_side(home.column, LV_BORDER_SIDE_LEFT, 0);
     lv_obj_set_style_pad_left(home.column, 16, 0);
-    lv_obj_set_style_max_height(home.column, STATUS_H, 0);
     home.title = label(home.column, 0, 0, STATUS_W - 24, WIDE_44, INK, "");
     home.detail = label(home.column, 0, 0, STATUS_W - 24, TEXT_21, MUTED, "");
     home.time = label(home.column, 0, 0, 0, WIDE_58, INK, "");
     lv_label_set_long_mode(home.time, LV_LABEL_LONG_MODE_CLIP);
     cube_view_make(&home.cube, root, STATUS_W, 6, CUBE);
+    cube_view_make(&home.low_cube, root, STATUS_W + (CUBE - LOW_CUBE) / 2, 0, LOW_CUBE);
 
     int32_t gear = PAGE_W - GEAR_W;
     home.gear = button(root, gear, 0, GEAR_W, TOUCH, PLAIN, SCREEN_ACT_OPEN_SETTINGS);
@@ -39,6 +47,18 @@ lv_obj_t *home_make(void) {
 
     home.solve = text_button(root, 0, GO_Y, 272, GO_H, MAIN, SCREEN_ACT_SOLVE, WIDE_44, "Solve");
     home.scramble = text_button(root, 284, GO_Y, 180, GO_H, PLAIN, SCREEN_ACT_SCRAMBLE, TEXT_21, "Scramble");
+    home.part = text_button(root, 476, GO_Y, 180, GO_H, PLAIN, SCREEN_ACT_OPEN_PART, TEXT_21, "Solve part of it");
+
+    home.again = button(root, 0, PAGE_H - AGAIN_H, PAGE_W, AGAIN_H, PLAIN, SCREEN_ACT_AGAIN);
+    lv_obj_t *lines = column(home.again, 0, 0, NAME_W, 2);
+    lv_obj_align(lines, LV_ALIGN_LEFT_MID, 18, 0);
+    label(lines, 0, 0, 0, TEXT_SMALL, ACCENT, "Again");
+    home.name = words(lines, 0, 0, NAME_W, WIDE_24, "");
+    home.note = label(home.again, 0, 0, PAGE_W - NAME_W - 48, TEXT_21, MUTED, "");
+    lv_label_set_long_mode(home.note, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(home.note, 27);
+    lv_obj_set_style_text_align(home.note, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(home.note, LV_ALIGN_RIGHT_MID, -18, 0);
     return root;
 }
 
@@ -52,16 +72,31 @@ void home_fill(const ScreenLook *look, bool lit) {
     if (!lv_color_eq(lv_obj_get_style_border_color(home.column, LV_PART_MAIN), side)) {
         lv_obj_set_style_border_color(home.column, side, 0);
     }
-    fit_text(home.title, str(look->title), STATUS_W - 24, 112, ARRAY(TITLE));
+    bool low = look->has_again;
+    int32_t room = low ? LOW_STATUS_H : STATUS_H;
+    lv_obj_set_style_max_height(home.column, room, 0);
+    fit_text(home.title, str(look->title), STATUS_W - 24, low ? 86 : 112, ARRAY(TITLE));
     set_text(home.detail, trouble && !blocked ? str(look->health_words) : str(look->detail));
     set_shown(home.detail, lv_label_get_text(home.detail)[0]);
     bool timed = look->has_time && !blocked;
     if (timed) fit_text(home.time, str(look->time), STATUS_W - 24, 80, ARRAY(TIME));
     set_shown(home.time, timed);
     lv_obj_update_layout(home.column);
-    if (lv_obj_get_y2(home.time) > STATUS_H) set_shown(home.time, false);
+    if (lv_obj_get_y2(home.time) > room) set_shown(home.time, false);
 
-    cube_view_fill(&home.cube, look);
+    set_shown(home.cube.canvas, !low);
+    set_shown(home.low_cube.canvas, low);
+    cube_view_fill(low ? &home.low_cube : &home.cube, look);
+    lv_obj_t *const GO[] = {home.solve, home.scramble, home.part};
+    for (int i = 0; i < 3; i++) {
+        lv_obj_set_y(GO[i], low ? LOW_GO_Y : GO_Y);
+        lv_obj_set_height(GO[i], low ? LOW_GO_H : GO_H);
+    }
+    static const Font NAME[] = {WIDE_24, TEXT_26, TEXT_21};
+    set_shown(home.again, low);
+    fit_text(home.name, str(look->again_name), NAME_W, 34, ARRAY(NAME));
+    set_text(home.note, str(look->again_note));
+    set_enabled(home.again, look->can_start && !look->asking);
     set_shown(home.gear, !trouble);
     set_shown(home.why, trouble);
     set_enabled(home.solve, look->can_start && !look->asking);
@@ -81,7 +116,7 @@ void home_fill(const ScreenLook *look, bool lit) {
 static struct {
     lv_obj_t *dot, *words, *rest, *asking;
     lv_obj_t *dots[ROWS], *names[ROWS], *values[ROWS];
-    lv_obj_t *with, *code, *address, *without;
+    lv_obj_t *with, *code, *lines, *address, *phone, *without;
     uint8_t shown[sizeof((ScreenLook *)0)->address];
 } settings;
 
@@ -91,12 +126,12 @@ static lv_obj_t *speed_make(lv_obj_t *parent) {
     lv_obj_center(lines);
     lv_obj_set_style_text_align(lines, LV_TEXT_ALIGN_CENTER, 0);
     words(lines, 0, 0, SPEED_W - 16, TEXT_21, "");
-    words(lines, 0, 0, SPEED_W - 16, TEXT_18, "Speed now");
+    words(lines, 0, 0, SPEED_W - 16, TEXT_SMALL, "Speed now");
     return obj;
 }
 
 static void speed_fill(lv_obj_t *item, const ScreenRow *row, uint16_t index, const ScreenLook *look) {
-    static const Font SIZES[] = {TEXT_21, TEXT_18};
+    static const Font SIZES[] = {TEXT_21, TEXT_SMALL};
     lv_obj_t *lines = lv_obj_get_child(item, 0);
     bool now = index == look->speeds.chosen;
     set_entry(item, look->speeds.revision, index);
@@ -130,7 +165,7 @@ lv_obj_t *settings_make(void) {
     for (int i = 0; i < ROWS; i++) {
         lv_obj_t *row = box(settings.rest, i % 2 * ROW_W, 62 + i / 2 * ROW_H, ROW_W, ROW_H);
         settings.dots[i] = dot(row, 3, 7, 10);
-        settings.names[i] = label(row, 28, 0, 0, TEXT_18, MUTED, "");
+        settings.names[i] = label(row, 28, 0, 0, TEXT_SMALL, MUTED, "");
         settings.values[i] = label(row, 28, 22, ROW_W - 32, TEXT_21, INK, "");
         lv_label_set_long_mode(settings.values[i], LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_height(settings.values[i], 27);
@@ -146,9 +181,9 @@ lv_obj_t *settings_make(void) {
     lv_qrcode_set_dark_color(settings.code, lv_color_black());
     lv_qrcode_set_light_color(settings.code, lv_color_white());
     lv_obj_center(settings.code);
-    lv_obj_t *lines = column(settings.with, 0, PAPER + 10, PAPER, 4);
-    settings.address = label(lines, 0, 0, PAPER, TEXT_21, INK, "");
-    label(lines, 0, 0, PAPER, TEXT_18, MUTED, "Everything else, on your phone");
+    settings.lines = column(settings.with, 0, PAPER + 10, PAPER, 4);
+    settings.address = label(settings.lines, 0, 0, PAPER, TEXT_21, INK, "");
+    settings.phone = label(settings.lines, 0, 0, PAPER, TEXT_SMALL, MUTED, "Everything else, on your phone");
     settings.without = label(root, x, y, PAPER, TEXT_21, MUTED, "The machine has no network address yet.");
     return root;
 }
@@ -160,7 +195,7 @@ void settings_fill(const ScreenLook *look, bool lit) {
     set_shown(settings.rest, look->health_known);
     set_shown(settings.asking, !look->health_known);
     set_dot(settings.dot, look->is_healthy ? SCREEN_HEALTH_GOOD : SCREEN_HEALTH_BAD);
-    static const Font SIZES[] = {WIDE_28, WIDE_24, TEXT_21, TEXT_18};
+    static const Font SIZES[] = {WIDE_28, WIDE_24, TEXT_21, TEXT_SMALL};
     fit_text(settings.words, str(look->health_words), 2 * ROW_W - 32, 56, SIZES, 3);
     for (int i = 0; i < ROWS; i++) {
         set_dot(settings.dots[i], look->health[i].state);
@@ -173,8 +208,12 @@ void settings_fill(const ScreenLook *look, bool lit) {
         memcpy(settings.shown, look->address, sizeof settings.shown);
         uint32_t length = (uint32_t)strlen(str(settings.shown));
         set_shown(settings.code, lv_qrcode_update(settings.code, settings.shown, length) == LV_RESULT_OK);
-        static const Font LINES[] = {TEXT_21, TEXT_18};
+        static const Font LINES[] = {TEXT_21, TEXT_SMALL};
         fit_text(settings.address, str(settings.shown), PAPER, 27, ARRAY(LINES));
+        /* A long address needs all of the room. */
+        set_shown(settings.phone, true);
+        lv_obj_update_layout(settings.with);
+        set_shown(settings.phone, lv_obj_get_y2(settings.lines) < lv_obj_get_height(settings.with));
     }
     set_shown(settings.with, known);
     set_shown(settings.without, !known);

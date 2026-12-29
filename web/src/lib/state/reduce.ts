@@ -51,6 +51,7 @@ export function reduce(state: State | null, event: Event): State | null {
     case 'log':
     case 'times_changed':
     case 'famous_changed':
+    case 'practice_changed':
       return state;
   }
 }

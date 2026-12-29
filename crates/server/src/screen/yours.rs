@@ -1,10 +1,11 @@
 //! A person's times as the screen shows them.
 
-use twist_api::{Session, Time, TimesOverview};
+use twist_api::{PracticeChoice, Session, Time, TimesOverview};
 use twist_machine::store::Result;
-use twist_screen::{ByHand, Row, Split, Splits, Yours};
+use twist_screen::{ByHand, Row, Solved, Split, Splits, Yours};
 
 use super::lists::{Entries, Times};
+use super::practice::{self, Made};
 use super::text::{name, sentences};
 use crate::store::SqliteStore;
 
@@ -15,6 +16,9 @@ pub struct Now {
     pub yours: Yours,
     /// Of the newest time.
     pub splits: Option<Splits>,
+    pub choice: PracticeChoice,
+    /// The person's time for what a run left, with the number of that run.
+    pub solved: Option<(i64, Solved)>,
 }
 
 /// Numbers in the database never get this high.
@@ -23,8 +27,12 @@ pub fn id(id: i64) -> u32 {
 }
 
 /// `version` is that of the store's times, from before this.
-pub fn read(store: &SqliteStore, version: u64) -> Result<Now> {
-    let TimesOverview { session, sessions, solves, best_ms, averages, .. } = store.times(0)?;
+pub fn read(store: &SqliteStore, version: u64, made: Option<&Made>) -> Result<Now> {
+    let TimesOverview { session, sessions, solves, best_ms, averages, practice, .. } = store.times(0)?;
+    let solved = match made {
+        Some(made) => practice::solved(store, made, &practice)?.map(|solved| (made.run, solved)),
+        None => None,
+    };
     let newest = store.session_times(session, 0, 1)?.pop();
     let average = |of| averages.iter().find(|a| a.of == of).and_then(|a| a.now_ms);
     let by_hand = |t: &Time| ByHand {
@@ -56,8 +64,11 @@ pub fn read(store: &SqliteStore, version: u64) -> Result<Now> {
         sessions: Entries {
             chosen: chosen.and_then(|i| u16::try_from(i).ok()),
             rows: sessions.into_iter().map(row).collect(),
+            about: 0,
         },
         yours,
         splits,
+        choice: store.practice_choice(),
+        solved,
     })
 }

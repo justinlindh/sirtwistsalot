@@ -38,7 +38,7 @@ async fn choose(
 ) -> Answer<Json<PracticeChoice>> {
     let kept = blocking(move || {
         twist_practice::only_known(&mut choice);
-        app.store.save_practice_choice(&choice).map(|()| choice)
+        app.store.change_practice_choice(|kept| *kept = choice)
     });
     Ok(Json(kept.await??))
 }

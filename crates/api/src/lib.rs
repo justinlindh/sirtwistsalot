@@ -1315,6 +1315,8 @@ api! {
         /// The same for the library of famous solves.
         FamousChanged,
         Race(Race),
+        /// The same for what was chosen to practice.
+        PracticeChanged,
     }
 }
 

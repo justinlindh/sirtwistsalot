@@ -36,6 +36,9 @@ extern const uint32_t STICKERS[7];
 /* A button's smallest side, just under 12 mm. */
 #define TOUCH 100
 
+/* The height of the smallest letters. Every page works with up to 22, which the tests try. */
+#define SMALL_LETTERS 18
+
 /* Wide and heavy like the web page's titles, or plain. The numbers are heights in pixels. */
 typedef enum {
     WIDE_160,
@@ -49,7 +52,7 @@ typedef enum {
     TEXT_30,
     TEXT_26,
     TEXT_21,
-    TEXT_18,
+    TEXT_SMALL,
     FONTS,
 } Font;
 

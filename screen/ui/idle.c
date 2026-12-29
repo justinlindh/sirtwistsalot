@@ -85,7 +85,7 @@ void idle_move(uint64_t now) {
     idle.drawn = now;
     if (!idle.picture) {
         /* It stays, since the next time will come. Without enough memory the rest still shows. */
-        idle.picture = malloc(CUBE_SIZE * CUBE_SIZE * sizeof *idle.picture);
+        idle.picture = ui_picture(CUBE_SIZE * CUBE_SIZE * sizeof *idle.picture);
         if (!idle.picture) return;
         lv_canvas_set_buffer(idle.cube, idle.picture, CUBE_SIZE, CUBE_SIZE, LV_COLOR_FORMAT_RGB565);
     }

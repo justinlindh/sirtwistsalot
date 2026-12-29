@@ -17,6 +17,11 @@ pub enum ScreenPage {
     Running,
     /// Speed, how the machine is, and its web address.
     Settings,
+    /// Where to stop solving.
+    Part,
+    Practice,
+    /// The cases of a kind.
+    Pick,
     Timer,
     /// The times of the chosen session, and the other sessions.
     Times,
@@ -42,7 +47,8 @@ impl ScreenPage {
     pub(crate) fn place(self) -> ScreenPlace {
         use ScreenPage as P;
         match self {
-            P::Home | P::Settings => ScreenPlace::Home,
+            P::Home | P::Settings | P::Part => ScreenPlace::Home,
+            P::Practice | P::Pick => ScreenPlace::Practice,
             P::Timer | P::Times => ScreenPlace::Timer,
             P::Play | P::Patterns => ScreenPlace::Play,
             P::Startup | P::Silent | P::Mismatch | P::Running | P::Idle => ScreenPlace::Nowhere,
@@ -51,7 +57,7 @@ impl ScreenPage {
 
     /// The first page of its place.
     pub(crate) fn is_top(self) -> bool {
-        matches!(self, ScreenPage::Home | ScreenPage::Timer | ScreenPage::Play)
+        matches!(self, ScreenPage::Home | ScreenPage::Practice | ScreenPage::Timer | ScreenPage::Play)
     }
 }
 
@@ -60,9 +66,12 @@ impl ScreenPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenAct {
     GoHome,
+    GoPractice,
     GoTimer,
     GoPlay,
     OpenSettings,
+    OpenPart,
+    OpenPick,
     OpenTimes,
     OpenPatterns,
     Solve,
@@ -84,6 +93,18 @@ pub enum ScreenAct {
     /// An entry of the sessions.
     Session,
     NewSession,
+    /// What was used last.
+    Again,
+    /// Where to stop, by its place on the page.
+    Stage,
+    /// What to practice, by its place on the page.
+    Set,
+    NextCase,
+    /// Says which case it is, or no longer.
+    Which,
+    /// An entry of the cases.
+    Case,
+    ClearCases,
 }
 
 #[repr(u8)]
@@ -125,6 +146,7 @@ pub enum ScreenList {
     Speeds,
     Sessions,
     Times,
+    Cases,
 }
 
 #[repr(u8)]
@@ -228,6 +250,9 @@ pub struct RowLook {
     pub picture: [u8; 9],
     /// It was just deleted, and can be taken back.
     pub deleted: bool,
+    pub picked: bool,
+    /// Some of what it stands for is picked.
+    pub partly: bool,
 }
 
 impl RowLook {
@@ -238,6 +263,8 @@ impl RowLook {
         has_picture: false,
         picture: [0; 9],
         deleted: false,
+        picked: false,
+        partly: false,
     };
 }
 
@@ -306,6 +333,7 @@ pub struct Look {
     pub speeds: ListState,
     pub sessions: ListState,
     pub times: ListState,
+    pub cases: ListState,
     /// Changes whenever a row does, so that the pages ask for them again.
     pub rows: u32,
     pub address: [u8; 97],
@@ -339,6 +367,18 @@ pub struct Look {
     pub your_numbers: [[u8; 17]; 3],
     /// The same in one line, as far as there are any.
     pub your_averages: [u8; 97],
+    /// What to practice, by its place on the page, and how many of its cases are picked. 0 means all.
+    pub set: u8,
+    pub picked: u8,
+    /// About the cube that the machine has left to a person, or how to get one. The title may be their time.
+    pub left_title: [u8; 49],
+    pub left_text: [u8; 145],
+    pub left_is_time: bool,
+    /// Somebody could ask which case it is.
+    pub can_tell: bool,
+    pub has_again: bool,
+    pub again_name: [u8; 33],
+    pub again_note: [u8; 25],
     /// Whether the Pi has said how the machine is. The rest needs that.
     pub health_known: bool,
     pub is_healthy: bool,
@@ -392,6 +432,7 @@ impl Look {
         speeds: ListState::NONE,
         sessions: ListState::NONE,
         times: ListState::NONE,
+        cases: ListState::NONE,
         rows: 0,
         address: [0; 97],
         updating: false,
@@ -413,6 +454,15 @@ impl Look {
         your_best: [0; 25],
         your_numbers: [[0; 17]; 3],
         your_averages: [0; 97],
+        set: 0,
+        picked: 0,
+        left_title: [0; 49],
+        left_text: [0; 145],
+        left_is_time: false,
+        can_tell: false,
+        has_again: false,
+        again_name: [0; 33],
+        again_note: [0; 25],
         health_known: false,
         is_healthy: false,
         health_words: [0; 97],

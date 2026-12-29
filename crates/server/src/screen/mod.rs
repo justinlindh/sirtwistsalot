@@ -3,10 +3,12 @@
 //! All of this is a task of its own, next to the web page's. The machine never waits for it, and it never
 //! waits for the screen: what can't be sent now is made afresh later, or dropped.
 
+mod again;
 pub mod gadgets;
 pub mod herald;
 mod link;
 mod lists;
+mod practice;
 mod race;
 pub mod serial;
 pub mod socket;
@@ -74,7 +76,7 @@ async fn look_after(
     told: watch::Sender<Option<ScreenInfo>>,
 ) {
     let requests = link::requests(machine.clone(), store.clone());
-    let mut memory = Memory::new(&machine, ending, requests.race.subscribe());
+    let mut memory = Memory::new(&machine, ending, &requests);
     loop {
         let wire = match wire.take() {
             Some(wire) => wire,

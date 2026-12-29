@@ -1,5 +1,6 @@
 /* The touchscreen in the browser: the pages on a picture in memory, which screen.js puts on a canvas. */
 #include <emscripten.h>
+#include <stdlib.h>
 
 #include "lvgl.h"
 #include "screen_core.h"
@@ -41,13 +42,17 @@ static void flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
     lv_display_flush_ready(display);
 }
 
+void *ui_picture(size_t bytes) { return malloc(bytes); }
+
 EMSCRIPTEN_KEEPALIVE uint8_t *web_picture(void) { return picture; }
 EMSCRIPTEN_KEEPALIVE int32_t *web_changed(void) { return changed; }
 EMSCRIPTEN_KEEPALIVE uint8_t *web_in(void) { return in; }
 EMSCRIPTEN_KEEPALIVE uint32_t web_in_size(void) { return sizeof in; }
 EMSCRIPTEN_KEEPALIVE uint8_t *web_out(void) { return out; }
 
-EMSCRIPTEN_KEEPALIVE void web_start(double now) {
+/* `small` is the size of the smallest letters, or 0 for the usual one. */
+EMSCRIPTEN_KEEPALIVE void web_start(double now, int32_t small) {
+    if (small > 0) ui_small_letters = small;
     lv_init();
     lv_display_t *display = lv_display_create(UI_WIDTH, UI_HEIGHT);
     lv_display_set_buffers(display, lines, NULL, sizeof lines, LV_DISPLAY_RENDER_MODE_PARTIAL);
