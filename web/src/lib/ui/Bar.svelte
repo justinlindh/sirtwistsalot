@@ -2,16 +2,14 @@
   import plate from '../../assets/name-plate.svg';
   import { app } from '../state/app.svelte.ts';
   import { volts } from '../state/describe.ts';
-  import { PAGES, view } from '../state/view.svelte.ts';
+  import { AT_HAND, PAGES, view } from '../state/view.svelte.ts';
   import Icon from './Icon.svelte';
   import Ring from './Ring.svelte';
 
-  /** On phones not all pages fit side by side. */
   let nav = $state<HTMLElement>();
-  $effect(() => {
-    const link = nav?.querySelector<HTMLElement>(`[href='#/${view.at.page}']`);
-    if (nav && link) nav.scrollLeft = link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
-  });
+  /** Only on phones. Anything done outside of it, or a page picked in it, closes it. */
+  let more = $state(false);
+  const behindMore = $derived(PAGES.findIndex((p) => p.id === view.at.page) >= AT_HAND);
 
   const machine = $derived(app.live ? app.state?.machine : undefined);
   // The Pico calls anything under 22 V too low to start.
@@ -23,6 +21,15 @@
     setTimeout(() => (sent = false), 600);
   }
 </script>
+
+{#snippet link(page: (typeof PAGES)[number])}
+  <a href="#/{page.id}" aria-current={view.at.page === page.id ? 'page' : undefined}>
+    <span class="icon"><Icon name={page.id} /></span>
+    {page.name}
+  </a>
+{/snippet}
+
+<svelte:window onpointerdown={(e) => (more &&= nav?.contains(e.target as Node) ?? false)} onhashchange={() => (more = false)} />
 
 <header>
   <div class="top">
@@ -56,12 +63,14 @@
     </div>
   </div>
   <nav aria-label="Pages" bind:this={nav}>
-    {#each PAGES as page (page.id)}
-      <a href="#/{page.id}" aria-current={view.at.page === page.id ? 'page' : undefined}>
-        <span class="icon"><Icon name={page.id} /></span>
-        {page.name}
-      </a>
-    {/each}
+    {#each PAGES.slice(0, AT_HAND) as page (page.id)}{@render link(page)}{/each}
+    <button class={{ here: behindMore }} aria-expanded={more} aria-controls="more-pages" onclick={() => (more = !more)}>
+      <span class="icon"><Icon name="more" /></span>
+      More
+    </button>
+    <div id="more-pages" class={['more', { open: more }]}>
+      {#each PAGES.slice(AT_HAND) as page (page.id)}{@render link(page)}{/each}
+    </div>
   </nav>
 </header>
 
@@ -187,8 +196,12 @@
     border-color: var(--accent);
     color: var(--ink);
   }
+  nav button,
   .icon {
     display: none;
+  }
+  .more {
+    display: contents;
   }
 
   @media (max-width: 860px) {
@@ -246,26 +259,61 @@
       left: 0;
       z-index: 10;
       display: grid;
-      grid-auto-flow: column;
-      grid-auto-columns: minmax(60px, 1fr);
+      grid-template-columns: repeat(5, 1fr);
       gap: 0;
-      overflow-x: auto;
-      scrollbar-width: none;
       padding: 0 2px env(safe-area-inset-bottom);
       border-top: 1px solid var(--line);
       background: var(--base);
     }
-    nav a {
+    nav a,
+    nav button {
       display: grid;
       justify-items: center;
       gap: 2px;
       padding: 8px 0 7px;
+      border: 0;
       border-top: 3px solid transparent;
-      border-bottom: 0;
-      font-size: 0.7rem;
+      background: none;
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-weight: 600;
     }
-    nav a:focus-visible {
+    nav [aria-current],
+    nav .here,
+    nav [aria-expanded='true'] {
+      border-color: var(--accent);
+      color: var(--ink);
+    }
+    nav :focus-visible {
       outline-offset: -3px;
+    }
+    .more {
+      position: absolute;
+      right: 0;
+      bottom: 100%;
+      display: none;
+      min-width: 210px;
+      padding: 6px 0;
+      border: 1px solid var(--line);
+      border-width: 1px 0 1px 1px;
+      border-radius: 12px 0 0;
+      background: var(--base);
+    }
+    .more.open {
+      display: grid;
+    }
+    .more a {
+      grid-template-columns: 22px 1fr;
+      justify-items: start;
+      align-items: center;
+      gap: 14px;
+      min-height: 52px;
+      padding: 0 20px;
+      border: 0;
+      font-size: 1.05rem;
+    }
+    .more [aria-current] {
+      box-shadow: inset 3px 0 0 var(--accent);
     }
     .icon {
       display: block;

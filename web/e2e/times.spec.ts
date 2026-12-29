@@ -7,7 +7,7 @@ test.describe('without any times', () => {
   test('says what to do, and shows the first ones as they come', async ({ page, standIn }) => {
     await open(page, 'Times');
     await expect(page.getByText('No times yet.')).toBeVisible();
-    await expect(page.getByText('Practice', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Cases', { exact: true })).toHaveCount(0);
     standIn.times.add({ ms: 20_339 });
     await expect(row(page, 0)).toContainText('20.33');
     await expect(page.getByText('Average of 5')).toHaveCount(0);
@@ -126,7 +126,7 @@ test('lists practice by case, apart from the session', async ({ page, standIn })
   for (const ms of [3000, 2000, 4000, 9000, 5000]) standIn.times.add({ ms, case: 'PLL T' });
   await open(page, 'Times');
   await expect(page.getByRole('button', { name: /^Delete time 41,/ })).toBeVisible();
-  await page.getByText('Practice', { exact: true }).click();
+  await page.getByText('Cases', { exact: true }).click();
   await expect(page.getByRole('row', { name: /^PLL T 5 2\.00 4\.00/ })).toBeVisible();
   await page.getByRole('button', { name: 'PLL T' }).click();
   await page.getByRole('button', { name: /^Delete time 5,/ }).click();

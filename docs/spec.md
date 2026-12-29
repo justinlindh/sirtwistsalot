@@ -349,12 +349,12 @@ The nudge gives way to everything. The machine counts as ready meanwhile, and th
 - A button that can't work now is disabled and says why, for example "Close the lid".
 - Esc is Stop, on every page.
 
-Every page has this bar on top. On a phone the pages are at the bottom, and scroll sideways:
+Every page has this bar on top. On a phone the first four pages are at the bottom, and *More* beside them opens a list of the others:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ Sir Twists-a-Lot  ● READY  Lid ✓ Lever ✓ Heat ✓ 24.1 V ✓   [ STOP ]  │
-│ Machine   Times   Cameras   Cube   Tune   Calibrate   History  System│
+│ Machine   Times   Cube   History   Cameras  Tune  Calibrate  System  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -410,7 +410,7 @@ A person's own times, however they were measured (section 8.4).
 - **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube and a scramble, it can be replayed.
 - **A time can be typed in,** such as 20.33 or 1:02.45, with its scramble if somebody wants. It never gets the scramble of the cube that left the machine last, since nobody knows when it was solved.
 - **Delete** asks nothing. *Undo* stays for ten seconds, and takes back everything deleted since it appeared.
-- **Practice** is a part of its own, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
+- **Cases** is a part of its own for practice, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
 - A change shows on every open page at once.
 
 ### 6.4 Cameras

@@ -26,8 +26,12 @@ export const test = base.extend<{ options: Options; standIn: StandIn }>({
 export { expect };
 
 export async function open(page: Page, name: string): Promise<void> {
-  await page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name }).click();
-  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name })).toHaveAttribute('aria-current', 'page');
+  const menu = page.getByRole('navigation', { name: 'Pages' });
+  const link = menu.locator('a').filter({ hasText: name });
+  // On a phone some pages are behind More.
+  if (!(await link.isVisible())) await menu.getByRole('button', { name: 'More' }).click();
+  await link.click();
+  await expect(link).toHaveAttribute('aria-current', 'page');
 }
 
 export function tapStart(s: StandIn): void {

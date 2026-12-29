@@ -162,7 +162,7 @@ const SHOTS: Shot[] = [
   ['times-practice', {}, async (page, s) => {
     for (let n = 0; n < 40; n++) s.times.add({ ms: 1500 + ((n * 7919) % 2500), case: ['PLL T', 'PLL Ja', 'OLL 21', 'F2L 5'][n % 4]! });
     await open('#/times')(page);
-    await page.getByText('Practice', { exact: true }).click();
+    await page.getByText('Cases', { exact: true }).click();
     await page.waitForTimeout(300);
   }],
 ];

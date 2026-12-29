@@ -152,7 +152,7 @@
         hideLabel
         bind:value={part}
         onchange={() => show(null)}
-        options={[{ value: 'solves', label: 'Solves' }, { value: 'practice', label: 'Practice' }]}
+        options={[{ value: 'solves', label: 'Solves' }, { value: 'practice', label: 'Cases' }]}
       />
     {/if}
 
@@ -178,7 +178,7 @@
         </tbody>
       </table>
     {:else if all.solves === 0}
-      <p class="none">No times yet. Solve a cube with the timer on the touchscreen, and your time shows up here.</p>
+      <p class="none">No times yet. Solve a cube with a speed mat or the timer on the touchscreen, and your time shows up here.</p>
       <TypedTime />
     {:else}
       <dl>
