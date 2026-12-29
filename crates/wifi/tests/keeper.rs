@@ -7,7 +7,7 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use tokio::time::{Instant, sleep, timeout};
 use twist_api::{WifiLock, WifiNow};
-use twist_sim::air::{MockAir, Network, PASSWORD};
+use twist_sim::air::{MockAir, Network, PASSWORD, Trouble};
 use twist_sim::world::{SharedWorld, World};
 use twist_wifi::{Keeper, Link, Password, Status, Times, Wish};
 
@@ -224,6 +224,21 @@ async fn looking_for_known_ones_ends_when_somebody_chooses() {
     p.keeper.join(wish("Cube Shop", Some("wrong again"))).await.unwrap();
     p.until(|s| s.failed.is_some()).await;
     assert!(p.until_own().await < secs(5), "its own network has to come back at once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_it_tries_by_itself_holds_nobody_up() {
+    let p = Place::home();
+    p.air.networks(|all| all.retain(|n| n.name != "Twist Home"));
+    p.until_own().await;
+    let home = Network::new("Twist Home", 80, WifiLock::Password);
+    p.air.networks(|all| all.push(Network { trouble: Some(Trouble::NoAddress), ..home }));
+    while p.air.link() != Link::Joining("Twist Home".into()) {
+        sleep(secs(1)).await;
+    }
+    assert_eq!(p.status().now, WifiNow::Alone);
+    p.keeper.join(wish("Open Sesame", None)).await.unwrap();
+    assert!(p.until_in("Open Sesame").await < secs(8));
 }
 
 #[tokio::test(start_paused = true)]

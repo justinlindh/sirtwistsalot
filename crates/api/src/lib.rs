@@ -1047,7 +1047,7 @@ api! {
         Missing,
         /// In no network. It looks for one that it knows.
         Alone,
-        /// Trying to get into this one. After about 30 seconds it goes back.
+        /// Somebody has chosen this one. After about 30 seconds without success it goes back.
         Joining { name: String },
         /// `strength` is 0 to 100.
         Joined { name: String, strength: u8 },

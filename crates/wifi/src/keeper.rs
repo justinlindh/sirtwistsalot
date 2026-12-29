@@ -323,8 +323,8 @@ impl Task {
         self.told.send_modify(|s| {
             s.now = match &look.link {
                 Link::Missing => WifiNow::Missing,
-                Link::Nothing => WifiNow::Alone,
-                Link::Joining(name) => WifiNow::Joining { name: name.clone() },
+                // What it tries by itself is no reason to refuse somebody's choice.
+                Link::Nothing | Link::Joining(_) => WifiNow::Alone,
                 Link::Joined(name) => WifiNow::Joined {
                     name: name.clone(),
                     strength: list.iter().find(|n| n.name == *name).map_or(0, |n| n.strength),
@@ -436,8 +436,7 @@ impl Task {
         }
     }
 
-    async fn try_known(&mut self, name: &str) -> bool {
-        self.joining(name);
+    async fn try_known(&self, name: &str) -> bool {
         let wish = Wish { name: name.into(), password: None, hidden: false };
         self.try_to_join(&wish).await.is_ok()
     }
@@ -501,7 +500,10 @@ impl Task {
                 }
                 self.tell_failure(&wish.name, words::failed(&wish.name, why));
                 match back {
-                    Back::To(name) => drop(self.try_known(&name).await),
+                    Back::To(name) => {
+                        self.joining(&name);
+                        self.try_known(&name).await;
+                    }
                     Back::Own => self.open().await,
                     Back::Nowhere => {}
                 }
