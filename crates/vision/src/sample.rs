@@ -10,7 +10,7 @@ use crate::window::{Covers, Window, holds, square};
 use crate::{Calibration, Picture, ReadingFrames, Shots};
 
 /// Linear light for each 8-bit sRGB value.
-static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
+pub(crate) static LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
     std::array::from_fn(|i| {
         let s = i as f32 / 255.0;
         if s <= 0.040_45 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }

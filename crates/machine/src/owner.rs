@@ -20,7 +20,7 @@ use twist_api::{
 use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, Status, ToPico};
 use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason, Tips};
-use twist_vision::ReadingFrames;
+use twist_vision::{ReadingFrames, Scene};
 
 use crate::actions::{self, Aim, Prepared};
 use crate::brains::{Planner, Reader, Seen, Watch};
@@ -29,6 +29,7 @@ use crate::guide::GO;
 use crate::handle::{Clock, Command, Machine, Parts, Reply, Shared, Snapshot, lock};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
 use crate::memory::{Expected, Memory};
+use crate::movement::Movement;
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
 use crate::selftest::{Light, SelfTest};
@@ -45,7 +46,6 @@ const TICK: Duration = Duration::from_millis(50);
 const HEARTBEAT: Duration = Duration::from_millis(100);
 /// Without a sign of life from this task for this long, the heartbeat stops and the Pico stops the run.
 const LONGEST_SILENCE: Duration = Duration::from_millis(300);
-const LOADING_LIGHTS: Duration = Duration::from_secs(120);
 /// Renewed while a run goes on, so they go out soon if this program doesn't end it properly.
 const LIGHTS_FOR_RUN: Duration = Duration::from_secs(10);
 const LOADING_PHOTOS: Duration = Duration::from_millis(400);
@@ -75,6 +75,8 @@ enum Input {
     Link(bool),
     Cameras,
     Photo(Photo),
+    /// The machine without its lights, and the opening that this belongs to.
+    Dark(u64, Scene),
     Tick,
     /// Nobody holds a handle to the machine any more.
     Closed,
@@ -87,6 +89,7 @@ struct Inputs {
     top: Option<watch::Receiver<bool>>,
     lower: Option<watch::Receiver<bool>>,
     photos: mpsc::UnboundedReceiver<Photo>,
+    dark: mpsc::UnboundedReceiver<(u64, Scene)>,
     tick: Interval,
 }
 
@@ -135,6 +138,7 @@ impl Inputs {
             _ = changed(&mut self.top) => Input::Cameras,
             _ = changed(&mut self.lower) => Input::Cameras,
             Some(photo) = self.photos.recv() => Input::Photo(photo),
+            Some((opening, scene)) = self.dark.recv() => Input::Dark(opening, scene),
             _ = self.tick.tick() => Input::Tick,
         }
     }
@@ -158,6 +162,7 @@ struct Photo {
     /// The cube, if this photo was only taken to remember it.
     read: Option<Cube>,
     kinds: [Option<Tips>; 6],
+    scene: Option<Scene>,
 }
 
 /// Steps that the Pico is performing.
@@ -189,6 +194,7 @@ pub(crate) struct Owner {
     camera_up: [watch::Receiver<bool>; 2],
     outbox: mpsc::UnboundedSender<Sending>,
     photo_done: mpsc::UnboundedSender<Photo>,
+    dark_done: mpsc::UnboundedSender<(u64, Scene)>,
     alive: Arc<Mutex<Instant>>,
     helpers: JoinSet<()>,
 
@@ -225,15 +231,16 @@ pub(crate) struct Owner {
     opening: u64,
     photo_running: bool,
     /// The lid is closed, and one last photo has been taken.
-    looked_again: bool,
+    pub looked_again: bool,
     /// Which way round the cube is, as last told to everybody.
     shown: Option<Orientation>,
     /// A face jammed, and nobody has looked inside yet.
     pub jammed: bool,
-    next_photo: Instant,
+    pub next_photo: Instant,
+    pub movement: Movement,
     /// Set while the loop is open, for as long as the lights may stay on.
-    loading_until: Option<Instant>,
-    lights_until: Option<Instant>,
+    pub loading_until: Option<Instant>,
+    pub lights_until: Option<Instant>,
     /// The lights stay on for everybody to watch.
     pub lit_for_run: bool,
     /// When the Pico turns the lights off by itself.
@@ -285,6 +292,7 @@ impl Machine {
         let calibration = calibration.sort_by_set(tips);
         let (commands, command_queue) = mpsc::channel(32);
         let (photo_done, photos) = mpsc::unbounded_channel();
+        let (dark_done, dark) = mpsc::unbounded_channel();
         let (outbox, sending) = mpsc::unbounded_channel();
         let pico = parts.link.events();
         let link_up = parts.link.is_up();
@@ -340,6 +348,7 @@ impl Machine {
                 top: Some(camera_up[0].clone()),
                 lower: Some(camera_up[1].clone()),
                 photos,
+                dark,
                 tick,
             },
             shared: shared.clone(),
@@ -353,6 +362,7 @@ impl Machine {
             camera_up,
             outbox,
             photo_done,
+            dark_done,
             alive,
             helpers,
             settings,
@@ -380,6 +390,7 @@ impl Machine {
             shown: None,
             jammed: false,
             next_photo: Instant::now(),
+            movement: Movement::default(),
             loading_until: None,
             lights_until: None,
             lit_for_run: false,
@@ -680,6 +691,10 @@ impl Owner {
             Input::Link(up) => self.on_link(up),
             Input::Cameras => self.on_cameras(),
             Input::Photo(photo) => self.on_photo(photo),
+            Input::Dark(opening, scene) if opening == self.opening && self.loading_until.is_none() => {
+                self.note_scene(scene);
+            }
+            Input::Dark(..) => {}
             Input::Tick => self.on_tick(),
             Input::Closed => {
                 self.closed = true;
@@ -810,6 +825,7 @@ impl Owner {
 
     /// A choice on the touchscreen or the web page.
     fn on_act(&mut self, prepared: Prepared) -> Result<(), Problem> {
+        self.somebody_is_there();
         if self.is_occupied() {
             return Err(self.occupied());
         }
@@ -1161,7 +1177,7 @@ impl Owner {
             // recognized.
             self.start_watching();
             self.looked_again = self.memory.is_empty();
-            self.loading_until = None;
+            self.note_closed();
             if self.watch_stops {
                 self.stop_job(Halt::Stopped(problem::stopped(StopReason::LinkLost)));
             }
@@ -1263,6 +1279,9 @@ impl Owner {
         let closed = new.inputs.loop_closed;
         let was_closed = old.is_some_and(|s| s.inputs.loop_closed);
         self.self_test.note_start(new.inputs.start_pressed);
+        if new.inputs.start_pressed && !old.is_some_and(|s| s.inputs.start_pressed) {
+            self.somebody_is_there();
+        }
         if !closed && (was_closed || old.is_none()) {
             self.start_watching();
             self.jammed = false;
@@ -1270,12 +1289,10 @@ impl Owner {
             self.forget_soon();
             self.reading_fresh = false;
             self.corrected = None;
-            self.loading_until = Some(Instant::now() + LOADING_LIGHTS);
-            self.next_photo = Instant::now();
-            self.set_lights();
+            self.note_opened();
         } else if closed && !was_closed {
             self.erase_if_due(true);
-            self.loading_until = None;
+            self.note_closed();
             self.set_lights();
             self.finish_watching();
         }
@@ -1378,11 +1395,9 @@ impl Owner {
             self.set_lights();
         }
         if self.loading_until.is_some_and(|until| now >= until) {
-            // The lights are off and the lid is still open, so nobody sees what changes from here on.
-            self.loading_until = None;
-            self.start_watching();
-            self.looked_again = true;
+            self.end_loading_lights();
         }
+        self.look_in_the_dark();
         if self.loading_until.is_some() && now >= self.next_photo {
             self.take_photo();
         }
@@ -1390,7 +1405,7 @@ impl Owner {
     }
 
     /// Forgets how the cube lay, and gets ready to watch the next one go in.
-    fn start_watching(&mut self) {
+    pub fn start_watching(&mut self) {
         self.doubt_tips();
         self.loaded = Seen::Unclear;
         self.opening += 1;
@@ -1468,7 +1483,8 @@ impl Owner {
                             (e, reader.recognize(&frames, &calibration, &e.way, &e.cube, confidence))
                         });
                         let seen = Ok(known.map_or_else(|| watch.result(), |(seen, _)| seen));
-                        Photo { opening, watch, seen, kinds, light, compared, read }
+                        let scene = Some(Scene::of(&frames));
+                        Photo { opening, watch, seen, kinds, light, compared, read, scene }
                     };
                     tokio::task::spawn_blocking(look).await.ok()
                 }
@@ -1482,6 +1498,7 @@ impl Owner {
                         light: None,
                         compared: None,
                         read: None,
+                        scene: None,
                     })
                 }
             };
@@ -1494,10 +1511,21 @@ impl Owner {
                 light: None,
                 compared: None,
                 read: None,
+                scene: None,
             };
             let _ = done.send(photo.unwrap_or_else(nothing));
         });
         true
+    }
+
+    /// Takes a picture as it is, only to see if something moves.
+    pub fn take_scene(&mut self) {
+        let (cameras, done, opening) = (self.cameras.clone(), self.dark_done.clone(), self.opening);
+        self.helpers.spawn(async move {
+            if let Ok(frames) = cameras.read().await {
+                let _ = done.send((opening, Scene::of(&frames)));
+            }
+        });
     }
 
     fn on_photo(&mut self, photo: Photo) {
@@ -1520,6 +1548,9 @@ impl Owner {
         }
         self.photo_running = false;
         self.watch = Some(photo.watch);
+        if let Some(scene) = photo.scene {
+            self.note_scene(scene);
+        }
         if !self.busy {
             self.note_kinds(&photo.kinds);
         }

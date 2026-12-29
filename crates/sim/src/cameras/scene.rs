@@ -37,8 +37,7 @@ const INSIDE: f32 = 150.0;
 const FLOOR: f32 = -112.0;
 const LID: f32 = 126.0;
 
-/// The share of light left when the lights are off, and when they are dim.
-const LIGHTS_OFF: f32 = 0.0012;
+/// The share of light left when the lights are dim.
 const LIGHTS_DIM: f32 = 0.045;
 
 /// How much light each color reflects, in linear light, in the order U R F D L B.
@@ -427,7 +426,7 @@ impl Scene {
         let dark = !world.lights_on || world.faults.contains(&MockFault::DeadLights);
         let level = match (dark, dim) {
             _ if world.faults.contains(&MockFault::CameraCovered { camera: id }) => 0.0,
-            (true, _) => LIGHTS_OFF,
+            (true, _) => world.room_light,
             (false, true) => LIGHTS_DIM,
             (false, false) => 1.0,
         };

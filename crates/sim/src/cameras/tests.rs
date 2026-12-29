@@ -1434,3 +1434,29 @@ fn try_filament(filament: Filament, kind: Kind, pictures: u64) -> Tried {
     }
     tried
 }
+
+/// With the machine's lights, and by a room that is far darker.
+#[test]
+fn movement_is_told_from_noise() {
+    let look = |world: &World, n| twist_vision::Scene::of(&shoot(world, n));
+    for light in [None, Some(0.03)] {
+        for kind in KINDS {
+            let mut world = open(kind, Some(scrambled(&mut Noise::new(8))));
+            world.filament = Filament::Violet;
+            if let Some(light) = light {
+                (world.lights_on, world.room_light) = (false, light);
+            }
+            let before = look(&world, 0);
+            for n in 1..15 {
+                assert!(!look(&world, n).moved_since(&before), "{light:?} {kind:?}: noise");
+            }
+            let empty = World { cube: None, ..world.clone() };
+            assert!(look(&empty, 20).moved_since(&before), "{light:?} {kind:?}: the cube is out");
+            // One tip of the same color is about the least that anybody does.
+            let mut odd = empty.clone();
+            odd.faults.push(MockFault::OddTip { face: Face::L });
+            let seen = look(&odd, 21).moved_since(&look(&empty, 22));
+            assert!(seen || light.is_some(), "{light:?} {kind:?}: one tip is swapped");
+        }
+    }
+}

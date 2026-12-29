@@ -54,6 +54,8 @@ pub struct World {
     /// The tips that are really on the motors, whatever the software believes.
     pub tips: Tips,
     pub filament: Filament,
+    /// The light of the room that gets in, as a share of the machine's own.
+    pub room_light: f32,
     /// Slack between a tip and its face, from side to side in degrees.
     pub play: f32,
     /// Slack between a motor's hub and its tip, from side to side in degrees.
@@ -104,6 +106,7 @@ impl Default for World {
             wired_backwards: [false; 6],
             tips: Tips::Claw,
             filament: Filament::AsDrawn,
+            room_light: 0.0012,
             play: slack(Tips::Claw).0,
             hub_play: slack(Tips::Claw).1,
             ring_carries: true,

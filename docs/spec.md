@@ -318,7 +318,7 @@ The web page uses the same colors for the same states.
 
 - **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving.
 - **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
-- **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, for at most 2 minutes.
+- **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, until nothing has moved in the pictures for 2 minutes. So there is time to swap six tips. After that the cameras look once a second without the lights. If something moves by the light of the room, or somebody presses Start or chooses something, the lights come back. All of it ends 20 minutes after the machine was opened. The Pi renews the lights, and the Pico still turns them off by itself after 2 minutes.
 
 ### 5.7 Movement in the self-test
 

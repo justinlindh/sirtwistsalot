@@ -93,6 +93,8 @@ pub struct Truth {
     pub lit: bool,
     /// The lights, each time a picture was taken or a step was done.
     pub light_log: Vec<bool>,
+    /// Stands for everything in the open machine that isn't in here. Shows with and without the lights.
+    pub scene: u8,
     /// What is on the motors, in `Face::MOTORS` order. `None` where the pictures can't tell.
     pub tips: [Option<Tips>; 6],
     /// The cameras can measure how the faces stand.
@@ -197,6 +199,7 @@ impl Default for Rig {
             loading: Seen::Empty,
             lit: false,
             light_log: Vec::new(),
+            scene: 0,
             tips: [Some(Tips::Claw); 6],
             shows_faces: true,
             unclear: VecDeque::new(),
@@ -565,7 +568,7 @@ const TIPS: usize = 4;
 const FACES: usize = TIPS + 12;
 const KINDS: usize = FACES + 12;
 const STICKERS: usize = KINDS + 6;
-const CODED: usize = 90;
+const CODED: usize = 93;
 const UNKNOWN: i16 = i16::MAX;
 
 fn picture(bytes: &[u8]) -> Picture {
@@ -598,6 +601,7 @@ impl CameraSource for Rig {
         let lit = t.lit && !t.lights_dead;
         t.light_log.push(lit);
         let mut bytes = vec![0u8; CODED];
+        bytes[CODED - 1] = t.scene;
         if lit {
             bytes[0] = 1;
             let way = t.way.to_api();

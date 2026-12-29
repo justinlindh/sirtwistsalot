@@ -1,5 +1,6 @@
 //! Whether a camera sees anything at all, without knowing what it looks at.
 
+use crate::sample::LINEAR;
 use crate::{Picture, ReadingFrames};
 
 const ACROSS: usize = 16;
@@ -14,25 +15,49 @@ pub struct Glow {
     pub contrast: f32,
 }
 
-fn glow_of(picture: &Picture) -> Glow {
+/// The mean of `scale` over each part of a picture. Empty if there is no picture.
+fn parts_of(picture: &Picture, scale: &[f32; 256]) -> Vec<f32> {
     let (width, height) = (picture.width as usize, picture.height as usize);
-    let mut parts = [(0u64, 0u64); ACROSS * DOWN];
+    let mut parts = [(0.0f32, 0u32); ACROSS * DOWN];
     for (y, row) in picture.rgb.chunks_exact((3 * width).max(1)).enumerate() {
         for (x, pixel) in row.as_chunks::<3>().0.iter().enumerate() {
             let (sum, count) = &mut parts[y * DOWN / height * ACROSS + x * ACROSS / width];
-            *sum += pixel.iter().map(|c| u64::from(*c)).sum::<u64>();
+            *sum += pixel.iter().map(|c| scale[usize::from(*c)]).sum::<f32>();
             *count += 3;
         }
     }
-    let share = |(sum, count): (u64, u64)| sum as f32 / count as f32 / 255.0;
-    let seen = || parts.into_iter().filter(|p| p.1 > 0);
-    let (sum, count) = seen().fold((0, 0), |a, p| (a.0 + p.0, a.1 + p.1));
-    if count == 0 {
+    let seen = parts.into_iter().filter(|(_, count)| *count > 0);
+    seen.map(|(sum, count)| sum / count as f32).collect()
+}
+
+fn glow_of(picture: &Picture) -> Glow {
+    let parts = parts_of(picture, &std::array::from_fn(|level| level as f32 / 255.0));
+    if parts.is_empty() {
         return Glow::default();
     }
-    let brightest = seen().map(share).fold(0.0, f32::max);
-    let darkest = seen().map(share).fold(1.0, f32::min);
-    Glow { level: share((sum, count)), contrast: brightest - darkest }
+    let brightest = parts.iter().copied().fold(0.0, f32::max);
+    let darkest = parts.iter().copied().fold(1.0, f32::min);
+    Glow { level: parts.iter().sum::<f32>() / parts.len() as f32, contrast: brightest - darkest }
+}
+
+/// A part of a picture whose light changes by more than this has something else in it. Noise in so large a part
+/// is far less.
+const MOVED: f32 = 0.012;
+
+/// What the machine looks like in general, to notice when something in it moves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene([Vec<f32>; 2]);
+
+impl Scene {
+    pub fn of(frames: &ReadingFrames) -> Self {
+        Scene([&frames.top, &frames.lower].map(|shots| parts_of(&shots.long, &LINEAR)))
+    }
+
+    /// Both must have been taken in the same light.
+    pub fn moved_since(&self, before: &Scene) -> bool {
+        let (now, then) = (self.0.iter().flatten(), before.0.iter().flatten());
+        now.zip(then).any(|(a, b)| (a - b).abs() > MOVED)
+    }
 }
 
 /// For the top and the lower camera.

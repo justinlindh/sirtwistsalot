@@ -158,6 +158,30 @@ async fn many_swaps_just_work() {
     println!("longest waits before the first turn: {waits:?}");
 }
 
+/// Somebody takes a long time, and even goes away for a while. The lights are off by then, but not in the room.
+#[tokio::test(start_paused = true)]
+async fn a_swap_with_a_long_break_needs_no_second_opening() {
+    let bench = Bench::new(9);
+    bench.swap(None).await;
+    bench.world.lock().room_light = 0.03;
+    bench.act(MockAction::Lid { closed: false });
+    bench.act(MockAction::Lever { closed: false });
+    sleep(Duration::from_secs(1)).await;
+    bench.act(MockAction::TakeCube);
+    sleep(Duration::from_secs(122)).await;
+    assert!(!bench.world.lock().lights_on);
+    bench.act(MockAction::FitTips { tips: Tips::Corner });
+    sleep(Duration::from_secs(2)).await;
+    assert!(bench.world.lock().lights_on, "the swap was seen by the light of the room");
+    bench.act(MockAction::PutCube { scrambled: true, up: None, front: None });
+    sleep(Duration::from_secs(2)).await;
+    bench.act(MockAction::Lever { closed: true });
+    bench.act(MockAction::Lid { closed: true });
+    sleep(Duration::from_secs(1)).await;
+    let (run, _) = bench.run(Action::Solve).await;
+    assert!(run.outcome == Outcome::Done && run.problem.is_none(), "{:?}", run.problem);
+}
+
 /// The colors that work, first with one kind and then with the other.
 #[tokio::test(start_paused = true)]
 async fn tips_in_other_colors_just_work() {
