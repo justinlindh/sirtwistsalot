@@ -122,6 +122,15 @@ for order in reboot power-off; do
     no may login1.$order-ignore-inhibit
 done
 no may systemd1.manage-units
+for action in settings.modify.system network-control wifi.scan wifi.share.protected enable-disable-wifi; do
+    may NetworkManager.$action
+done
+for action in enable-disable-network reload settings.modify.hostname settings.modify.global-dns checkpoint-rollback; do
+    no may NetworkManager.$action
+done
+
+step "Without a radio, the page says so and everything else works"
+in_box curl --silent http://localhost/api/wifi | grep '"now":{"kind":"missing"}'
 
 step "Update, keeping the choice of hardware"
 in_box sed -i 's/^# The two cameras.*/&, kept/' /etc/sirtwist.conf
