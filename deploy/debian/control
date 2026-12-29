@@ -10,7 +10,7 @@ Package: sirtwist
 Architecture: arm64
 Depends: ${shlibs:Depends}, ${misc:Depends}, polkitd,
  busybox, dmsetup, e2fsprogs, fdisk, initramfs-tools, tar
-Recommends: avahi-daemon, bluez, openocd
+Recommends: avahi-daemon, bluez, openocd, rfkill
 Description: Software of a machine that solves Rubik's cubes
  Reads a cube with two cameras and turns it with six motors. Operated with a
  button on the machine and a web page.

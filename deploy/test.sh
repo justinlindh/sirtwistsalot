@@ -78,6 +78,10 @@ in_box grep -qx 'dtparam=uart0=on' /boot/firmware/config.txt
 for port in 2 3 4; do in_box grep -qx "dtoverlay=uart$port-pi5" /boot/firmware/config.txt; done
 no in_box grep -q serial0 /boot/firmware/cmdline.txt
 
+# This container leaves out all documents.
+in_box dpkg-deb --contents /test/first.deb | grep usr/share/doc/sirtwist/smart-cube-licenses.txt
+in_box grep -q rfkill /usr/lib/systemd/system/bluetooth.service.d/sirtwist.conf
+
 step "The web page, on port 80 and by name"
 in_box curl --silent http://localhost/ | grep -i '<title>'
 sent=(--request POST --header 'Host: sirtwist.local' http://localhost/api/stop)

@@ -102,7 +102,7 @@ Run `sudo sirtwist-card open`, then `sudo apt purge sirtwist`. The Pi is an ordi
 | `build.sh`, `container/` | Building the package |
 | `install.sh`, `on-pi.sh` | Installing it, and going back |
 | `debian/` | The package: the service, its user, and what goes where |
-| `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, and `sirtwist-card`, which looks after the memory card |
+| `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, switching Bluetooth on, and `sirtwist-card`, which looks after the memory card |
 | `initramfs/` | What runs before the system starts: making room for the data partition, once, and protecting the root |
 | `test.sh`, `test/` | Trying the package in a container |
 | `test-power.sh`, `test/power/` | Power cuts on the real Raspberry Pi OS, in an emulated Pi |

@@ -20,6 +20,7 @@ execute_after_dh_install:
 	install -D protect debian/sirtwist/usr/lib/sirtwist/initramfs/scripts/local-bottom/sirtwist-protect
 	install -D on-pi.sh debian/sirtwist/usr/lib/sirtwist/on-pi
 	install -D --mode=644 -t debian/sirtwist/usr/lib/systemd/system sirtwist-data.service sirtwist-copy.path sirtwist-copy.service
+	install -D --mode=644 bluetooth.conf debian/sirtwist/usr/lib/systemd/system/bluetooth.service.d/sirtwist.conf
 	install -d debian/sirtwist/usr/lib/systemd/system-shutdown
 	ln -s ../../sirtwist/sirtwist-startup debian/sirtwist/usr/lib/systemd/system-shutdown/sirtwist-startup
 	install -d debian/sirtwist/usr/lib/systemd/system/multi-user.target.wants
