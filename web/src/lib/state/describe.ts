@@ -1,5 +1,6 @@
 // Puts the machine's state into words. No drawing and no guessing.
 import type { Action } from '../api/Action';
+import type { Handover } from '../api/Handover';
 import type { Outcome } from '../api/Outcome';
 import type { Problem } from '../api/Problem';
 import type { Ring } from '../api/Ring';
@@ -86,7 +87,22 @@ export function actionTitle(action: Action): string {
       return 'Turns';
     case 'endurance':
       return 'Endurance';
+    case 'practice':
+      return 'Practice';
+    case 'solve_up_to':
+      return 'Solve up to here';
   }
+}
+
+/** What a run left for a person to go on with. */
+export const handoverOf = (action: Action): Handover | null =>
+  action.kind === 'practice' || action.kind === 'solve_up_to' ? action.handover : null;
+
+/** For the history, where the case is no secret any more. */
+export function actionInFull(action: Action): string {
+  const left = handoverOf(action);
+  if (left === null) return actionTitle(action);
+  return action.kind === 'practice' ? `Practice: ${left.case}` : left.case;
 }
 
 export const OUTCOMES: Readonly<Record<Outcome, string>> = {

@@ -24,7 +24,7 @@ const LONGEST: usize = 40;
 /// Solutions up to this length are looked for before any others.
 const SHORT: usize = 5;
 /// How many states to visit between looks at the clock.
-const CLOCK_INTERVAL: u32 = 256;
+pub const CLOCK_INTERVAL: u32 = 256;
 
 /// How long steps take, in nanoseconds, including the wait after each.
 #[derive(Clone, Copy, Debug)]
@@ -41,7 +41,7 @@ impl Costs {
     }
 
     /// What `turn` adds after `last`.
-    fn added(&self, last: Option<usize>, turn: usize) -> u64 {
+    pub fn added(&self, last: Option<usize>, turn: usize) -> u64 {
         match last {
             Some(last) if self.pairs && last / 3 % 3 == turn / 3 % 3 => {
                 self.of(turn).saturating_sub(self.of(last))
@@ -51,7 +51,7 @@ impl Costs {
     }
 
     /// The least that this many more turns can add.
-    fn least(&self, turns: usize) -> u64 {
+    pub fn least(&self, turns: usize) -> u64 {
         let steps = if self.pairs { turns / 2 } else { turns };
         steps as u64 * self.quarter.min(self.half)
     }
@@ -278,6 +278,6 @@ impl<'a> Search<'a> {
 }
 
 /// Whether `turn` after `last` is the same as something shorter, or as the same two turns swapped.
-fn follows_badly(last: Option<usize>, turn: usize) -> bool {
+pub fn follows_badly(last: Option<usize>, turn: usize) -> bool {
     last.is_some_and(|last| last / 3 == turn / 3 || last / 3 == turn / 3 + 3)
 }

@@ -14,6 +14,7 @@ twist-types = { path = "crates/types" }
 twist-api = { path = "crates/api" }
 twist-cube = { path = "crates/cube" }
 twist-solver = { path = "crates/solver" }
+twist-practice = { path = "crates/practice" }
 twist-protocol = { path = "crates/protocol" }
 twist-screen = { path = "crates/screen" }
 twist-screen-core = { path = "crates/screen-core" }
@@ -67,6 +68,8 @@ opt-level = 2
 [profile.dev.package.twist-solver]
 opt-level = 3
 [profile.dev.package.twist-cube]
+opt-level = 3
+[profile.dev.package.twist-practice]
 opt-level = 3
 [profile.dev.package.twist-vision]
 opt-level = 3

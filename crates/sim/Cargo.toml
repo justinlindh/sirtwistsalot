@@ -26,6 +26,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+twist-practice.workspace = true
 twist-machine = { workspace = true, features = ["fakes"] }
 twist-solver.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
-use twist_api::{CameraId, Reading, RunDetail, Settings};
+use twist_api::{CameraId, Reading, RunDetail, Settings, SolveStage};
 use twist_cube::check::Impossible;
 use twist_cube::notation::{NotationError, Parsed};
 use twist_cube::patterns::Pattern;
@@ -801,6 +801,20 @@ fn around(cube: &Cube) -> HashMap<Cube, Vec<Turn>> {
 }
 
 impl Planner for FakePlanner {
+    /// Within three turns.
+    fn plan_up_to(
+        &self,
+        start: &Cube,
+        cross: Face,
+        stage: SolveStage,
+        options: &Options,
+    ) -> Result<Plan, SolveError> {
+        let fits = |cube: &Cube| twist_solver::stage(cube, cross) == Some(crate::brains::stage_of(stage));
+        let near = around(start);
+        let nearest = near.iter().filter(|(cube, _)| fits(cube)).min_by_key(|(_, way)| way.len());
+        self.plan(start, nearest.expect("tests use cubes within three turns").0, options)
+    }
+
     /// Counts colors and looks at the centers, which is enough for the cubes in tests.
     fn check(&self, cube: &Cube) -> Result<(), Impossible> {
         let nine = |f: Face| cube.0.iter().filter(|s| **s == f).count() == 9;

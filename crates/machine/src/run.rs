@@ -12,11 +12,12 @@ use twist_api::{
 };
 use twist_cube::{Cube, Step};
 use twist_protocol::{LogLevel, MAX_STEPS, ToPico};
+use twist_solver::{Options, SolveError};
 use twist_types::{Activity, Face, Tips};
 use twist_vision::{ReadingFrames, Unreadable};
 
 use crate::actions::{self, Aim, Prepared, step_text};
-use crate::brains::Angles;
+use crate::brains::{Angles, Planner};
 use crate::calibration::{PROVEN, TipSets};
 use crate::handle::lock;
 use crate::heal::Cause;
@@ -398,20 +399,31 @@ impl Owner {
                 Aim::Turns(steps) if goal.is_none() => Some(steps.clone()),
                 _ => None,
             };
-            let goal = *goal
-                .get_or_insert_with(|| start.turned(literal.iter().flatten().flat_map(|step| step.turns())));
-            rec.detail.goal = Some(way.unload(&goal).to_string());
-
             // The slack may have been measured again in the meantime.
             rec.tuning = Tuning::new(&rec.settings, &self.calibration);
             let tuning = rec.tuning.clone();
             let pace = (0..halved).fold(tuning.pace(), |pace, _| pace.halved());
             self.stage(rec, Stage::Plan);
             let began = Instant::now();
-            let steps = match literal {
-                Some(steps) => steps,
-                None => self.plan(start, goal, &tuning, &pace).await?,
+            let steps = match (literal, &prepared.aim, *goal) {
+                (Some(steps), ..) => steps,
+                (None, Aim::UpTo { stage, color }, _) => {
+                    // The quickest way there may lead somewhere else from here.
+                    *goal = None;
+                    let (cross, stage) = (way.side_of(*color), *stage);
+                    self.plan(&tuning, &pace, move |p, o| p.plan_up_to(&start, cross, stage, o)).await?
+                }
+                (None, _, goal) => {
+                    let goal = goal.unwrap_or(start);
+                    self.plan(&tuning, &pace, move |p, o| p.plan(&start, &goal, o)).await?
+                }
             };
+            let goal = *goal.get_or_insert_with(|| start.turned(steps.iter().flat_map(|step| step.turns())));
+            rec.detail.goal = Some(way.unload(&goal).to_string());
+            rec.detail.summary.action = actions::handed_over(prepared, &way.unload(&goal), &way);
+            if let Some(progress) = self.progress.as_mut().filter(|p| p.id == rec.detail.summary.id) {
+                progress.action = rec.detail.summary.action.clone();
+            }
             add(&mut rec.detail.summary.times.plan_ms, began.elapsed());
             if steps.is_empty() {
                 rec.detail.summary.times.total_ms = Some(ms(rec.began.elapsed()));
@@ -575,7 +587,7 @@ impl Owner {
         let (start, goal) = ends.unzip();
         rec.detail.steps.extend(text.iter().cloned());
         let plan = Plan {
-            action: prepared.action.clone(),
+            action: rec.detail.summary.action.clone(),
             start,
             goal,
             steps: text,
@@ -637,13 +649,12 @@ impl Owner {
 
     async fn plan(
         &mut self,
-        start: Cube,
-        goal: Cube,
         tuning: &Tuning,
         pace: &Pace,
+        find: impl FnOnce(&dyn Planner, &Options) -> Result<twist_solver::Plan, SolveError> + Send + 'static,
     ) -> Result<Vec<Step>, Halt> {
         let (planner, options) = (self.planner.clone(), actions::options(tuning, pace));
-        let plan = self.think(move || planner.plan(&start, &goal, &options)).await?;
+        let plan = self.think(move || find(&*planner, &options)).await?;
         plan.map(|p| p.steps).map_err(|e| {
             tracing::error!("planning failed: {e}");
             Halt::Failed(problem::internal())

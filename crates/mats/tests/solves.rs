@@ -182,6 +182,16 @@ fn a_lost_zero_in_the_first_frame_is_soon_forgotten() {
     assert!(shown.thousandths && shown.ms < 3000, "{shown:?}");
 }
 
+/// The checksum doesn't cover the letter.
+#[test]
+fn a_damaged_letter_never_makes_a_finished_time_look_ready() {
+    let mut bench = Bench::new(Kind::StartStop, true);
+    bench.solve(&mut seeded(), 1000..2000);
+    bench.wire = Box::new(|bytes| bytes[0] = Sign::Ready.letter());
+    bench.wait(EVERY);
+    assert_eq!(bench.follower.shown().unwrap().phase, Phase::Stopped);
+}
+
 #[test]
 fn each_kind_shows_what_it_can() {
     let mut rng = seeded();

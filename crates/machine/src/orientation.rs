@@ -117,6 +117,16 @@ impl Orientation {
         Face::ALL[self.colors.iter().position(|c| *c == color).unwrap_or(color.index())]
     }
 
+    /// How to hold the cube with this color on top, after tipping it over at most once from how it lies.
+    pub fn tipped_up(&self, color: Face) -> Self {
+        let front = match self.side_of(color) {
+            F => D,
+            B => U,
+            _ => F,
+        };
+        Orientation::new(color, self.color_at(front)).unwrap_or(*self)
+    }
+
     /// Turns written for a cube with white on top and green in front, as turns of the motors.
     pub fn motors_for(&self, turns: &[Turn]) -> Vec<Turn> {
         turns.iter().map(|t| Turn::new(self.side_of(t.face), t.amount)).collect()
@@ -164,6 +174,21 @@ mod tests {
             assert_eq!(o.load(&usual), Cube::solved().turned(o.motors_for(&typed)), "{up:?} {front:?}");
             assert_eq!(o.unload(&o.load(&usual)), usual);
             assert_eq!(Orientation::from_api(o.to_api()), Some(o));
+        }
+    }
+
+    #[test]
+    fn tipping_a_color_up_keeps_one_axis() {
+        for (up, front) in Orientation::all() {
+            let lying = Orientation::new(up, front).unwrap();
+            for color in Face::ALL {
+                let held = lying.tipped_up(color);
+                assert_eq!(held.color_at(U), color);
+                // Tipping over once, or turning it upside down, leaves two opposite sides where they were.
+                let kept = [R, F].into_iter().any(|side| held.color_at(side) == lying.color_at(side));
+                assert!(kept, "{up:?} {front:?} {color:?}");
+            }
+            assert_eq!(lying.tipped_up(up), lying);
         }
     }
 

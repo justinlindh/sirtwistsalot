@@ -3,8 +3,9 @@
 
 use std::path::Path;
 
-use twist_cube::{Cube, check::Impossible, notation, notation::NotationError, patterns};
-use twist_solver::{Options, Plan, SolveError, Solver};
+use twist_api::{PracticeSet, SolveStage};
+use twist_cube::{Cube, Face, check::Impossible, notation, notation::NotationError, patterns};
+use twist_solver::{Options, Plan, SolveError, Solver, Stage};
 use twist_types::Tips;
 use twist_vision::{Calibration, Glow, Loading, LoadingWatch, Reading, ReadingFrames, Unreadable};
 
@@ -15,8 +16,33 @@ pub trait Planner: Send + Sync {
     fn random(&self) -> Cube;
     fn parse(&self, text: &str) -> Result<notation::Parsed, NotationError>;
     fn patterns(&self) -> Vec<patterns::Pattern>;
+    /// A random cube with one of these cases, held with the last layer on top, and the case. `None` if there
+    /// is no such case.
+    fn practice(&self, set: PracticeSet, cases: &[String]) -> Option<(Option<&'static str>, Cube)> {
+        twist_practice::deal(set, cases, &mut rand::rng())
+    }
     /// Blocks for the time in `options`.
     fn plan(&self, start: &Cube, goal: &Cube, options: &Options) -> Result<Plan, SolveError>;
+    /// Turns to a cube that is solved up to `stage` and no further, with the cross on this side. Blocks as
+    /// well.
+    fn plan_up_to(
+        &self,
+        start: &Cube,
+        cross: Face,
+        stage: SolveStage,
+        options: &Options,
+    ) -> Result<Plan, SolveError>;
+}
+
+pub fn stage_of(stage: SolveStage) -> Stage {
+    match stage {
+        SolveStage::Cross => Stage::Cross,
+        SolveStage::OnePair => Stage::OnePair,
+        SolveStage::TwoPairs => Stage::TwoPairs,
+        SolveStage::ThreePairs => Stage::ThreePairs,
+        SolveStage::F2l => Stage::FirstTwoLayers,
+        SolveStage::Oll => Stage::Oriented,
+    }
 }
 
 /// What the loading photos show, taken together.
@@ -116,6 +142,21 @@ impl Planner for RealPlanner {
 
     fn plan(&self, start: &Cube, goal: &Cube, options: &Options) -> Result<Plan, SolveError> {
         self.0.plan(start, goal, options)
+    }
+
+    fn plan_up_to(
+        &self,
+        start: &Cube,
+        cross: Face,
+        stage: SolveStage,
+        options: &Options,
+    ) -> Result<Plan, SolveError> {
+        if let Some(plan) = self.0.plan_up_to(start, cross, stage_of(stage), options)? {
+            return Ok(plan);
+        }
+        // Going back a little would leave next to nothing to solve, so it becomes another cube.
+        let held = twist_practice::solved_up_to(stage, &mut rand::rng());
+        self.0.plan(start, &Orientation::default().tipped_up(cross.opposite()).unload(&held), options)
     }
 }
 

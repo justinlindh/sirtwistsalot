@@ -16,6 +16,9 @@ export type Scheme = Readonly<Record<Face, Face>>;
 
 export const USUAL: Scheme = { U: 'U', R: 'R', F: 'F', D: 'D', L: 'L', B: 'B' };
 
+/** Nothing tipped over. */
+export const UPRIGHT: Held = { up: 'U', front: 'F' };
+
 /** All 24 ways to hold a cube, the usual one first. */
 export const WAYS: readonly Held[] = (['U', 'D', 'F', 'B', 'R', 'L'] as const).flatMap((up) =>
   (['F', 'R', 'B', 'L', 'U', 'D'] as const).filter((f) => f !== up && f !== OPPOSITE[up]).map((front) => ({ up, front })),
@@ -58,4 +61,9 @@ export function toMachine(cube: string, scheme: Scheme): string {
   return moves(scheme)
     .map((to) => side[faceAt(cube, to)])
     .join('');
+}
+
+/** The side of the machine that shows each color. */
+export function sideOf(scheme: Scheme, color: Face): Face {
+  return FACES.find((f) => scheme[f] === color)!;
 }

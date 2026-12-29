@@ -82,7 +82,8 @@ impl Cube {
         Ok(out)
     }
 
-    fn from_pieces(pieces: &Pieces) -> Self {
+    /// Pieces that no real cube has give stickers that no real cube has.
+    pub fn from_pieces(pieces: &Pieces) -> Self {
         let mut cube = Cube::solved();
         cube.place(&CORNERS, &pieces.corners);
         cube.place(&EDGES, &pieces.edges);
@@ -120,7 +121,7 @@ fn repeats(pieces: &[Piece]) -> bool {
 }
 
 /// Whether it takes an odd number of swaps to bring every piece home.
-fn odd(pieces: &[Piece]) -> bool {
+pub fn odd(pieces: &[Piece]) -> bool {
     let inversions = pieces.iter().enumerate().flat_map(|(i, a)| pieces[..i].iter().map(move |b| (a, b)));
     inversions.filter(|(a, b)| b.home > a.home).count() % 2 == 1
 }

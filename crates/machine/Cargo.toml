@@ -16,6 +16,7 @@ fakes = []
 twist-api.workspace = true
 twist-cube.workspace = true
 twist-motion.workspace = true
+twist-practice.workspace = true
 twist-protocol.workspace = true
 twist-solver.workspace = true
 twist-types.workspace = true

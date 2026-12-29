@@ -23,7 +23,7 @@ use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
 use crate::store::times::NewTime;
 use crate::system::Order;
-use crate::{App, live, origin, report, screen, web};
+use crate::{App, live, origin, practice, report, screen, web};
 
 type Ours = Shared<Arc<App>>;
 
@@ -39,6 +39,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/read", post(read))
         .route("/reading/stickers", put(correct))
         .route("/patterns", get(patterns))
+        .merge(practice::routes())
         .route("/cameras/{camera}/stream", get(live::stream))
         .route("/cameras/{camera}/last/{kind}", get(last_picture))
         .route("/lights", post(lights))

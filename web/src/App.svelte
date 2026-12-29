@@ -10,6 +10,7 @@
   import Cube from './pages/Cube.svelte';
   import History from './pages/History.svelte';
   import Machine from './pages/Machine.svelte';
+  import Practice from './pages/Practice.svelte';
   import Run from './pages/Run.svelte';
   import System from './pages/System.svelte';
   import Times from './pages/Times.svelte';
@@ -63,6 +64,8 @@
     <Machine state={app.state} />
   {:else if page === 'times'}
     <Times />
+  {:else if page === 'practice'}
+    <Practice state={app.state} />
   {:else if page === 'cameras'}
     <Cameras state={app.state} />
   {:else if page === 'cube'}

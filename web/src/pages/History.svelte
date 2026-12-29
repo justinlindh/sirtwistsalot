@@ -5,7 +5,7 @@
   import type { Statistics } from '../lib/api/Statistics';
   import { client } from '../lib/client.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { actionTitle, OUTCOMES, seconds, when } from '../lib/state/describe.ts';
+  import { actionInFull, OUTCOMES, seconds, when } from '../lib/state/describe.ts';
   import Choice from '../lib/ui/Choice.svelte';
   import TimesChart from '../lib/ui/TimesChart.svelte';
 
@@ -106,7 +106,7 @@
             {#each runs as r (r.id)}
               <tr>
                 <td class="number when">{when(r.started_at)}</td>
-                <td><a href="#/history/{r.id}">{actionTitle(r.action)}<span class="sr"> from {when(r.started_at)}</span></a></td>
+                <td><a href="#/history/{r.id}">{actionInFull(r.action)}<span class="sr"> from {when(r.started_at)}</span></a></td>
                 <td class={{ bad: r.outcome !== 'done' }}>{OUTCOMES[r.outcome]}</td>
                 <td class="number end">{r.turns}</td>
                 <td class="number end">{r.times.total_ms === null ? '–' : seconds(r.times.total_ms)}</td>

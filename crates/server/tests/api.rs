@@ -932,3 +932,57 @@ async fn page_addresses_give_the_page_with_or_without_a_build() {
     let missing = site.client.get(format!("http://{}/assets/none.js", site.address)).send().await.unwrap();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_choice_of_cases_is_kept_and_a_picked_cube_can_be_sent_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let all = site.get("/practice").await;
+    let count = |set: &str| all[set].as_array().unwrap().len();
+    assert_eq!((count("pll"), count("oll"), count("f2l")), (21, 57, 41));
+    assert_eq!((&all["choice"]["set"], &all["choice"]["color"]), (&json!("pll"), &json!("U")));
+
+    let wanted = json!({ "set": "oll", "pll": ["T", "none"], "oll": ["21"], "f2l": [], "color": null });
+    let (status, kept) = site.send(Method::PUT, "/practice/choice", Some(wanted)).await;
+    assert_eq!((status, &kept["pll"]), (StatusCode::OK, &json!(["T"])));
+    drop(site);
+    let site = Site::new(folder.path()).await;
+    assert_eq!(site.get("/practice").await["choice"], kept);
+
+    let action = |cases: Value| json!({ "kind": "practice", "set": "pll", "cases": cases, "color": "F" });
+    let (_, plan) = site.post("/actions/preview", action(json!(["T"]))).await;
+    let handover = &plan["action"]["handover"];
+    assert_eq!((&handover["case"], &handover["hold"]["up"]), (&json!("PLL T"), &json!("B")));
+    assert_eq!(handover["cube"], plan["goal"]);
+    let (_, again) = site.post("/actions/preview", plan["action"].clone()).await;
+    assert_eq!(again["goal"], plan["goal"]);
+    let (status, problem) = site.post("/actions/preview", action(json!(["21"]))).await;
+    assert_eq!((status, &problem["code"]), (StatusCode::NOT_FOUND, &json!("not_found")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn practice_is_timed_by_its_case() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::ready(folder.path(), scrambled("F2 L2 R2")).await;
+    // As the page sends it back after a preview.
+    let handover =
+        json!({"case": "PLL T", "cube": scrambled("R U").to_string(), "hold": {"up": "D", "front": "F"}});
+    let practice = json!({"kind": "practice", "set": "pll", "color": "U", "handover": handover});
+    for (action, case) in [
+        (practice, "PLL T"),
+        (json!({"kind": "solve_up_to", "stage": "cross", "color": "U"}), "After the cross"),
+    ] {
+        let run = site.run(action).await;
+        assert_eq!(run["outcome"], "done", "{run}");
+        wait(500).await;
+        site.take_cube().await;
+        let time = site.time(2000);
+        assert_eq!(time.case.as_deref(), Some(case));
+        // The scramble leads to the very cube.
+        assert_eq!(run["action"]["handover"]["cube"], scrambled(&time.scramble.unwrap()).to_string());
+        site.load(scrambled("F2 L2 R2")).await;
+    }
+    let all = site.get("/times").await;
+    let cases: Vec<_> = all["practice"].as_array().unwrap().iter().map(|p| p["case"].clone()).collect();
+    assert_eq!((&all["solves"], cases), (&json!(0), vec![json!("After the cross"), json!("PLL T")]));
+}

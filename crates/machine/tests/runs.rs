@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use common::{Bench, code, scrambled, turns, wait};
 use tokio::time::Instant;
 use twist_api::{
-    Action, CameraId, Event, Outcome, Press, Ring, SafetyState, Stage, StickerCorrection, StopReason,
+    Action, CameraId, Event, Outcome, Press, Ring, SafetyState, SolveStage, Stage, StickerCorrection,
+    StopReason,
 };
 use twist_cube::{Cube, Face};
 use twist_machine::brains::{Planner, Seen};
@@ -56,6 +57,16 @@ async fn every_goal_is_reached() {
     assert_eq!(b.truth(), scrambled("B2"));
     b.run(Action::Pattern { id: "stripes".into() }).await;
     assert_eq!(b.truth(), FakePlanner.patterns()[0].cube);
+    // The next turn back brings three pairs, and the fourth is left.
+    b.load(scrambled("R U R' F")).await;
+    let up_to = Action::SolveUpTo { stage: SolveStage::ThreePairs, color: Some(Face::D), handover: None };
+    let run = b.run(up_to).await;
+    assert_eq!((run.turns, b.truth()), (1, scrambled("R U R'")));
+    let Action::SolveUpTo { handover: Some(left), .. } = &run.action else { panic!("{run:?}") };
+    assert_eq!(
+        (&*left.case, left.hold.up, &left.cube),
+        ("After three pairs", Face::U, &b.truth().to_string())
+    );
     let before = b.truth();
     let run = b.run(turns("R U R' U'")).await;
     assert_eq!(b.truth(), before.turned(FakePlanner.parse("R U R' U'").unwrap().turns));

@@ -2025,6 +2025,7 @@ dependencies = [
  "twist-cube",
  "twist-machine",
  "twist-motion",
+ "twist-practice",
  "twist-protocol",
  "twist-solver",
  "twist-types",
@@ -2047,6 +2048,16 @@ dependencies = [
  "libm",
  "serde",
  "twist-types",
+]
+
+[[package]]
+name = "twist-practice"
+version = "0.1.0"
+dependencies = [
+ "rand 0.9.5",
+ "serde_json",
+ "twist-api",
+ "twist-cube",
 ]
 
 [[package]]
@@ -2118,6 +2129,7 @@ dependencies = [
  "twist-cube",
  "twist-machine",
  "twist-mats",
+ "twist-practice",
  "twist-protocol",
  "twist-screen",
  "twist-screen-core",
@@ -2144,6 +2156,7 @@ dependencies = [
  "twist-machine",
  "twist-mats",
  "twist-motion",
+ "twist-practice",
  "twist-protocol",
  "twist-screen",
  "twist-solver",

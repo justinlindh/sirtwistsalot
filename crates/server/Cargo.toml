@@ -19,6 +19,7 @@ workspace = true
 twist-api.workspace = true
 twist-machine.workspace = true
 twist-mats.workspace = true
+twist-practice.workspace = true
 twist-protocol.workspace = true
 twist-screen.workspace = true
 twist-sim.workspace = true

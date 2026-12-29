@@ -220,6 +220,8 @@ pub fn action_name(action: &Action, extras: &Extras) -> String {
         Action::Pattern { id } => (extras.pattern)(id).unwrap_or_else(|| "Pattern".into()),
         Action::Turns { .. } => "Single turns".into(),
         Action::Endurance { .. } => "Endurance".into(),
+        Action::Practice { .. } => "Practice".into(),
+        Action::SolveUpTo { .. } => "Solve up to here".into(),
     }
 }
 
