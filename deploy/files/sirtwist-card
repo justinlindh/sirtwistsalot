@@ -11,6 +11,7 @@ lower=/run/sirtwist-card/root    # The root partition, when it's protected
 firmware=/boot/firmware
 room=$firmware/sirtwist-room.img
 data=/data
+networks=/etc/NetworkManager/system-connections
 
 on_screen=no                     # Whether the touchscreen shows the steps, as during a start
 note() { [ $on_screen = no ] || printf '%s\n' "$@" 2> /dev/null > /run/sirtwist-startup; }
@@ -151,6 +152,7 @@ prepare() {
     mkdir -p $data/packages $data/sirtwist /var/lib/sirtwist
     chmod 700 $data/packages
     [ $kept = kept ] || restore
+    use_networks || say "The Wi-Fi settings can't be used."
     # A settings file that nobody has changed follows the one in the package.
     if cmp -s $data/sirtwist.conf $data/sirtwist.conf.shipped && is_choice /etc/sirtwist.conf; then
         cmp -s $data/sirtwist.conf /etc/sirtwist.conf || put /etc/sirtwist.conf $data/sirtwist.conf
@@ -199,6 +201,38 @@ mount_data() {
     fi
 }
 
+# Lets NetworkManager save its networks on the data partition. Their files hold passwords, so only root may
+# read them. Runs before NetworkManager starts.
+use_networks() {
+    local file name
+    if [ ! -d $data/network ]; then
+        rm -rf $data/network.new
+        mkdir -m 700 $data/network.new || return 1
+        if ! from_copy --strip-components=1 --directory $data/network.new network 2> /dev/null; then
+            # The first time, the ones that the system came with. Raspberry Pi Imager hands them to netplan, whose
+            # files NetworkManager would treat differently, going by their names.
+            find $networks -maxdepth 1 -name '*.nmconnection' -exec cp -t $data/network.new {} +
+            for file in $(netplan_wifi); do
+                name=${file##*/}
+                sed 's/^id=netplan-[^-]*-/id=/' "$file" > "$data/network.new/${name#netplan-*-}"
+            done
+        fi
+        chmod -R go= $data/network.new
+        sync -f $data && mv $data/network.new $data/network && sync -f $data || return 1
+    fi
+    mount --bind $data/network $networks || return 1
+    # Or netplan would bring its own back, whatever has become of them since.
+    netplan_wifi | xargs -r rm -f
+    for file in /etc/netplan/*.yaml; do
+        grep -qs '^  wifis:' "$file" || continue
+        (umask 077 && awk '/^ ? ?[^ #]/ { inside = /^  wifis:/ } !inside' "$file" > "$file.new") && mv "$file.new" "$file"
+    done
+}
+
+# The Wi-Fi networks that netplan has made for NetworkManager. It writes special letters in their names as
+# numbers, so there are no spaces.
+netplan_wifi() { grep -lsx type=wifi /run/NetworkManager/system-connections/netplan-*.nmconnection; }
+
 # Whether this is a whole settings file with a choice that the program understands.
 is_choice() {
     [ -z "$(tail -c 1 "$1" 2> /dev/null)" ] &&
@@ -236,21 +270,23 @@ newest() {
 names() {
     local size
     read -r _ size _ < <(look "$1")
-    contents "$1" "$size" | tar --list | sort
+    contents "$1" "$size" | tar --list | parts
 }
+# Networks come and go, so they count as one.
+parts() { sed 's|^network/.*|network|' | sort -u; }
 
 copy() {
     local place number=0 sum size file last
     [ -b "$(partition 4)" ] && mountpoint --quiet $data || return 0
     file=$(mktemp)
-    (cd $data && find sirtwist.conf sirtwist/*/settings-copy -maxdepth 0 -type f 2> /dev/null |
-        sort | tar --create --no-recursion --mtime=@0 --owner=0 --group=0 --mode=0644 --files-from=-) > "$file"
+    (cd $data && find sirtwist.conf sirtwist/*/settings-copy network/*.nmconnection -maxdepth 0 -type f -print0 2> /dev/null |
+        sort -z | tar --create --no-recursion --mtime=@0 --owner=0 --group=0 --mode=0644 --null --files-from=-) > "$file"
     size=$(stat --format %s "$file")
     sum=$(sha256sum "$file" | cut -d' ' -f1)
     if place=$(newest) && [ -n "$place" ]; then
         read -r number _ last < <(look "$place")
         # A copy that lacks something, because it was just lost, mustn't follow a better one.
-        if [ "$last" = "$sum" ] || [ -n "$(comm -23 <(names "$place") <(tar --list --file "$file" | sort))" ]; then
+        if [ "$last" = "$sum" ] || [ -n "$(comm -23 <(names "$place") <(tar --list --file "$file" | parts))" ]; then
             rm "$file"
             return 0
         fi
@@ -271,7 +307,8 @@ copy() {
 copy_changes() {
     local before now
     before=
-    while now=$(stat --format %y $data/sirtwist/*/settings-copy 2> /dev/null) && [ "$now" != "$before" ]; do
+    while now=$(stat --format '%n %y' $data/sirtwist/*/settings-copy $data/network{,/*} 2> /dev/null)
+        [ "$now" != "$before" ]; do
         before=$now
         copy
         sleep 5
@@ -279,12 +316,17 @@ copy_changes() {
 }
 
 restore() {
+    [ -n "$(newest)" ] || { say "There is no copy of the settings."; return; }
+    from_copy --exclude=network --directory $data && say "The settings are back from their copy."
+}
+
+# Unpacks the newest copy, or what the options for tar choose from it.
+from_copy() {
     local place size
     place=$(newest)
-    [ -n "$place" ] || { say "There is no copy of the settings."; return; }
+    [ -n "$place" ] || return 1
     read -r _ size _ < <(look "$place")
-    contents "$place" "$size" | tar --extract --no-same-owner --directory $data &&
-        say "The settings are back from their copy."
+    contents "$place" "$size" | tar --extract --no-same-owner "$@"
 }
 
 # ── Changing the root ────────────────────────────────────────────────────────────────────────────

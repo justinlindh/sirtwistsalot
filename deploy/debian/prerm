@@ -6,6 +6,11 @@ if [ "$1" = remove ]; then
     for place in /etc/sirtwist.conf /var/lib/sirtwist; do
         ! mountpoint --quiet $place || umount --lazy $place
     done
+    networks=/etc/NetworkManager/system-connections
+    if mountpoint --quiet $networks; then
+        umount --lazy $networks
+        cp -a /data/network/. $networks/
+    fi
     # Nobody could open the root any more.
     rm -f /var/lib/sirtwist-card/protected
 fi

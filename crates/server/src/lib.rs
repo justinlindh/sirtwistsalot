@@ -28,6 +28,7 @@ pub mod system;
 mod systemd;
 pub mod time_of_day;
 mod web;
+mod wifi;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -66,6 +67,10 @@ pub struct App {
     /// The speed mats that are plugged in.
     pub mats: watch::Receiver<Vec<Mat>>,
     pub clocks: solves::Clocks,
+    /// Whoever looks after the Wi-Fi. `None` on a computer whose Wi-Fi is none of the machine's business.
+    pub wifi: Option<twist_wifi::Keeper>,
+    /// Where a browser finds the machine.
+    pub url: String,
     /// Where the one in the mock panel plugs in.
     pub mock_screen: Option<Arc<screen::socket::SocketPort>>,
     pub cubes: cubes::Cubes,

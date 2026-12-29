@@ -2848,6 +2848,7 @@ dependencies = [
  "twist-startup",
  "twist-types",
  "twist-vision",
+ "twist-wifi",
  "zip",
 ]
 

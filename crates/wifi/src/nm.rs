@@ -230,7 +230,7 @@ impl NetworkManager {
 
     async fn bus(&self) -> Result<&Connection, RadioError> {
         let connect = || async {
-            Ok::<_, zbus::Error>(zbus::connection::Builder::system()?.method_timeout(ANSWER).build().await?)
+            zbus::connection::Builder::system()?.method_timeout(ANSWER).build().await
         };
         Ok(self.bus.get_or_try_init(connect).await?)
     }

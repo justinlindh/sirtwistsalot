@@ -159,6 +159,8 @@ impl Site {
             storage: Default::default(),
             data: folder.into(),
             panel,
+            wifi: None,
+            url: "http://127.0.0.1".into(),
             mock_screen,
             receivers,
         };
