@@ -88,7 +88,7 @@ pub struct Status {
 }
 
 enum Order {
-    Join(Wish),
+    Join(Wish, oneshot::Sender<()>),
     Forget(String, oneshot::Sender<Result<(), Problem>>),
 }
 
@@ -159,10 +159,15 @@ impl Keeper {
         lock(&self.visits).used = Some(Instant::now());
     }
 
-    /// Returns before the machine leaves its present network, so that the answer still gets out.
-    pub fn join(&self, wish: Wish) -> Result<(), Problem> {
+    /// Returns once the status tells of the new try, but before the machine leaves its present network. So the
+    /// answer still gets out.
+    pub async fn join(&self, wish: Wish) -> Result<(), Problem> {
         let wish = check(wish, &self.status.borrow())?;
-        self.orders.try_send(Order::Join(wish)).map_err(|_| words::busy())
+        let (begun, wait) = oneshot::channel();
+        self.orders.try_send(Order::Join(wish, begun)).map_err(|_| words::busy())?;
+        // It ends without a word if there is nothing to do.
+        let _ = wait.await;
+        Ok(())
     }
 
     pub async fn forget(&self, name: String) -> Result<(), Problem> {
@@ -262,7 +267,7 @@ impl Task {
             tokio::select! {
                 biased;
                 order = orders.recv() => match order {
-                    Some(Order::Join(wish)) => self.change(wish).await,
+                    Some(Order::Join(wish, begun)) => self.change(wish, begun).await,
                     Some(Order::Forget(name, reply)) => {
                         let result = self.radio.forget(&name).await.map_err(|e| {
                             tracing::warn!("a network couldn't be forgotten: {e}");
@@ -460,7 +465,7 @@ impl Task {
     }
 
     /// Somebody wants another network. If that doesn't work, everything is as before.
-    async fn change(&mut self, wish: Wish) {
+    async fn change(&mut self, wish: Wish, begun: oneshot::Sender<()>) {
         let Some(look) = self.look().await else {
             self.tell_failure(&wish.name, words::missing());
             return;
@@ -474,6 +479,7 @@ impl Task {
         };
         self.told.send_modify(|s| s.failed = None);
         self.joining(&wish.name);
+        let _ = begun.send(());
         sleep(self.times.farewell).await;
         if matches!(back, Back::Own) {
             self.own_closed = true;

@@ -75,7 +75,7 @@ async fn a_new_network_is_saved_once_it_works() {
     let p = Place::home();
     p.until_in("Twist Home").await;
     sleep(secs(1)).await;
-    p.keeper.join(wish("Neighbor's Wi-Fi", Some(PASSWORD))).unwrap();
+    p.keeper.join(wish("Neighbor's Wi-Fi", Some(PASSWORD))).await.unwrap();
     p.until_in("Neighbor's Wi-Fi").await;
     sleep(secs(1)).await;
     assert_eq!(p.known(), ["Neighbor's Wi-Fi", "Twist Home", "Grandma"]);
@@ -97,7 +97,7 @@ async fn whatever_goes_wrong_it_goes_back() {
         let p = Place::home();
         p.until_in("Twist Home").await;
         let before = p.air.card();
-        p.keeper.join(wish(name, Some(password))).unwrap();
+        p.keeper.join(wish(name, Some(password))).await.unwrap();
         p.until(|s| matches!(s.now, WifiNow::Joining { .. })).await;
         let took = p.until_in("Twist Home").await;
         assert!(took < secs(35), "{name}: {took:?}");
@@ -108,7 +108,7 @@ async fn whatever_goes_wrong_it_goes_back() {
         // It stays there, and the next try takes the message away.
         sleep(secs(600)).await;
         p.until_in("Twist Home").await;
-        p.keeper.join(wish("Open Sesame", None)).unwrap();
+        p.keeper.join(wish("Open Sesame", None)).await.unwrap();
         p.until_in("Open Sesame").await;
         assert!(p.status().failed.is_none());
     }
@@ -119,10 +119,14 @@ async fn a_new_password_replaces_the_old_only_if_it_works() {
     let p = Place::home();
     p.until_in("Twist Home").await;
     let before = p.air.card();
-    p.keeper.join(wish("Twist Home", Some("not this one"))).unwrap();
+    p.keeper.join(wish("Twist Home", Some("not this one"))).await.unwrap();
+    assert!(
+        matches!(p.status().now, WifiNow::Joining { .. }),
+        "the page has to see at once that it's under way"
+    );
     p.until(|s| s.failed.is_some() && matches!(s.now, WifiNow::Joined { .. })).await;
     assert_eq!(p.air.card(), before);
-    p.keeper.join(wish("Twist Home", Some(PASSWORD))).unwrap();
+    p.keeper.join(wish("Twist Home", Some(PASSWORD))).await.unwrap();
     p.until(|s| matches!(s.now, WifiNow::Joining { .. })).await;
     p.until_in("Twist Home").await;
     sleep(secs(1)).await;
@@ -134,7 +138,7 @@ async fn hidden_networks_are_asked_for_by_name() {
     let p = Place::home();
     p.until_in("Twist Home").await;
     assert!(p.status().nearby.iter().all(|n| n.name != "Secret Lair"));
-    p.keeper.join(Wish { hidden: true, ..wish("Secret Lair", Some(PASSWORD)) }).unwrap();
+    p.keeper.join(Wish { hidden: true, ..wish("Secret Lair", Some(PASSWORD)) }).await.unwrap();
     p.until_in("Secret Lair").await;
 }
 
@@ -148,10 +152,10 @@ async fn at_a_new_place_it_opens_its_own_network_after_a_minute() {
     // What is around was heard before, so a phone that joins can choose from it.
     assert_eq!(p.status().nearby[0].name, "Cube Shop");
 
-    p.keeper.join(wish("Cube Shop", Some("mistyped it"))).unwrap();
+    p.keeper.join(wish("Cube Shop", Some("mistyped it"))).await.unwrap();
     p.until(|s| s.failed.is_some()).await;
     assert!(p.until_own().await < secs(10));
-    p.keeper.join(wish("Cube Shop", Some(PASSWORD))).unwrap();
+    p.keeper.join(wish("Cube Shop", Some(PASSWORD))).await.unwrap();
     p.until_in("Cube Shop").await;
     assert!(p.status().own.is_none());
 
@@ -211,13 +215,13 @@ async fn looking_for_known_ones_ends_when_somebody_chooses() {
     // In the middle of a look around
     p.until(|s| s.now != WifiNow::Own).await;
     assert!(p.status().own.is_some(), "the touchscreen has to go on showing the code");
-    p.keeper.join(wish("Cube Shop", Some(PASSWORD))).unwrap();
+    p.keeper.join(wish("Cube Shop", Some(PASSWORD))).await.unwrap();
     assert!(p.until_in("Cube Shop").await < secs(8));
 
     let p = Place::elsewhere();
     p.until_own().await;
     p.until(|s| s.now != WifiNow::Own).await;
-    p.keeper.join(wish("Cube Shop", Some("wrong again"))).unwrap();
+    p.keeper.join(wish("Cube Shop", Some("wrong again"))).await.unwrap();
     p.until(|s| s.failed.is_some()).await;
     assert!(p.until_own().await < secs(5), "its own network has to come back at once");
 }
@@ -262,19 +266,19 @@ async fn forgetting() {
 async fn what_can_not_work_is_refused_before_anything_changes() {
     let p = Place::home();
     p.until_in("Twist Home").await;
-    let refused = |w: Wish| p.keeper.join(w).unwrap_err();
-    assert_eq!(refused(wish("Campus", Some(PASSWORD))).code, "wifi_not_possible");
-    assert_eq!(refused(wish("", None)).code, "invalid_wifi");
-    assert_eq!(refused(wish(&"x".repeat(33), None)).code, "invalid_wifi");
-    assert_eq!(refused(wish("Neighbor's Wi-Fi", None)).code, "invalid_wifi");
+    let refused = async |w: Wish| p.keeper.join(w).await.unwrap_err();
+    assert_eq!(refused(wish("Campus", Some(PASSWORD))).await.code, "wifi_not_possible");
+    assert_eq!(refused(wish("", None)).await.code, "invalid_wifi");
+    assert_eq!(refused(wish(&"x".repeat(33), None)).await.code, "invalid_wifi");
+    assert_eq!(refused(wish("Neighbor's Wi-Fi", None)).await.code, "invalid_wifi");
     for bad in ["short", &"x".repeat(65), "pässwörter"] {
-        let problem = refused(wish("Neighbor's Wi-Fi", Some(bad)));
+        let problem = refused(wish("Neighbor's Wi-Fi", Some(bad))).await;
         assert_eq!(problem.code, "invalid_wifi");
         assert!(!problem.message.contains(bad));
     }
-    p.keeper.join(wish("Open Sesame", Some("not needed"))).unwrap();
+    p.keeper.join(wish("Open Sesame", Some("not needed"))).await.unwrap();
     p.until(|s| matches!(s.now, WifiNow::Joining { .. })).await;
-    assert_eq!(refused(wish("Twist Home", None)).code, "busy");
+    assert_eq!(refused(wish("Twist Home", None)).await.code, "busy");
     p.until_in("Open Sesame").await;
     assert_eq!(p.air.card().known[0], ("Open Sesame".into(), None));
 }
@@ -290,7 +294,7 @@ async fn a_radio_that_answers_late_is_no_trouble() {
     p.air.silent(true);
     let took = p.until(|s| s.now == WifiNow::Missing).await;
     assert!((secs(55)..secs(80)).contains(&took), "{took:?}");
-    assert_eq!(p.keeper.join(wish("Open Sesame", None)).unwrap_err().code, "wifi_missing");
+    assert_eq!(p.keeper.join(wish("Open Sesame", None)).await.unwrap_err().code, "wifi_missing");
     p.air.silent(false);
     p.until_in("Twist Home").await;
 }
@@ -309,7 +313,7 @@ async fn a_power_cut_leaves_the_old_or_the_new() {
         let names = ["Neighbor's Wi-Fi", "Twist Home", "Broken Router", "Open Sesame"];
         let name = names[rng.random_range(0..names.len())];
         let password = [PASSWORD, "wrong password"][rng.random_range(0..2)];
-        let _ = p.keeper.join(wish(name, Some(password)));
+        let _ = p.keeper.join(wish(name, Some(password))).await;
         // Half of them right around the moment of saving, which is 3.5 s after the wish.
         let ms = if rng.random() { rng.random_range(0..40_000) } else { rng.random_range(3490..3570) };
         sleep(Duration::from_millis(ms)).await;

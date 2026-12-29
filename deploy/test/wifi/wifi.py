@@ -28,10 +28,11 @@ FROM_IMAGER = """network:
           password: "home-password"
       optional: true
 """
-# The machine gets the first radio. The others belong to the neighborhood, and the cable is only for the test.
+# The option for the regions leaves the radios few channels. Listening on all would take the emulator longer than
+# NetworkManager waits. The machine gets the first radio. The others belong to the neighborhood, and the cable is only for the test.
 FILES = [
     ("/etc/modules-load.d/trial.conf", "mac80211_hwsim\n"),
-    ("/etc/modprobe.d/trial.conf", "options mac80211_hwsim radios=4\n"),
+    ("/etc/modprobe.d/trial.conf", "options mac80211_hwsim radios=4 regtest=5\n"),
     ("/etc/NetworkManager/conf.d/90-trial.conf",
      "[keyfile]\nunmanaged-devices=interface-name:usb0;interface-name:wlan1;interface-name:wlan2;interface-name:wlan3\n"),
 ]
@@ -53,6 +54,8 @@ class Machine:
             self.pi.until(lambda: self.pi.api("/api/mock/actions", {"kind": part, "closed": True}))
         self.pi.until_ssh()
         script = base64.b64encode(Path("/deploy/test/wifi/neighborhood.sh").read_bytes()).decode()
+        # Without its own name there, each sudo would ask a name server that doesn't exist.
+        self.pi.ssh("grep -q sirtwist /etc/hosts || echo 127.0.1.1 sirtwist | sudo tee -a /etc/hosts")
         self.pi.ssh(f"echo {script} | base64 -d > /tmp/neighborhood.sh")
         for radio, network in self.air.items():
             self.neighborhood("on", radio, *network)
@@ -82,7 +85,7 @@ class Machine:
 
     def root(self, command, check=True):
         quoted = command.replace("'", "'\\''")
-        return self.pi.ssh(f"sudo bash -c '{quoted}' 2> >(grep -v 'unable to resolve host' >&2)", check).strip()
+        return self.pi.ssh(f"sudo bash -c '{quoted}'", check).strip()
 
     def wifi(self):
         return self.pi.api("/api/wifi")

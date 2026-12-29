@@ -45,7 +45,7 @@ pub async fn show(Shared(app): Ours) -> Answer<Json<Wifi>> {
 /// Answers before the machine leaves its present network.
 pub async fn join(Shared(app): Ours, Body(wanted): Body<WifiJoin>) -> Answer<StatusCode> {
     let password = wanted.password.filter(|p| !p.is_empty()).map(Password);
-    keeper(&app)?.join(Wish { name: wanted.name, password, hidden: wanted.hidden })?;
+    keeper(&app)?.join(Wish { name: wanted.name, password, hidden: wanted.hidden }).await?;
     Ok(StatusCode::ACCEPTED)
 }
 
