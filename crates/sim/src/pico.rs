@@ -269,7 +269,7 @@ impl Board {
 
     fn power(&mut self, world: &mut World, seconds: f64) {
         let switch = world.loop_closed() || world.has(&MockFault::SwitchStuck);
-        let fed = world.power_on && !world.stop_pressed && switch;
+        let fed = world.power_on && !world.has(&MockFault::MotorFuse) && switch;
         let on = self.chip.as_ref().is_some_and(|c| c.out.motors_on);
         let (goal, time) = match (fed, on) {
             (true, _) => (SUPPLY_V, CHARGE_S),

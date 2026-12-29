@@ -428,6 +428,7 @@ async fn every_stop_ends_the_run_with_its_reason() {
         (StopReason::DriverFault, "driver_fault"),
         (StopReason::Requested, "stopped"),
         (StopReason::LinkLost, "link_lost"),
+        (StopReason::StartPressed, "stopped"),
     ] {
         let mut b = Bench::armed(scrambled("R U F")).await;
         b.rig.truth().troubles.push_back(Trouble::Stop(1, reason));
@@ -913,10 +914,10 @@ async fn blocked_says_why_and_what_to_do() {
     wait(60).await;
     assert_eq!(b.blocked().as_deref(), Some("camera_missing"));
     b.rig.camera(CameraId::Lower, true);
-    b.rig.red_button(true);
+    b.rig.motor_fuse(true);
     wait(60).await;
     assert_eq!(b.blocked().as_deref(), Some("no_power"));
-    b.rig.red_button(false);
+    b.rig.motor_fuse(false);
     wait(60).await;
     assert_eq!(b.blocked().as_deref(), Some("needs_lid"));
     b.rig.status(|s| (s.safety, s.ring) = (SafetyState::SwitchStuck, Ring::Red));

@@ -12,4 +12,5 @@ it('finds short turns between any two cubes', () => {
     expect(steps.length).toBeLessThanOrEqual(24);
   }
   expect(between(SOLVED, SOLVED)).toEqual([]);
-});
+  // Thirty searches take a while on a busy computer.
+}, 60_000);

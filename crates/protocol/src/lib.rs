@@ -8,7 +8,7 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 pub mod frame;
 
 /// Raised on any change to these messages. A mismatch refuses everything but flashing.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// Longest run the Pico accepts.
 pub const MAX_STEPS: usize = 64;

@@ -286,11 +286,11 @@ async fn a_layer_out_of_square_blocks_its_neighbors() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_red_button_stops_a_turn_and_the_voltage_falls_slowly() {
+async fn a_blown_fuse_stops_a_turn_and_the_voltage_falls_slowly() {
     let mut pi = Pi::armed().await;
     pi.start(CAREFUL, &some_steps()).await.unwrap();
     ms(100).await;
-    pi.world.lock().stop_pressed = true;
+    pi.world.lock().faults.push(MockFault::MotorFuse);
     let stopped = pi.wait_for(|e| matches!(e, FromPico::RunStopped { .. })).await;
     assert!(matches!(stopped, FromPico::RunStopped { reason: StopReason::PowerLost, .. }), "{stopped:?}");
     let mv = |pi: &Pi| pi.pico.status().unwrap().inputs.motor_mv;

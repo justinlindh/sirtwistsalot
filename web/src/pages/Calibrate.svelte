@@ -12,7 +12,7 @@
 
   type Quads = Extract<CalibrationInput, { kind: 'corners' }>['corners'];
   const STEPS: Record<CalibrationStep, { name: string; about: string }> = {
-    cutoffs: { name: 'Cutoffs', about: 'Checks that the lid, the lever, the heat switch and the red button each stop the motors. Take the cube out first.' },
+    cutoffs: { name: 'Cutoffs', about: "Checks that the lid, the lever and the heat switch each cut the motors' power." },
     directions: { name: 'Directions', about: 'Turns each motor slowly and asks which way it went.' },
     square: { name: 'Square', about: 'Steps each motor until the camera sees its tip square, then checks a quarter turn on and back.' },
     cameras: { name: 'Cameras', about: 'Sets the focus, and lets you drag the corners of each face over the picture.' },
@@ -23,6 +23,7 @@
   const active = $derived(machine.calibration.active);
   const steps = $derived(machine.calibration.steps);
   const ready = $derived(isCalibrated(machine));
+  const isDone = (step: CalibrationStep) => steps.some((s) => s.step === step && s.done_at !== null);
   let busy = $state(false);
 
   async function send(f: () => Promise<void>) {
@@ -55,11 +56,11 @@
     {#if active}<p class="muted">{STEPS[active.step].name} is open. Finish or cancel it before you start another step.</p>{/if}
   </div>
 
-  {#if machine.machine.stop_test_due}
+  {#if machine.machine.switch_test_due}
     <section class="daily" aria-labelledby="daily">
       <div>
-        <h2 id="daily">Test the red button today</h2>
-        <p>Close the lid and press the red button. The motor voltage should fall. Then release it.</p>
+        <h2 id="daily">Test the lid and the lever today</h2>
+        <p>They keep the motors off while your hands are inside. {isDone('cutoffs') ? 'Repeat' : 'Start'} Cutoffs below, and open them one at a time.</p>
       </div>
       <p class="volts number" role="status">{volts(machine.machine.inputs.motor_mv)}</p>
     </section>

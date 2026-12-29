@@ -178,8 +178,8 @@
     {#if !calibrated}
       <p class="small-text muted">Faster speeds come after steps 1 to 3 of calibration. <a href="#/calibrate">Calibrate</a></p>
     {/if}
-    {#if machine.machine.stop_test_due}
-      <p class="small-text muted">The red button hasn't been tested today. <a href="#/calibrate">Test it</a></p>
+    {#if machine.machine.switch_test_due}
+      <p class="small-text muted">The lid and lever switches haven't been tested today. <a href="#/calibrate">Test it</a></p>
     {/if}
   </section>
 

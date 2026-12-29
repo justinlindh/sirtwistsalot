@@ -204,13 +204,15 @@ pub enum Press {
 pub enum StopReason {
     /// Lid, lever or heat switch opened.
     LoopOpened,
-    /// Only the motor voltage fell, as with the red button.
+    /// Only the motor voltage fell, as with a blown fuse.
     PowerLost,
     DriverFault,
     /// Asked for by the web page or the program.
     Requested,
     /// The Pi went silent during a run.
     LinkLost,
+    /// Start was pressed while the ring was white.
+    StartPressed,
 }
 
 /// The Pico's safety state.

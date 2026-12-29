@@ -14,6 +14,6 @@ blocked: Problem | null,
  */
 notice: Problem | null, 
 /**
- * True until the red button has been tested today.
+ * True until the lid and the lever have both been tested today.
  */
-stop_test_due: boolean, };
+switch_test_due: boolean, };

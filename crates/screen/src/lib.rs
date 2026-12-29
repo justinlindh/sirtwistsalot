@@ -77,7 +77,7 @@ pub enum FromScreen {
     Choose(Choice),
     /// Drops the choice that is waiting.
     Cancel,
-    /// A convenience like the web page's. It is no substitute for the red button.
+    /// A convenience like the web page's. It cuts no power by itself, as the lid does.
     Stop,
     SetTips(Tips),
     SetSpeed(Pick),

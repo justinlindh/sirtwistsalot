@@ -81,7 +81,6 @@ impl MockMachine {
             MockAction::Lid { closed } => world.lid_closed = *closed,
             MockAction::Lever { closed } => world.lever_closed = *closed,
             MockAction::Heat { tripped } => world.heat_tripped = *tripped,
-            MockAction::StopButton { pressed } => world.stop_pressed = *pressed,
             MockAction::Power { on } => world.power_on = *on,
             MockAction::Start { pressed } => world.start_pressed = *pressed,
             MockAction::TakeCube => {
@@ -190,7 +189,6 @@ impl MockMachine {
         world.lid_closed = false;
         world.lever_closed = false;
         world.heat_tripped = false;
-        world.stop_pressed = false;
         world.start_pressed = false;
     }
 
@@ -271,7 +269,6 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
         lid_closed: world.lid_closed,
         lever_closed: world.lever_closed,
         heat_tripped: world.heat_tripped,
-        stop_pressed: world.stop_pressed,
         power_on: world.power_on,
         cube: world.cube.map(|c| c.to_string()),
         up: world.up,
@@ -285,7 +282,7 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
 
 /// Everything in a state, to compare two of them.
 fn key(s: &MockState) -> impl PartialEq + '_ {
-    let switches = (s.lid_closed, s.lever_closed, s.heat_tripped, s.stop_pressed, s.power_on);
+    let switches = (s.lid_closed, s.lever_closed, s.heat_tripped, s.power_on);
     (switches, &s.cube, (s.up, s.front, s.tips), &s.faults, s.speed, &s.scenario)
 }
 
@@ -389,7 +386,7 @@ enum Sight {
 }
 
 use Line::{Do, EraseFlash, TidyUp, Until, Wait};
-use MockAction::{Fault, FitTips, Lever, Lid, Power, PutCube, Start, StopButton, TakeCube};
+use MockAction::{Fault, FitTips, Lever, Lid, Power, PutCube, Start, TakeCube};
 
 const DEMO: &str = "demo";
 const OPEN: Line = Do(Lid { closed: false });
@@ -408,7 +405,7 @@ const HOLD: &[Line] = &[PRESS, Wait(1500), RELEASE];
 const TURNING: &[Line] = &[Until(Sight::Turning, GO_ON)];
 const OPEN_AND_CLOSE: &[Line] = &[OPEN, Wait(2000), CLOSE];
 
-static SCENARIOS: [Scenario; 10] = [
+static SCENARIOS: [Scenario; 11] = [
     Scenario {
         id: DEMO,
         name: "Demo",
@@ -472,20 +469,29 @@ static SCENARIOS: [Scenario; 10] = [
         script: &[LOAD, TAP, TURNING, OPEN_AND_CLOSE],
     },
     Scenario {
-        id: "red_button",
-        name: "Red button during a turn",
-        about: "The motors lose power. Afterwards the lid must be opened and closed.",
+        id: "start_stops",
+        name: "Start pressed during a turn",
+        about: "The motors stop at once. The next press solves the cube from where it stands.",
         script: &[
             LOAD,
             TAP,
             TURNING,
-            &[
-                Do(StopButton { pressed: true }),
-                Until(Sight::Red, 5000),
-                Wait(3000),
-                Do(StopButton { pressed: false }),
-                Wait(2000),
-            ],
+            TAP,
+            &[Until(Sight::Red, 5000), Wait(2000)],
+            TAP,
+            &[Until(Sight::Green, GO_ON)],
+        ],
+    },
+    Scenario {
+        id: "motor_fuse",
+        name: "MOTORS fuse blows",
+        about: "The motors lose their power during a turn. After a new fuse, the lid must be opened and closed.",
+        script: &[
+            LOAD,
+            TAP,
+            TURNING,
+            &[Do(Fault { fault: MockFault::MotorFuse, on: true }), Until(Sight::Red, 5000), Wait(3000)],
+            &[Do(Fault { fault: MockFault::MotorFuse, on: false }), Wait(2000)],
             OPEN_AND_CLOSE,
         ],
     },

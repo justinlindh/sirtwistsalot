@@ -68,7 +68,7 @@ pub fn no_power() -> Problem {
     problem(
         "no_power",
         "The motors have no power.",
-        "Turn the red button until it pops out, and check that the power supply is plugged in.",
+        "Unplug the machine, then check the MOTORS fuse inside the base.",
     )
 }
 
@@ -213,10 +213,10 @@ pub fn stopped(reason: StopReason) -> Problem {
         StopReason::PowerLost => problem(
             "power_lost",
             "The machine stopped because the motors lost their power.",
-            "Turn the red button until it pops out. Open the lid and the lever, close them, then press Start.",
+            "Open and close the lid and the lever, then press Start. If that doesn't help, unplug the machine and check the MOTORS fuse.",
         ),
         StopReason::DriverFault => driver_fault(),
-        StopReason::Requested => stopped_by_user(),
+        StopReason::Requested | StopReason::StartPressed => stopped_by_user(),
         StopReason::LinkLost => problem(
             "link_lost",
             "The machine stopped because its two computers lost contact.",
@@ -239,7 +239,7 @@ fn refused(why: Refusal) -> Problem {
         Refusal::NotReady => problem(
             "not_ready",
             "The machine isn't ready to move.",
-            "Check that the lid and the lever are closed and the red button is out. Then press Start.",
+            "Check that the lid and the lever are closed. Then press Start.",
         ),
         Refusal::Busy => busy(),
         Refusal::SquareUnknown => problem(

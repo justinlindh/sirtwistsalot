@@ -91,20 +91,21 @@ fn the_ring_is_purple_only_while_letting_go_scrambles() {
 }
 
 #[test]
-fn presses_while_the_cube_turns_are_ignored() {
+fn a_press_that_began_before_a_run_or_stopped_it_is_not_reported() {
     let mut b = Bench::armed();
-    let slow = Speed { speed: 180.0, accel: 1000.0, settle_ms: 0, overshoot_deg: 0.0, return_deg: 0.0 };
-    b.start(slow, four_turns()).unwrap();
-    b.ms(100);
-    b.press(200);
-    // This one is still down when the run ends.
-    b.ms(1000);
+    // Down when the web page starts the run, and until after it.
     b.set(|x| x.start_pressed = true);
-    b.until("the end", |b| !b.running());
+    b.ms(100);
+    b.run(FAST, four_turns());
     b.ms(100);
     b.set(|x| x.start_pressed = false);
     b.ms(100);
     assert_eq!(presses(&b), [Press::Tap], "only the one that armed it");
+
+    b.start(FAST, four_turns()).unwrap();
+    b.press(200);
+    assert_eq!(presses(&b), [Press::Tap]);
+    assert_eq!(b.safety(), Bench::stopped(StopReason::StartPressed, false));
     b.tap();
     assert_eq!(presses(&b), [Press::Tap, Press::Tap]);
 }

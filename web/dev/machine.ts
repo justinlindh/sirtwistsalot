@@ -65,9 +65,10 @@ class RunEnd extends Error {
 
 const STOPS: Record<StopReason, Problem> = {
   loop_opened: problem('loop_opened', 'The lid or lever was opened, so the motors went off.', 'Close both, then press Start to go again.'),
-  power_lost: problem('power_lost', 'The motors lost power.', 'Release the red button, then open and close the lid.'),
+  power_lost: problem('power_lost', 'The motors lost power.', 'Unplug the machine and check the MOTORS fuse. Then open and close the lid.'),
   driver_fault: problem('driver_fault', 'A motor driver shut itself off.', 'Let it cool for a minute, then open and close the lid.'),
   requested: problem('stop_requested', 'You stopped the run.', 'Press Start on the machine to go again.'),
+  start_pressed: problem('stopped', 'You stopped the machine.', 'Press Start on the machine to go on.'),
   link_lost: problem('link_lost', "The Pico stopped hearing from the program, so it stopped the run.", 'Restart the program from the System page.'),
 };
 
@@ -87,7 +88,7 @@ export const PATTERNS: Pattern[] = (
 export const SCENARIOS: MockScenario[] = [
   { id: 'first_power_up', name: 'First power-up', about: 'Empty and open, with nothing calibrated.' },
   { id: 'interrupted', name: 'Lid opened during a solve', about: 'Starts a solve and opens the lid after a few turns.' },
-  { id: 'red_button', name: 'Red button during a solve', about: 'Starts a solve and presses the red button.' },
+  { id: 'motor_fuse', name: 'MOTORS fuse blows', about: 'Starts a solve and blows the fuse.' },
   { id: 'misread', name: 'Misread sticker', about: 'Starts a solve with a sticker that reads as the wrong color.' },
 ];
 
@@ -140,7 +141,7 @@ export class Machine {
   private lightsUntil = 0;
   private startDownAt = 0;
   private holdReached = false;
-  private stopTestDue = true;
+  private switchTestDue = true;
   /** How the cube really sits in the machine, and what the cameras made of it. */
   private get held(): Held {
     return { up: this.mockState.up, front: this.mockState.front };
@@ -162,7 +163,6 @@ export class Machine {
       lid_closed: !fresh,
       lever_closed: !fresh,
       heat_tripped: false,
-      stop_pressed: false,
       power_on: true,
       cube: fresh ? null : randomCube(),
       ...(options.held ?? WAYS[0]!),
@@ -179,7 +179,7 @@ export class Machine {
       profiles: structuredClone(PROFILES),
     };
     const day = 86_400_000;
-    const results = ['All four seen', 'No motor flipped', 'All six square', 'Sharp', 'Six colors stored', 'Suggested 1900 °/s'];
+    const results = ['All three seen', 'No motor flipped', 'All six square', 'Sharp', 'Six colors stored', 'Suggested 1900 °/s'];
     this.steps = (['cutoffs', 'directions', 'square', 'cameras', 'colors', 'speed'] as const).map((step, i) => ({
       step,
       done_at: fresh || step === 'speed' ? null : Date.now() - 4 * day + i * 600_000,
@@ -279,7 +279,7 @@ export class Machine {
 
   private get motorMv(): number {
     const m = this.mockState;
-    return m.power_on && !m.stop_pressed && (this.loop || this.has('switch_stuck')) ? 24_120 : 0;
+    return m.power_on && !this.has('motor_fuse') && (this.loop || this.has('switch_stuck')) ? 24_120 : 0;
   }
 
   private safety(): SafetyState {
@@ -316,10 +316,10 @@ export class Machine {
     if (m.cube === null) return problem('empty', 'No cube was seen going in.', 'Open the lid and put one in.');
     if (this.stopped?.needs_lid) {
       const why = STOPS[this.stopped.reason];
-      if (this.stopped.reason === 'power_lost' && this.motorMv === 0) return problem('no_power', 'The motors have no power.', 'Release the red button, then open and close the lid.');
+      if (this.stopped.reason === 'power_lost' && this.motorMv === 0) return problem('no_power', 'The motors have no power.', 'Unplug the machine and check the MOTORS fuse.');
       return why;
     }
-    if (this.motorMv === 0) return problem('no_power', 'The motors have no power.', 'Release the red button and check the plug.');
+    if (this.motorMv === 0) return problem('no_power', 'The motors have no power.', 'Unplug the machine and check the MOTORS fuse.');
     return null;
   }
 
@@ -341,7 +341,7 @@ export class Machine {
       armed_ms_left: Math.max(0, this.armedUntil - Date.now()),
       square_known: true,
       blocked: this.blocked(),
-      stop_test_due: this.stopTestDue,
+      switch_test_due: this.switchTestDue,
       notice: this.notice,
     };
   }
@@ -414,6 +414,10 @@ export class Machine {
   private press(pressed: boolean): void {
     if (pressed) {
       if (this.startDownAt > 0) return;
+      if (this.active) {
+        this.stop('start_pressed');
+        return;
+      }
       this.startDownAt = Date.now();
       const at = this.startDownAt;
       this.later(Number(this.settings.values['button.hold_ms']), () => {
@@ -948,8 +952,9 @@ export class Machine {
     const now = CUTOFFS[at];
     if (!now || !now.seen({ loop: this.loop, mv: this.motorMv })) return;
     this.sessionData++;
+    if (now.label === 'Lever closes it') this.switchTestDue = false;
     const checks = s.checks.map((c, i) => (i === at ? { ...c, passed: true } : c));
-    if (this.sessionData === CUTOFFS.length) this.finish('cutoffs', 'All four seen');
+    if (this.sessionData === CUTOFFS.length) this.finish('cutoffs', 'All three seen');
     else this.showSession({ ...s, checks, progress: this.sessionData / CUTOFFS.length, prompt: CUTOFFS[this.sessionData]!.prompt });
   }
 
@@ -996,9 +1001,6 @@ export class Machine {
         break;
       case 'heat':
         this.mockState = { ...m, heat_tripped: action.tripped };
-        break;
-      case 'stop_button':
-        this.mockState = { ...m, stop_pressed: action.pressed };
         break;
       case 'power':
         this.mockState = { ...m, power_on: action.on };
@@ -1048,7 +1050,6 @@ export class Machine {
     } else if (this.loop && wasPowered && this.motorMv === 0) {
       this.stop('power_lost');
     }
-    if (!wasPowered && this.motorMv > 0 && action.kind === 'stop_button') this.stopTestDue = false;
     this.mockChanged();
   }
 
@@ -1101,7 +1102,7 @@ export class Machine {
     this.cancelWaiting();
     this.session = null;
     this.mockState = {
-      ...this.mockState, lid_closed: true, lever_closed: true, heat_tripped: false, stop_pressed: false, power_on: true,
+      ...this.mockState, lid_closed: true, lever_closed: true, heat_tripped: false, power_on: true,
       cube: randomCube(), faults: [],
     };
     this.hold(pick(WAYS));
@@ -1124,15 +1125,15 @@ export class Machine {
         this.open();
         this.mockState = { ...this.mockState, cube: null, faults: [] };
         this.steps = this.steps.map((s) => ({ ...s, done_at: null, result: null }));
-        this.stopTestDue = true;
+        this.switchTestDue = true;
         this.forgetCube();
         this.mockChanged();
         break;
       case 'interrupted':
         this.demo({ after: 2600, action: { kind: 'lid', closed: false } });
         break;
-      case 'red_button':
-        this.demo({ after: 2600, action: { kind: 'stop_button', pressed: true } });
+      case 'motor_fuse':
+        this.demo({ after: 2600, action: { kind: 'fault', fault: { kind: 'motor_fuse' }, on: true } });
         break;
       case 'misread':
         this.demo();
@@ -1204,6 +1205,4 @@ const CUTOFFS: { label: string; prompt: string; seen: (now: { loop: boolean; mv:
   { label: 'Lever closes it', prompt: 'Push the lever back in.', seen: (n) => n.loop },
   { label: 'Heat plug opens the loop', prompt: 'Unplug the heat switch.', seen: (n) => !n.loop },
   { label: 'Heat plug closes it', prompt: 'Plug the heat switch back in.', seen: (n) => n.loop },
-  { label: 'Red button cuts the motor voltage', prompt: 'Press the red button.', seen: (n) => n.mv < 19_500 },
-  { label: 'Voltage returns', prompt: 'Release the red button.', seen: (n) => n.mv > 22_000 },
 ];

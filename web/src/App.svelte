@@ -38,7 +38,7 @@
   <Bar />
   {#if lost}
     <div class="lost" role="alert">
-      <p><strong>No connection to the machine.</strong> It may still be moving. Use the red button if you need to stop it. Trying to connect again.</p>
+      <p><strong>No connection to the machine.</strong> It may still be moving. If you need to stop it, press Start on the machine or lift the lid. Trying to connect again.</p>
     </div>
   {/if}
 

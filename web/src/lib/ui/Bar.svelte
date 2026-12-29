@@ -47,7 +47,7 @@
     {/if}
 
     <div class="stopping">
-      <p class="aside" id="stop-note">Not an emergency stop. <br />Use the red button.</p>
+      <p class="aside" id="stop-note">Not an emergency stop. <br />The lid cuts the power.</p>
       <button class="stop" onclick={stop} aria-describedby="stop-note" aria-keyshortcuts="Escape">{sent ? 'STOPPING' : 'STOP'}</button>
     </div>
   </div>

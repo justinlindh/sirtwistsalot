@@ -292,13 +292,13 @@ impl Rig {
         });
     }
 
-    /// Presses the red button, or turns it so that it pops out.
-    pub fn red_button(&self, pressed: bool) {
-        if pressed {
+    /// Blows the MOTORS fuse, or puts in a new one.
+    pub fn motor_fuse(&self, blown: bool) {
+        if blown {
             self.stop(StopReason::PowerLost);
         }
         self.status(|s| {
-            s.inputs.motor_mv = if pressed { 0 } else { 24_000 };
+            s.inputs.motor_mv = if blown { 0 } else { 24_000 };
             s.armed_ms_left = 0;
             s.safety = SafetyState::Stopped { reason: StopReason::PowerLost, needs_lid: true };
         });

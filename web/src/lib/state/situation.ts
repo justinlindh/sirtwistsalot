@@ -19,7 +19,7 @@ export function situation(state: State | null): string {
     waiting !== null,
     calibration.active?.step,
     mock && [
-      mock.lid_closed, mock.lever_closed, mock.heat_tripped, mock.stop_pressed, mock.power_on,
+      mock.lid_closed, mock.lever_closed, mock.heat_tripped, mock.power_on,
       mock.tips, mock.cube !== null, mock.up, mock.front,
     ],
   ]);

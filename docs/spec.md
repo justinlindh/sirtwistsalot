@@ -173,7 +173,7 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | # | Requirement |
 |---|---|
 | S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then Start must be seen released, then pressed, and it acts when released again |
-| S2 | A stop is the loop opening, a driver fault, or the motor voltage falling below 19.5 V. On a stop, motors go off, every queued turn is forgotten, and a new press of Start is needed. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
+| S2 | A stop is the loop opening, a driver fault, the motor voltage falling below 19.5 V, or Start being pressed while the ring is white or blinks white. On a stop, motors go off, every queued turn is forgotten, and a new press of Start is needed. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
 | S3 | If the loop has been open for 5 s and the motor voltage is still above 19.5 V, the motor switch is stuck. Show red and refuse to start until power is removed |
 | S4 | Each motor's square position is a saved electrical phase plus a count of odd quarter turns. An odd count moves square by half a cycle |
 | S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
@@ -192,7 +192,8 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | Hold until the ring turns purple, 1 to 5 s | Scramble |
 | Longer than 5 s | Nothing, since the button may be stuck |
 
-- It acts on release. Presses while the cube is turning are ignored.
+- It acts on release, except for a stop.
+- **While the ring is white, or blinks white, a press stops the machine.** The motors go off as soon as the contact has been closed for 15 ms, which keeps a spike on the wire from ending a run. That press starts nothing when it's released. The Pico does this without the Pi.
 - The Pico debounces and times the press, and reports which kind it was. The Pi chooses the turns. The two time limits are settings (`button.hold_ms`, `button.stuck_ms`).
 - If a web action is waiting, a tap runs that action. A hold cancels it and scrambles.
 
@@ -206,9 +207,18 @@ Someone could press a web button while another person's hands are in the machine
 - When not armed, a web action waits for the button. The page says "Press Start on the machine" and the ring blinks blue. It gives up after 30 s.
 - `safety.arm_minutes = 0` means every run needs a press.
 
-The web **Stop** is a convenience and is labeled that way. It is no substitute for the red button, and the page says so next to it.
+### 5.4 Ways to stop
 
-### 5.4 Ring
+| | Cuts the motors' power | Works if the software hangs |
+|---|---|---|
+| Lifting the lid, or swinging the lever | Yes, in hardware | Yes |
+| The power switch at the back | Yes, everything | Yes |
+| Pressing Start during a run | No, the Pico switches the drivers off | Only without the Pi |
+| **Stop** on the web page or the touchscreen | No, the Pico switches the drivers off | No |
+
+There is no emergency stop button. A run is over about as fast as anyone could reach one, and the lid and the lever cut the power by themselves. So the two of them need a test on each day of use, and each **Stop** says next to it that it's no emergency stop.
+
+### 5.5 Ring
 
 | Ring | Meaning |
 |---|---|
@@ -225,7 +235,7 @@ After a scramble, or any goal other than solved, the ring goes back to blue.
 
 The web page uses the same colors for the same states.
 
-### 5.5 Where this differs from the build guide
+### 5.6 Where this differs from the build guide
 
 - **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving.
 - **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
@@ -315,7 +325,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 
 | Step | What it does |
 |---|---|
-| 1. Cutoffs | Walks through lid, lever, heat plug and stop button with no cube, and confirms each one from the Pico's inputs |
+| 1. Cutoffs | Walks through lid, lever and heat plug, and sees to it that each one alone cuts the motor voltage. Later on, the heat plug is only tested on request |
 | 2. Directions | Turns each motor slowly, asks which way it went, and stores a flip if needed |
 | 3. Square | With a cube inside, brings each motor to square from both sides. Then turns each face slowly by a quarter and back, and measures the overshoot from when the face starts to move, and the return that leaves the tip square in the end. If the cameras can't measure that, offers the usual values |
 | 4. Cameras | Sets focus, and lets the user drag the corners of each face over the picture |
@@ -326,7 +336,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so choosing the other tips switches to what was saved for them.
 - Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The page says to do it again afterwards.
 - After choosing other tips, nothing runs until the machine has been opened and closed. The page says which tips to fit and which cube to load: one with robot caps for claws, and an ordinary one for corner tips.
-- The stop button needs a test on each day of use. The page shows a reminder until it sees the motor voltage fall and return.
+- The lid and the lever need a test on each day of use. The page shows a reminder until the Cutoffs step has seen both. Changing a cube doesn't count, since they share one wire and only that step knows which of them was opened.
 
 ### 6.7 History
 
@@ -529,18 +539,18 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 ```
 ┌─ MOCK MACHINE ───────────────────────────────────────────────────────┐
 │ Lid [open|closed]   Lever [out|in]   Heat [ok|tripped]  (START)      │
-│ Red button [released|pressed]    Power [on|off]    Ring ●            │
+│ Power [on|off]    Ring ●                                             │
 │ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
 │ Load it  Up [any ▼]  Front [any ▼]     Tips [claw|corner]            │
-│ Faults  [Stall Right] [Trip driver] [Stick motor switch]             │
-│         [Unplug top camera] [Dim lights] [Misread sticker]           │
-│         [Freeze Pi link] [Cut power now]                             │
+│ Faults  [Stall Right] [Trip driver] [Blow MOTORS fuse]               │
+│         [Stick motor switch] [Unplug top camera] [Dim lights]        │
+│         [Misread sticker] [Freeze Pi link] [Cut power now]           │
 │ Scenario [First power-up ▼] [Play]                                   │
 │ Touchscreen [Plug in]   (its picture)                                │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-- START works like the real one: click to tap, press and hold to scramble.
+- START works like the real one: click to tap, press and hold to scramble, and press during a run to stop.
 - A **MOCK** badge is always visible in the top bar.
 - A cube goes in any way round. What isn't chosen is picked at random.
 - The tips can be swapped only while the lid and lever are open and there is no cube inside.
@@ -619,7 +629,7 @@ Rules for all packages:
 
 ## 13. Touchscreen
 
-A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It is a small computer with its own program, because both of the Pi's display sockets are taken by cameras. The build guide is the authority on its wiring.
+A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilts up to 30° on a friction hinge. It is a small computer with its own program, because both of the Pi's display sockets are taken by cameras. The build guide is the authority on its wiring.
 
 ### 13.1 Rules
 

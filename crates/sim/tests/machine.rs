@@ -166,7 +166,8 @@ async fn every_scenario_ends_as_it_says() {
         ("first_power_up", 0, None, SafetyState::Open, false),
         ("solve_again", 3, None, SafetyState::Armed, true),
         ("lid_opened", 0, Some(StopReason::LoopOpened), SafetyState::Ready, false),
-        ("red_button", 0, Some(StopReason::PowerLost), SafetyState::Ready, false),
+        ("start_stops", 0, Some(StopReason::StartPressed), SafetyState::Armed, false),
+        ("motor_fuse", 0, Some(StopReason::PowerLost), SafetyState::Ready, false),
         ("switch_stuck", 0, None, SafetyState::Open, true),
         ("driver_fault", 0, Some(StopReason::DriverFault), SafetyState::Ready, false),
         ("link_frozen", 0, None, stopped(StopReason::LinkLost, false), true),
@@ -178,7 +179,7 @@ async fn every_scenario_ends_as_it_says() {
         assert_eq!(mock.stop_reason(), reason, "{id}");
         assert_eq!((mock.safety(), mock.square_known()), (safety, known), "{id}");
     }
-    assert_eq!(MockMachine::scenarios().len(), 10);
+    assert_eq!(MockMachine::scenarios().len(), 11);
 }
 
 #[tokio::test(start_paused = true)]
@@ -226,10 +227,9 @@ async fn every_control_changes_the_world() {
 
     act(MockAction::Fault { fault: MockFault::DimLights, on: true });
     act(MockAction::Fault { fault: MockFault::DimLights, on: true });
-    act(MockAction::StopButton { pressed: true });
     let state = machine.state().borrow().clone();
     assert_eq!(state.faults, [MockFault::DimLights]);
-    assert!(state.stop_pressed && state.lid_closed);
+    assert!(state.lid_closed);
     act(MockAction::Fault { fault: MockFault::DimLights, on: false });
     assert!(world.lock().faults.is_empty());
 

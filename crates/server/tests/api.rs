@@ -128,7 +128,6 @@ impl Site {
             lid_closed: false,
             lever_closed: false,
             heat_tripped: false,
-            stop_pressed: false,
             power_on: true,
             cube: None,
             up: twist_api::Face::U,

@@ -66,7 +66,7 @@ async fn steps_open_one_after_the_other() {
 #[tokio::test(start_paused = true)]
 async fn cutoffs_follow_the_users_hands() {
     let b = Bench::open(MemoryStore::default()).await;
-    assert!(b.machine.snapshot().machine.stop_test_due);
+    assert!(b.machine.snapshot().machine.switch_test_due);
     b.machine.calibrate(Cutoffs).await.unwrap();
     wait(100).await;
     b.rig.close();
@@ -79,19 +79,19 @@ async fn cutoffs_follow_the_users_hands() {
         wait(100).await;
         b.rig.close();
         wait(100).await;
-        assert_eq!(session(&b).checks.iter().filter(|c| c.passed == Some(true)).count(), part + 1);
+        // The last one ends the step.
+        if part < 2 {
+            assert_eq!(session(&b).checks.iter().filter(|c| c.passed == Some(true)).count(), part + 1);
+        }
+        assert_eq!(b.machine.snapshot().machine.switch_test_due, part < 1);
     }
-    b.rig.red_button(true);
-    wait(100).await;
-    b.rig.red_button(false);
-    wait(100).await;
     assert_eq!(done(&b), [Cutoffs]);
     assert!(b.machine.snapshot().calibration.active.is_none());
-    // The red button has now been tested today, but not tomorrow.
-    assert!(!b.machine.snapshot().machine.stop_test_due);
+    // The switches have now been tested today, but not tomorrow.
+    assert!(!b.machine.snapshot().machine.switch_test_due);
     b.rig.pass_days(1);
     wait(100).await;
-    assert!(b.machine.snapshot().machine.stop_test_due);
+    assert!(b.machine.snapshot().machine.switch_test_due);
     b.machine.flush().await;
     assert!(b.store.memory().calibration.as_ref().unwrap().is_done(Cutoffs, Tips::Claw));
 }
@@ -346,19 +346,46 @@ async fn each_set_of_tips_keeps_its_steps() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_daily_test_needs_the_red_button_and_not_the_lid() {
+async fn the_daily_test_is_the_lid_and_the_lever() {
     let b = Bench::ready(Cube::solved()).await;
-    b.rig.open();
-    wait(60).await;
-    b.rig.close();
-    wait(60).await;
-    assert!(b.machine.snapshot().machine.stop_test_due);
-    b.rig.red_button(true);
-    wait(60).await;
-    assert!(b.machine.snapshot().machine.stop_test_due);
-    b.rig.red_button(false);
-    wait(60).await;
-    assert!(!b.machine.snapshot().machine.stop_test_due);
+    let due = || b.machine.snapshot().machine.switch_test_due;
+    let open_and_close = async || {
+        b.rig.open();
+        wait(100).await;
+        b.rig.close();
+        wait(100).await;
+    };
+    // Changing a cube shows nothing, since nobody knows which of the two opened the loop.
+    open_and_close().await;
+    assert!(due());
+
+    b.machine.calibrate(Cutoffs).await.unwrap();
+    wait(100).await;
+    assert!(session(&b).prompt.starts_with("Open the lid"));
+    open_and_close().await;
+    assert!(session(&b).prompt.starts_with("Pull the lever"));
+    assert!(due());
+    open_and_close().await;
+    assert!(!due());
+
+    // The heat switch only on request.
+    assert_eq!(session(&b).choices.iter().map(|c| &*c.value).collect::<Vec<_>>(), ["done", "heat"]);
+    let choose =
+        |value: &str| b.machine.calibration_input(Cutoffs, CalibrationInput::Choose { value: value.into() });
+    choose("heat").await.unwrap();
+    wait(100).await;
+    assert!(session(&b).prompt.starts_with("Pull out the plug"));
+    open_and_close().await;
+    assert!(result(&b, Cutoffs).contains("All three"));
+
+    b.machine.calibrate(Cutoffs).await.unwrap();
+    wait(100).await;
+    open_and_close().await;
+    open_and_close().await;
+    choose("done").await.unwrap();
+    wait(100).await;
+    assert!(result(&b, Cutoffs).contains("lid and the lever"));
+    assert_eq!(done(&b), STEPS);
 }
 
 #[tokio::test(start_paused = true)]
