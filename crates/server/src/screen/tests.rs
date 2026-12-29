@@ -14,7 +14,7 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::prelude::*;
 use twist_api::{Action, Event, MockAction, Outcome, Ring, RunSummary, ScreenInfo, StopReason, Tips};
 use twist_cube::{Cube, Face};
-use twist_machine::brains::{Planner, RealReader};
+use twist_machine::brains::{Planner, RealReader, Seen};
 use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
 use twist_machine::orientation::Orientation;
 use twist_machine::store::Store;
@@ -546,14 +546,13 @@ async fn the_cube_is_shown_in_its_real_colors() {
 #[tokio::test(start_paused = true)]
 async fn a_notice_shows_while_the_machine_is_ready() {
     let b = Bench::armed("R").await;
-    b.rig.truth().oddness = 9;
+    b.rig.truth().loading = Seen::SameCaps;
     let mut s = b.screen().await;
-    b.solve(async {}).await;
     b.rig.open();
     s.mode(Mode::Blocked).await;
     b.rig.close();
     let view = s.mode(Mode::Ready).await;
-    assert!(view.detail.starts_with("The colors of this cube"), "{view:?}");
+    assert!(view.detail.starts_with("Make sure that white is on top"), "{view:?}");
 }
 
 #[tokio::test(start_paused = true)]

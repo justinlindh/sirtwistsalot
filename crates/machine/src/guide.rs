@@ -18,7 +18,7 @@ use crate::brains::Seen;
 use crate::calibration::{name, quad_is_sound};
 use crate::owner::{Halt, Owner, POWER_OFF_MV, POWER_ON_MV};
 use crate::problem::{self, problem, side};
-use crate::settings::Pace;
+use crate::settings::{Pace, accel_share};
 use crate::square::{Verdict, judge};
 
 /// A step that nobody goes on with ends by itself, so that the machine can be used again.
@@ -50,7 +50,7 @@ fn sharpness(picture: &Picture) -> f64 {
 
 /// The acceleration that goes with a top speed, along the line of the built-in profiles.
 fn accel_for(speed: f32) -> f32 {
-    8000.0 * (speed / 720.0).powf(1.8)
+    8000.0 * accel_share(speed / 720.0)
 }
 
 impl Owner {
@@ -334,7 +334,7 @@ impl Owner {
             self.measure_slack(tips).await?
         } else {
             let usual = self.try_usual_slack().await?;
-            format!("{usual} Do this step again after the Cameras and Colors steps to measure it.")
+            format!("{usual} The machine measures it by itself if they don't fit.")
         };
         self.passed(Face::MOTORS.len());
         Ok(format!("All six are square. {slack}"))
@@ -442,7 +442,6 @@ impl Owner {
             return Err(unsolved());
         }
         self.calibration.vision = learned;
-        self.odd_colors = false;
         if let Some((way, cube)) = seen.filter(|_| self.loop_closed()) {
             self.seen_loaded(way);
             self.set_cube(Some(cube));
@@ -496,7 +495,7 @@ impl Owner {
                     break;
                 }
                 // It showed what the limit is, so what was good before still counts.
-                Err(Halt::Failed(p)) if good.is_some() && matches!(&*p.code, "jam" | "tip_not_square") => {
+                Err(Halt::Failed(p)) if good.is_some() && p.code == "jam" => {
                     self.note(LogLevel::Warn, p.message);
                     break;
                 }

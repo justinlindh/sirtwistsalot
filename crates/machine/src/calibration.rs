@@ -7,6 +7,7 @@ use twist_api::{CalibrationStatus, CalibrationStep, Problem};
 use twist_types::{Face, Tips};
 use twist_vision::{Calibration as Vision, Quad};
 
+use crate::drift::{Drift, Easing};
 use crate::problem::problem;
 
 pub const STEPS: [CalibrationStep; 6] = [
@@ -46,6 +47,23 @@ impl Slack {
             Tips::Corner => Slack { overshoot_deg: 8.0, return_deg: 13.0 },
         }
     }
+
+    /// With 4° more play than drawn, and the return a finger's width longer. A face that needs more than this
+    /// has a cracked finger or a worn cap, and no other numbers can make up for that.
+    pub const fn most(tips: Tips) -> Self {
+        match tips {
+            Tips::Claw => Slack { overshoot_deg: 5.5, return_deg: 7.5 },
+            Tips::Corner => Slack { overshoot_deg: 10.0, return_deg: 18.0 },
+        }
+    }
+
+    pub fn within_reason(self, tips: Tips) -> Self {
+        let most = Slack::most(tips);
+        Slack {
+            overshoot_deg: self.overshoot_deg.clamp(0.0, most.overshoot_deg),
+            return_deg: self.return_deg.clamp(0.0, most.return_deg),
+        }
+    }
 }
 
 /// What belongs to one set of tips. The other set keeps its own while it isn't fitted.
@@ -60,6 +78,15 @@ pub struct TipSet {
     pub profile: Option<String>,
     /// Runs in a row without a problem. A new set starts from zero.
     pub good_runs: u32,
+    /// Whether a ring carries the tips along with their hubs, once that has been measured.
+    pub carried: Option<bool>,
+    /// The highest speed of a good run so far, in degrees per second.
+    pub good_speed: f32,
+    pub drift: Drift,
+    /// An overshoot and a return that were typed into a speed profile and didn't fit.
+    pub misfit: Option<Slack>,
+    /// Set while the chosen speed is too much.
+    pub easing: Option<Easing>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -222,7 +249,10 @@ impl CalibrationData {
             CalibrationStep::Square => {
                 let set = self.set_mut(tips);
                 (set.speed, set.good_runs) = (None, 0);
+                set.good_speed = 0.0;
+                (set.drift, set.easing, set.misfit) = (Drift::default(), None, None);
             }
+            CalibrationStep::Speed => self.set_mut(tips).easing = None,
             CalibrationStep::Cameras => drop(self.done.remove(&CalibrationStep::Colors)),
             _ => {}
         }

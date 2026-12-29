@@ -462,7 +462,7 @@ pub fn edit(current: &Settings, new: Settings, calibration: &CalibrationData) ->
     } else if !usable {
         return Err(invalid(
             format!("The profile “{selected}” is too fast for corner tips."),
-            format!("Choose “{CORNER_TIPS}”, or do the Speed step on the Calibrate page."),
+            format!("Choose “{CORNER_TIPS}”."),
         ));
     } else if chosen_now && !calibration.may_run(tips) && selected != FIRST_RUN {
         return Err(problem(
@@ -532,8 +532,12 @@ pub struct Tuning {
     pub usual_orientation: Orientation,
     pub tips: Tips,
     pub arm_minutes: u32,
-    /// The one in use, within the limits of the fitted tips.
+    /// The one in use, within the limits of the fitted tips, and slower if its own speed was too much.
     pub profile: Profile,
+    /// The speed that was chosen.
+    pub full_speed: f32,
+    /// The profile brings its own overshoot and return, instead of the measured ones.
+    pub own_slack: bool,
     pub pair_opposite: bool,
     pub microsteps: u8,
     pub budget: Duration,
@@ -565,8 +569,16 @@ impl Tuning {
             .unwrap_or_else(|| built_in_profiles().swap_remove(0));
         profile.speed = profile.speed.min(limits.speed);
         profile.accel = profile.accel.min(limits.accel);
-        if profile.overshoot_deg <= 0.0 && profile.return_deg <= 0.0 {
-            let slack = calibration.set(tips).slack.unwrap_or(Slack::usual(tips));
+        let full_speed = profile.speed;
+        let set = calibration.set(tips);
+        if let Some(easing) = set.easing.filter(|e| e.limit < full_speed) {
+            profile.speed = easing.limit;
+            profile.accel = (profile.accel * accel_share(easing.limit / full_speed)).max(200.0);
+        }
+        let own = Slack { overshoot_deg: profile.overshoot_deg, return_deg: profile.return_deg };
+        let own_slack = (own.overshoot_deg > 0.0 || own.return_deg > 0.0) && set.misfit != Some(own);
+        if !own_slack {
+            let slack = set.slack.unwrap_or(Slack::usual(tips));
             (profile.overshoot_deg, profile.return_deg) = (slack.overshoot_deg, slack.return_deg);
         }
         Tuning {
@@ -574,6 +586,8 @@ impl Tuning {
             tips,
             arm_minutes: number("safety.arm_minutes") as u32,
             profile,
+            full_speed,
+            own_slack,
             pair_opposite: flag("motion.pair_opposite") && limits.pairs,
             microsteps: text("motion.microsteps").parse().unwrap_or(8),
             budget: Duration::from_millis(number("solver.budget_ms") as u64),
@@ -609,6 +623,11 @@ impl Tuning {
             stuck_ms: self.stuck_ms,
         }
     }
+}
+
+/// How much of the acceleration goes with this share of a top speed, along the line of the built-in profiles.
+pub fn accel_share(speed_share: f32) -> f32 {
+    speed_share.powf(1.8)
 }
 
 /// How a run turns the faces.

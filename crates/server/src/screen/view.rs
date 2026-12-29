@@ -201,7 +201,8 @@ fn short_title(p: &Problem) -> Option<&'static str> {
         "no_cube" => "No cube inside",
         "swap_tips" => "Swap the tips",
         "jam" => "A face jammed",
-        "tip_not_square" => "A tip isn't square",
+        "loose_tip" => "A tip is loose",
+        "motor_slips" => "A motor keeps slipping",
         "square_not_found" | "square_unknown" => "The tips aren't square",
         "not_armed" | "not_ready" => "Not ready to move",
         "refused" => "The motor controller refused",
@@ -246,7 +247,6 @@ mod tests {
         );
         let other = p::problem("some_notice", "Something is odd. It still works.", "Look at it.");
         assert_eq!(about(&other), "Something is odd. It still works.");
-        assert!(about(&p::odd_colors()).starts_with("The colors of this cube"));
     }
 
     #[test]
@@ -271,7 +271,8 @@ mod tests {
             p::swap_tips(Tips::Corner),
             p::jam(Face::F),
             p::look_inside(),
-            p::tip_in_the_way(Face::U, 3.2),
+            p::loose_tip(Face::U),
+            p::motor_slips(Face::U),
             p::wait_for_start(),
             p::stopped_by_user(),
             p::unreadable(Unreadable::TooDark, 0),

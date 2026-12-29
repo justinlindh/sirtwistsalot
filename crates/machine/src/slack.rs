@@ -16,6 +16,11 @@ const LOOK_EVERY: f32 = 1.0;
 const TRY: f32 = 2.0;
 /// Each degree of return moves the tip by a degree, or not at all.
 const LEAST_SLOPE: f32 = 0.3;
+/// Other returns to try, compared with the one in use. A tip may stay where it is until the return is long or
+/// short enough.
+const OTHERS: [f32; 4] = [2.0, -2.0, 4.0, -4.0];
+/// A tip that moved by this much did so because of the return.
+const FOLLOWED: f32 = 0.6;
 /// A return never needs to be this much longer than the overshoot.
 const MOST_MORE: f32 = 12.0;
 
@@ -44,9 +49,64 @@ impl Owner {
         Ok(past_square(angles.faces[i]).zip(past_square(angles.tips[i])))
     }
 
-    /// Finds the overshoot and the return of one face. Begins and ends with everything square. `None` if
-    /// the cameras can't measure the face.
-    async fn slack_of(&mut self, face: Face, tips: Tips) -> Result<Option<Slack>, Halt> {
+    /// Leaves a face and its tip as a turn would, both ways, but without turning it on, so nothing can be in
+    /// its way. Says how far they stand past square on average. `None` if the cameras can't measure the face.
+    async fn as_after_turns(&mut self, face: Face, slack: Slack) -> Result<Option<(f32, f32)>, Halt> {
+        let past = self.microsteps(slack.overshoot_deg);
+        let back = self.microsteps(slack.return_deg).max(past);
+        let from = self.run_up().max(past);
+        let (mut late, mut tip) = (0.0, 0.0);
+        for way in [1, -1] {
+            for part in [-from, from + past, -back, back - past] {
+                self.jog(face, way * part).await?;
+            }
+            let angles = self.angles_now().await?;
+            let i = face.motor();
+            let Some((f, t)) = angles.faces[i].zip(angles.tips[i]) else { return Ok(None) };
+            late += f * way as f32 / 2.0;
+            tip += t * way as f32 / 2.0;
+        }
+        Ok(Some((late, tip)))
+    }
+
+    /// Finds the overshoot and the return that fit a face whose motor stands square, near the ones in use. Also
+    /// says whether a ring carries the tip, if that shows. `None` if nothing fits, or the cameras can't
+    /// measure the face.
+    pub async fn slack_here(&mut self, face: Face) -> Result<Option<(Slack, Option<bool>)>, Halt> {
+        let tips = self.tips();
+        let mut now = self.tuning().pace().slack.within_reason(tips);
+        now.return_deg = now.return_deg.max(now.overshoot_deg);
+        let Some((late, tip)) = self.as_after_turns(face, now).await? else { return Ok(None) };
+        let mut found = Slack { overshoot_deg: now.overshoot_deg - late, ..now };
+        let mut carried = None;
+        if tip.abs() > TIP_LIMIT / 2.0 {
+            for more in OTHERS {
+                let other = Slack { return_deg: now.return_deg + more, ..now }.within_reason(tips);
+                if other.return_deg < now.overshoot_deg || other.return_deg == now.return_deg {
+                    continue;
+                }
+                let Some((_, moved)) = self.as_after_turns(face, other).await? else { return Ok(None) };
+                if (moved - tip).abs() > FOLLOWED {
+                    // Each degree of return now moves the tip by one, one way or the other.
+                    let way = ((moved - tip) * more).signum();
+                    carried = Some(way > 0.0);
+                    found.return_deg = other.return_deg - moved * way;
+                    break;
+                }
+            }
+        }
+        if carried == Some(false) {
+            // Without a ring, only what the return has more than the overshoot counts.
+            found.return_deg -= late;
+        }
+        let found = found.within_reason(tips);
+        let Some((late, tip)) = self.as_after_turns(face, found).await? else { return Ok(None) };
+        Ok((late.abs() <= FACE_FINE && tip.abs() <= TIP_LIMIT).then_some((found, carried)))
+    }
+
+    /// Finds the overshoot and the return of one face, and whether a ring carries its tip, if that shows.
+    /// Begins and ends with everything square. `None` if the cameras can't measure the face.
+    async fn slack_of(&mut self, face: Face, tips: Tips) -> Result<Option<(Slack, Option<bool>)>, Halt> {
         let i = face.motor();
         let step = self.microsteps(LOOK_EVERY).max(1);
         let most = self.microsteps(Slack::MOST);
@@ -94,7 +154,7 @@ impl Owner {
                 return Ok(None);
             }
         }
-        Ok(Some(found))
+        Ok(Some((found, (slope.abs() > LEAST_SLOPE).then_some(slope > 0.0))))
     }
 
     /// Turns one face slowly by a quarter and back, with the slack that is in use.
@@ -120,12 +180,15 @@ impl Owner {
     /// slack if the cameras can. Returns what to say about it.
     pub async fn measure_slack(&mut self, tips: Tips) -> Result<String, Halt> {
         loop {
-            let mut found = Vec::new();
+            let (mut found, mut carried) = (Vec::new(), None);
             for face in Face::MOTORS {
                 self.arm("Press Start on the machine to go on.").await?;
                 self.say(format!("Measuring the slack of the {} face.", problem::side(face)), Vec::new());
                 match self.slack_of(face, tips).await? {
-                    Some(slack) => found.push(slack),
+                    Some((slack, ring)) => {
+                        found.push(slack);
+                        carried = carried.or(ring);
+                    }
                     None => break,
                 }
             }
@@ -137,7 +200,8 @@ impl Owner {
                     overshoot_deg: tenth(median(over)),
                     return_deg: tenth(median(found.iter().map(|s| s.return_deg).collect())),
                 };
-                self.calibration.set_mut(tips).slack = Some(slack);
+                let set = self.calibration.set_mut(tips);
+                (set.slack, set.carried) = (Some(slack), carried);
                 return Ok(format!(
                     "Overshoot {:.1}°, from {least:.1}° to {most:.1}° on the six faces. Return {:.1}°.",
                     slack.overshoot_deg, slack.return_deg

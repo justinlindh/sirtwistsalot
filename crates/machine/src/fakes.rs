@@ -94,8 +94,6 @@ pub struct Truth {
     pub light_log: Vec<bool>,
     /// The cameras can measure how the faces stand.
     pub shows_faces: bool,
-    /// How far this cube's colors are from the learned ones, in hundredths.
-    pub oddness: u8,
     /// Stickers that can't be made out, for the coming readings.
     pub unclear: VecDeque<Vec<usize>>,
     pub troubles: VecDeque<Trouble>,
@@ -187,7 +185,6 @@ impl Default for Rig {
             lit: false,
             light_log: Vec::new(),
             shows_faces: true,
-            oddness: 1,
             unclear: VecDeque::new(),
             troubles: VecDeque::new(),
             slips_above: f32::MAX,
@@ -482,8 +479,6 @@ impl MotionLink for Rig {
 // Pictures: light, loading, the colors up and in front, six tips and six faces as hundredths of a
 // degree, then 54 stickers by their own color.
 
-/// In the spare bytes at the end.
-const ODDNESS: usize = STICKERS + 54;
 const TIPS: usize = 4;
 const FACES: usize = TIPS + 12;
 const STICKERS: usize = FACES + 12;
@@ -521,7 +516,6 @@ impl CameraSource for Rig {
         let mut bytes = vec![0u8; CODED];
         if t.lit {
             bytes[0] = 1;
-            bytes[ODDNESS] = t.oddness;
             let way = t.way.to_api();
             (bytes[2], bytes[3]) = (way.up.index() as u8, way.front.index() as u8);
             bytes[1] = match t.loading {
@@ -605,8 +599,7 @@ impl Reader for FakeReader {
             .map(|i| Sticker {
                 color: color(i),
                 rgb: [0.5; 3],
-                // How far the colors are from the learned ones.
-                distances: [f32::from(bytes[ODDNESS]) / 100.0; 6],
+                distances: [0.01; 6],
                 confidence: if color(i).is_some() { 0.95 } else { min_confidence / 2.0 },
                 hidden: false,
                 outline: [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1]],
@@ -630,6 +623,13 @@ impl Reader for FakeReader {
     fn angles(&self, frames: &ReadingFrames, _: &Calibration) -> Angles {
         let bytes = &frames.top.long.rgb;
         Angles { tips: angles_at(bytes, TIPS), faces: angles_at(bytes, FACES) }
+    }
+
+    /// Counts its calls in the light of the first sticker.
+    fn follow_colors(&self, _: &ReadingFrames, old: &Calibration, _: &Cube) -> Calibration {
+        let mut new = old.clone();
+        new.references[0][0] += 0.001;
+        new
     }
 
     fn learn_colors(&self, frames: &ReadingFrames, old: &Calibration) -> Result<Calibration, Unreadable> {
@@ -754,6 +754,7 @@ impl MemoryStore {
             data.finish(step, tips, 1, "Done.".into());
         }
         data.set_mut(tips).good_runs = PROVEN;
+        data.set_mut(tips).good_speed = f32::MAX;
         // Without slack, turns end exactly square.
         data.set_mut(tips).slack = Some(Slack { overshoot_deg: 0.0, return_deg: 0.0 });
         let mut settings = crate::settings::defaults();
