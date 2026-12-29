@@ -81,6 +81,7 @@ A mock mode runs all of it with no hardware. A simulated Pico runs the real safe
 |---|---|
 | [`docs/spec.md`](docs/spec.md) | What everything does, and why |
 | [`docs/ideas.md`](docs/ideas.md) | What it could do next |
+| [`docs/touchscreen-spec.md`](docs/touchscreen-spec.md) | The touchscreen's new menu, famous solves and races, being built. [`docs/mockups/touchscreen.html`](docs/mockups/touchscreen.html) shows them |
 | [`crates/`](crates) | Cube, solver, vision, safety, motion, mock machine and server |
 | [`web/`](web) | The web page |
 | [`screen/`](screen) | The touchscreen |

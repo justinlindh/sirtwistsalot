@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Touchscreen mock-up</title>
+<meta name="claude:search" content="A clickable mock-up of a cube machine's touchscreen, with a map that shows how many taps each page is from Home. You can browse a library of about 60 made-up famous Rubik's cube solves by records, players, competitions and years, watch them turn for turn at full speed or in slow motion, try to beat them on a timer, race the machine at your own level, hold a duel, pick practice cases, and paste a solve into a drawn phone that checks it. Dark charcoal with one orange accent. Also a menu and navigation prototype for a speedcubing robot.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap">
+<style>
+:root{--ground:#1a1917;--base:#100f0e;--raised:#262421;--pressed:#322f2b;--line:#3b3833;--edge:#7d766b;--ink:#f3eee4;--muted:#b5aea2;--hot:#f0752b;--on:#17110b;--green:#45d287;--red:#ff6a5e;--blue:#6aa5ff;--warn:#ffc247}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{color-scheme:dark;background:var(--base);color:var(--ink);font:16px/1.45 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.big,.name,.main{font-variation-settings:'wdth' 120}
+h1,h2,h3,p{margin:0}
+button,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 14px;border:1.5px solid var(--edge);border-radius:8px;background:transparent;cursor:pointer;font-weight:600;touch-action:manipulation}
+button:hover{background:var(--raised)}button:active{background:var(--pressed)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.main{background:var(--hot);border-color:var(--hot);color:var(--on);font-weight:800}.main:hover{background:#ff8a42}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--base)}
+.muted{color:var(--muted)}
+header,.layout,.phonepart{max-width:1240px;margin-inline:auto;padding-inline:16px}
+header{padding-block:26px 20px}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;font-weight:850}
+header p{color:var(--muted);margin-top:8px;max-width:74ch}
+.layout{display:grid;grid-template-columns:828px minmax(0,1fr);gap:24px;align-items:start}
+
+/* The touchscreen: 800 by 480, with nothing to tap that is smaller than a finger. */
+.device{background:#d9d4c8;border-radius:22px;padding:14px;box-shadow:inset 0 -6px 0 #b9b3a4}
+.screen{position:relative;width:800px;height:480px;background:var(--ground);border-radius:8px;overflow:hidden;display:grid;grid-template-columns:108px minmax(0,1fr);grid-template-rows:412px 46px;gap:6px 12px;padding:10px 12px 6px;font-size:21px;line-height:1.25}
+.screen button{min-height:100px;border-radius:10px;padding:8px 12px}
+.screen h2{font-size:28px;line-height:1.1;font-weight:800}
+.rail{display:grid;grid-template-rows:repeat(4,1fr);gap:4px}
+.rail button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;border-color:transparent;color:var(--muted);padding:4px;font-size:21px}
+.rail svg{width:38px;height:38px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
+.rail button.here{background:var(--pressed);color:var(--ink)}.rail button.here svg{color:var(--hot)}
+#view{display:grid;gap:10px;outline:none;height:412px}
+/* Along the bottom, on every page: what the machine has to say, and what's connected to it. */
+.strip{grid-column:1/-1;display:flex;align-items:center;gap:14px;z-index:1}.strip #toast{flex:none;max-width:78%}.strip .news{flex:1;padding-left:120px}.strip .signs{margin-left:auto}
+.screen #toast>*{display:flex;align-items:center;gap:12px;min-height:46px;height:46px;padding:0 18px;border-radius:10px;border:0;background:var(--ink);color:var(--base);font-weight:650;font-size:20px;line-height:1.1;text-align:left}.screen #toast>button{padding-left:10px}.screen #toast>button:hover{background:#ddd6c8}#toast svg{width:36px;height:36px;color:#a8430c}
+.signs{display:flex;align-items:center;gap:16px;color:var(--muted);font-size:18px;font-variant-numeric:tabular-nums}.signs span{display:flex;align-items:center;gap:7px}.signs svg,#toast svg{fill:none;stroke:currentColor;stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round;flex:none}.signs svg{width:28px;height:28px}.signs .low{color:var(--warn)}.signs .rests{opacity:.45}
+.mat.gone{opacity:.35}
+.off{color:#8f887d;border-color:#4a463f;background:var(--raised)}.off:hover{background:var(--raised)}
+.big{font-size:84px;line-height:1;font-weight:850;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.name{font-weight:800}
+small{display:block;font-size:18px;line-height:1.2;font-weight:500;color:var(--muted)}
+.main small{color:var(--on)}button[aria-pressed=true] small{color:#4c463d}
+.cube{perspective:900px;display:grid;place-items:center;height:100%}
+.world{position:relative;width:0;height:0;transform-style:preserve-3d;transform:translateY(-4px) scale(calc(var(--k,1)*var(--f,1))) rotateX(-26deg) rotateY(-34deg)}
+.bit{position:absolute;transform-style:preserve-3d;width:0;height:0}
+.bit i{position:absolute;width:50px;height:50px;left:-25px;top:-25px;background:#0b0a09;border-radius:12%;backface-visibility:hidden}
+.bit i::after{content:"";position:absolute;inset:6%;border-radius:14%;background:var(--c)}
+.unknown .bit i::after{background:#4d4842}
+
+.home{grid-template-rows:minmax(0,1fr) 114px 102px}
+.gear{display:grid;place-items:center;color:var(--muted)}.gear svg{width:44px;height:44px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}.screen .warn{border-color:var(--warn);color:var(--warn);border-width:2.5px}.status .big{white-space:nowrap}
+#alone,#turnit{grid-column:1/-1}
+.home.fresh{grid-template-rows:minmax(0,1fr) 140px}.fresh .top{grid-template-columns:minmax(0,1fr) 270px 112px}.fresh .top .cube{height:260px}.fresh .go .main{font-size:44px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) 220px 112px;gap:12px;align-items:start}
+.status{border-left:8px solid var(--tone,var(--blue));padding:2px 0 4px 16px}
+.status h2{font-size:38px}.status p{margin-top:6px}.status .big{font-size:58px;margin-top:4px}
+.go{display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:12px}.go .main{font-size:36px}
+.again{display:flex;align-items:center;justify-content:space-between;gap:16px;text-align:left;padding-inline:18px!important}
+.again b{font-size:24px}.again i{font-style:normal;font-size:30px;color:var(--hot)}
+.tag{color:var(--hot);font-size:18px;font-weight:700}
+
+.part{grid-template-rows:minmax(0,1fr) 102px 102px;grid-template-columns:repeat(3,1fr)}
+.part .head{grid-column:1/-1}
+.head{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:12px;align-items:center}
+.head p{margin-top:8px}
+.practice{grid-template-rows:100px minmax(0,1fr) 100px}
+.sets{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}.sets button{padding:4px}
+.foot{display:grid;grid-template-columns:minmax(0,1fr) 160px 160px;gap:12px}.foot .main{font-size:28px}
+.foot.four{grid-template-columns:repeat(4,1fr)}.foot.four .main,.foot.three .main{font-size:23px}
+.foot.three{grid-template-columns:repeat(3,1fr)}.foot.two{grid-template-columns:minmax(0,1fr) 210px}
+.pick{grid-template-rows:auto minmax(0,1fr) 100px}
+.scroll{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;padding:3px}
+.cases{display:grid;grid-template-columns:repeat(6,1fr);gap:9px;align-content:start}.cases.few{grid-template-columns:repeat(2,1fr)}
+
+.timing{grid-template-rows:minmax(0,1fr) 102px}
+.pads{display:grid;gap:12px}.pads.two{grid-template-columns:1fr 1fr}
+.screen .pad{background:var(--raised);border-color:transparent;height:100%;display:grid;grid-template-rows:auto minmax(0,1fr) auto;text-align:center;padding:14px 18px;user-select:none;-webkit-user-select:none;touch-action:none;font-weight:500;cursor:pointer}
+.pad .mid{align-self:center;display:grid;gap:10px;justify-items:center}
+.pad .big{font-size:112px}.pads.two .big,.sides .big{font-size:76px}
+.screen .pad.red{background:var(--red);color:var(--on)}.screen .pad.green{background:var(--green);color:var(--on)}
+.pad.red .muted,.pad.green .muted,.pad.red small,.pad.green small{color:var(--on)}
+.pad .mid.split{grid-template-columns:auto minmax(0,1fr);gap:26px;align-items:center;width:100%}.pad .split .big{font-size:84px}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:20px;width:100%}.sides .them{color:var(--hot)}
+.bars{display:grid;gap:8px;width:100%;text-align:left}
+.bar{display:grid;grid-template-columns:62px 1fr 56px;gap:10px;align-items:center;font-variant-numeric:tabular-nums;font-size:20px}
+.bar div{height:22px;display:flex;gap:2px}.bar span span,.bar div span{border-radius:3px}.look{background:var(--edge)}.turn{background:var(--hot)}
+.screen.running .rail,.screen.running .strip,.screen.running .foot,.screen.asleep .rail{display:none}.screen.asleep .strip{grid-row:2;pointer-events:none}
+.screen.running,.screen.asleep{grid-template-columns:minmax(0,1fr)}.screen.running{grid-template-rows:minmax(0,1fr)}.screen.running #view{height:auto}
+.screen.running .timing{grid-template-rows:minmax(0,1fr)}.screen.running .pads .big{font-size:170px}.screen.running .sides .big{font-size:112px}
+
+.racing{grid-template-rows:100px minmax(0,1fr) 100px}.levels{display:grid;grid-template-columns:repeat(4,1fr) 1.15fr;gap:8px}.levels button{padding:4px;font-size:19px}.levels b{display:block;font-size:27px;font-variant-numeric:tabular-nums;font-variation-settings:'wdth' 115}.levels .cubes{border-style:dashed}
+.racing .pad{padding:8px 16px;font-size:20px}.racing .mid{gap:4px}.racing .sides .big{font-size:68px}.racing .sides .small{font-size:56px;line-height:72px}.racing .live{display:none}.screen.running .racing .pad>span:first-child{visibility:hidden}
+.dots{display:flex;gap:7px;align-items:center;justify-content:center}.dots i{width:16px;height:16px;border-radius:50%;border:2.5px solid var(--edge)}.dots i.won{background:var(--green);border-color:var(--green)}.dots span{margin-left:8px}
+.screen.running .racing{grid-template-rows:minmax(0,1fr)}.screen.running .levels,.screen.running .racing .sides,.screen.running .racing .dots{display:none}
+.screen.running .racing .live{display:grid;gap:34px;width:100%;justify-items:center}.live .bot{width:100%;display:grid;gap:10px;text-align:left;font-size:24px}.live progress{height:34px;border-radius:17px}
+.inside{margin-top:16px;display:grid;grid-template-columns:220px minmax(0,1fr);align-items:center;gap:16px;background:var(--ground);border:1px solid var(--line);border-radius:14px;padding:10px 16px}.inside .cube{height:150px;--f:.8}
+.play{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,minmax(0,1fr))}
+.play button{text-align:left;display:flex;flex-direction:column;justify-content:center;gap:6px;padding-inline:16px}
+.play .name{font-size:23px;line-height:1.1}
+.play .famous{grid-area:1/1/3/3;display:grid;grid-template-columns:minmax(0,1fr) 210px;grid-template-rows:minmax(0,1fr);align-items:center;border-color:var(--hot);border-width:2.5px}
+.play .famous .name{font-size:36px;display:block;margin-bottom:10px}
+.famouspage{grid-template-rows:100px minmax(0,1fr);gap:8px}
+.ways{display:grid;grid-template-columns:repeat(6,1fr);gap:8px}.ways button{padding:4px;font-size:20px}.ways .long{font-size:19px;font-variation-settings:'wdth' 72}.ways .surprise{border-color:var(--hot);color:var(--hot);border-width:2.5px}
+.shelf{display:grid;grid-template-columns:150px 152px minmax(0,1fr);gap:8px}.shelf.flat{grid-template-columns:310px minmax(0,1fr)}.shelf .detail,.shelf .adding{padding-left:8px}
+.shelf .list{position:relative;gap:7px;padding:2px}.shelf .list button{padding:6px 10px;font-size:18px;line-height:1.1}.shelf .list small{font-size:16px;margin-top:3px}.shelf .list em{font-style:normal;font-variation-settings:'wdth' 88;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.shelf .list .year{font-size:27px;font-weight:800}.shelf .list small .fresh-dot{margin:0 0 0 7px}
+.shelf .list .solve>span{display:flex;justify-content:space-between;align-items:baseline;gap:6px}.shelf .list .solve b{font-size:25px}.shelf .list i{font-style:normal;font-size:16px;font-weight:500;color:var(--muted);white-space:nowrap}.list [aria-pressed=true] i{color:#4c463d}
+.shelf .list [data-film]{color:var(--muted);border-color:#5a544c}.shelf .list [data-film][aria-pressed=true]{color:#4c463d}.shelf .list .heading{color:var(--hot);font-weight:700}.shelf .list [aria-pressed=true] .heading{color:#9a3d08}.shelf .detail .foot .later{font-size:18px;line-height:1.1}
+.fresh-dot{display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--hot);margin-right:6px}.news{font-size:17px;line-height:22px;color:var(--muted);white-space:nowrap}
+.shelf .detail{grid-template-rows:auto minmax(0,1fr) auto 100px;gap:3px}.shelf .detail h2{font-size:23px}.shelf .detail p{font-size:18px;line-height:1.2}.shelf .detail .mid{grid-template-columns:minmax(0,1fr) 104px}.shelf .detail .big{font-size:50px}.shelf .detail .foot{gap:8px}.shelf .detail .foot button{padding:4px;font-size:20px}
+.adding{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:14px;align-items:center}.adding .qr{padding:12px}
+.list{display:grid;gap:8px;align-content:start}
+.list button{text-align:left;padding-inline:14px;font-size:20px;line-height:1.15}.list button b{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+.detail{display:grid;grid-template-rows:auto minmax(0,1fr) auto 108px;gap:10px}
+.yourself .big{font-size:64px}.detail .mid{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:8px;align-items:center}
+.patterns{grid-template-columns:repeat(4,1fr);grid-template-rows:auto repeat(3,minmax(0,1fr));gap:10px}.patterns h2{grid-column:1/-1}
+.patterns button{display:grid;place-items:center;align-content:center;gap:8px;font-size:19px;line-height:1.1;padding:4px 8px}
+.mini{display:grid;grid-template-columns:repeat(3,16px);gap:2px}.mini i{height:16px;border-radius:3px;background:var(--c)}
+.shown{grid-template-rows:minmax(0,1fr) 108px}
+.puppet{grid-template-rows:auto minmax(0,1fr) 100px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center}.pair>div{display:grid;grid-template-rows:minmax(0,1fr) auto}
+.yourself{grid-template-rows:auto minmax(0,1fr) 108px}.yourself .mid{display:grid;grid-template-columns:240px minmax(0,1fr);gap:18px;align-items:center}
+.machine{grid-template-rows:100px minmax(0,1fr)}.speeds{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.machine .low{display:grid;grid-template-columns:minmax(0,1fr) 206px;gap:20px}
+.health{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px;margin-top:14px}.health div{line-height:1.25}
+.dot{display:inline-block;width:15px;height:15px;border-radius:50%;background:var(--green);margin-right:12px}
+.qr{background:#fff;border-radius:10px;padding:18px;display:block;width:100%}
+.times{grid-template-rows:100px auto minmax(0,1fr)}.sess{display:flex;gap:10px;overflow-x:auto;padding:0 2px}.sess button{flex:none;min-width:140px}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.nums b{display:block;font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums;font-variation-settings:'wdth' 115}
+.line{display:grid;grid-template-columns:minmax(0,1fr) 130px;gap:12px;align-items:center;border-top:1px solid var(--line);padding-block:3px}.line b{font-size:26px;font-variant-numeric:tabular-nums}
+.idle{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;align-items:center;border:0!important;border-radius:0!important;text-align:left;font-weight:500;background:var(--ground)!important}
+.idle .big{font-size:104px}.idle dl{display:grid;grid-template-columns:auto 1fr;gap:6px 22px;margin:18px 0 0}.idle dt{color:var(--muted)}.idle dd{margin:0;font-weight:800;font-variant-numeric:tabular-nums}
+.idle .world{animation:spin 24s linear infinite}
+@keyframes spin{from{transform:scale(calc(var(--k)*var(--f,1))) rotateX(-26deg) rotateY(-34deg)}to{transform:scale(calc(var(--k)*var(--f,1))) rotateX(-26deg) rotateY(326deg)}}
+
+.over{position:absolute;inset:0;background:var(--ground);padding:18px 20px;display:grid;grid-template-columns:minmax(0,1fr) 380px;grid-template-rows:minmax(0,1fr) auto 104px;gap:12px 16px;z-index:2}
+.over .big{font-size:88px;margin-top:10px;white-space:nowrap}.over .big.word{font-size:150px}
+.over progress{grid-column:1/-1}.over .bottom{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.bottom-right{display:flex;gap:12px;flex:none}.over .stop{background:#c8261f;border-color:#c8261f;color:#fff;font-weight:850;font-size:30px;width:220px;font-variation-settings:'wdth' 120}
+progress{appearance:none;width:100%;height:8px;border:0;border-radius:4px;overflow:hidden;background:var(--pressed)}progress::-webkit-progress-bar{background:var(--pressed)}progress::-webkit-progress-value{background:var(--hot)}progress::-moz-progress-bar{background:var(--hot)}
+.toast button{border-color:var(--base);min-width:120px}.toast button:hover{background:#ddd6c8}
+
+/* Things beside the screen. */
+.prop{margin-top:16px;display:grid;gap:12px}
+.mat{background:#0d2f52;border-radius:18px;padding:16px;display:grid;grid-template-columns:1fr minmax(120px,220px) 1fr;gap:14px;align-items:center;touch-action:none;user-select:none;-webkit-user-select:none}
+.yellow{min-height:84px;border-radius:14px;border:0;background:#f4c430;color:#15233a}.yellow:hover,.on .yellow{background:#ffe27a}
+.lcd{background:#b7c4a6;color:#17200f;border-radius:8px;text-align:center;padding:10px 6px;font:600 24px/1.2 ui-monospace,monospace}.lcd small{font:600 14px/1.2 Archivo,sans-serif;color:inherit}
+.keys{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}.keys button{padding:6px}
+.note{color:var(--muted);font-size:15px;max-width:74ch}
+aside{display:grid;gap:22px}
+.count{display:flex;align-items:center;gap:14px}.count b{font-size:64px;line-height:1;font-weight:850;font-variation-settings:'wdth' 120;color:var(--hot);min-width:44px;text-align:center}
+.count h2{font-size:22px;line-height:1.2}
+.map{display:grid;gap:10px}
+.map>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.map button{padding:6px 10px;font-size:15px;line-height:1.2}.map .kids{display:flex;flex-wrap:wrap;gap:6px;align-items:center;align-content:start}.map .place{align-self:start;font-weight:800}
+.map button[aria-current]{background:var(--hot);border-color:var(--hot);color:var(--on)}.map .way{border-color:var(--hot)}
+.map .kids span{color:var(--muted);font-size:14px;flex-basis:100%}
+main{display:flex;flex-direction:column}.switches{margin-top:18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}.switches h3{grid-column:1/-1}h3{font-size:17px;font-weight:800}
+.switch{display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;width:100%}
+.switch::after{content:"";flex:none;width:46px;height:26px;border-radius:13px;background:radial-gradient(circle at 13px 13px,var(--ink) 9px,transparent 10px) var(--pressed);border:1px solid var(--edge)}
+.switch[aria-checked=true]::after{background:radial-gradient(circle at 31px 12px,var(--on) 9px,transparent 10px) var(--hot);border-color:var(--hot)}
+.switch.look-here{animation:here 1.1s 2}@keyframes here{50%{background:#5a3115;border-color:var(--hot)}}
+.phonepart{margin-top:44px;padding-block:32px 60px;border-top:1px solid var(--line);display:grid;grid-template-columns:380px minmax(0,1fr);gap:48px;align-items:center}.phonepart .phone{grid-column:1;grid-row:1}
+.phonepart h2{font-size:28px;line-height:1.1;font-weight:850}.phonepart .text p{margin-top:12px;max-width:56ch}
+.phone{background:#d9d4c8;border-radius:34px;padding:12px}.phone form{background:var(--ground);border-radius:24px;padding:20px 16px;display:grid;gap:12px}
+.phone label{display:grid;gap:4px;font-weight:600;font-size:15px}.phone input,.phone textarea{width:100%;background:var(--base);border:1.5px solid var(--edge);border-radius:8px;padding:9px 10px;font-weight:500;font-size:16px;resize:vertical}
+.phone .row{display:grid;grid-template-columns:1fr 92px;gap:10px}.check{display:grid;grid-template-columns:84px minmax(0,1fr);gap:10px;align-items:center;min-height:88px}.check .cube{height:84px}
+.good{color:var(--green)}.bad{color:var(--red)}
+@media(min-width:1620px){.device,.prop{zoom:1.2}.layout{grid-template-columns:994px minmax(0,1fr)}header,.layout,.phonepart{max-width:1420px}}
+@media(max-width:1179px){.layout{grid-template-columns:minmax(0,828px);justify-content:center}}
+
+/* On a phone the screen is folded up: the same pages, but tall, so that everything can be read. */
+@media(max-width:859px){
+.switches{order:1;grid-template-columns:minmax(0,1fr)}
+.device{padding:8px;border-radius:14px}.phonepart{grid-template-columns:minmax(0,1fr);gap:24px}.phonepart .phone{grid-row:auto}.phone{max-width:380px;width:100%;margin-inline:auto}
+.screen{width:auto;height:auto;min-height:540px;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;font-size:16px;padding:10px}
+.screen button{min-height:60px}.screen small,.tag{font-size:14px}.screen h2{font-size:22px}
+.rail{grid-template-rows:none;grid-template-columns:repeat(4,1fr)}.rail button{font-size:15px;gap:2px}.rail svg{width:26px;height:26px}
+#view{height:auto}
+.home,.home.fresh{grid-template-rows:auto auto auto}.top,.fresh .top{grid-template-columns:minmax(0,1fr) 96px}.top .cube{grid-row:2;grid-column:1/-1;height:200px}.status h2{font-size:28px}.status .big{font-size:46px}
+.go{grid-template-columns:1fr 1fr}.go .main,.fresh .go .main{grid-column:1/-1;font-size:28px;min-height:72px}.fresh .top .cube{height:250px}.again b{font-size:18px}
+.head{grid-template-columns:minmax(0,1fr)}.head .cube,.practice .cube{height:200px}
+.part{grid-template-columns:1fr 1fr;grid-template-rows:auto}.practice{grid-template-rows:auto}
+.sets{grid-template-columns:repeat(3,1fr)}.foot,.foot.four,.foot.three{grid-template-columns:1fr 1fr}.foot>.main,.foot>.later{grid-column:1/-1}.foot.three>.main{grid-column:1/-1}.foot.two{grid-template-columns:minmax(0,1fr) 120px}.foot.two>.main{grid-column:auto}
+.foot.four>.main{grid-column:auto}
+.pick{grid-template-rows:auto}.cases{grid-template-columns:repeat(4,1fr)}
+.timing{grid-template-rows:minmax(300px,1fr) auto}.pad .big{font-size:76px}.pads.two .big,.sides .big{font-size:42px}.screen.running .pads .big{font-size:100px}.screen.running .sides .big{font-size:50px}.screen.running .live .big{font-size:88px}
+.pad .mid.split{grid-template-columns:minmax(0,1fr)}.bar{font-size:15px;grid-template-columns:44px 1fr 46px}.screen .pad{padding:12px 8px}
+.screen.running{grid-template-rows:minmax(0,1fr)}.screen.asleep{grid-template-rows:minmax(0,1fr) auto}
+.play{grid-template-columns:1fr 1fr;grid-template-rows:auto}.play .famous{grid-area:auto/1/auto/3;grid-template-columns:minmax(0,1fr) 130px;min-height:170px}.play .famous .name{font-size:24px}.play .name{font-size:18px}.play button{min-height:92px;padding-inline:12px}.play button:last-child{grid-column:1/-1}
+.famouspage{grid-template-rows:auto auto auto}.ways{grid-template-columns:repeat(3,1fr)}.ways button,.ways .long{font-size:16px}.news{font-size:14px;white-space:normal}
+.shelf,.shelf.flat{grid-template-columns:minmax(0,1fr);gap:8px}.shelf .list{overflow-x:auto;display:flex;max-width:100%}.shelf .list button{flex:0 0 138px;font-size:15px}.shelf .list small,.shelf .list i{font-size:14px}.shelf .list .year{font-size:20px}.shelf .list .solve b{font-size:20px}
+.shelf .detail,.shelf .adding{padding:4px 0 0}.shelf .detail{grid-template-rows:auto auto auto auto;gap:8px}.shelf .detail p{font-size:15px}.shelf .detail .mid{grid-template-columns:minmax(0,1fr) 130px}.detail .cube{height:140px;--f:1.2}.shelf .detail .big{font-size:54px}
+.racing{grid-template-rows:auto minmax(230px,1fr) auto}.levels{grid-template-columns:repeat(4,1fr)}.levels button{font-size:14px}.levels b{font-size:18px}.levels .cubes{grid-column:1/-1}.racing .pad{font-size:16px}.racing .sides .big{font-size:42px}.racing .sides .small{font-size:32px;line-height:42px}.live .bot{font-size:17px}.dots{flex-wrap:wrap}.dots span{flex-basis:100%;margin:0}
+.inside{grid-template-columns:130px minmax(0,1fr)}.inside .cube{height:130px;--f:.7}.over .cube,.shown .cube{--f:.84}.idle .cube{--f:.7}.play .cube{--f:.56}.pair .cube{--f:.7}.yourself .cube{height:190px;--f:.85}
+.big{font-size:52px}.patterns{grid-template-columns:repeat(3,1fr);grid-template-rows:auto}.patterns button{font-size:13px;min-height:96px;padding:4px 2px}.foot.two>.main{font-size:20px}
+.shown{grid-template-rows:auto}.shown .cube{height:240px}.puppet{grid-template-rows:auto}.pair .cube{height:150px}
+.yourself{grid-template-rows:auto}.yourself .mid{grid-template-columns:minmax(0,1fr)}
+.machine{grid-template-rows:auto}.speeds{grid-template-columns:1fr 1fr}.machine .low{grid-template-columns:minmax(0,1fr)}.qr{max-width:200px;margin-inline:auto}.connect{text-align:center}
+.times{grid-template-rows:auto auto 300px}.sess button{min-width:104px}.nums b{font-size:21px}.line{grid-template-columns:minmax(0,1fr) 90px}.line b{font-size:20px}
+.idle{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 1fr;justify-items:center}.idle .big{font-size:84px}
+.over{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto;padding:14px}.over .big{font-size:72px}.over .big.word{font-size:84px}.over .cube{min-height:230px}.over .stop{width:140px;font-size:22px}
+.strip{min-height:46px}.strip #toast{max-width:100%}.strip #toast:not([hidden])~.signs{display:none}.strip .news{padding-left:0}.screen #toast>*{font-size:16px;height:auto}.signs{font-size:15px}
+.keys{grid-template-columns:repeat(4,minmax(0,1fr))}.mat{grid-template-columns:1fr 1fr;padding:12px}.lcd{grid-column:1/-1;order:-1}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style></head><body>
+<header><h1>Touchscreen <span style="white-space:nowrap">mock-up</span></h1><p>Tap around on the screen. The map shows where you are, and the switches change what's plugged in. All people, places, times and solves in it are made up, and nothing here is connected to the machine.</p></header>
+<div class="layout">
+<main>
+ <div class="device"><div class="screen" id="screen"><nav class="rail" id="rail" aria-label="On the touchscreen"></nav><div id="view" tabindex="-1"></div>
+  <div class="over" id="over" hidden><div><h2 id="oTitle"></h2><p class="muted" id="oSub" aria-live="polite"></p><div class="big" id="oBig"></div><p class="muted" id="oSmall"></p></div><div class="cube" id="oCube" style="--k:1.35"></div><progress id="oBar" max="1" value="0" aria-label="Turns done"></progress><div class="bottom"><span class="muted" id="oCount"></span><span class="bottom-right"><button data-do="skip" id="oSkip" hidden>Skip, my turn</button><button class="stop" data-do="stop">STOP</button></span></div></div>
+  <div class="strip"><div id="toast" role="status" hidden></div><p class="news" id="news"></p><div class="signs" id="signs"></div></div></div></div>
+ <div id="beside"></div>
+ <div class="switches"><h3>Try it with</h3>
+  <button class="switch" role="switch" data-sw="inside">Cube inside</button>
+  <button class="switch" role="switch" data-sw="smart">Smart cube connected</button>
+  <button class="switch" role="switch" data-sw="low">Its battery is low</button>
+  <button class="switch" role="switch" data-sw="mat">Mat plugged in</button>
+  <button class="switch" role="switch" data-sw="mat2">Second mat plugged in</button>
+  <button class="switch" role="switch" data-sw="hot">Something’s wrong</button>
+  <button id="alone">Leave it alone for a while</button>
+  <button id="turnit" hidden>Turn the smart cube, which fell asleep</button></div>
+ <div class="prop" id="prop"></div>
+</main>
+<aside>
+ <div class="count" aria-live="polite"><b id="taps">0</b><div><h2 id="where"></h2><span class="muted" id="tapword"></span></div></div>
+ <nav class="map" id="map" aria-label="Map of the touchscreen"></nav>
+</aside></div>
+<section class="phonepart" id="adding"><div class="text"><h2>Adding a famous solve, on a phone</h2><p>Paste a scramble and the turns somebody made. The page checks while you type whether they really solve the cube. It also asks who worked out the turns, so that they get the credit. Middle turns (M), wide turns (r) and turning the whole cube (x) all work.</p><p>Tap <b>Add it</b>, and it stands under Yours on the touchscreen above.</p></div>
+<div class="phone"><form id="form"><h3>New famous solve</h3><div class="row"><label>Who<input id="fWho" autocomplete="off" maxlength="28"></label><label>Seconds<input id="fTime" inputmode="decimal" autocomplete="off" maxlength="6"></label></div>
+<label>Turns by<input id="fBy" autocomplete="off" maxlength="28" placeholder="Who worked them out"></label>
+<label>Scramble<textarea id="fScr" rows="2" spellcheck="false" autocapitalize="off"></textarea></label><label>Turns<textarea id="fSol" rows="4" spellcheck="false" autocapitalize="off"></textarea></label>
+<div class="check"><div class="cube" data-cube="phone" style="--k:.36"></div><p id="fSay" aria-live="polite"></p></div>
+<button type="button" class="main" id="fAdd">Add it</button><button type="button" id="fEx">Fill in an example</button></form></div></section>
+<script>{
+// A cube of 26 pieces. y points down, as on the page. Each piece knows where it is and how it's turned.
+const DIR={U:[0,-1,0],D:[0,1,0],F:[0,0,1],B:[0,0,-1],R:[1,0,0],L:[-1,0,0]};
+const AXIS={M:'L',E:'D',S:'F',x:'R',y:'U',z:'F'};
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const rot=(a,t)=>{const c=Math.cos(t),s=Math.sin(t);return a[0]?[[1,0,0],[0,c,-a[0]*s],[0,a[0]*s,c]]:a[1]?[[c,0,a[1]*s],[0,1,0],[-a[1]*s,0,c]]:[[c,-a[2]*s,0],[a[2]*s,c,0],[0,0,1]]};
+const mul=(a,b)=>a.map(r=>[0,1,2].map(j=>r[0]*b[0][j]+r[1]*b[1][j]+r[2]*b[2][j]));
+const app=(m,v)=>m.map(r=>dot(r,v));
+const whole=m=>m.map(r=>r.map(Math.round));
+class Sim{
+ constructor(){this.clear()}
+ clear(){this.b=[];for(let x=-1;x<2;x++)for(let y=-1;y<2;y++)for(let z=-1;z<2;z++)if(x||y||z)this.b.push({home:[x,y,z],p:[x,y,z],m:[[1,0,0],[0,1,0],[0,0,1]]})}
+ // Which pieces a turn moves, around which axis, and how far. Handles faces, r-style wide turns, M E S and x y z.
+ plan(t){const c=t[0],a=DIR[AXIS[c]||c.toUpperCase()],low='xyz'.includes(c)?-1:'udfbrl'.includes(c)?0:null;
+  const h=this.b.filter(b=>{const d=dot(a,b.p);return 'MES'.includes(c)?d===0:low===null?d===1:d>=low});
+  return{a,h,to:(t[1]==="'"?-1:1)*(t[1]==='2'?2:1)*Math.PI/2}}
+ finish({a,h,to}){const r=whole(rot(a,to));for(const b of h){b.p=app(r,b.p);b.m=mul(r,b.m)}}
+ do(l){for(const t of l)this.finish(this.plan(t));return this}
+ // The color that shows on side f at place p.
+ color(p,f){const b=this.b.find(b=>b.p.every((v,i)=>v===p[i]));for(const g in DIR)if(app(b.m,DIR[g]).every((v,i)=>v===DIR[f][i]))return g}
+ // Solved however the cube is held: every side shows one color.
+ solved(){return Object.keys(DIR).every(f=>new Set(this.b.filter(b=>dot(b.p,DIR[f])===1).map(b=>this.color(b.p,f))).size===1)}
+}
+const seq=s=>s.trim().split(/\s+/).filter(Boolean);
+const inv=l=>l.slice().reverse().map(t=>t[1]==="'"?t[0]:t[1]==='2'?t:t[0]+"'");
+// Reads turns as people write them. Gives the turns, or the first word that isn't one.
+const read=s=>{const l=[];for(const w of seq(s.replace(/[’‘`´]/g,"'").replace(/[()]/g,' '))){const m=/^([UDFBRL])w(2'?|'|)$/.exec(w)||/^([UDFBRLMESudfbrlxyz])(2'?|'|)$/.exec(w);if(!m)return{bad:w};l.push((w[1]==='w'?m[1].toLowerCase():m[1])+(m[2][0]||''))}return{l}};
+const turnsIn=l=>l.filter(t=>!'xyz'.includes(t[0])).length;
+// What the six motors do for turns as a person makes them. The centers never leave their motors, so a middle
+// turn becomes two sides the other way, and turning the whole cube only changes which motor is meant.
+const AS={M:[["L'",'R'],"x'"],E:[["D'",'U'],"y'"],S:[["F'",'B'],'z'],r:[['L'],'x'],l:[['R'],"x'"],u:[['D'],'y'],d:[['U'],"y'"],f:[['B'],'z'],b:[['F'],"z'"],x:[[],'x'],y:[[],'y'],z:[[],'z']};
+const motors=l=>{let hold=[[1,0,0],[0,1,0],[0,0,1]];const face=f=>{const v=app(hold,DIR[f]);return Object.keys(DIR).find(g=>DIR[g].every((x,i)=>x===v[i]))};
+ const pow=(t,k)=>{const q=((t[1]==="'"?3:t[1]==='2'?2:1)*(k==="'"?3:k==='2'?2:1))%4;return t[0]+['','','2',"'"][q]};
+ return l.map(t=>{const w=AS[t[0]],out=(w?w[0].map(x=>pow(x,t[1])):[t]).map(x=>face(x[0])+(x[1]||''));
+  // The hold is where a direction of the person's cube lies in the machine.
+  if(w){const r=pow(w[1],t[1]),q=r[1]==="'"?-1:r[1]==='2'?2:1;hold=mul(hold,whole(rot(DIR[AXIS[r[0]]],-q*Math.PI/2)))}return out})};
+// Made-up solves: who, at which competition, the year, the seconds, who worked out the turns, whether it was a record,
+// whether it's new, the scramble, the turns as the person makes them, and the machine's own turns.
+// Two have no turns yet, and one of them no scramble either.
+const FAMOUS=[
+ {id:"s0",who:"Boris the Unhurried",at:"Kitchen Table Open",y:2009,t:24.61,by:"Rewind Rita",rec:1,s:"D U B2 R2 D' U' F2 L' F2 L' U R2 F D' L F2 U L R",
+  l:"D2 L R' D L' U L' U L y R U R' U' R U R' U L' U' L y R U2 R' U' R U R' U M' U M U2 M' U M U' R' U' R U D' R2 U R' U R U' R U' R2 D U'",
+  m:"R' L' U' F2 L' D F' R2 U' L F2 L F2 U D R2 B2 U' D'"},
+ {id:"s1",who:"Lady Marmalade Corners",at:"Garden Shed Classic",y:2010,t:20.94,by:"Rewind Rita",rec:1,s:"L2 B' D2 F' R' U R2 D2 F U R' D2 U' L U2 R U'",
+  l:"U' L' F' L' B' U R U2 R' U R U' R' U' L' U2 L U' L' U L y2 R U' R' U R U' R' L' U2 L U L' U' L U F R U R' U' F' U x' R U' R' D R U R' D' R U R' D R U' R' D' x U",
+  m:"U R' U2 L' U D2 R U' F' D2 R2 U' R F D2 B L2"},
+ {id:"lightning",who:"Granny Lightning",at:"Garden Shed Classic",y:2011,t:18.35,by:"Penny Notation",rec:1,s:"U2 B2 U2 B' F2 U L B' D' F' D2 L D' F' L2 R2 B' D'",
+  l:"L F2 D' R B' D2 U' R U' R' U R U R' y U2 R U' R' y R U R' y U R U2 R' U2 R U R' U' R' F R F' U R U R' F' R U R' U' R' F R2 U' R' U'",
+  m:"D B R2 L2 F D L' D2 F D B L' U' F2 B U2 B2 U2"},
+ {id:"twist",who:"Baroness von Twist",at:"Castle Crumbly Games",y:2012,t:15.2,by:"Otto Pause",rec:1,s:"U' R' B' L' U' D' L' U' D F2 R' L2 B U2 D2 R2 B' U2 F' B'",
+  l:"B2 R D' F L' D2 R' y' U' R U2 R' U R U' R' U L' U' L y2 R U R' U L' U2 L U L' U' L U' F R U R' U' F' U2 x R' U R' D2 R U' R' D2 R2 x' U'",
+  m:"B F U2 B R2 D2 U2 B' L2 R F2 D' U L D U L B R U"},
+ {id:"pretzel",who:"Dizzy Pretzel",at:"Bus 42, back row",y:2014,t:12.86,by:"Slow-Mo Sven",rec:1,s:"U' L U2 F' R U2 B L B' R D L2 U' L' D L2 D B2 D'",
+  l:"F' D R' L2 D' B R U2 R' U' R U R' y U R U' R' y U' R U R' y R U R' U2 f R U R' U' f' U R U R' U' R' F R2 U' R' U' R U R' F'",
+  m:"D B2 D' L2 D' L U L2 D' R' B L' B' U2 R' F U2 L' U"},
+ {id:"mumbles",who:"Professor Mumbles",at:"Library, very quietly",y:2015,t:10.93,by:"Slow-Mo Sven",rec:1,s:"F B' R' U R' U' R B L' B U L D' R' B' L2 F2 R2 L2",
+  l:"D F' L2 B D' r U B' L' U R' U' R U M U2 r U' r' R2 U R U R U R' U R U2 R' U M' U M' U2 M U M' U' M2 U2 M U2 M'",
+  m:"L2 R2 F2 L2 B R D L' U' B' L B' R' U R U' R B F'"},
+ {id:"fumble",who:"Captain Fumblethumbs",at:"Kitchen Table Open",y:2017,t:9.41,by:"Rewind Rita",rec:1,s:"L B2 D2 L R2 F' D R D F2 L' D' F D' U R D2 L",
+  l:"R' F L D' R2 D U R U' R' L' U2 L U' L' U L y' U L' U' L U' y' L' U L U r U R' U' r' F R F' U' M2 U M U2 M' U M2 U2",
+  m:"L' D2 R' U' D F' D L F2 D' R' D' F R2 L' D2 B2 L'"},
+ {id:"quickturn",who:"Kid Quickturn",at:"Wobbleton Town Hall",y:2019,t:7.68,by:"Slow-Mo Sven",rec:1,s:"B F R2 F' D2 B' R2 F' R2 B' U L D' L U' R2 U B' F'",
+  l:"D L' F R2 D' L' U' L U' R U R' y2 U' L' U L R U' R' U R U' R' U M' U M U2 M' U M U' M2 U M2 U2 M2 U M2",
+  m:"F B U' R2 U L' D L' U' B R2 F R2 B D2 F R2 F' B'"},
+ {id:"s8",who:"Nightshift Nelly",at:"Night Train Invitational",y:2021,t:6.54,by:"Penny Notation",rec:1,s:"U B2 D' L2 D2 R2 D B R' D2 L D' B2 D F' L' D R D'",
+  l:"U' F2 U' F' B L' U2 L U L' U' L y2 R U R' y2 R U2 R' U' R U R' y U' R U' R' U' R U' R U R' U R' U' R U' R2 U' D R' U R D' U'",
+  m:"D R' D' L F D' B2 D L' D2 R B' D' R2 D2 L2 D B2 U'"},
+ {id:"s9",who:"Kid Quickturn",at:"Upside-Down Masters",y:2022,t:5.87,by:"Penny Notation",rec:1,s:"U2 R' F2 R2 B2 L' U2 B R F U F D' U' F' D' U R'",
+  l:"L D2 L D2 F' y R U R' y U R U' R' y R U R' y R U2 R' U' R U R' U R U R' U R U2 R' U' M2 U M U2 M' U M2",
+  m:"R U' D F U D F' U' F' R' B' U2 L B2 R2 F2 R U2"},
+ {id:"s10",who:"Archibald Wigglesworth-Spoon",at:"Great Northern Biscuit Championship",y:2024,t:5.02,by:"Otto Pause",rec:1,s:"R' U2 R' B2 F2 U L D B' F' D2 R D2 F L B D U2",
+  l:"U R2 L' U2 B U' R U R' y2 U2 R U' R' y R U R' y2 R U R' U F R U R' U' F' U' x R2 F R F' R U2 r' U r U2 x' U'",
+  m:"U2 D' B' L' F' D2 R' D2 F B D' L' U' F2 B2 R U2 R"},
+ {id:"s11",who:"Pip Squeakley",at:"Puddle Island Cup",y:2025,t:4.46,by:"Slow-Mo Sven",rec:1,s:"B2 R' B2 L' D2 F' D' F D R D B' U' L' B' F2 R2 F R",
+  l:"F' L D2 F' U' B' D y2 U2 R U' R' U L' U' L y R U2 R' U' R U R' y U2 R' F R F' x R2 F R F' R U2 r' U r U2 x' U2",
+  m:"R' F' R2 F2 B L U B D' R' D' F' D F D2 L B2 R B2"},
+ {id:"s12",who:"Nightshift Nelly",at:"Fogbottom Winter Games",y:2026,t:4.11,by:"Slow-Mo Sven",rec:1,fresh:1,s:"U2 B' U2 B L2 F' D' U B' L2 D R' U2 F2 U2 F L",
+  l:"U F' R L F y U2 R U' R' y U' R U' R' y2 U' R U R' U L' U L U' F U R U' R' F' x R' U R' D2 R U' R' D2 R2 x' U",
+  m:"L' F' U2 F2 U2 R D' L2 B U' D F L2 B' U2 B U2"},
+ {id:"s13",who:"Captain Fumblethumbs",at:"Kitchen Table Open",y:2026,t:7.88,by:"Penny Notation",fresh:1,s:"F' D R2 F' D R L' F R2 B' R' L2 B' U B2 L2 U2 B2",
+  l:"F2 D' B F' R U B2 y R U2 R' U' R U R' y R U R' y2 U R U2 R' U R U' R' L' U' L U' r U2 R' U' R U' r' M' U M2 U M2 U M' U2 M2 U'",
+  m:"B2 U2 L2 B2 U' B L2 R B R2 F' L R' D' F R2 D' F"},
+ {id:"s14",who:"Dizzy Pretzel",at:"Garden Shed Classic",y:2026,t:5.8,by:"The Scribble Club",fresh:1,s:"B U' F' B R B2 L' F R F' D' F2 D B2 R' B2 R' L' B2",
+  l:"F2 L' F B U' F2 L r U R' U' M U R U' R' U2 r' U R U2 R U2 R' U' R U' R' U' M' U2 M U2 M2 U M2 U2 M' U2 M U2",
+  m:"B2 L R B2 R B2 D' F2 D F R' F' L B2 R' B' F U B'"},
+ {id:"s15",who:"Kid Quickturn",at:"Lighthouse Stairs Open",y:2014,t:20.1,by:"Penny Notation",s:"U' D' B U D2 F B L' F2 L2 B' R2 D2 L D B2 D F2",
+  l:"R F' L' R D' L' U L U' L' U L R U' R' y R U' R' U R U' R' y R U2 R' U' R U R' U' R U R' U' M' U R U' r' U' R U' R' U' R U R D R' U' R D' R' U2 R' U'",
+  m:"F L2 U2 B2 U L' F' U2 R2 D F' R2 U2 F' B' R2 B U2"},
+ {id:"s16",who:"Baroness von Twist",at:"Castle Crumbly Games",y:2013,t:19.56,by:"Otto Pause",s:"B2 R' U F L D2 F' L' U' L D B2 L2 F2 B2 U R2 D",
+  l:"F L' F' U R U' y R U R' y R U' R' U R U' R' y2 U' R U' R' U' L' U2 L U' L' U L U2 R' U' R' F R F' U R U' R' U' R U D' R2 U R' U R U' R U' R2 D U2",
+  m:"D' R2 U' B2 F2 L2 B2 D' L' U L F D2 L' F' U' R B2"},
+ {id:"s17",who:"Professor Mumbles",at:"Puddle Island Cup",y:2016,t:15.23,by:"Penny Notation",s:"U' B2 D2 B2 L2 U' L' D2 B U R' B R F' D B2 U B' R'",
+  l:"U' R' D' B' R U' y R U R' U' R U R' U' L' U L y2 U R U2 R' U R U' R' U' L' U2 L U' L' U L r U R' U' r' F R F' U2 R2 U' R U' R U R' U R2 U D' R U' R' D U'",
+  m:"R B U' B2 D' F R' B' R U' B' D2 L U L2 B2 D2 B2 U"},
+ {id:"s18",who:"Granny Lightning",at:"Bus 42, back row",y:2015,t:15.5,by:"Penny Notation",s:"B2 R2 F U2 F L2 F' R' U2 B' F L U' F2 U L2 B F'",
+  l:"R B2 F' L' R' U2 y2 R U2 R' U' R U R' L' U L U' L' U L y U' R U' R' y R U R' U2 R U R' U R U2 R' U R U' R' U' R U R D R' U' R D' R' U2 R'",
+  m:"F B' L2 U' F2 U L' F' B U2 R F L2 F' U2 F' R2 B2"},
+ {id:"s19",who:"Archibald Wigglesworth-Spoon",at:"Great Northern Biscuit Championship",y:2023,t:8.72,by:"Penny Notation",s:"L D2 R D' L2 F' D' F' R' D' F L' B' U' R2 U F2 U'",
+  l:"L' F2 U R' B U' R U L' U' L y R U2 R' U' R U R' y R U' R' y2 R U R' U' R U R' U R U2 R' U' R U R' U' R U' R' U' x R' U R' D2 R U' R' D2 R2 x' U2",
+  m:"U F2 U' R2 U B L F' D R F D F L2 D R' D2 L'"},
+ {id:"s20",who:"Nightshift Nelly",at:"Fogbottom Winter Games",y:2023,t:13.16,by:"Penny Notation",s:"B D2 B' F D2 R2 U' F2 D' L' R B L2 F L U' R F' R",
+  l:"B2 D F D' B L' U2 L U L' U' L y R U R' U' L' U2 L U' L' U L y R U R' U' R U R' U2 R U R' U R U' R' U' D R2 U' R U' R' U R' U R2 D' U2",
+  m:"R' F R' U L' F' L2 B' R' L D F2 U R2 D2 F' B D2 B'"},
+ {id:"s21",who:"Tim Two-Turns",at:"Library, very quietly",y:2014,t:16.69,by:"The Scribble Club",s:"F2 U' F U R' F' D' R' L' B' R2 L' U D' F' R2 F' L2 B'",
+  l:"F2 U2 D' L' B F y2 R U2 R' U' R U R' U L' U L y R U' R' y R U2 R' U' R U R' U R U R' U' M' U R U' r' R2 U' R U' R U R' U R2 U D' R U' R' D",
+  m:"B L2 F R2 F D U' L R2 B L R D F R U' F' U F2"},
+ {id:"s22",who:"Lady Marmalade Corners",at:"Night Train Invitational",y:2012,t:16.79,by:"Otto Pause",s:"D' L2 U L2 U' L D' F U' R B' U2 B' U' R2 F R U",
+  l:"U F' B D2 U2 B L' U2 L U L' U' L y U R U' R' U' L' U2 L U' L' U L y R U' R' U2 r U2 R' U' R U' r' U2 R' U R' U' y R' F' R2 U' R' U R' F R F U",
+  m:"U' R' F' R2 U B U2 B R' U F' D L' U L2 U' L2 D"},
+ {id:"s23",who:"Boris the Unhurried",at:"Wobbleton Town Hall",y:2018,t:13.11,by:"Slow-Mo Sven",s:"F' R2 B' F R2 U B L R2 F' D B D' R' U B2 D'",
+  l:"R' B2 D' L2 B' D R U R' U' R U R' y2 R U R' U' R U R' L' U L U' L' U L y R U R' U' R U2 R2 U' R2 U' R2 U2 R U' R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R' U2",
+  m:"D B2 U' R D B' D' F R2 L' B' U' R2 F' B R2 F"},
+ {id:"s24",who:"Pip Squeakley",at:"Upside-Down Masters",y:2011,t:19.39,by:"Penny Notation",s:"B2 R2 D F2 U' B' D2 U' L D U F' R F' D U B D",
+  l:"F R F B L' F' y U R U2 R' U R U' R' y R U R' U' R U R' y R U' R' U R U' R' y R U' R' U R U' R' U2 R U2 R' U' R U' R' U' x R' U R' D2 R U' R' D2 R2 x' U'",
+  m:"D' B' U' D' F R' F U' D' L' U D2 B U F2 D' R2 B2"},
+ {id:"s25",who:"Captain Fumblethumbs",at:"Wobbleton Town Hall",y:2015,t:17.79,by:"Penny Notation",s:"R' L B' R B' L2 F L2 D F R2 F R D2 F B2 D2 B'",
+  l:"U R L D2 U R' U' R U R' y2 R U R' y U R U' R' y2 R U' R' U R U' R' U F U R U' R' F' U R U R' U' R' F R2 U' R' U' R U R' F' U2",
+  m:"B D2 B2 F' D2 R' F' R2 F' D' L2 F' L2 B R' B L' R"},
+ {id:"s26",who:"Dizzy Pretzel",at:"Upside-Down Masters",y:2020,t:15.07,by:"Rewind Rita",s:"B' U2 L2 R2 F' U' R' F' U B2 F D' L' D' B F2 L' B'",
+  l:"D2 R' D U2 R' F' L' U L U' L' U L U2 R U' R' y2 U' R U' R' U L' U' L U F R U R' U' R U R' U' F' U R2 U' R U' R U R' U R2 U D' R U' R' D",
+  m:"B L F2 B' D L D F' B2 U' F R U F R2 L2 U2 B"},
+ {id:"s27",who:"Kid Quickturn",at:"Kitchen Table Open",y:2014,t:14.66,by:"Rewind Rita",s:"R F' B' R' L2 F' L2 U' F' B' D B' D L2 U F2 U L2 D'",
+  l:"R' D' B' R2 B2 y R U' R' U' L' U2 L U' L' U L y2 U' R U' R' U' L' U L U r U2 R' U' R U' r' U' R2 U R' U R' U' R U' R2 U' D R' U R D' U2",
+  m:"D L2 U' F2 U' L2 D' B D' B F U L2 F L2 R B F R'"},
+ {id:"s28",who:"Baroness von Twist",at:"Garden Shed Classic",y:2022,t:8.33,by:"Penny Notation",s:"L2 R U2 R' B' L R F' L B' L' F L2 R2 F' U' L R",
+  l:"R' D2 F R B L' U' L y R U' R' U R U' R' y U R U' R' y2 U' R U' R' U2 F R U R' U' F' U2 R' U R U' R' F' U' F R U R' F R' F' R U' R U'",
+  m:"R' L' U F R2 L2 F' L B L' F R' L' B R U2 R' L2"},
+ {id:"s29",who:"Professor Mumbles",at:"Lighthouse Stairs Open",y:2023,t:12.07,by:"Penny Notation",s:"F2 R B D' B2 D' R F' R' L' B' D F B2 R2 F B D2 B'",
+  l:"U2 L2 B' F2 D' F2 L' r U R' U' M U R U' R' U2 r' U R U' R U2 R' U' R U' R' U M' U2 M U M U' M' U2 M U2",
+  m:"B D2 B' F' R2 B2 F' D' B L R F R' D B2 D B' R' F2"},
+ {id:"s30",who:"Granny Lightning",at:"Castle Crumbly Games",y:2022,t:9.37,by:"Otto Pause",s:"D' L2 D' U2 L2 F2 L B' F' R2 B' R B L F' R' U2 B U'",
+  l:"L F U' F B L' F y R U2 R' U' R U R' L' U L U' L' U L y2 R U' R' U L' U L U r U2 R' U' R U' r' R2 F R U R U' R' F' R U2 R' U2 R U",
+  m:"U B' U2 R F L' B' R' B R2 F B L' F2 L2 U2 D L2 D"},
+ {id:"s31",who:"Archibald Wigglesworth-Spoon",at:"Puddle Island Cup",y:2018,t:11.51,by:"The Scribble Club",s:"R' F2 U2 L' R' B2 F R D' B' F' D' F2 U' B' R F2 L2 F",
+  l:"F' D U R B F2 D' y R U' R' L' U L y2 R U' R' U R U' R' L' U L U' L' U L r U R' U R U2 r' U2 R U R' U' D R2 U' R U' R' U R' U R2 D'",
+  m:"F' L2 F2 R' B U F2 D F B D R' F' B2 R L U2 F2 R"},
+ {id:"s32",who:"Nightshift Nelly",at:"Bus 42, back row",y:2017,t:12.93,by:"The Scribble Club",s:"B' U B U2 F R' D L' D' B2 L' U' F R B2 R F2 R F2",
+  l:"D2 F' L B U y2 R U' R' U R U' R' y2 R U R' U' R U R' y R U' R' y2 R U R' U' R U R' U2 F R' F' R U R U' R' U' F R U' R' U' R U R' F' R U R' U' R' F R F'",
+  m:"F2 R' F2 R' B2 R' F' U L B2 D L D' R F' U2 B' U' B"},
+ {id:"s33",who:"Tim Two-Turns",at:"Great Northern Biscuit Championship",y:2015,t:11.56,by:"Slow-Mo Sven",s:"U' F2 D R2 B2 F U' R' B' D' R2 F L2 B R' B D2 R",
+  l:"U D B' R' L2 F' R U R' y2 U' R U R' L' U L U' L' U L y U R U2 R' U R U' R' U' F R U R' U' F' U2 M' U M2 U M2 U M' U2 M2 U2",
+  m:"R' D2 B' R B' L2 F' R2 D B R U F' B2 R2 D' F2 U"},
+ {id:"s34",who:"Lady Marmalade Corners",at:"Fogbottom Winter Games",y:2013,t:19.04,by:"Penny Notation",s:"D' F' R D F U F' R' B' L' B U2 L F R2 B D2 F' U2",
+  l:"U' F2 B2 D2 F U F L' U' L y2 U' R U' R' U L' U' L y2 R U R' U2 R U R' U' M' U R U' r' R U R' U' D R2 U' R U' R' U R' U R2 D'",
+  m:"U2 F D2 B' R2 F' L' U2 B' L B R F U' F' D' R' F D"},
+ {id:"s35",who:"Boris the Unhurried",at:"Library, very quietly",y:2022,t:12.26,by:"Otto Pause",s:"D L D L B U2 B' L' B' D' F' R' L' D2 R' L' B2 R' L2",
+  l:"F R F' B D F' U R U' R' y2 U' R U R' y R U' R' y2 R U' R' U R U' R' U r U R' U R U' R' U R U2 r' U2 R U R' U' D R2 U' R U' R' U R' U R2 D' U",
+  m:"L2 R B2 L R D2 L R F D B L B U2 B' L' D' L' D'"},
+ {id:"s36",who:"Pip Squeakley",at:"Night Train Invitational",y:2025,t:10.74,by:"Otto Pause",s:"D2 L2 D2 B' R2 U2 B U' L F' R' D B2 L B2 U R D",
+  l:"F L' U2 F' R U' R U R' y2 R U R' L' U' L y R U' R' U R U' R' U2 R U R' U R U2 R' U2 M' U M2 U M2 U M' U2 M2 U",
+  m:"D' R' U' B2 L' B2 D' R F L' U B' U2 R2 B D2 L2 D2"},
+ {id:"s37",who:"Captain Fumblethumbs",at:"Library, very quietly",y:2019,t:14.9,by:"Penny Notation",s:"L2 U' F U' L' U L2 B U' F' L' B' D L' F2 R2 B2 R' L'",
+  l:"R' D' F' U F' R2 U L' U' L R U R' y2 U' R U R' L' U L U' L' U L U r U2 R' U' R U' r' U R U R' U' R' F R2 U' R' U' R U R' F' U2",
+  m:"L R B2 R2 F2 L D' B L F U B' L2 U' L U F' U L2"},
+ {id:"s38",who:"Dizzy Pretzel",at:"Night Train Invitational",y:2017,t:11.28,by:"Otto Pause",s:"L B2 R' D2 L B2 L2 B U F D' U L' R' U2 F D2 U R",
+  l:"B F' L' F' D' F' L' U L U' R U R' y U' R U R' y U R U2 R2 F R F' U' R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R U'",
+  m:"R' U' D2 F' U2 R L U' D F' U' B' L2 B2 L' D2 R B2 L'"},
+ {id:"s39",who:"Kid Quickturn",at:"Wobbleton Town Hall",y:2020,t:17.81,by:"Penny Notation",s:"B F D2 B' F' R B L' R D' B2 U F U2 B' L2 F R2 U'",
+  l:"L' B' R D' R2 F2 U' L' U' L y2 U' R U R' L' U L U' L' U L y2 U2 R U' R' U F U R U' R' F' U R' U' R U D' R2 U R' U R U' R U' R2 D U'",
+  m:"U R2 F' L2 B U2 F' U' B2 D R' L B' R' F B D2 F' B'"},
+ {id:"s40",who:"Baroness von Twist",at:"Upside-Down Masters",y:2013,t:21.6,by:"Slow-Mo Sven",s:"D2 R2 F2 L2 U L D' U2 F' D' L2 U2 B L B2 R2",
+  l:"L2 U R' L2 U B' R' y2 R U R' U' R U R' y R U2 R' U' R U R' y R U2 R' U' R U R' y R U' R' U' R' U' R' F R F' U R U2 x R' U R' D2 R U' R' D2 R2 x' U",
+  m:"R2 B2 L' B' U2 L2 D F U2 D L' U' L2 F2 R2 D2"},
+ {id:"s41",who:"Professor Mumbles",at:"Kitchen Table Open",y:2026,t:8.22,by:"Rewind Rita",s:"U2 F2 D2 R B2 D R2 D B R' D L U2 F' D' U R U R'",
+  l:"D2 U R L B' F2 R U' R' y U R U' R' y2 R U R' U' L' U2 L U' L' U L U' R U R' U R U' R' U' R' F R F' U' M' U M2 U M2 U M' U2 M2 U",
+  m:"R U' R' U' D F U2 L' D' R B' D' R2 D' B2 R' D2 F2 U2"},
+ {id:"s42",who:"Granny Lightning",at:"Garden Shed Classic",y:2013,t:20.4,by:"The Scribble Club",s:"B2 F' L2 D2 F' L' F L' F2 U' F R U' R2 F2 U' R2",
+  l:"U F' U' F' U2 R B2 y2 U R U2 R' U R U' R' y R U R' U' R U R' y2 U2 R U' R' L' U' L U r U R' U R U' R' U R U2 r' U' R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R U2",
+  m:"R2 U F2 R2 U R' F' U F2 L F' L F D2 L2 F B2"},
+ {id:"s43",who:"Archibald Wigglesworth-Spoon",at:"Lighthouse Stairs Open",y:2012,t:24.48,by:"Penny Notation",s:"D' B2 R' U' L' B' U R' L F B' R F D2 F2 D2 B D2 B'",
+  l:"L U F L D' y R U' R' y R U2 R' U' R U R' y R U' R' y U' R U R' U2 R U2 R' U' R U R' U' R U' R' U2 R' U' R U D' R2 U R' U R U' R U' R2 D",
+  m:"B D2 B' D2 F2 D2 F' R' B F' L' R U' B L U R B2 D"},
+ {id:"s44",who:"Nightshift Nelly",at:"Castle Crumbly Games",y:2015,t:13.82,by:"Otto Pause",s:"L2 F2 R2 U' B2 L2 U R' F' R U' F' R B' D B L F L'",
+  l:"B U' B' F' D' y U' R U' R' y R U R' U' R U R' y2 U' R U' R' U L' U L U R U R' U' M' U R U' r' U' R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R U",
+  m:"L F' L' B' D' B R' F U R' F R U' L2 B2 U R2 F2 L2"},
+ {id:"s45",who:"Tim Two-Turns",at:"Puddle Island Cup",y:2024,t:12.04,by:"The Scribble Club",s:"B D2 L2 B U2 B D F D F' U' B' R2 F' R U' R2 F'",
+  l:"B U' F' L' B L U R U' R' y U2 R U' R' y2 R U R' U' R U R' U L' U' L U' F R U R' U' R U R' U' F' U' x R' U R' D2 R U' R' D2 R2 x' U",
+  m:"F R2 U R' F R2 B U F D' F' D' B' U2 B' L2 D2 B'"},
+ {id:"s46",who:"Lady Marmalade Corners",at:"Bus 42, back row",y:2021,t:10.66,by:"Penny Notation",s:"U R D2 L' B L' B' R' U2 F' D' R U F D2 L2 B' R2 F'",
+  l:"B2 F L' R F' D' L' U' L' U L y R U R' y U' R U' R' y2 U' R U' R' U f R U R' U' f' U2 R2 U R' U R' U' R U' R2 U' D R' U R D' U'",
+  m:"R F' D' F L' D R' L' F U' B R' F' R' B U2 B' R2 U2"},
+ {id:"s47",who:"Boris the Unhurried",at:"Great Northern Biscuit Championship",y:2014,t:14.57,by:"Rewind Rita",s:"U' F L F' R' L' U2 L' U F U2 R U R' B2 D F2",
+  l:"L' U B U F2 D2 L' y R U' R' y2 U2 R U' R' y U2 R U' R' y2 R U R' U' R U R' U' R U R' U R U2 R' U R2 F R U R U' R' F' R U2 R' U2 R",
+  m:"F2 D' B2 R U' R' U2 F' U' L U2 L R F L' F' U"},
+ {id:"s48",who:"Pip Squeakley",at:"Fogbottom Winter Games",y:2017,t:11.91,by:"Otto Pause",s:"B F' D2 F R2 D2 R' U' L2 F' R' B F2 R2 D L' D' R",
+  l:"R' F B' L B' U L' U L U' R U R' y2 R U R' U' R U R' L' U' L U2 r U R' U R U' R' U R U2 r' U x R2 F R F' R U2 r' U r U2 x' U'",
+  m:"R' D L D' R2 F2 B' R F L2 U R D2 R2 F' D2 F B'"},
+ {id:"s49",who:"Captain Fumblethumbs",at:"Great Northern Biscuit Championship",y:2019,t:11.93,by:"Rewind Rita",s:"U' B2 U L2 D' F2 U2 L' B D R' F' D' B' U' L' B2 F D' F'",
+  l:"U F' R U' L y2 R U R' U' R U R' y2 R U R' L' U' L y U' R U R2 U' R' F R F' U R U' R U R' U' D R2 U' R U' R' U R' U R2 D' U",
+  m:"F D F' B2 L U B D F R D' B' L U2 F2 D L2 U' B2 U"},
+ {id:"s50",who:"Dizzy Pretzel",at:"Fogbottom Winter Games",y:2019,t:8.01,by:"Otto Pause",s:"D R2 D' R2 B2 D' R' F' R' D' L2 D2 B' F U2 L' D L",
+  l:"U' B' U' R' U L' U L y U R U2 R' U R U' R' y U2 R U' R' y2 U2 R U' R' U' F U R U' R' F' U M' U M2 U M2 U M' U2 M2 U2",
+  m:"L' D' L U2 F' B D2 L2 D R F R D B2 R2 D R2 D'"},
+ {id:"s51",who:"Kid Quickturn",at:"Library, very quietly",y:2021,t:7.28,by:"Rewind Rita",s:"R2 U' D' L' F R' B' D' F U L2 U' D B2 D2 F2 L U2 R'",
+  l:"F R' B' D U R U R' y2 R U' R' U R U' R' y R U2 R' U' R U R' y2 R U2 R' U' R U R' U2 F U R U' R' F' U R' U' R U D' R2 U R' U R U' R U' R2 D",
+  m:"R U2 L' F2 D2 B2 D' U L2 U' F' D B R F' L D U R2"},
+ {id:"s52",who:"Baroness von Twist",at:"Night Train Invitational",y:2018,t:15.1,by:"Rewind Rita",s:"B L2 F U2 B2 F U2 R D' U R' U2 B R U' F' U2 F2",
+  l:"D' F B' D R L2 U R U' R' L' U L y2 R U' R' U R U' R' L' U2 L U L' U' L R' U' R' F R F' U R U R2 F R U R U' R' F' R U2 R' U2 R U'",
+  m:"F2 U2 F U R' B' U2 R U' D R' U2 F' B2 U2 F' L2 B'"},
+ {id:"s53",who:"Professor Mumbles",at:"Wobbleton Town Hall",y:2012,t:22.83,by:"Slow-Mo Sven",s:"R2 D2 U' B2 R B' R' U2 B D2 L2 R' F' D' B' F L2",
+  l:"L' U D' B2 D2 L y R U R' U' R U R' y2 U' R U R' y U' R U' R' y2 R U' R' U R U' R' U2 R' U' R' F R F' U R2 U' R' U' R U R D R' U' R D' R' U2 R'",
+  m:"L2 F' B D F R L2 D2 B' U2 R B R' B2 U D2 R2"},
+ {id:"s54",who:"Granny Lightning",at:"Upside-Down Masters",y:2015,t:12.23,by:"Penny Notation",s:"D U' F2 D2 U R2 B' U' L F' L U' F2 R' F' L D2 L2 F'",
+  l:"L' R2 D' R' F2 R y U R U2 R' U R U' R' y2 R U R' U' R U R' y U2 R U' R' y2 U' R U R' U' r U R' U R U2 r' U2 M2 U M2 U2 M2 U M2 U'",
+  m:"F' D2 B F2 L2 D L' D' R' B' R U' L2 B L F R U R"},
+ {id:"s55",who:"Archibald Wigglesworth-Spoon",at:"Kitchen Table Open",y:2022,t:11.45,by:"Penny Notation",s:"R2 B2 D' L2 D L' D' R' F' L' R2 B R' D2 F' R' B2 L'",
+  l:"F' B D L' R' B2 R y2 U' R U' R' U' L' U L y2 U' R U' R' L' U L U' r U R' U R U2 r' U' R U R' U' R' F R2 U' R' U' R U R' F' U2",
+  m:"L B2 R F D2 R B' R2 L F R D L D' L2 D B2 R2"},
+ {id:"s56",who:"Nightshift Nelly",at:"Garden Shed Classic",y:2015,t:15.63,by:"Rewind Rita",s:"R2 F' R2 B R2 U2 B R F L U R2 F L R' D' R B' F' L",
+  l:"D2 B' R2 L B' R2 U2 y2 R U R' U' R U R' y2 R U R' y R U2 R' U' R U R' y2 U' R U R' U F U R U' R' F' R U' R' U' R U R D R' U' R D' R' U2 R' U'",
+  m:"L' F B R' D R L' F' R2 U' L' F' R' B' U2 R2 B' R2 F R2"},
+ {id:"s57",who:"Tim Two-Turns",at:"Lighthouse Stairs Open",y:2020,t:9.97,by:"Otto Pause",s:"D2 L2 B2 R' U2 R U' B' D L' R U F D F L2 B D B",
+  l:"F R2 U R' L' B2 D y2 R U' R' y2 U' R U R' y R U' R' y2 R U' R' U R U' R' U f R U R' U' f' U' R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R' U",
+  m:"B' D' B' L2 F' D' F' U' R' L D' B U R' U2 R B2 L2 D2"},
+ {id:"s58",who:"Lady Marmalade Corners",at:"Castle Crumbly Games",y:2021,t:15.41,by:"Penny Notation",s:"L' R' B2 D2 L B2 D2 F' L B L' U' L' R D2 R' F L' D",
+  l:"F D U L F L2 U L U' L' U L U' R U' R' y2 U R U' R' L' U L U' L' U L F R U R' U' R U R' U' F' U' x R' U R' D2 R U' R' D2 R2 x' U'",
+  m:"D' L F' R D2 R' L U L B' L' F D2 B2 L' D2 B2 R L"},
+ {id:"s59",who:"Boris the Unhurried",at:"Puddle Island Cup",y:2020,t:13.2,by:"Slow-Mo Sven",s:"R2 F2 R U' R2 U B U' B L B2 R2 F2 R D2 R2 D2",
+  l:"D U R' D' L y2 R U R' U' R U R' L' U L y R U R' y R U R' U F U R U' R' F' U2 F R U' R' U' R U R' F' R U R' U' R' F R F' U'",
+  m:"D2 R2 D2 R' F2 R2 B2 L' B' U B' U' R2 U R' F2 R2"},
+ {id:"film1",who:"Tim Two-Turns",at:"Lighthouse Stairs Open",y:2018,t:8.36,rec:1,s:"D2 F' R2 U L' B2 U' F D L2 B R' U2 F2 R D' B2 L"},
+ {id:"film2",who:"Pip Squeakley",at:"Puddle Island Cup",y:2013,t:17.05},
+ {id:"you",who:"You",at:"With your smart cube",y:2026,t:18.42,by:"your smart cube",mine:1,s:"F B' R' D L' D R2 F D' B U R' L' F' B2 L D2 L",
+  l:"F R' D2 L B' D U' L' U L R U' R' y2 U R U' R' L' U' L U L' U' L U R U2 R' U' R U' R' U' R U R' U' R' F R2 U' R' U' R U R' F' U",
+  m:"L' D2 L' B2 F L R U' B' D F' R2 D' L D' R B F'"}];
+for(const s of FAMOUS)for(const k of['s','l','m'])if(s[k])s[k]=seq(s[k]);
+const EXAMPLE={who:'Sleepy Sam',by:'Rewind Rita',t:21.70,s:"R2 U2 F' U2 F R2 U R' D' F' D F2 R' B' F2 U L F2",l:"R' D F2 L' U B R U R' y U' L' U L U R U2 R' U R U' R' y L' U' L U F R U R' U' F' U M2 U M U2 M' U M2 U'"};
+// The usual turns for each practice case.
+const CASES={PLL:{"Aa":"x R' U R' D2 R U' R' D2 R2 x'",
+  "Ab":"x R2 D2 R U R' D2 R U' R x'",
+  "E":"x' R U' R' D R U R' D' R U R' D R U' R' D' x",
+  "F":"R' U' F' R U R' U' R' F R2 U' R' U' R U R' U R",
+  "Ga":"R2 U R' U R' U' R U' R2 U' D R' U R D'",
+  "Gb":"R' U' R U D' R2 U R' U R U' R U' R2 D",
+  "Gc":"R2 U' R U' R U R' U R2 U D' R U' R' D",
+  "Gd":"R U R' U' D R2 U' R U' R' U R' U R2 D'",
+  "H":"M2 U M2 U2 M2 U M2",
+  "Ja":"x R2 F R F' R U2 r' U r U2 x'",
+  "Jb":"R U R' F' R U R' U' R' F R2 U' R'",
+  "Na":"R U R' U R U R' F' R U R' U' R' F R2 U' R' U2 R U' R'",
+  "Nb":"R' U R U' R' F' U' F R U R' F R' F' R U' R",
+  "Ra":"R U' R' U' R U R D R' U' R D' R' U2 R'",
+  "Rb":"R2 F R U R U' R' F' R U2 R' U2 R",
+  "T":"R U R' U' R' F R2 U' R' U' R U R' F'",
+  "Ua":"M2 U M U2 M' U M2",
+  "Ub":"M2 U' M U2 M' U' M2",
+  "V":"R' U R' U' y R' F' R2 U' R' U R' F R F",
+  "Y":"F R U' R' U' R U R' F' R U R' U' R' F R F'",
+  "Z":"M' U M2 U M2 U M' U2 M2"},
+ OLL:{"Dot":["F R U R' U' F' f R U R' U' f'","R U2 R2 F R F' U2 R' F R F'"],
+  "Line":["F R U R' U' F'","R U R' U' R' F R F'"],
+  "L":["f R U R' U' f'","F U R U' R' F'","r U2 R' U' R U' r'"],
+  "Cross":["R U R' U R U2 R'","R U2 R' U' R U' R'","R U2 R2 U' R2 U' R2 U2 R"]},
+ F2L:{"Easy":["U R U' R'","R U R'","F' U' F"],
+  "Both":["U' R U R' U R U R'","R U2 R' U' R U R'","U R U2 R' U R U' R'"],
+  "Corner":["U R U' R' U' F' U F","R U' R' U R U' R'"],
+  "Edge":["R U R' U' R U R' U' R U R'","U R U R' U2 R U R'","R U' R' U F' U F","U F' U F U F' U2 F"],
+  "Stuck":["R U' R' U F' U2 F U2 F' U F","R U' R' U' R U R' U2 R U' R'","R U R' U2 R U2 R' U F' U' F"]}};
+const QR='<svg class="qr" viewBox="0 0 25 25" role="img" aria-label="QR code for sirtwist.local" shape-rendering="crispEdges"><path transform="translate(0,.5)" stroke="#000" d="M0,0h1M1,0h1M2,0h1M3,0h1M4,0h1M5,0h1M6,0h1M8,0h1M9,0h1M10,0h1M12,0h1M14,0h1M15,0h1M16,0h1M18,0h1M19,0h1M20,0h1M21,0h1M22,0h1M23,0h1M24,0h1M0,1h1M6,1h1M8,1h1M9,1h1M10,1h1M18,1h1M24,1h1M0,2h1M2,2h1M3,2h1M4,2h1M6,2h1M8,2h1M10,2h1M11,2h1M14,2h1M15,2h1M18,2h1M20,2h1M21,2h1M22,2h1M24,2h1M0,3h1M2,3h1M3,3h1M4,3h1M6,3h1M8,3h1M9,3h1M11,3h1M13,3h1M14,3h1M16,3h1M18,3h1M20,3h1M21,3h1M22,3h1M24,3h1M0,4h1M2,4h1M3,4h1M4,4h1M6,4h1M13,4h1M14,4h1M15,4h1M16,4h1M18,4h1M20,4h1M21,4h1M22,4h1M24,4h1M0,5h1M6,5h1M8,5h1M11,5h1M12,5h1M14,5h1M18,5h1M24,5h1M0,6h1M1,6h1M2,6h1M3,6h1M4,6h1M5,6h1M6,6h1M8,6h1M10,6h1M12,6h1M14,6h1M16,6h1M18,6h1M19,6h1M20,6h1M21,6h1M22,6h1M23,6h1M24,6h1M9,7h1M12,7h1M14,7h1M0,8h1M1,8h1M4,8h1M5,8h1M6,8h1M11,8h1M15,8h1M19,8h1M21,8h1M22,8h1M23,8h1M24,8h1M1,9h1M3,9h1M4,9h1M5,9h1M7,9h1M8,9h1M9,9h1M10,9h1M12,9h1M13,9h1M14,9h1M15,9h1M17,9h1M20,9h1M21,9h1M23,9h1M2,10h1M3,10h1M6,10h1M7,10h1M8,10h1M11,10h1M12,10h1M15,10h1M16,10h1M17,10h1M19,10h1M21,10h1M22,10h1M0,11h1M1,11h1M7,11h1M8,11h1M10,11h1M11,11h1M14,11h1M15,11h1M17,11h1M18,11h1M20,11h1M22,11h1M23,11h1M3,12h1M5,12h1M6,12h1M7,12h1M8,12h1M10,12h1M12,12h1M16,12h1M17,12h1M18,12h1M19,12h1M21,12h1M22,12h1M23,12h1M24,12h1M0,13h1M2,13h1M8,13h1M14,13h1M15,13h1M16,13h1M17,13h1M20,13h1M23,13h1M3,14h1M4,14h1M5,14h1M6,14h1M9,14h1M14,14h1M15,14h1M19,14h1M20,14h1M21,14h1M22,14h1M2,15h1M3,15h1M4,15h1M8,15h1M9,15h1M12,15h1M16,15h1M17,15h1M21,15h1M22,15h1M23,15h1M0,16h1M1,16h1M2,16h1M4,16h1M5,16h1M6,16h1M8,16h1M11,16h1M13,16h1M14,16h1M16,16h1M17,16h1M18,16h1M19,16h1M20,16h1M21,16h1M22,16h1M8,17h1M9,17h1M10,17h1M12,17h1M14,17h1M15,17h1M16,17h1M20,17h1M22,17h1M0,18h1M1,18h1M2,18h1M3,18h1M4,18h1M5,18h1M6,18h1M9,18h1M11,18h1M12,18h1M13,18h1M14,18h1M16,18h1M18,18h1M20,18h1M21,18h1M0,19h1M6,19h1M8,19h1M9,19h1M10,19h1M11,19h1M13,19h1M16,19h1M20,19h1M21,19h1M22,19h1M0,20h1M2,20h1M3,20h1M4,20h1M6,20h1M8,20h1M9,20h1M12,20h1M13,20h1M16,20h1M17,20h1M18,20h1M19,20h1M20,20h1M22,20h1M23,20h1M24,20h1M0,21h1M2,21h1M3,21h1M4,21h1M6,21h1M9,21h1M13,21h1M14,21h1M15,21h1M17,21h1M18,21h1M21,21h1M22,21h1M23,21h1M24,21h1M0,22h1M2,22h1M3,22h1M4,22h1M6,22h1M15,22h1M18,22h1M19,22h1M23,22h1M0,23h1M6,23h1M8,23h1M9,23h1M12,23h1M14,23h1M15,23h1M19,23h1M20,23h1M21,23h1M22,23h1M23,23h1M0,24h1M1,24h1M2,24h1M3,24h1M4,24h1M5,24h1M6,24h1M8,24h1M10,24h1M11,24h1M13,24h1M14,24h1M15,24h1M17,24h1M22,24h1M23,24h1M24,24h1"/></svg>';
+
+const $=i=>document.getElementById(i),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const any=l=>l[Math.random()*l.length|0],fmt=t=>t>=60?`${t/60|0}:${(t%60).toFixed(2).padStart(5,'0')}`:t.toFixed(2);
+const rnd=n=>{const o=[];while(o.length<n){const f=any('UDFBRL');if(o.at(-1)?.[0]!==f&&!(o.at(-1)&&dot(DIR[f],DIR[o.at(-1)[0]])&&o.at(-2)?.[0]===f))o.push(f+any(['','2',"'"]))}return o};
+const esc=s=>s.replace(/[&<>"]/g,c=>'&#'+c.charCodeAt()+';');
+
+// ---- A cube on the page
+const COL={U:'#f7d02c',D:'#f4f1ea',F:'#1f9e55',B:'#2259c9',R:'#ff8a1f',L:'#c8202f'};
+const LAY={U:'rotateX(90deg)',D:'rotateX(-90deg)',F:'',B:'rotateY(180deg)',R:'rotateY(90deg)',L:'rotateY(-90deg)'};
+class Cube extends Sim{
+ clear(){super.clear();this.w??=Object.assign(document.createElement('div'),{className:'world'});this.w.replaceChildren();
+  for(const b of this.b){b.e=document.createElement('div');b.e.className='bit';for(const f in DIR){const i=document.createElement('i');i.style.transform=LAY[f]+' translateZ(25px)';i.style.setProperty('--c',dot(DIR[f],b.home)===1?COL[f]:'#0b0a09');b.e.append(i)}this.w.append(b.e);this.put(b)}return this}
+ put(b,r){const m=r?mul(r,b.m):b.m,p=(r?app(r,b.p):b.p).map(v=>v*50);b.e.style.transform=`matrix3d(${m[0][0]},${m[1][0]},${m[2][0]},0,${m[0][1]},${m[1][1]},${m[2][1]},0,${m[0][2]},${m[1][2]},${m[2][2]},0,${p[0]},${p[1]},${p[2]},1)`}
+ finish(n){super.finish(n);n.h.forEach(b=>this.put(b))}
+ part(n,k){const e=k<.5?2*k*k:1-(2-2*k)**2/2,r=rot(n.a,n.to*e);n.h.forEach(b=>this.put(b,r))}
+ turn(t,ms){return this.q=Promise.resolve(this.q).then(()=>play(this,[t],ms,{}))}
+}
+// Carries out turns, one every `per` milliseconds, and keeps to that clock however slow the page is.
+const play=(cube,moves,per,{alive=()=>true,tick,turn,one=Math.min(per*.86,460)})=>new Promise(done=>{let t0,i=0,now=null;const len=moves.length*per;
+ const frame=x=>{t0??=x;if(!alive()){if(now)cube.finish(now);return done(false)}const t=Math.min(x-t0,len);
+  while(i<moves.length&&t>=i*per){if(now)cube.finish(now);now=cube.plan(moves[i]);turn?.(i);i++}
+  tick?.(t/1000);if(t>=len){if(now)cube.finish(now);return done(true)}
+  if(now&&!calm)cube.part(now,Math.min(1,(t-(i-1)*per)/one));requestAnimationFrame(frame)};requestAnimationFrame(frame)});
+const mc=new Cube(),hand=new Cube(),pv=new Cube(),phone=new Cube(),CUBES={mc,hand,pv,phone};
+// Turns that lead to the cube in the machine from solved, or null if nobody knows.
+let known=['x'];mc.do(known=rnd(19));
+
+// ---- What there is
+const PAGES={home:['Home',0],part:['Solve part of it',1],machine:['Settings',1],practice:['Practice',1],pick:['Pick cases',2],timer:['Timer',1],times:['Your times',2],play:['Play',1],famous:['Famous solves',2],race:['Race the machine',2],duel:['Duel',2],patterns:['Patterns',2],yourself:['Watch yourself',2],puppet:['Puppet',2],beat:['Beat it',2],shown:['',2],idle:['Idle screen',0]};
+const PLACE={home:'home',part:'home',machine:'home',idle:'home',practice:'practice',pick:'practice',timer:'timer',times:'timer'},placeOf=p=>PLACE[p]||'play';
+const SPEED={'First run':300,Careful:180,Fast:105,Full:70},SETS={PLL:'21 cases',OLL:'57 cases',F2L:'41 cases',Cross:'All mixed','Last layer':'Two steps'};
+const STOPS={Cross:'the cross','One pair':'one pair','Two pairs':'two pairs','Three pairs':'three pairs',F2L:'F2L',OLL:'OLL'},LEFT={Cross:'The pairs and the last layer are yours.','One pair':'Three pairs and the last layer are yours.','Two pairs':'Two pairs and the last layer are yours.','Three pairs':'One pair and the last layer are yours.',F2L:'The last layer is yours.',OLL:'Only the last places are yours.'};
+const PATTERNS=[['Checkerboard','U2 D2 R2 L2 F2 B2'],['Six spots',"U D' R L' F B' U D'"],['Four spots',"F2 B2 U D' R2 L2 U D'"],['Cube in a cube',"F L F U' R U F2 L2 U' L' B D' B' L2 U"],['Cube in a cube in a cube',"U' L' U' F' R2 B' R F U B2 U B' L U' F U R F'"],['Six crosses',"R2 L' D F2 R' D' R' L U' D R D B2 R' U D2"],['Superflip',"U R2 F B R B2 R U2 L B2 R U' D' R2 F R' L B2 U2 F2"],['Stripes',"F U F R L2 B D' R D2 L D' B R2 L F U F"],['Gift box',"U B2 R2 B2 L2 F2 R2 D' F2 L2 B F' L F2 D U' R2 F' L' R'"],['Anaconda',"L U B' U' R L' B R' F B' D R D' F'"],['Python',"F2 R' B' U R' L F' L F' B D' R B L2"],['Tetris',"L R F B U' D' L' R'"]];
+let seed=77;const r=()=>(seed=seed*16807%2147483647)/2147483647,some=(n,b)=>[...Array(n)].map((_,i)=>({t:b-i*b*.0021+(r()-.4)*b*.22,src:r()<.6?'Mat':'Touchscreen'}));
+const S={page:'home',inside:true,smart:false,low:false,rests:false,mat:true,mat2:false,hot:false,speed:'Fast',home:{h:'Ready',s:'Tap Start on the machine, or choose here.',c:'var(--blue)'},again:null,set:'PLL',pick:{PLL:new Set(['T','Ja','Jb','F']),OLL:new Set(),F2L:new Set()},case:null,hold:null,part:null,way:'Records',fam:FAMOUS.filter(s=>s.rec).reduce((a,b)=>b.y>a.y?b:a).id,pub:'fumble',sessions:{'New cube':some(34,24),'One-handed':some(14,41)},cur:'New cube',last:null,duel:{phase:0,score:[0,0]},race:{level:'Even',cubes:null,even:{},hist:[],phase:'idle'},beat:null,shown:null,puppet:false,add:false};
+const fam=id=>FAMOUS.find(s=>s.id===id),place=s=>s.mine?s.at:`${s.at}, ${s.y}`,tps=s=>(turnsIn(s.l)/s.t).toFixed(1);
+const avg=(l,n)=>{if(l.length<n)return null;const a=l.slice(-n).map(x=>x.t).sort((a,b)=>a-b);return a.slice(1,-1).reduce((x,y)=>x+y,0)/(n-2)},best=l=>l.length?Math.min(...l.map(x=>x.t)):null;
+const bars=t=>'<div class="bars">'+[['Cross',.12,.35],['F2L',.52,.42],['OLL',.16,.3],['PLL',.2,.28]].map(([n,p,k])=>`<div class="bar"><span>${n}</span><div><span class="look" style="width:${p*k*180}%"></span><span class="turn" style="width:${p*(1-k)*180}%"></span></div><span>${fmt(t*p)}</span></div>`).join('')+'<small>Grey is looking, orange is turning</small></div>';
+
+
+// ---- The library. A way of looking has groups, or is one plain list. The group follows from the chosen solve, so
+// going from one way to another keeps that solve and shows what stands around it.
+const quick=(a,b)=>a.t-b.t,late=(a,b)=>b.y-a.y||a.t-b.t,WAYS={Records:{of:s=>s.rec,by:late,sub:s=>s.who},Players:{key:'who',by:quick,sub:s=>s.at},Competitions:{key:'at',by:late,sub:s=>s.who},Years:{key:'y',by:quick,sub:s=>s.who},Yours:{of:s=>s.mine,by:()=>0,sub:s=>s.id==='you'?'Your best':s.who}};
+const shelf=(way=S.way,id=S.fam)=>{const w=WAYS[way],now=fam(id);if(!w.key)return{list:FAMOUS.filter(w.of).sort(w.by)};const all=FAMOUS.filter(s=>!s.mine),groups=[...new Set(all.map(s=>s[w.key]))].sort((a,b)=>way==='Years'?b-a:a.localeCompare(b));return{groups,group:now[w.key],list:all.filter(s=>s[w.key]===now[w.key]).sort(w.by),count:g=>all.filter(s=>s[w.key]===g)}};
+// The first record under each round time carries it as a heading.
+const first=s=>{if(!s.rec)return'';const b=[3,4,5,10,15,20].find(b=>s.t<b&&!FAMOUS.some(x=>x.rec&&x.t<b&&x.t>s.t));return b?`First under ${b}`:''};
+const choose=id=>{S.fam=id;S.add=false;if(!fam(id).mine)S.pub=id};
+const look=way=>{S.way=way;S.add=false;if(WAYS[way].key&&fam(S.fam).mine)S.fam=S.pub;const l=shelf().list;if(!l.some(s=>s.id===S.fam))choose(l[0].id)};
+
+// ---- How fast the machine goes in a race. Even begins at the person's average, and each session has its own.
+const FULL=1.9,tenth=t=>Math.round(t*10)/10,one=t=>t>=59.95?`${Math.round(t)/60|0}:${String(Math.round(t)%60).padStart(2,'0')}`:t.toFixed(1);
+const even=()=>S.race.even[S.cur]??avg(list(),12)??avg(list(),5)??(list().length?list().reduce((a,x)=>a+x.t,0)/list().length:60);
+const LEVELS={Even:1,Easy:1.2,Hard:.8,'Full speed':0},goalOf=(level,e=even())=>tenth(Math.max(FULL,e*LEVELS[level]));
+// Where Even goes after a race. A win makes it quicker and a loss slower, by the same step, so it settles where half
+// the races are won. Far off, it goes half of the way at once. Losing on Hard or winning on Easy says nothing new.
+const nextEven=({e,known,level,you,won})=>{if(!known)return Math.max(FULL,you);if(won?level==='Easy':level==='Hard'||level==='Full speed')return e;const far=Math.abs(Math.log(you/e))>.3&&(you<e)===won;return Math.min(600,Math.max(FULL,far?Math.sqrt(you*e):won?e*.96:e/.96))};
+
+// ---- Practice cases. The cube gets the turns backwards, so the usual turns solve it.
+const top=()=>any([[],['U'],['U2'],["U'"]]);
+const from=(l)=>motors([...inv(seq(l)),...top()]).flat();
+const makeCase=set=>{const p=S.pick[set],k=p?any(p.size?[...p]:Object.keys(CASES[set])):null;
+ if(set==='PLL')return{goal:[...top(),...from(CASES.PLL[k])],name:`It was the ${k} perm.`};
+ if(set==='OLL'||set==='Last layer'){const o=k||any(Object.keys(CASES.OLL)),q=any(Object.keys(CASES.PLL));return{goal:[...from(CASES.PLL[q]),...from(any(CASES.OLL[o]))],name:set==='OLL'?`It was one of the group ${o}.`:`First ${o}, then the ${q} perm.`}}
+ if(set==='F2L')return{goal:[...from("F R U R' U' F'"),...from(CASES.PLL[any(Object.keys(CASES.PLL))]),...from(any(CASES.F2L[k]))],name:`It was one of the group ${k}.`};
+ return{goal:rnd(19),name:'Every cross is different.'}};
+const partGoal=s=>{const ll=[...from(CASES.PLL[any(['T','Jb','Ua','Y'])])];if(s==='OLL')return ll;ll.push(...from(any(CASES.OLL.Line)));const out=["R U R'","L' U' L","R' U R","L U L'"].slice(0,{F2L:0,'Three pairs':1,'Two pairs':2,'One pair':3,Cross:4}[s]);return[...ll,...out.flatMap(o=>[...seq(o),any(['U','U2',"U'"])])]};
+
+// ---- Pages
+const off=c=>c?'':' off" aria-disabled="true',btn=(d,t,{c='',ok=true,sub=''}={})=>`<button data-do="${d}" class="${c}${off(ok)}">${t}${sub?`<small>${sub}</small>`:''}</button>`;
+const cube=(n,k)=>`<div class="cube" data-cube="${n}" style="--k:${k}"></div>`;
+const mini=t=>{const c=new Sim().do(seq(t));let o='';for(const y of[-1,0,1])for(const x of[-1,0,1])o+=`<i style="--c:${COL[c.color([x,y,1],'F')]}"></i>`;return`<span class="mini" aria-hidden="true">${o}</span>`};
+const list=()=>S.sessions[S.cur];
+const GEAR='<svg viewBox="0 0 38 38" aria-hidden="true"><path d="M5 11h13M26 11h7M5 27h7M20 27h13"/><circle cx="22" cy="11" r="4"/><circle cx="16" cy="27" r="4"/></svg>';
+const VIEW={
+home(){const h=S.inside?S.home:{h:'Put the cube in',s:'Then tap Solve.',c:'var(--edge)'},a=S.again;return[a?'home':'home fresh',`<div class="top"><div class="status" style="--tone:${S.hot?'var(--warn)':h.c}"><h2>${h.h}</h2><p class="muted">${S.hot&&!h.t?'The right motor is hot, so it goes slower for now.':h.s}</p>${h.t?`<div class="big">${fmt(h.t)} s</div>`:''}</div>${cube('mc',a?.68:1.04)}${S.hot?btn('go:machine','See why',{c:'warn'}):`<button data-do="go:machine" class="gear" aria-label="Settings">${GEAR}</button>`}</div>
+ <div class="go">${btn('solve','Solve',{c:'main',ok:S.inside})}${btn('scramble','Scramble',{ok:S.inside})}${btn('go:part','Solve part of it')}</div>
+ ${a?`<button class="again" data-do="${a.do}"><span><span class="tag">Again</span><br><b class="name">${a.t}</b></span><span class="muted">${a.s}</span></button>`:''}`]},
+part(){const p=S.part;return['part',`<div class="head"><div><h2>${p?`Solved up to ${STOPS[p]}`:'Solve part of it'}</h2><p class="muted">${p?'Take it out. '+LEFT[p]:'Tap where it should stop. The rest is yours.'}</p></div>${cube('mc',.78)}</div>${Object.keys(STOPS).map(s=>btn('part:'+s,s,{ok:S.inside})).join('')}`]},
+practice(){return['practice',`<div class="sets">${Object.entries(SETS).map(([s,t])=>`<button data-do="set:${s}" class="${off(S.inside)}"${s===S.set?' aria-pressed="true"':''}>${s}<small>${t}</small></button>`).join('')}</div>
+ <div class="head"><div><h2>${S.case?S.set+', your turn':'Pick what to practice'}</h2><p class="muted">${S.hold||(S.case?'Take it out like this: yellow on top, green in front.':'Tap a kind above. The machine turns your cube into a case.')}</p></div>${cube('mc',.82)}</div>
+ <div class="foot">${btn('set:'+S.set,'Next '+S.set,{c:'main',ok:S.inside})}${btn('which','Which case?',{ok:!!S.case})}${btn('pick','Pick cases',{ok:!!S.pick[S.set]})}</div>`]},
+pick(){const p=S.pick[S.set],l=Object.keys(CASES[S.set]),names={Easy:'Ready to go in',Both:'Both on top',Corner:'Corner in its slot',Edge:'Edge in its slot',Stuck:'Both in the slot, but wrong',Dot:'Dot',Line:'Line',L:'L shape',Cross:'Cross'};return['pick',`<div><h2>${S.set}: ${p.size?p.size+' picked':'all of them'}</h2><p class="muted">${S.set==='PLL'?'Tap the ones you want. None means all.':'Tap the groups you want. Single cases are on the web page.'}</p></div><div class="scroll cases${S.set==='PLL'?'':' few'}">${l.map(c=>`<button data-do="case:${c}" aria-pressed="${p.has(c)}">${names[c]||c}</button>`).join('')}</div><div class="foot two">${btn('set:'+S.set,'Next '+S.set,{c:'main',ok:S.inside})}${btn('none','Clear',{ok:p.size>0})}</div>`]},
+timer(){const l=list(),a=avg(l,5),b=avg(l,12),t=S.last;return['timing',`<div class="pads"><button class="pad" data-pad="0"><span class="muted">${esc(S.cur)}</span><span class="mid${t&&S.smart?' split':''}"><span class="big" data-clock="0">${fmt(t||0)}</span>${t&&S.smart?bars(t):''}<span class="muted" data-msg="0"${t&&S.smart?' hidden':''}>${t?'Saved. ':''}Hold until it turns green. Let go to start.</span></span><span class="muted">${l.length?[a&&'Average of 5: '+fmt(a),b&&'of 12: '+fmt(b),'best: '+fmt(best(l))].filter(Boolean).join(', '):'No times yet'}</span></button></div><div class="foot two">${btn('timer','Next scramble',{c:'main',ok:S.inside})}${btn('go:times','Your times')}</div>`]},
+times(){const l=list(),here=gone&&gone[0]===S.cur,rows=l.map((x,i)=>`<div class="line"><span><b>${fmt(x.t)}</b> <span class="muted">${x.src}</span></span><button data-do="del:${i}" aria-label="Delete ${fmt(x.t)}">Delete</button></div>`);if(here)rows.splice(gone[1],0,`<div class="line"><span class="muted">${fmt(gone[2].t)} is deleted</span><button data-do="undo">Undo</button></div>`);return['times',`<div class="sess">${Object.keys(S.sessions).map(k=>`<button data-do="session:${k}"${k===S.cur?' aria-pressed="true"':''}>${k}<small>${S.sessions[k].length} times</small></button>`).join('')}<button data-do="newsession">New session</button></div><div class="nums">${[['Best',best(l)],['Average of 5',avg(l,5)],['Average of 12',avg(l,12)]].map(([n,v])=>`<div><span class="muted">${n}</span><b>${v?fmt(v):'–'}</b></div>`).join('')}</div><div class="scroll">${l.length||here?rows.reverse().slice(0,20).join(''):'<p class="muted">No times yet. Every time you take lands here.</p>'}</div>`]},
+play(){return['play',`<button class="famous" data-do="go:famous"><span><span class="name">Famous solves</span><span class="muted">Records to watch turn for turn, and to beat</span></span>${cube('pv',.92)}</button>
+ ${[['go:race','Race the machine','At your own level'],['go:duel','Duel',S.mat&&S.mat2?'Two people, two mats':S.mat||S.mat2?'Two people. One uses this screen':'Two people, on this screen'],['go:patterns','Patterns','12 to pick from'],['go:yourself','Watch yourself',S.smart?'Your last solve':'Needs a smart cube'],['puppet','Puppet',S.smart?'It copies your hands':'Needs a smart cube']].map(([d,n,s])=>`<button data-do="${d}"><span class="name">${n}</span><small>${s}</small></button>`).join('')}`]},
+famous(){const s=fam(S.fam),you=s.id==='you',can=S.inside&&!!s.l&&(!you||S.smart),x=shelf(),w=WAYS[S.way],dot='<span class="fresh-dot" role="img" aria-label="New"></span>';return['famouspage',`<div class="ways">${Object.keys(WAYS).map(k=>`<button data-do="look:${k}" class="${k.length>9?'long':''}"${k===S.way?' aria-pressed="true"':''}>${k}</button>`).join('')}<button class="surprise" data-do="surprise">Surprise me</button></div>
+ <div class="shelf${x.groups?'':' flat'}">${x.groups?`<div class="scroll list" data-list="${S.way}">${x.groups.map(g=>{const l=x.count(g);return`<button data-do="group:${esc(''+g)}"${g===x.group?' aria-pressed="true"':''}><em${S.way==='Years'?' class="year"':''}>${esc(''+g)}</em><small>${l.length} ${l.length===1?'solve':'solves'}${l.some(s=>s.fresh)?dot:''}</small></button>`}).join('')}</div>`:''}
+ <div class="scroll list" data-list="${S.way}/${esc(''+(x.group??''))}">${x.list.map(x=>`<button class="solve" data-do="fam:${x.id}"${x.l?'':' data-film'}${!S.add&&x.id===s.id?' aria-pressed="true"':''}><span><b>${fmt(x.t)}</b><i>${x.fresh?dot:''}${x.mine?'':x.y}</i></span><em>${esc(w.sub(x))}</em>${x.l?S.way==='Records'&&first(x)?`<small class="heading">${first(x)}</small>`:'':'<small>No turns yet</small>'}</button>`).join('')}${S.way==='Yours'?`<button data-do="add"${S.add?' aria-pressed="true"':''}>+ Add one</button>`:''}</div>
+ ${S.add?`<div class="adding"><div><h2>Add one on your phone</h2><p class="muted" style="margin-top:10px">Scan this, then paste a scramble and the turns.</p></div>${QR}</div>`:`<div class="detail"><div><h2>${esc(you?'Your best':s.who)}</h2><p class="muted">${esc(you&&!S.smart?'Needs a smart cube, to know your turns':place(s))}</p></div>
+ <div class="mid"><div><div class="big">${fmt(s.t)}</div><p>${s.l?`${turnsIn(s.l)} turns, ${tps(s)} a second`:'There’s only a film so far'}</p></div>${cube('pv',.46)}</div><p class="muted">${s.rec?`<b class="tag">${first(s)||'Record'}</b>&ensp;`:''}${s.l?'Turns by '+esc(s.by):''}&nbsp;</p>
+ <div class="foot three">${btn('watch:'+s.id,s.l?'Watch it':'Turns not here yet',{c:s.l?'main':'later',ok:can})}${btn('beat:'+s.id,'Beat it',{ok:S.inside&&!!s.s})}${btn('slow:'+s.id,'Slow motion',{ok:can})}</div></div>`}</div>`]},
+patterns(){return['patterns',`<h2>Patterns</h2>${PATTERNS.map(([n,t],i)=>`<button data-do="pattern:${i}" class="${off(S.inside)}">${mini(t)}${n}</button>`).join('')}`]},
+shown(){const s=S.shown;return['shown',`<div class="head"><div><h2>${esc(s.h)}</h2>${s.t?`<div class="big" style="margin-top:12px">${fmt(s.t)}</div>`:''}<p class="muted">${esc(s.s)}</p></div>${cube('mc',1.16)}</div><div class="foot ${s.b.length===4?'four':s.b.length===3?'three':'two'}">${s.b.map(([d,t],i)=>btn(d,t,{c:i?'':'main',ok:S.inside||d.startsWith('go')})).join('')}</div>`]},
+beat(){const b=S.beat,s=fam(b.id);return versus(s.id==='you'?'Your best':s.who,s.t,b,`beat:${s.id}`,'Same again',['go:famous','All solves'],b.you?(b.you<s.t?`You were ${fmt(s.t-b.you)} s faster!`:`${fmt(b.you-s.t)} s more. Again?`):'Take the cube out. It has the same scramble.')},
+race(){const r=S.race,two=r.cubes===2,t=r.phase==='idle'||r.phase==='swap'?goalOf(r.level):r.t,done=r.phase==='done',h=r.hist.slice(-10),w=h.filter(Boolean).length;
+ const say=done?r.say:r.phase==='swap'?'This one is yours. Take it out, and put your other cube in.':r.phase==='ready'?(two?'Same scramble. It starts when you let go.':'Your turn! Take the cube out. It has the same scramble.'):!list().length&&!r.even[S.cur]?'It takes a minute this time. Then it knows how fast you are.':two?'One cube each. Both start when you let go.':'The machine goes first. Then you get the same scramble.';
+ return['timing racing',`<div class="levels" role="group" aria-label="How fast the machine goes">${Object.keys(LEVELS).map(l=>`<button data-do="level:${l}"${l===r.level?' aria-pressed="true"':''}><b>${one(goalOf(l))}</b>${l}</button>`).join('')}<button class="cubes" data-do="cubes">${two?'Two cubes<small>Both at once</small>':'One cube<small>Taking turns</small>'}</button></div>
+ <div class="pads"><button class="pad" data-pad="0"><span>${say}</span><span class="mid"><span class="sides"><span><span class="muted">You</span><br><span class="big" data-clock="0">${done?fmt(r.you):'0.00'}</span></span><span class="them"><span class="muted">The machine</span><br><span class="big${t>=60?' small':''}">${fmt(t)}</span></span></span>
+ <span class="live"><span class="big" data-clock="0">0.00</span><span class="bot"><span id="botSay">The machine</span><progress id="bot" max="1" value="0" aria-label="How far the machine is"></progress></span></span></span>
+ <span class="muted"><span data-msg="0"${r.phase==='ready'?'':' hidden'}>Hold until it turns green. Let go to start.</span>${h.length&&r.phase!=='ready'?`<span class="dots">${h.map(x=>`<i${x?' class="won"':''}></i>`).join('')}<span>${h.length>1?`You won ${w} of the last ${h.length}`:'Your first race'}</span></span>`:''}</span></button></div>
+ <div class="foot two">${r.phase==='swap'?btn('race2','My other cube is in',{c:'main',ok:S.inside}):btn('race',done?'Race again':r.phase==='ready'?'New scramble':'Race',{c:r.phase==='ready'?'':'main',ok:S.inside})}${btn('go:times','Your times')}</div>`]},
+duel(){const d=S.duel,two=i=>`<button class="pad" data-pad="${i}"><span><b class="name">Player ${i+1}</b><small>${(i?S.mat2:S.mat)?i?'On the second mat':'On the mat':'On this side of the screen'}</small></span><span class="mid"><span class="big" data-clock="${i}">${fmt(d.times?.[i]||0)}</span></span><span class="muted" data-msg="${i}">${d.phase===3?(d.win===i?'Wins this round!':'Next time.'):d.phase===2?'Hold, then let go':'Won '+d.score[i]}</span></button>`;
+ const say=['Two cubes get the same scramble. Put the first one in.','Give this one to player 1. Now put the second one in.','Take it out. Each clock runs by itself.',`${d.score[0]} to ${d.score[1]}`][d.phase];
+ return['timing duelpage',`<div class="pads two">${two(0)}${two(1)}</div><div class="foot two">${d.phase===2?btn('duel0','Start over'):btn(d.phase===1?'duel2':'duel1',['Scramble the first','Scramble the second','','Again'][d.phase],{c:'main',ok:S.inside})}<p class="muted" style="align-self:center;font-size:.86em">${say}</p></div>`]},
+yourself(){const s=fam('you'),ok=S.smart&&S.inside;return['yourself',`<div><h2>Watch yourself</h2><p class="muted">${S.smart?'The machine repeats your last solve, with your own pauses.':'Needs a smart cube. Turn one near the machine, and it connects by itself.'}</p></div><div class="mid">${S.smart?`<div><div class="big">${fmt(s.t)}</div><p class="muted" style="margin-top:8px">${turnsIn(s.l)} turns. Your best so far!</p></div>${bars(s.t)}`:`${cube('pv',.88)}<p>Solve it once by hand. Then put it in and see your own solve from outside.</p>`}</div><div class="foot three">${btn('watch:you','Watch',{c:'main',ok})}${btn('slow:you','Slow motion',{ok})}${btn('quick:you','Twice as fast',{ok})}</div>`]},
+puppet(){return['puppet',`<div><h2>Puppet</h2><p class="muted">${!S.smart?'Needs a smart cube. Turn one near the machine, and it connects by itself.':S.puppet?'Turn the cube in your hand. The machine copies it.':'It rests. Your hand cube turns alone.'}</p></div><div class="pair"><div>${cube('hand',.76)}<span>In your hand</span></div><div>${cube('mc',.76)}<span>In the machine</span></div></div>${S.puppet?`<button data-do="puppetstop">Let go</button>`:btn('puppet','Copy my hands',{c:'main',ok:S.smart&&S.inside})}`]},
+machine(){return['machine',`<div class="speeds" role="group" aria-label="Speed">${Object.keys(SPEED).map(s=>`<button data-do="speed:${s}"${s===S.speed?' aria-pressed="true"':''}>${s}${s===S.speed?'<small>Speed now</small>':''}</button>`).join('')}</div><div class="low"><div><h2><span class="dot"${S.hot?' style="background:var(--warn)"':''}></span>${S.hot?'The right motor is hot':'All is well'}</h2>${S.hot?'<p class="muted" style="margin-top:6px">It goes slower until it has cooled down. You don’t have to do anything.</p>':''}<div class="health">${[['Raspberry Pi','52 °C'],['Motor power','24.1 V'],['Motors',S.hot?'Right one: 68 °C':'All six answer'],['Cameras','Both answer'],['Tips','Robot tips'],['Done so far','128 runs']].map(([a,b])=>`<div><small>${a}</small>${b}</div>`).join('')}</div></div><div class="connect">${QR}<p style="margin-top:10px;font-size:20px">http://sirtwist.local</p><small>Everything else, on your phone</small></div></div>`]},
+idle(){const d=new Date();return['',`<button class="idle" data-do="wake" aria-label="Wake the screen">${cube('mc',1.5)}<span><span class="big">${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}</span><dl><dt>Best</dt><dd>1.42 s</dd><dt>Your best</dt><dd>${fmt(best(S.sessions['New cube'])||18.42)} s</dd></dl></span></button>`]}
+};
+const versus=(who,t,b,again,word,[d,o],say)=>['timing',`<div class="pads"><button class="pad" data-pad="0"><span>${say}</span><span class="mid"><span class="sides"><span><span class="muted">You</span><br><span class="big" data-clock="0">${b.you?fmt(b.you):'0.00'}</span></span><span class="them"><span class="muted">${esc(who)}</span><br><span class="big">${fmt(t||0)}</span></span></span></span><span class="muted" data-msg="0">${b.you?'Saved to '+esc(S.cur):t?'Hold until it turns green. Let go to start.':''}</span></button></div><div class="foot two">${btn(again,word,{c:'main',ok:S.inside})}${btn(d,o)}</div>`];
+
+const ICON={home:'<path d="M5 18 19 5l14 13v15H5z"/><path d="M15 33V22h8v11"/>',practice:'<path d="M5 5h28v28H5zM14.300 5v28M23.700 5v28M5 14.300h28M5 23.700h28"/>',timer:'<circle cx="19" cy="22" r="12"/><path d="M19 22v-7M15 4h8M19 4v6"/>',play:'<path d="M11 6v26l21-13z"/>'},PLACES={home:'Home',practice:'Practice',timer:'Timer',play:'Play'};
+const MAP={home:[['part','machine'],'Solve and Scramble are here'],practice:[['pick'],'PLL, OLL, F2L, cross, last layer'],timer:[['times'],''],play:[['famous','race','duel','patterns','yourself','puppet'],'']};
+const attach=root=>root.querySelectorAll('[data-cube]').forEach(e=>{if(e.dataset.cube!=='mc'||$('over').hidden)e.append(CUBES[e.dataset.cube].w)});
+let shownPage='';const places=new Map();
+const render=()=>{const p=S.page,[c,h]=VIEW[p](),v=$('view'),was=v.contains(document.activeElement)||$('rail').contains(document.activeElement)||document.activeElement===document.body;v.querySelectorAll('.scroll').forEach((e,i)=>places.set(e.dataset.list||shownPage+i,[e.scrollLeft,e.scrollTop]));const same=shownPage===p;
+ const again=document.activeElement?.matches(':focus-visible')?document.activeElement.dataset.do:'';v.className=c;v.innerHTML=h;v.querySelectorAll('.scroll').forEach((e,i)=>{const at=places.get(e.dataset.list||p+i);if(at&&(same||e.dataset.list))[e.scrollLeft,e.scrollTop]=at;const on=e.dataset.list&&e.querySelector('[aria-pressed=true]');if(on){const over=(a,b,c,d)=>a<b-4||a+c>b+d+4;if(over(on.offsetTop,e.scrollTop,on.offsetHeight,e.clientHeight))e.scrollTop=on.offsetTop-4;if(over(on.offsetLeft,e.scrollLeft,on.offsetWidth,e.clientWidth))e.scrollLeft=on.offsetLeft-4}});attach(v);
+ $('screen').classList.toggle('asleep',p==='idle');$('screen').classList.remove('running');
+ const pl=placeOf(p);$('rail').innerHTML=Object.entries(PLACES).map(([k,n])=>`<button data-do="go:${k}" class="${k===pl?'here':''}"${k===p?' aria-current="page"':''}><svg viewBox="0 0 38 38" aria-hidden="true">${ICON[k]}</svg><span>${k===pl&&k!==p?'‹ ':''}${n}</span></button>`).join('');
+ if(was&&shownPage)(again&&document.querySelector(`#screen [data-do="${CSS.escape(again)}"]`)||v).focus({preventScroll:true});
+ shownPage=p;mc.w.classList.toggle('unknown',!S.inside);
+ const title=p==='shown'?S.shown.h:PAGES[p][0],n=PAGES[p][1];$('taps').textContent=n;$('where').textContent=title;$('tapword').textContent=p==='idle'?'It comes by itself, and any tap wakes it':p==='home'?'You are at Home':`${n===1?'tap':'taps'} from Home`;
+ const spot=p==='beat'||(p==='shown'&&S.shown.at==='famous')?'famous':p==='shown'?S.shown.at:p;
+ $('map').innerHTML=Object.entries(MAP).map(([k,[kids,t]])=>`<div><button class="place${k===pl?' way':''}" data-go="${k}"${k===spot?' aria-current="page"':''}>${PLACES[k]}</button><div class="kids">${t?`<span>${t}</span>`:''}${kids.map(x=>`<button data-go="${x}"${x===spot?' aria-current="page"':''}>${PAGES[x][0]}</button>`).join('')}</div></div>`).join('');
+ document.querySelectorAll('[data-sw]').forEach(b=>b.setAttribute('aria-checked',S[b.dataset.sw]));props();preview();signs();const news=FAMOUS.filter(s=>s.fresh).length;$('news').innerHTML=p==='famous'?`${news?`<span class="fresh-dot"></span>${news} new since last week. `:''}The list keeps itself up to date.`:'';notices()};
+const mat=(i,n,jack)=>`<div class="mat" data-mat="${i}" data-jack="${jack}"><button class="yellow">Left hand</button><div class="lcd"><span data-lcd="${i}">0:00.000</span><small>${n}</small></div><button class="yellow">Right hand</button></div>`;
+const props=()=>{const p=S.page,t=['timer','beat','race','duel'].includes(p);$('beside').innerHTML=p==='race'&&S.race.cubes===2&&['ready','done'].includes(S.race.phase)?'<div class="inside"><div class="cube" data-cube="mc" style="--k:.82"></div><p><b class="name">Inside the machine</b><br><span class="muted">Its own cube, with the same scramble. The screen leaves this out, since you see the real one.</span></p></div>':'';$('prop').innerHTML=t?(p==='duel'?(S.mat?mat(0,'Player 1','mat'):'')+(S.mat2?mat(1,'Player 2','mat2'):''):S.mat||S.mat2?mat(0,'Your mat',S.mat?'mat':'mat2'):'')+`<p class="note">${p==='duel'?'Hold '+(S.mat||S.mat2?'a mat or ':'')+'a side of the screen, and let go to start that clock. With one mouse, go one after the other. On a keyboard, hold F and J.':'Hold '+(S.mat||S.mat2?'the mat, ':'')+'the screen or the space bar until it turns green, and let go. Touch again to stop. The mock-up takes the cube out and puts it back for you.'}</p>`
+ :p==='puppet'&&S.smart?`<h3>The smart cube in your hand</h3><div class="keys">${['',"'"].flatMap(k=>[...'UDLRFB'].map(f=>`<button data-key="${f+k}">${f+k}</button>`)).join('')}</div>`:p==='famous'&&S.add?'<div><button id="tophone">Show me the phone page</button></div>':'';attach($('beside'))};
+// The cube on the Play page shows a solve, over and over.
+let film=0;const preview=async()=>{const me=++film,p=S.page,s=p==='famous'?fam(S.fam):fam('fumble');if(!['play','famous','yourself'].includes(p))return;pv.clear().do(s.s||[]);pv.w.classList.toggle('unknown',!s.s);if(p==='famous'||calm)return;const alive=()=>me===film;while(alive()){await new Promise(d=>setTimeout(d,900));if(!alive()||!await play(pv,s.l,240,{alive}))return;await new Promise(d=>setTimeout(d,1200));if(alive())pv.clear().do(s.s)}};
+
+// ---- Getting about, and messages
+let job=0,busy=false,skip=false,toastTimer,gone=null,goneTimer;
+const PIC={smart:'<svg viewBox="0 0 38 38" aria-hidden="true"><path d="M19 4 33 11v16l-14 7-14-7V11zM5 11l14 7 14-7M19 18v16"/></svg>',mat:'<svg viewBox="0 0 38 38" aria-hidden="true"><path d="M3 9h32v20H3zM14 14h10v6H14zM8 24h.1M30 24h.1"/></svg>'};
+const battery=()=>S.low?12:80;
+// What connects says so. A tap leads to where it's useful.
+const THINGS={smart:{pic:'smart',go:'puppet',t:()=>`GAN i3 connected, battery ${battery()}%`},mat:{pic:'mat',go:'timer',t:()=>'Mat connected, ready to time'},mat2:{pic:'mat',go:'duel',t:()=>'Second mat connected, ready for a duel'}};
+let waiting=[],shown=null;
+const announce=(h,ms=4000)=>{const b=$('toast');b.innerHTML=h;b.hidden=false;$('news').hidden=true;clearTimeout(toastTimer);toastTimer=setTimeout(hush,ms)};
+const hush=()=>{shown=null;$('toast').hidden=true;$('news').hidden=false;clearTimeout(toastTimer);notices()};
+// A short message about what was just tapped. It goes first, and a notice that it covers comes back after it.
+const toast=t=>{if(shown?.k)waiting.unshift(shown);shown={};announce(`<span>${esc(t)}</span>`)};
+const clocks=()=>lanes.some(l=>['hold','ready','run'].includes(l.st));
+// Shows the next notice, unless something runs. By the time that ends, an old one is no news any more.
+const notices=()=>{if(shown||busy||clocks())return;let n;do n=waiting.shift();while(n&&(!S[n.k]||performance.now()-n.at>20000));if(!n)return;if(S.page==='idle')go('home');shown=n;const x=THINGS[n.k];announce(`<button data-do="open:${n.k}">${PIC[x.pic]}${x.t()}</button>`)};
+const connected=k=>{waiting=waiting.filter(n=>n.k!==k);waiting.push({k,at:performance.now()});notices()};
+const parted=k=>{waiting=waiting.filter(n=>n.k!==k);if(shown?.k===k)hush();
+ // Only in the middle of a solve does it matter, so the clock itself says it.
+ lanes.forEach((l,i)=>{if(l.st!=='run')return;if(k==='smart')put('msg',i,'The cube is out of reach. Touch to stop.');else if(S.page==='duel'?(k==='mat2')===!!i:!S.mat&&!S.mat2)put('msg',i,'The mat is gone. Touch the screen to stop.')})};
+const signs=()=>{const m=S.mat+S.mat2;$('signs').innerHTML=(S.smart?`<span class="${S.rests?'rests':S.low?'low':''}">${PIC.smart}${S.rests?'asleep':battery()+'%'}</span>`:'')+(m?`<span>${PIC.mat}${m>1?'2 mats':'Mat'}</span>`:'');$('turnit').hidden=!(S.smart&&S.rests);document.querySelectorAll('.mat').forEach(e=>e.classList.toggle('gone',!S[e.dataset.jack]))};
+const go=p=>{if(busy)known=null;busy=false;job++;clear();$('over').hidden=true;if(shown&&!shown.k)hush();if(p!=='puppet')S.puppet=false;if(p!=='shown'&&known&&!known.length)mc.clear();S.page=p;render()};
+const need=(what,t)=>{if(S[what])return true;toast(t||(what==='inside'?'Put the cube in first.':'That needs a smart cube.'));const b=document.querySelector(`[data-sw=${what}]`);b.classList.remove('look-here');void b.offsetWidth;b.classList.add('look-here');return false};
+
+// ---- Runs. Whatever moves shows the same page, with one button: Stop.
+const STOP={};const check=me=>{if(me!==job)throw STOP};
+const wait=async(ms,me)=>{await new Promise(d=>setTimeout(d,ms));check(me)};
+const flow=async(title,fn)=>{const me=++job;busy=true;S.home={h:'Ready',s:'Tap Start on the machine, or choose here.',c:'var(--blue)'};clear();if(shown){if(shown.k&&performance.now()-shown.at<1500)waiting.unshift(shown);shown=null;$('toast').hidden=true;$('news').hidden=false;clearTimeout(toastTimer)}$('over').hidden=false;$('oTitle').textContent=title;$('oCube').append(mc.w);$('oBig').textContent='';$('oBig').className='big';$('oSmall').textContent='';$('oBar').value=0;$('oCount').textContent='';$('oSkip').hidden=true;$('over').querySelector('.stop').focus({preventScroll:true});
+ try{await fn(me)}catch(e){if(e!==STOP)throw e}};
+const finish=p=>{busy=false;go(p)};
+// Reads the cube, then turns it into the goal. Unknown cubes are gray until they've been read.
+const reach=async(me,goal,{clock=true,per=SPEED[S.speed]}={})=>{$('oSub').textContent='Reading';$('oBar').value=0;mc.w.classList.add('unknown');await wait(420,me);let way;
+ if(known&&known.length<=22&&!goal.length)way=inv(known);else if(known&&!known.length&&goal.length<=22){mc.clear();way=goal}else{way=rnd(18);mc.clear().do(goal).do(inv(way))}
+ mc.w.classList.remove('unknown');$('oSub').textContent='Turning';known=null;let secs=0;
+ if(way.length&&!await play(mc,way,per,{alive:()=>me===job,tick:t=>{secs=t+.42;if(clock)$('oBig').textContent=fmt(secs)+' s'},turn:i=>{$('oBar').value=(i+1)/way.length;$('oCount').textContent=`${i+1} of ${way.length} turns`}}))throw STOP;
+ known=goal.length>40?null:goal;return{n:way.length,secs}};
+const again=(t,s,d)=>S.again={t,s,do:d};
+const watch=(id,pace,surprise)=>{const s=fam(id),you=id==='you',name=you?'Your solve':s.who;if(!s.l)return toast('Nobody has written these turns down yet.');if(you&&!need('smart','That needs a smart cube, to know your turns.')||!need('inside'))return;const word={1:'Watch it',.25:'Slow motion',2:'Twice as fast'}[pace],act={1:'watch',.25:'slow',2:'quick'}[pace]+':'+id;if(!surprise)again(name,word,act);
+ flow(name,async me=>{$('oSmall').textContent='';await reach(me,s.s,{clock:false,per:60});$('oSub').textContent='The same scramble is on the cube';$('oCount').textContent='';$('oBar').value=0;$('oBig').classList.add('word');for(const n of[3,2,1]){$('oBig').textContent=n;await wait(750,me)}
+  const slow=pace===.25,per=s.t*1000/s.l.length/pace,m=motors(s.l);$('oBig').className=slow?'big word':'big';$('oSub').textContent=slow?'A quarter of the speed':pace===2?'Twice as fast':place(s);let n=0;known=null;
+  if(!await play(mc,s.l,per,{alive:()=>me===job,tick:t=>{const x=fmt(t*pace);slow?$('oCount').textContent=`${x} s, turn ${n} of ${turnsIn(s.l)}`:$('oBig').textContent=x},
+   turn:i=>{const t=s.l[i];if(!'xyz'.includes(t[0]))n++;$('oBar').value=(i+1)/s.l.length;if(slow){$('oBig').textContent=t;$('oSmall').textContent='xyz'.includes(t[0])?'The whole cube turns in the hand. The motors rest.':m[i].length>1?`Motors: ${m[i].join(' and ')}`:`Motor: ${m[i][0]}`}else $('oCount').textContent=`${n} of ${turnsIn(s.l)} turns`}}))throw STOP;
+  known=[];S.shown={h:name,t:s.t,s:`${turnsIn(s.l)} turns, ${tps(s)} a second`,at:you?'yourself':'famous',b:[['beat:'+id,'Beat it'],[act,'Again'],surprise?['surprise','Another surprise']:['way:'+id,'Machine’s way'],you?['go:yourself','Other speeds']:['go:famous','All solves']]};await wait(500,me);finish('shown')})};
+const way=id=>{const s=fam(id),name=id==='you'?'You':s.who;if(!need('inside'))return;flow('The machine’s way',async me=>{await reach(me,s.s,{clock:false,per:60});await wait(500,me);$('oSub').textContent='Its own turns';let secs=0;known=null;if(!await play(mc,s.m,SPEED[S.speed],{alive:()=>me===job,tick:t=>$('oBig').textContent=fmt(secs=t)+' s',turn:i=>{$('oBar').value=(i+1)/s.m.length;$('oCount').textContent=`${i+1} of ${s.m.length} turns`}}))throw STOP;
+ known=[];S.shown={h:'The machine’s way',t:secs,s:`${s.m.length} turns. ${name} needed ${turnsIn(s.l)}, in ${fmt(s.t)} s.`,at:id==='you'?'yourself':'famous',b:[['beat:'+id,'Beat it'],['way:'+id,'Again'],['watch:'+id,id==='you'?'Your way':'Their way'],['go:famous','All solves']]};finish('shown')})};
+
+const DO={
+ go,
+ solve(){if(!need('inside'))return;flow('Solve',async me=>{const x=await reach(me,[]);S.home=x.n?{h:'Solved',s:`${x.n} turns`,t:x.secs,c:'var(--green)'}:{h:'Already solved',s:'Nothing to do.',c:'var(--green)'};finish('home')})},
+ scramble(){if(!need('inside'))return;flow('Scramble',async me=>{const x=await reach(me,rnd(19));S.home={h:'Scrambled',s:`${x.n} turns. Have fun!`,c:'var(--ink)'};finish('home')})},
+ part(s){if(!need('inside'))return;again('Solve up to '+STOPS[s],'The rest is yours','part:'+s);flow('Solve up to '+STOPS[s],async me=>{await reach(me,partGoal(s));S.part=s;S.home={h:'Solved up to '+STOPS[s],s:LEFT[s],c:'var(--green)'};finish('part')})},
+ set(s){if(!need('inside'))return;S.set=s;S.hold=null;again(s+' practice','The next case','set:'+s);flow(s==='Cross'?'A cube for the cross':'Next '+s,async me=>{const c=makeCase(s);await reach(me,c.goal);S.case=c;S.home={h:'Ready to practice',s:s+' is on the cube.',c:'var(--green)'};finish('practice')})},
+ which(){if(!S.case)return toast('Get a case first: tap Next.');S.hold=S.case.name;render()},
+ pick(){S.pick[S.set]?go('pick'):toast(`Nothing to pick for ${S.set}. It's always a mix.`)},
+ case(c){const p=S.pick[S.set];p.has(c)?p.delete(c):p.add(c);render()},
+ none(){const p=S.pick[S.set];if(!p.size)return toast('Nothing is picked, so you get all of them.');p.clear();render()},
+ timer(){if(!need('inside'))return;again('Timer','The next scramble','timer');flow('Scramble',async me=>{await reach(me,rnd(19));S.last=null;finish('timer')})},
+ session(k){S.cur=k;S.last=null;render()},newsession(){let n=1;while(S.sessions['Session '+n])n++;S.cur='Session '+n;S.sessions[S.cur]=[];S.last=null;render()},
+ del(i){gone=[S.cur,+i,list().splice(+i,1)[0]];render();clearTimeout(goneTimer);goneTimer=setTimeout(()=>{gone=null;if(S.page==='times')render()},10000)},
+ undo(){if(gone){S.sessions[gone[0]].splice(gone[1],0,gone[2]);S.cur=gone[0];gone=null;render()}},
+ fam(id){choose(id);render()},look(w){look(w);render()},group(g){const k=WAYS[S.way].key,l=FAMOUS.filter(s=>!s.mine&&''+s[k]===g).sort(WAYS[S.way].by);choose(l[0].id);render()},
+ surprise(){if(!need('inside'))return;const s=any(FAMOUS.filter(s=>s.l&&!s.mine&&s.id!==S.fam));choose(s.id);if(!shelf().list.includes(s))S.way='Players';again('Surprise me','A famous solve','surprise');watch(s.id,1,true)},add(){S.add=true;render()},
+ watch:id=>watch(id,1),slow:id=>watch(id,.25),quick:id=>watch(id,2),way,
+ beat(id){const s=fam(id);if(!s.s)return toast('The scramble isn’t here yet either.');if(!need('inside'))return;again('Beat '+(id==='you'?'your best':s.who),fmt(s.t)+' s','beat:'+id);flow('Beat '+fmt(s.t),async me=>{await reach(me,s.s,{clock:false});S.beat={id};finish('beat')})},
+ level(l){const r=S.race;r.level=l;if(r.phase==='ready')r.t=goalOf(l);if(r.phase==='done')r.phase='idle';render()},
+ cubes(){const r=S.race;r.cubes=r.cubes===2?1:2;r.phase='idle';render()},
+ race(){if(!S.inside&&S.page!=='race'){go('race');return need('inside')}if(!need('inside'))return;const r=S.race,g=rnd(19);r.phase='idle';r.t=goalOf(r.level);r.g=g;again('Race the machine',r.level+', '+one(r.t)+' s','race');
+  if(r.cubes===2)return flow('A cube for you',async me=>{await reach(me,g,{clock:false,per:70});r.phase='swap';finish('race')});
+  flow('Race',async me=>{await reach(me,g,{clock:false,per:70});$('oTitle').textContent='The machine goes first';$('oSub').textContent=r.level+', '+one(r.t)+' s';$('oCount').textContent='';$('oSkip').hidden=false;skip=false;known=null;const way=inv(g),per=r.t*1000/way.length;
+   const all=await play(mc,way,per,{one:per*.8,alive:()=>me===job&&!skip,tick:t=>{$('oBig').textContent=fmt(t);$('oBar').value=t/r.t}});check(me);$('oSkip').hidden=true;if(all){known=[];await wait(700,me)}
+   $('oTitle').textContent='The same scramble, for you';$('oBig').textContent='';await reach(me,g,{clock:false,per:70});r.phase='ready';finish('race')})},
+ skip(){skip=true},
+ race2(){if(!need('inside'))return;const r=S.race;flow('The same for the machine',async me=>{known=null;await reach(me,r.g,{clock:false,per:70});r.t=goalOf(r.level);r.phase='ready';finish('race')})},
+ duel0(){S.duel={phase:0,score:S.duel.score};clear();render()},
+ duel1(){if(!need('inside'))return;again('Duel','Two people, one scramble','go:duel');flow('Cube for player 1',async me=>{const g=rnd(19);await reach(me,g,{clock:false});S.duel={phase:1,score:S.duel.score,g};finish('duel')})},
+ duel2(){if(!need('inside'))return;flow('Cube for player 2',async me=>{known=null;await reach(me,S.duel.g,{clock:false});S.duel.phase=2;S.duel.times=[];S.race.cubes??=2;finish('duel')})},
+ pattern(i){if(!need('inside'))return;const[n,t]=PATTERNS[i];again(n,'Pattern','pattern:'+i);flow(n,async me=>{await reach(me,seq(t));S.home={h:n,s:'A pattern is on the cube.',c:'var(--green)'};S.shown={h:n,s:'Take it out and show somebody.',at:'patterns',b:[['go:patterns','Another'],['solve','Solve it']]};finish('shown')})},
+ puppet(){if(S.page!=='puppet')go('puppet');if(!need('smart')||!need('inside'))return;again('Puppet','It copies your hands','puppet');const on=()=>{hand.clear();S.puppet=true;render();rest()};if(known&&!known.length){mc.clear();return on()}flow('Puppet',async me=>{$('oSmall').textContent='Both cubes begin solved.';await reach(me,[],{clock:false});finish('puppet');on()})},
+ puppetstop(){S.puppet=false;render()},
+ open(k){hush();go(THINGS[k].go)},speed(s){S.speed=s;render()},stop(){go(S.page);toast('Stopped.')},wake(){go('home')}
+};
+let restTimer;const rest=()=>{clearTimeout(restTimer);restTimer=setTimeout(()=>{if(S.puppet){S.puppet=false;render();toast('Nothing moved for a while, so Puppet let go.')}},30000)};
+const act=d=>{const i=d.indexOf(':');i<0?DO[d]():DO[d.slice(0,i)](d.slice(i+1))};
+$('screen').addEventListener('click',e=>{const b=e.target.closest('[data-do]');if(b&&!swallow)act(b.dataset.do)});
+$('map').onclick=e=>{const b=e.target.closest('[data-go]');if(!b)return;const p=b.dataset.go;if(p==='pick'&&!S.pick[S.set])S.set='PLL';go(p)};
+const flip=k=>{S[k]=!S[k];if(k==='smart')S.rests=false;const b=document.querySelector(`[data-sw=${k}]`);b.setAttribute('aria-checked',S[k]);
+ if(busy&&(k==='inside'||k==='smart'&&S.page==='puppet')){go(S.page);toast('The cube is out, so the run stopped.')}else if(!busy&&!clocks()){if(k==='smart'||k==='inside')S.puppet=false;render()}
+ signs();if(k in THINGS)S[k]?connected(k):parted(k)};
+document.querySelectorAll('[data-sw]').forEach(b=>b.onclick=()=>flip(b.dataset.sw));
+// A cube that nobody turns is let go, and comes back with the next turn. That changes the sign, and says nothing.
+const turned=()=>{S.rests=false;signs()};$('turnit').onclick=turned;
+$('alone').onclick=()=>{if(S.page==='idle')go('home');else{if(S.smart)S.rests=true;go('idle')}};
+$('prop').onclick=e=>{const k=e.target.dataset.key;if(k){if(S.rests)turned();hand.turn(k,170);if(S.puppet){rest();known=null;setTimeout(()=>{if(S.puppet)mc.turn(k,110)},250)}}if(e.target.id==='tophone')$('adding').scrollIntoView({behavior:calm?'auto':'smooth'})};
+
+// ---- Clocks. One for each player.
+let swallow=false;const lanes=[{st:'idle'},{st:'idle'}];
+// While the person solves, the machine goes for its time. With one cube there's only its bar, since it went before.
+let rival=0,left=[];const machineGoes=async()=>{const r=S.race,me=++rival,alive=()=>me===rival,way=inv(r.g),n=way.length,per=r.t*1000/n,bar=x=>{const b=$('bot');if(b)b.value=calm?Math.floor(x*n)/n:x};left=way;
+ const tick=t=>bar(t/r.t);let all;if(r.cubes===2){known=null;all=await play(mc,way,per,{one:per*.8,alive,tick,turn:i=>left=way.slice(i+1)});if(all)known=[]}
+ else all=await new Promise(done=>{let t0;const f=x=>{t0??=x;if(!alive())return done(false);tick(Math.min((x-t0)/1000,r.t));if(x-t0>=r.t*1000)return done(true);requestAnimationFrame(f)};requestAnimationFrame(f)});
+ if(all){left=[];if($('botSay'))$('botSay').textContent='The machine is done. Keep going!'}};
+// Once the person has won, it hurries through the rest, so that its cube is ready for the next race.
+const hurry=async()=>{const rest=left,me=++rival;left=[];if(S.race.cubes!==2||!rest.length)return;await new Promise(d=>setTimeout(d,60));if(me===rival&&await play(mc,rest,70,{alive:()=>me===rival}))known=[]};
+const raced=you=>{const r=S.race,e=even(),known=r.even[S.cur]!==undefined||list().length>0,won=you<r.t,next=nextEven({e,known,level:r.level,you,won}),by=fmt(Math.abs(you-r.t)),a=one(goalOf('Even',e)),b=one(goalOf('Even',next));r.even[S.cur]=next;r.you=you;r.hist.push(won);r.phase='done';
+ const then=a===b?'':r.level==='Even'?won?` It’ll go for ${b} next time.`:` It’ll take ${b} next time.`:` Even is ${b} now.`;r.say=!known?`Now it knows you.${then}`:won?`You won by ${by} s!${then}`:`${by} s behind.${then}`;hurry()};
+const clear=()=>{rival++;for(const l of lanes){clearTimeout(l.hold);cancelAnimationFrame(l.raf);l.st='idle'}$('screen').classList.remove('running');document.querySelectorAll('.pad,.mat').forEach(e=>e.classList.remove('red','green','on'))};
+const put=(k,i,t)=>document.querySelectorAll(`[data-${k}="${i}"]`).forEach(e=>{e.textContent=t;if(k==='msg')e.hidden=false});
+const paint=(i,c)=>document.querySelectorAll(`.pad[data-pad="${i}"]`).forEach(e=>{e.classList.remove('red','green');if(c)e.classList.add(c)});
+const show=(i,s)=>{put('clock',i,fmt(s));put('lcd',i,`${s/60|0}:${(s%60).toFixed(3).padStart(6,'0')}`)};
+const ready=i=>{const p=S.page;if(p==='timer')return'';if(p==='duel')return S.duel.phase!==2?'Scramble both cubes first.':S.duel.times[i]?'Wait for the other one.':'';if(p==='race')return{idle:'Tap Race first.',swap:'Put your other cube in first.',done:'Tap Race again for the next one.'}[S.race.phase]||'';if(p==='beat')return S.beat.you?'Tap Same again for another try.':'';return'x'};
+const down=i=>{const l=lanes[i];if(busy)return;if(l.st==='run'){cancelAnimationFrame(l.raf);const t=(performance.now()-l.t0)/1000;l.st='rest';show(i,t);return ended(i,t)}
+ if(l.st!=='idle')return;const no=ready(i);if(no)return toast(no);l.st='hold';show(i,0);put('msg',i,'Hold');paint(i,'red');l.hold=setTimeout(()=>{l.st='ready';paint(i,'green');put('msg',i,'Let go to start')},550)};
+const up=i=>{const l=lanes[i];clearTimeout(l.hold);paint(i);if(l.st==='ready'){l.st='run';l.t0=performance.now();put('msg',i,'Touch to stop');if(S.page!=='duel')$('screen').classList.add('running');if(S.page==='race')machineGoes();const f=()=>{show(i,(performance.now()-l.t0)/1000);l.raf=requestAnimationFrame(f)};f()}else if(l.st==='hold'){put('msg',i,'Hold a little longer.');l.st='idle';notices()}else if(l.st==='rest')l.st='idle'};
+const ended=(i,t)=>{if(S.page!=='race'||S.race.cubes!==2)known=null;const src=S.page==='duel'?'Duel':S.smart?'Smart cube':S.page==='race'?'Race':S.mat||S.mat2?'Mat':'Touchscreen';const keep=()=>list().push({t,src});if(S.page!=='duel'&&S.page!=='race'||S.page==='duel'&&i===0)keep();if(S.page==='timer'){S.last=t;if(!S.again)again('Timer','The next scramble','timer')}
+ else if(S.page==='race'){raced(t);keep()}else if(S.page==='beat')S.beat.you=t;else{const d=S.duel;d.times[i]=t;put('msg',i,'Done!');if(d.times[0]&&d.times[1]){d.phase=3;d.win=d.times[0]<=d.times[1]?0:1;d.score[d.win]++}else return}
+ const l=lanes[i];render();show(i,t);l.st='rest'};
+const lane=e=>{const m=e.target.closest?.('[data-pad],[data-mat]');if(m?.dataset.jack&&!S[m.dataset.jack])return null;if(m)return+(m.dataset.pad??m.dataset.mat);return e.target.closest?.('.screen.running')?0:null};
+const fingers=new Map();
+addEventListener('pointerdown',e=>{const i=lane(e);if(i===null||e.button>0)return;fingers.set(e.pointerId,i);if(e.target.closest('.mat')){e.preventDefault();e.target.closest('.mat').classList.add('on')}swallow=true;setTimeout(()=>swallow=false,0);down(i)});
+for(const n of['pointerup','pointercancel'])addEventListener(n,e=>{if(fingers.has(e.pointerId)){const i=fingers.get(e.pointerId);fingers.delete(e.pointerId);document.querySelectorAll('.mat.on').forEach(m=>+m.dataset.mat===i&&m.classList.remove('on'));up(i)}});
+addEventListener('contextmenu',e=>{if(lane(e)!==null)e.preventDefault()});
+const keyLane=e=>{if(!['timer','race','beat','duel'].includes(S.page)||busy||e.target.closest('input,textarea,aside,.switches'))return null;const pad=e.target.closest('[data-pad],[data-mat]');if(S.page==='duel'&&(e.code==='KeyF'||e.code==='KeyJ'))return e.code==='KeyF'?0:1;return e.code==='Space'&&(pad||!e.target.closest('button'))?pad?+(pad.dataset.pad??pad.dataset.mat):0:null};
+const held=new Map();addEventListener('keydown',e=>{const i=keyLane(e);if(i===null)return;e.preventDefault();if(!e.repeat){held.set(e.code,i);down(i)}});addEventListener('keyup',e=>{if(held.has(e.code)){e.preventDefault();up(held.get(e.code));held.delete(e.code)}});
+
+// ---- The phone page. It checks the turns for real.
+const say=(t,c)=>{$('fSay').textContent=t;$('fSay').className=c};let fine=null;
+const test=()=>{fine=null;const a=read($('fScr').value),b=read($('fSol').value),t=parseFloat($('fTime').value.replace(',','.'));phone.clear();$('fAdd').classList.add('off');$('fAdd').classList.remove('main');
+ if(a.bad)return say(`“${a.bad}” in the scramble isn't a turn I know.`,'bad');phone.do(a.l);if(!a.l.length)return say('Paste a scramble to begin.','muted');if(b.bad)return say(`“${b.bad}” in the turns isn't a turn I know.`,'bad');phone.do(b.l);if(!b.l.length)return say('Now the turns.','muted');
+ if(!phone.solved()){const n=phone.b.filter(x=>x.home.filter(Boolean).length>1&&Object.keys(DIR).some(f=>dot(x.p,DIR[f])===1&&phone.color(x.p,f)!==phone.color(DIR[f],f))).length;return say(`Not solved: ${n} pieces are wrong at the end. Is a turn missing?`,'bad')}
+ if(!(t>0&&t<1000))return say('It solves the cube. How many seconds did it take?','muted');
+ fine={who:$('fWho').value.trim()||'Somebody',at:'Added on your phone',y:new Date().getFullYear(),by:$('fBy').value.trim()||'somebody',mine:1,t,s:motors(a.l).flat(),l:b.l};fine.m=inv(fine.s);say(`Solved! ${turnsIn(b.l)} turns, ${tps(fine)} a second.`,'good');$('fAdd').classList.remove('off');$('fAdd').classList.add('main')};
+$('form').oninput=test;$('form').onsubmit=e=>e.preventDefault();
+$('fEx').onclick=()=>{$('fWho').value=EXAMPLE.who;$('fTime').value=EXAMPLE.t.toFixed(2);$('fBy').value=EXAMPLE.by;$('fScr').value=EXAMPLE.s;$('fSol').value=EXAMPLE.l;test()};
+$('fAdd').onclick=()=>{test();if(!fine)return say($('fSay').textContent==='Paste a scramble to begin.'?'Nothing to add yet. Paste a scramble, or fill in the example.':$('fSay').textContent+' Then I can add it.','bad');fine.id='added'+FAMOUS.length;FAMOUS.push(fine);S.way='Yours';choose(fine.id);const who=fine.who;$('form').reset();test();go('famous');toast(who+' is in the list.');$('screen').scrollIntoView({behavior:calm?'auto':'smooth',block:'center'})};
+attach($('adding'));test();render();
+window.mock={render,connected,WAYS,shelf,even,goalOf,nextEven,avg,S,FAMOUS,EXAMPLE,CASES,PATTERNS,Sim,seq,inv,read,motors,turnsIn,makeCase,partGoal,mc,lanes,get busy(){return busy}};
+}</script></body></html>
