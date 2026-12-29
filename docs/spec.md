@@ -184,7 +184,7 @@ A tip or face that isn't square blocks its neighbors. So the machine looks befor
 
 If neither a tip nor its face can be measured, the machine leaves that side alone, and asks for it to be turned straight by hand.
 
-**After a power cut in the middle of a run** nobody knows how many turns were done, and that's one of two places for each motor, 3.6° apart. The Pico holds each of them halfway, 1.8° off (rule S5), and the first picture shows to which side. So the motors that were at rest are done after step 2, and only the side that was turning needs step 3. It takes about 2 to 8 s until the first turn. Tips without a rubber ring hang back and don't show it, so with them all six go through step 3, which takes about half a minute.
+**After a power cut in the middle of a run** nobody knows how many turns were done, and that's one of two places for each motor, 3.6° apart. The Pico holds each of them halfway, 1.8° off (rule S5), and the first picture shows to which side. So the motors that were at rest are done after step 2, and only the side that was turning needs step 3. It takes about 2 to 8 s until the first turn, and about 10 s if two opposite sides were turning. Tips without a rubber ring hang back and don't show it, so with them all six go through step 3, which takes about half a minute.
 
 ### 4.4 Keeping the calibration right
 
