@@ -48,7 +48,7 @@ All of these need one job first: the Pi talks to the cube by Bluetooth, with no 
 |---|---|---|
 | 20 ★ | Plug in a speed timer or mat, and its times arrive by themselves | M |
 | 21 | Bluetooth timers | M |
-| 22 | Two players side by side, with two mats | M |
+| 22 ★ | Duel: the machine scrambles two cubes the same way, one after the other. Two people race on two mats, and the screen shows who won. A smart cube or the touchscreen can stand in for a mat | M |
 
 ## For fun
 
