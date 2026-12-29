@@ -120,13 +120,13 @@ impl MockMachine {
             MockAction::Start { pressed } => world.start_pressed = *pressed,
             MockAction::TakeCube => {
                 within_reach(&world)?;
-                self.smart.taken_out();
+                self.smart.take_out(&mut world);
                 take_cube(&mut world);
             }
             MockAction::PutCube { scrambled, up, front } => {
                 within_reach(&world)?;
                 let (up, front) = orientation(*up, *front)?;
-                self.smart.taken_out();
+                self.smart.take_out(&mut world);
                 put_cube(&mut world, if *scrambled { scrambled_cube() } else { Cube::solved() });
                 (world.up, world.front) = (up, front);
             }
@@ -154,7 +154,7 @@ impl MockMachine {
                 if matches!(act, MockSmartAction::PutIn) {
                     within_reach(&world)?;
                     let (up, front) = orientation(None, None)?;
-                    self.smart.taken_out();
+                    self.smart.take_out(&mut world);
                     put_cube(&mut world, Cube::solved());
                     (world.up, world.front) = (up, front);
                 }

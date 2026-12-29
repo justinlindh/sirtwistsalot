@@ -249,7 +249,9 @@ async fn the_first_turn_of_a_smart_cube_starts_a_race_and_solving_it_ends_that()
                     sleep(Duration::from_millis(1)).await;
                 }
             };
-            timeout(Duration::from_secs(200), wait).await.unwrap_or_else(|_| panic!("never {p:?}"));
+            timeout(Duration::from_secs(200), wait)
+                .await
+                .unwrap_or_else(|_| panic!("never {p:?}: {:?}", races.now()));
             races.now().now.unwrap()
         }
     };
@@ -268,7 +270,9 @@ async fn the_first_turn_of_a_smart_cube_starts_a_race_and_solving_it_ends_that()
     b.close_up().await;
     races.swapped().await.unwrap();
     let ready = phase(RacePhase::Ready).await;
-    let turns = back(&ready.scramble.unwrap());
+    let scramble = ready.scramble.unwrap();
+    println!("scramble {scramble}");
+    let turns = back(&scramble);
 
     let mut runs = b.machine.subscribe().1;
     let began = Instant::now();
