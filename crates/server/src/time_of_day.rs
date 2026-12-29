@@ -11,7 +11,7 @@ use twist_screen::Clock;
 
 /// The Pi's clock stops without power, and is right only once a network has set it. Until then this looks
 /// again after each pause.
-const PAUSE: Duration = Duration::from_secs(10);
+const PAUSE: Duration = Duration::from_secs(30);
 /// systemd's own service leaves this file once it has set the clock.
 const SET: &str = "/run/systemd/timesync/synchronized";
 const ZONE: &str = "/etc/localtime";
