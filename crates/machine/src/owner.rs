@@ -29,6 +29,7 @@ use crate::handle::{Clock, Command, Machine, Parts, Reply, Shared, Snapshot, loc
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
+use crate::selftest::{Light, SelfTest};
 use crate::settings::{self, Tuning};
 use crate::store::StoreError;
 use crate::writer::Writer;
@@ -146,6 +147,7 @@ struct Photo {
     opening: u64,
     watch: Box<dyn Watch>,
     seen: Result<Seen, CameraError>,
+    light: Option<Light>,
 }
 
 /// Steps that the Pico is performing.
@@ -247,6 +249,7 @@ pub(crate) struct Owner {
     pub suspects: Option<BTreeSet<Face>>,
     /// What to tell the user while square is being looked for.
     pub finding_square: Option<Problem>,
+    pub self_test: SelfTest,
 
     pub session: Option<CalibrationSession>,
     pub answers: VecDeque<CalibrationInput>,
@@ -306,6 +309,7 @@ impl Machine {
         helpers.spawn(beat(parts.link.clone(), alive.clone()));
         let up = *link_up.borrow();
         let cameras_were_up = [*camera_up[0].borrow(), *camera_up[1].borrow()];
+        let watch = Some(parts.reader.watch());
         let owner = Owner {
             inputs: Inputs {
                 commands: Some(command_queue),
@@ -346,7 +350,7 @@ impl Machine {
             closed: false,
             pressed: None,
             loaded: Seen::Unclear,
-            watch: None,
+            watch,
             opening: 0,
             photo_running: false,
             looked_again: false,
@@ -372,6 +376,7 @@ impl Machine {
             jogged: None,
             suspects: None,
             finding_square: None,
+            self_test: SelfTest::new(),
             session: None,
             answers: VecDeque::new(),
         };
@@ -427,6 +432,11 @@ impl Owner {
         while !self.closed {
             let input = self.inputs.next().await;
             self.handle(input);
+            if self.motors_are_due() {
+                self.try_motors().await;
+                self.configure();
+                self.publish_machine();
+            }
             while let Some(job) = self.job.take() {
                 self.perform(job).await;
             }
@@ -467,6 +477,9 @@ impl Owner {
     }
 
     pub fn check_halt(&mut self) -> Result<(), Halt> {
+        if self.gave_way() {
+            return Err(Halt::Cancelled);
+        }
         self.halt.take().map_or(Ok(()), Err)
     }
 
@@ -543,8 +556,8 @@ impl Owner {
     /// Tells the Pico about the present settings, if it doesn't know them yet.
     pub fn configure(&mut self) {
         let config = self.tuning().pico_config(self.calibration.reversed);
-        if self.is_link_up() && !self.mismatch && !self.greeting && self.configured.as_ref() != Some(&config)
-        {
+        let hears = self.is_link_up() && !self.mismatch && !self.greeting && !self.self_test.is_trying();
+        if hears && self.configured.as_ref() != Some(&config) {
             self.post(ToPico::Configure(config.clone()));
             self.configured = Some(config);
         }
@@ -609,7 +622,8 @@ impl Owner {
     pub fn set_lights(&mut self) {
         let now = Instant::now();
         let run = self.lit_for_run.then(|| now + LIGHTS_FOR_RUN);
-        let until = run.max(self.lights_until).max(self.loading_until);
+        let loading = self.loading_until.filter(|_| !self.self_test.waits_for_dark());
+        let until = run.max(self.lights_until).max(loading);
         self.lit_until = until;
         let ms = until.map_or(0, |t| t.saturating_duration_since(now).as_millis() as u32);
         self.post(ToPico::Lights { ms });
@@ -659,6 +673,7 @@ impl Owner {
             }
             Command::Stop(reply) => {
                 self.pressed = None;
+                self.self_test.cut_off |= self.self_test.is_trying();
                 self.stop_job(Halt::Stopped(problem::stopped_by_user()));
                 let _ = reply.send(());
             }
@@ -745,6 +760,18 @@ impl Owner {
 
     fn is_occupied(&self) -> bool {
         self.busy || self.job.is_some()
+    }
+
+    /// Somebody wants something, or the machine changes under a test that nobody has asked for.
+    pub fn is_wanted(&self) -> bool {
+        self.is_occupied() || self.pressed.is_some() || self.closed || self.must_swap()
+    }
+
+    /// The cameras can measure the tips, and nothing else needs them.
+    pub fn is_free_to_look(&self) -> bool {
+        let settled = self.is_link_up() && !self.mismatch && self.configured.is_some();
+        let free = !self.photo_running && !self.jammed;
+        settled && free && self.calibration.can_see() && self.missing_camera().is_none()
     }
 
     fn occupied(&self) -> Problem {
@@ -916,6 +943,9 @@ impl Owner {
         if self.jammed {
             return Some(problem::look_inside());
         }
+        if let Some(p) = self.self_test.blocks() {
+            return Some(p);
+        }
         if !self.calibration.can_see() {
             return None;
         }
@@ -931,7 +961,7 @@ impl Owner {
             Seen::Cube(_) | Seen::SameCaps => None,
             Seen::Empty => Some(problem::empty(self.tips())),
             Seen::Unclear if self.is_looking() => Some(problem::looking()),
-            Seen::Unclear => Some(problem::not_seen()),
+            Seen::Unclear => Some(self.self_test.light().unwrap_or_else(problem::not_seen)),
         }
     }
 
@@ -948,6 +978,9 @@ impl Owner {
     fn notice(&self) -> Option<Problem> {
         if self.finding_square.is_some() {
             return self.finding_square.clone();
+        }
+        if let Some(found) = self.found() {
+            return Some(found);
         }
         if self.loaded == Seen::SameCaps {
             let way = self.tuning().usual_orientation;
@@ -1015,6 +1048,7 @@ impl Owner {
             motors_on: false,
             lights_on: false,
             square_known: false,
+            may_nudge: false,
         });
         // Copied first. Looking again while one of these is still borrowed can wait forever, if a camera's
         // thread wants to report something in between.
@@ -1086,6 +1120,7 @@ impl Owner {
             tracing::warn!("The motor controller stopped answering.");
             lock(&self.shared.health).link_errors += 1;
             self.status = None;
+            self.self_test.note_start(false);
             self.suspects = None;
             self.pressed = None;
             // Nobody knows if the lid was opened in the meantime.
@@ -1110,6 +1145,7 @@ impl Owner {
             self.apply_cameras();
         }
         self.cameras_were_up = up;
+        self.finish_watching();
         self.publish_machine();
     }
 
@@ -1130,6 +1166,7 @@ impl Owner {
                     self.configure();
                 } else {
                     // It restarted, and has forgotten its settings.
+                    self.self_test.begin_again();
                     self.greet();
                 }
                 self.publish_machine();
@@ -1154,6 +1191,7 @@ impl Owner {
                 }
             }
             FromPico::JogDone { face } => self.jogged = Some(face),
+            FromPico::Nudged { face } => self.self_test.nudged = Some(face),
             FromPico::Log { level, text } => match level {
                 LogLevel::Debug => tracing::debug!(target: "pico", "{text}"),
                 LogLevel::Info => tracing::info!(target: "pico", "{text}"),
@@ -1187,9 +1225,11 @@ impl Owner {
         let old = self.status.replace(new);
         let closed = new.inputs.loop_closed;
         let was_closed = old.is_some_and(|s| s.inputs.loop_closed);
+        self.self_test.note_start(new.inputs.start_pressed);
         if !closed && (was_closed || old.is_none()) {
             self.start_watching();
             self.jammed = false;
+            self.self_test.forget_motors();
             self.reading_fresh = false;
             self.corrected = None;
             self.loading_until = Some(Instant::now() + LOADING_LIGHTS);
@@ -1298,6 +1338,9 @@ impl Owner {
         if self.lit_for_run && left.is_some_and(|left| left < LIGHTS_FOR_RUN / 2) {
             self.set_lights();
         }
+        if self.self_test.dark_is_late() {
+            self.set_lights();
+        }
         if self.loading_until.is_some_and(|until| now >= until) {
             // The lights are off and the lid is still open, so nobody sees what changes from here on.
             self.loading_until = None;
@@ -1323,54 +1366,74 @@ impl Owner {
     fn finish_watching(&mut self) {
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
         if closed && !self.photo_running && self.loaded == Seen::Unclear && !self.looked_again {
-            self.looked_again = true;
-            self.take_photo();
+            // Without a camera there is another chance when it answers.
+            self.looked_again = self.take_photo();
         }
     }
 
-    /// Looks at the side caps, without holding up anything else.
-    fn take_photo(&mut self) {
+    /// Looks at the side caps, without holding up anything else. False if that isn't possible now.
+    fn take_photo(&mut self) -> bool {
         // The user is dragging corners, or a job needs the cameras for itself.
         let dragging = self.session.as_ref().is_some_and(|s| s.step == CalibrationStep::Cameras);
-        let free = !self.photo_running && !dragging && !self.cameras_taken;
+        let free = !self.photo_running && !dragging && !self.cameras_taken && !self.self_test.is_trying();
         if !free || !self.calibration.can_see() || self.missing_camera().is_some() {
-            return;
+            return false;
         }
-        let Some(mut watch) = self.watch.take() else { return };
+        let Some(mut watch) = self.watch.take() else { return false };
         self.photo_running = true;
         let now = Instant::now();
         self.next_photo = now + LOADING_PHOTOS;
         let left = self.lit_until.map_or(Duration::ZERO, |t| t.saturating_duration_since(now));
-        let (reply, lit) = oneshot::channel();
         let ms = left.max(LIGHTS_FOR_PHOTO).as_millis() as u32;
-        let _ = self.outbox.send((ToPico::Lights { ms }, Some(reply)));
         let steady = self.lit_since.is_some_and(|t| t.elapsed() >= LIGHT_RISE);
+        // The first one is compared with a picture without the lights.
+        let compare = self.self_test.waits_for_dark() && self.lit_since.is_none();
+        let outbox = self.outbox.clone();
 
         let (cameras, reader, done) = (self.cameras.clone(), self.reader.clone(), self.photo_done.clone());
         let (calibration, opening) = (self.vision(), self.opening);
         self.helpers.spawn(async move {
+            let dark = match compare {
+                true => cameras.read().await.ok().map(|frames| (reader.glow(&frames), Instant::now())),
+                false => None,
+            };
+            let (reply, lit) = oneshot::channel();
+            let _ = outbox.send((ToPico::Lights { ms }, Some(reply)));
             let _ = lit.await;
             if !steady {
                 tokio::time::sleep(LIGHT_RISE).await;
             }
             let photo = match cameras.read().await {
                 Ok(frames) => {
+                    let reader = reader.clone();
                     let look = move || {
                         watch.add(&frames, &calibration);
+                        let light = Some(Light { dark, lit: reader.glow(&frames) });
                         let seen = Ok(watch.result());
-                        Photo { opening, watch, seen }
+                        Photo { opening, watch, seen, light }
                     };
                     tokio::task::spawn_blocking(look).await.ok()
                 }
-                Err(e) => Some(Photo { opening, watch, seen: Err(e) }),
+                Err(e) => Some(Photo { opening, watch, seen: Err(e), light: None }),
             };
             // A crash while looking says nothing about the cube.
-            let nothing = || Photo { opening, watch: reader.watch(), seen: Ok(Seen::Unclear) };
+            let nothing = || Photo { opening, watch: reader.watch(), seen: Ok(Seen::Unclear), light: None };
             let _ = done.send(photo.unwrap_or_else(nothing));
         });
+        true
     }
 
     fn on_photo(&mut self, photo: Photo) {
+        let compared = self.self_test.waits_for_dark();
+        if let Some(light) = &photo.light
+            && let Some(p) = self.self_test.judge_light(light, self.lit_since)
+        {
+            tracing::warn!("Self-test: {}", p.message);
+        }
+        if compared {
+            // The lights have waited for this.
+            self.set_lights();
+        }
         // The lid has been opened again since.
         if photo.opening != self.opening {
             return;

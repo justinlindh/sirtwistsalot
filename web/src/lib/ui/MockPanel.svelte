@@ -47,7 +47,9 @@
     { label: 'Blow MOTORS fuse', fault: { kind: 'motor_fuse' } },
     { label: 'Stick motor switch', fault: { kind: 'switch_stuck' } },
     { label: 'Unplug top camera', fault: { kind: 'camera_unplugged', camera: 'top' } },
+    { label: 'Cover top camera', fault: { kind: 'camera_covered', camera: 'top' } },
     { label: 'Dim lights', fault: { kind: 'dim_lights' } },
+    { label: 'Cut lights', fault: { kind: 'dead_lights' } },
     { label: 'Misread sticker', fault: { kind: 'misread_sticker', index: 2 } },
     { label: 'Freeze Pi link', fault: { kind: 'link_frozen' } },
   ];

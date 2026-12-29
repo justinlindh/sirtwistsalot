@@ -14,6 +14,7 @@ pub mod orientation;
 mod owner;
 pub mod problem;
 mod run;
+mod selftest;
 pub mod settings;
 mod slack;
 mod square;

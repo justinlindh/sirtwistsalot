@@ -372,10 +372,12 @@ impl Scene {
             drive(&mut shapes, world, Face::D, true);
         }
         let dim = world.faults.contains(&MockFault::DimLights);
-        let level = match (world.lights_on, dim) {
-            (false, _) => LIGHTS_OFF,
-            (true, true) => LIGHTS_DIM,
-            (true, false) => 1.0,
+        let dark = !world.lights_on || world.faults.contains(&MockFault::DeadLights);
+        let level = match (dark, dim) {
+            _ if world.faults.contains(&MockFault::CameraCovered { camera: id }) => 0.0,
+            (true, _) => LIGHTS_OFF,
+            (false, true) => LIGHTS_DIM,
+            (false, false) => 1.0,
         };
         Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip: design::tip(world.tips) } }
     }

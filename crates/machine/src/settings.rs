@@ -538,7 +538,7 @@ pub struct Tuning {
     pub keep: u32,
     pub rest: Duration,
     hold_ms: u16,
-    stuck_ms: u16,
+    pub stuck_ms: u16,
 }
 
 impl Tuning {

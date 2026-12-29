@@ -467,7 +467,10 @@ api! {
         MotorFuse,
         SwitchStuck,
         CameraUnplugged { camera: CameraId },
+        /// It delivers black pictures.
+        CameraCovered { camera: CameraId },
         DimLights,
+        DeadLights,
         MisreadSticker { index: u8 },
         LinkFrozen,
     }

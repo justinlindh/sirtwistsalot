@@ -532,6 +532,10 @@ impl Owner {
             self.note(LogLevel::Info, "Using the reading that you corrected.");
             return Ok(cube);
         }
+        if std::mem::take(&mut self.self_test.cut_off) && square_known(self) {
+            // The self-test left a tip off square. Its motor pulls it back.
+            self.jog(Face::U, 0).await?;
+        }
         let mut looked_for_all = false;
         loop {
             if !square_known(self) {
@@ -691,6 +695,7 @@ impl Owner {
         *lock(&self.shared.frames) = Some(frames.clone());
         self.shared.publish(Event::Reading(reading.clone()));
         if let Ok(cube) = seen.cube {
+            self.self_test.sees_well();
             self.set_cube(Some(cube));
         }
         let stored = reading.clone();
