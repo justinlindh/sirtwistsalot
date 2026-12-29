@@ -335,8 +335,7 @@ pub fn wrong_result(attempts: u32) -> Problem {
 
 pub fn finding_square(all: bool) -> Problem {
     if all {
-        let message =
-            "The machine is finding square for all six motors, as after a swap of tips or a power cut.";
+        let message = "The machine is finding square for all six motors, as after a power cut.";
         problem("finding_square", message, "This takes about half a minute. Nothing is wrong.")
     } else {
         let message = "The machine is finding square again.";

@@ -793,10 +793,9 @@ async fn one_setting_changes_only_while_nothing_goes_on() {
     b.machine.act(Action::Solve).await.unwrap();
     wait(10).await;
     assert_eq!(set(&b, "motion.profile", "Careful").await, Err("busy".into()));
-    assert_eq!(set(&b, "tips", "corner").await, Err("busy".into()));
     let run = b.ended().await;
     assert_eq!((run.outcome, run.profile.as_str()), (Outcome::Done, "Fast"));
-    assert_eq!(set(&b, "tips", "corner").await, Ok(before + 2));
+    assert_eq!(set(&b, "motion.profile", "Careful").await, Ok(before + 2));
 }
 
 #[tokio::test(start_paused = true)]

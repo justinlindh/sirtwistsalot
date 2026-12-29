@@ -7,7 +7,7 @@
   import { FACES, writeTurn } from '../lib/cube/cube.ts';
   import { pretty, spoken } from '../lib/cube/notation.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, tipsOf, verdict } from '../lib/state/describe.ts';
+  import { isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, verdict } from '../lib/state/describe.ts';
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
@@ -32,7 +32,7 @@
   const notice = $derived(!run && last?.outcome === 'done' && last.problem && last.id !== dismissed ? last : null);
   const why = $derived(app.whyNot ? app.whyNot.message : null);
   const calibrated = $derived(isCalibrated(machine));
-  const tips = $derived(TIPS[tipsOf(machine.settings)]);
+  const tips = $derived(TIPS[machine.machine.tips]);
 
   /** Steps of the last finished run stay in view until the next one starts. */
   let lastSteps = $state.raw<string[][]>([]);
@@ -163,7 +163,7 @@
     <div class="row setup">
       <SpeedPicker settings={machine.settings} disabled={run !== null} onlyFirst={!calibrated} />
     </div>
-    <p class="tips"><a href="#/tune">{tips.name}</a>, {tips.use}</p>
+    <p class="tips">{tips.name}, {tips.use}</p>
     {#if run}<p class="small-text muted">The speed can change again after the run.</p>{/if}
     {#if !calibrated}
       <p class="small-text muted">Faster speeds come after steps 1 to 3 of calibration. <a href="#/calibrate">Calibrate</a></p>

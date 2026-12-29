@@ -170,6 +170,25 @@ async fn square_is_found_for_every_tip() {
     assert_eq!(stored, Face::MOTORS);
 }
 
+/// Before the cameras are set up, nobody has seen or said which tips are fitted. One press is enough all the same.
+#[tokio::test(start_paused = true)]
+async fn the_square_step_sees_which_tips_are_fitted() {
+    let store = after(&[Cutoffs, Directions]);
+    store.memory().calibration.as_mut().unwrap().tips = None;
+    let b = Bench::open(store).await;
+    b.rig.truth().tips = [Some(Tips::Corner); 6];
+    b.rig.close();
+    b.machine.calibrate(Square).await.unwrap();
+    wait(300).await;
+    assert!(session(&b).prompt.contains("Choose Go"), "{}", session(&b).prompt);
+    b.rig.press(Press::Tap);
+    wait(60_000).await;
+    assert_eq!(b.machine.snapshot().machine.tips, Tips::Corner);
+    assert_eq!(done(&b), [Cutoffs, Directions, Square], "{}", result(&b, Square));
+    let sets = b.machine.backup().await.unwrap().calibration.sets;
+    assert!(sets.corner.square.is_some() && sets.claw.square.is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_square_step_measures_the_slack() {
     let sets = [
@@ -355,10 +374,12 @@ async fn a_forgotten_step_ends_by_itself() {
 async fn each_set_of_tips_keeps_its_steps() {
     let b = Bench::ready(Cube::solved()).await;
     assert_eq!(done(&b), STEPS);
-    b.set("tips", "corner".into()).await.unwrap();
-    assert_eq!(done(&b), [Cutoffs, Directions, Cameras, Colors]);
-    b.set("tips", "claw".into()).await.unwrap();
-    assert_eq!(done(&b), STEPS);
+    for (tips, steps) in [(Tips::Corner, &[Cutoffs, Directions, Cameras, Colors][..]), (Tips::Claw, &STEPS)] {
+        b.rig.open();
+        b.rig.truth().tips = [Some(tips); 6];
+        wait(1000).await;
+        assert_eq!((b.machine.snapshot().machine.tips, &done(&b)[..]), (tips, steps));
+    }
 }
 
 #[tokio::test(start_paused = true)]

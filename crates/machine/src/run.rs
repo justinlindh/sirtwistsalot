@@ -1,8 +1,10 @@
 //! What happens in a run: read, plan, turn, check, and again if the result is wrong.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::time::Instant;
 use twist_api::{
     Action, CameraId, Event, Outcome, Plan, Problem, Reading, RunDetail, RunProgress, RunSummary, Settings,
@@ -143,7 +145,7 @@ impl Owner {
             step_ms: Vec::new(),
             reading: None,
             pictures: Vec::new(),
-            settings: self.settings.values.clone(),
+            settings: self.settings_used(),
             log: Vec::new(),
         };
         let started = detail.clone();
@@ -161,6 +163,13 @@ impl Owner {
             settings: self.settings.clone(),
             sets: self.calibration.sets.clone(),
         }
+    }
+
+    /// For the history, where the tips matter as much as any setting.
+    fn settings_used(&self) -> BTreeMap<String, Value> {
+        let mut values = self.settings.values.clone();
+        values.insert("tips".into(), problem::tips_name(self.tips()).into());
+        values
     }
 
     /// Stores the run, then hands over what happened.
@@ -340,7 +349,7 @@ impl Owner {
         rec.troubled = false;
         (rec.repairs, rec.slips) = ([0; 6], [0; 6]);
         rec.settings = self.settings.clone();
-        rec.detail.settings = self.settings.values.clone();
+        rec.detail.settings = self.settings_used();
         rec.tuning = self.tuning();
         rec.detail.summary.profile = profile_name(&rec.tuning);
         rec.sets = self.calibration.sets.clone();

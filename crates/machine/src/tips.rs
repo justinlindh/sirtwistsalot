@@ -3,6 +3,7 @@
 //! Each set of tips has its own slack, speed, calibration and kind of cube. The pictures show which set is
 //! fitted, so every picture that is taken anyway is also asked for that.
 
+use twist_api::CalibrationStep;
 use twist_protocol::LogLevel;
 use twist_types::{Face, Tips};
 use twist_vision::Calibration;
@@ -100,6 +101,7 @@ impl Owner {
                 if tips != self.tips() {
                     self.change_tips(tips);
                 }
+                self.calibration.tips = Some(tips);
                 self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
             }
             Fitted::Odd(face, tips) => {
@@ -122,6 +124,7 @@ impl Owner {
         match fitted {
             Fitted::Unsure => Ok(()),
             Fitted::All(tips) if tips == self.tips() => {
+                self.calibration.tips = Some(tips);
                 self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
                 Ok(())
             }
@@ -141,13 +144,18 @@ impl Owner {
         }
         let name = problem::tips_name(tips);
         self.note(LogLevel::Info, format!("The pictures show {name} tips. Using what belongs to them."));
-        let mut new = self.settings.clone();
-        new.values.insert("tips".into(), name.into());
-        match settings::edit(&self.settings, new, &self.calibration) {
-            Ok(new) => drop(self.adopt_settings(new)),
-            Err(p) => tracing::error!("Changing over to other tips failed: {}", p.message),
-        }
+        let (old, profile) = (self.tips(), self.settings.values.get("motion.profile"));
+        self.calibration.set_mut(old).profile = profile.and_then(|p| p.as_str()).map(String::from);
+        (self.calibration.tips, self.calibration.fresh_tips) = (Some(tips), true);
+        // These tips sit on their motors at other angles.
+        self.suspects = None;
+        self.failures.remove(&CalibrationStep::Square);
+        self.failures.remove(&CalibrationStep::Speed);
         self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
+        // First, since the choice of speeds depends on them.
+        self.publish_machine();
+        drop(self.adopt_settings(settings::change_tips(&self.settings, tips, &self.calibration)));
+        self.save_calibration();
         self.configure();
     }
 

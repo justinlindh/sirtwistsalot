@@ -273,9 +273,12 @@ impl Machine {
     /// Starts the machine's task. It ends when the last handle is dropped.
     pub fn start(parts: Parts) -> Result<Machine, StoreError> {
         let saved = parts.store.load()?;
+        let named = saved.settings.as_ref().and_then(settings::named_tips);
         let settings = saved.settings.map_or_else(settings::defaults, settings::repair);
-        let tips = settings::tips(&settings);
-        let calibration = saved.calibration.unwrap_or_default().sort_by_set(tips);
+        let mut calibration = saved.calibration.unwrap_or_default();
+        calibration.tips = calibration.tips.or(named);
+        let tips = calibration.fitted();
+        let calibration = calibration.sort_by_set(tips);
         let (commands, command_queue) = mpsc::channel(32);
         let (photo_done, photos) = mpsc::unbounded_channel();
         let (outbox, sending) = mpsc::unbounded_channel();
@@ -296,6 +299,7 @@ impl Machine {
             motors_on: false,
             lights_on: false,
             square_known: false,
+            tips,
             blocked: Some(problem::link_down()),
             notice: None,
         };
@@ -564,7 +568,7 @@ impl Owner {
     }
 
     pub fn tips(&self) -> Tips {
-        settings::tips(&self.settings)
+        self.calibration.fitted()
     }
 
     fn greet(&mut self) {
@@ -774,7 +778,7 @@ impl Owner {
 
     /// Whether this changes something that the present job is based on.
     fn is_basic_change(&self, new: &Settings) -> bool {
-        let basic = ["tips", "load_orientation", "motion.microsteps"];
+        let basic = ["load_orientation", "motion.microsteps"];
         basic.iter().any(|key| new.values.get(*key) != self.settings.values.get(*key))
     }
 
@@ -890,18 +894,7 @@ impl Owner {
     /// Uses these settings from now on, and says when they have been stored.
     pub fn adopt_settings(&mut self, new: Settings) -> oneshot::Receiver<Option<()>> {
         let changed = settings::changed(&self.settings, &new);
-        let old = std::mem::replace(&mut self.settings, new.clone());
-        let (old_tips, new_tips) = (settings::tips(&old), settings::tips(&new));
-        if old_tips != new_tips {
-            let last = old.values.get("motion.profile").and_then(|v| v.as_str()).map(String::from);
-            self.calibration.set_mut(old_tips).profile = last;
-            self.calibration.fresh_tips = true;
-            // Other tips sit on their motors at other angles.
-            self.suspects = None;
-            self.failures.remove(&CalibrationStep::Square);
-            self.failures.remove(&CalibrationStep::Speed);
-            self.save_calibration();
-        }
+        self.settings = new.clone();
         if self.loaded == Seen::SameCaps {
             self.show_way(Some(self.tuning().usual_orientation));
         }
@@ -921,17 +914,19 @@ impl Owner {
             let _ = reply.send(Err(self.occupied()));
             return;
         }
+        let named = settings::named_tips(&backup.settings);
         let mut settings = Settings { version: self.settings.version, ..settings::repair(backup.settings) };
         // The backup's own calibration says which profiles it may use.
-        let (then, now) = (settings::tips(&settings), self.tips());
+        let then = backup.calibration.tips.or(named).unwrap_or_default();
         let mut calibration = backup.calibration.sort_by_set(then);
         // No backup changes what is on the motors, nor what the Pico has stored.
+        let now = self.tips();
         if then != now {
             let profile = settings::last_profile(now, &settings.profiles, &calibration).to_string();
-            settings.values.insert("tips".into(), problem::tips_name(now).into());
             let used = settings.values.insert("motion.profile".into(), profile.into());
             calibration.set_mut(then).profile = used.and_then(|p| p.as_str().map(String::from));
         }
+        calibration.tips = Some(now);
         match settings::edit(&self.settings, settings, &calibration) {
             Ok(new) => {
                 self.use_settings(new, reply);
@@ -1093,6 +1088,7 @@ impl Owner {
             motors_on: status.motors_on,
             lights_on: status.lights_on,
             square_known: status.square_known,
+            tips: self.tips(),
             blocked: if self.busy { Some(self.occupied()) } else { self.blocked() },
             notice: self.notice(),
         };

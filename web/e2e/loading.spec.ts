@@ -85,22 +85,19 @@ test.describe('a cube with yellow up and red in front', () => {
   });
 });
 
-test('shows what the machine has to say, and names the tips', async ({ page, standIn }) => {
+test('names the tips that the machine sees, and offers nothing to set', async ({ page, standIn }) => {
   await expect(page.getByText('Claw tips, for a cube with robot caps')).toBeVisible();
-  await open(page, 'Tune');
-  await page.getByLabel('Tips', { exact: true }).selectOption('corner');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText('Fit the corner tips as well')).toBeVisible();
-  expect(standIn.machine.getSettings().values['tips']).toBe('claw');
-  await page.getByRole('button', { name: 'Save anyway' }).click();
-  await expect(page.getByText('The program now expects corner tips, for ordinary cubes.')).toBeVisible();
-  await expect(page.getByText('With an overshoot of 8° and a return of 11.5°, usual for the fitted tips, not measured yet.')).toBeVisible();
-  await open(page, 'Machine');
+  openUp(standIn);
+  standIn.machine.mock({ kind: 'take_cube' });
+  standIn.machine.mock({ kind: 'fit_tips', tips: 'corner' });
   await expect(page.getByText('Corner tips, for ordinary cubes')).toBeVisible();
   // The machine switched to a profile that these tips can use, and the fast ones are gone.
   const speed = page.getByLabel('Speed', { exact: true });
   await expect(speed).toHaveValue('Corner tips');
   await expect(speed.locator('option')).toHaveText(['First run', 'Corner tips']);
+  await open(page, 'Tune');
+  await expect(page.getByText('With an overshoot of 8° and a return of 11.5°, usual for the fitted tips, not measured yet.')).toBeVisible();
+  await expect(page.getByLabel('Tips', { exact: true })).toHaveCount(0);
 });
 
 test.describe('a notice', () => {
@@ -130,8 +127,7 @@ test('the mock takes a cube any way round, and swaps the tips', async ({ page, s
   await page.getByRole('button', { name: 'Take out' }).click();
   await page.getByRole('button', { name: 'Swap tips claw' }).click();
   await expect(page.getByRole('button', { name: 'Swap tips corner' })).toBeVisible();
-  // Only the real tips changed. What the program believes is a setting.
-  await expect(page.getByText('Claw tips, for a cube with robot caps')).toBeVisible();
+  await expect(page.getByText('Corner tips, for ordinary cubes')).toBeVisible();
 });
 
 test('carries the machine’s name plate, and can be put on a home screen', async ({ page, request, standIn }) => {

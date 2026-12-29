@@ -98,9 +98,9 @@ test('Cube: a mistake belongs to what was asked, and a refusal to the state it w
   await expect(page.getByText('The turns are worked out after the cube has been read.')).toBeVisible();
 });
 
-test('Tune: "a run is going" is gone when it has ended, and the tips reminder when they are swapped', async ({ page, standIn }) => {
+test('Tune: "a run is going" is gone when it has ended', async ({ page, standIn }) => {
   await open(page, 'Tune');
-  await page.getByLabel('Tips', { exact: true }).selectOption('corner');
+  await page.getByLabel('Turn opposite faces together').check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   tapStart(standIn);
   await expect.poll(() => standIn.machine.state().run?.stage).toBe('turn');
@@ -108,14 +108,6 @@ test('Tune: "a run is going" is gone when it has ended, and the tips reminder wh
   await expect(page.getByText("Settings can't change during a run.")).toBeVisible();
   standIn.machine.stop();
   await expect(page.getByText("Settings can't change during a run.")).toHaveCount(0);
-
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await page.getByRole('button', { name: 'Save anyway' }).click();
-  await expect(page.getByText('The program now expects corner tips, for ordinary cubes.')).toBeVisible();
-  openUp(standIn);
-  standIn.machine.mock({ kind: 'take_cube' });
-  standIn.machine.mock({ kind: 'fit_tips', tips: 'corner' });
-  await expect(page.getByText('The program now expects corner tips, for ordinary cubes.')).toHaveCount(0);
 });
 
 test('Tune: nothing is left to confirm when the risky change is taken back', async ({ page }) => {

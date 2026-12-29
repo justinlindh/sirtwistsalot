@@ -1,6 +1,5 @@
 //! Every setting, defined once, and the speed profiles.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -100,17 +99,6 @@ pub fn schema(profiles: &[Profile], tips: Tips) -> Vec<SettingDef> {
         "Only for a cube whose center caps all look the same. Always put such a cube in this way. \
          With any other cube, the cameras see which way round it is.",
         "",
-    );
-    add(
-        "tips",
-        "Cube",
-        "Fitted tips",
-        "",
-        choice(&[("claw", "Claw"), ("corner", "Corner")]),
-        json!("claw"),
-        "Claw tips are for a cube with robot caps. Corner tips are for ordinary cubes, and are slow.",
-        "Swap the tips on all six motors before the next run. Claw tips need a cube with robot caps, and \
-         corner tips an ordinary one. The wrong tips can break the cube.",
     );
     add(
         "motion.profile",
@@ -413,12 +401,13 @@ fn check_profiles(new: &[Profile], old: &[Profile], tips: Tips) -> Result<Vec<Pr
     Ok(out)
 }
 
-pub fn tips(settings: &Settings) -> Tips {
-    tips_in(&settings.values)
-}
-
-fn tips_in(values: &BTreeMap<String, Value>) -> Tips {
-    if values.get("tips").and_then(Value::as_str) == Some("corner") { Tips::Corner } else { Tips::Claw }
+/// The tips that settings from before the machine saw them by itself name.
+pub fn named_tips(stored: &Settings) -> Option<Tips> {
+    match stored.values.get("tips")?.as_str()? {
+        "claw" => Some(Tips::Claw),
+        "corner" => Some(Tips::Corner),
+        _ => None,
+    }
 }
 
 /// The speed profile that was last used with these tips, if it's still there.
@@ -428,8 +417,32 @@ pub fn last_profile<'a>(tips: Tips, profiles: &[Profile], calibration: &'a Calib
     last.unwrap_or(first_choice(tips))
 }
 
+/// Whether the chosen speed is one that these tips can use.
+pub fn suits_tips(settings: &Settings, tips: Tips) -> bool {
+    let chosen = settings.values.get("motion.profile").and_then(Value::as_str);
+    settings.profiles.iter().any(|p| Some(p.name.as_str()) == chosen && suits(p, tips))
+}
+
+/// Chooses the same speed as other settings, and adds it if it's missing.
+pub fn take_profile(settings: &mut Settings, from: &Settings) {
+    let Some(name) = from.values.get("motion.profile") else { return };
+    let named = |p: &&Profile| Some(p.name.as_str()) == name.as_str();
+    if !settings.profiles.iter().any(|p| named(&p)) {
+        settings.profiles.extend(from.profiles.iter().find(named).cloned());
+    }
+    settings.values.insert("motion.profile".into(), name.clone());
+}
+
+/// The next version of the settings for other tips, with the speed that was last used with them.
+pub fn change_tips(current: &Settings, tips: Tips, calibration: &CalibrationData) -> Settings {
+    let mut new = Settings { version: current.version + 1, ..current.clone() };
+    let profile = last_profile(tips, &new.profiles, calibration);
+    new.values.insert("motion.profile".into(), json!(profile));
+    new
+}
+
 /// Checks an edit against what is in use now, and returns the next version. Keys that are left out
-/// keep their value. Choosing other tips also goes back to the speed that was last used with them.
+/// keep their value.
 pub fn edit(current: &Settings, new: Settings, calibration: &CalibrationData) -> Result<Settings, Problem> {
     if new.version != current.version {
         return Err(problem(
@@ -440,14 +453,14 @@ pub fn edit(current: &Settings, new: Settings, calibration: &CalibrationData) ->
     }
     let mut values = current.values.clone();
     values.extend(new.values);
-    let tips = tips_in(&values);
+    let tips = calibration.fitted();
     let profiles = check_profiles(&new.profiles, &current.profiles, tips)?;
 
     let selected = values.get("motion.profile").and_then(Value::as_str).unwrap_or_default().to_string();
     let found = profiles.iter().find(|p| p.name == selected);
     let usable = found.is_some_and(|p| suits(p, tips));
     let chosen_now = current.values.get("motion.profile") != Some(&json!(selected));
-    if !chosen_now && (tips != tips_in(&current.values) || (found.is_some() && !usable)) {
+    if !chosen_now && found.is_some() && !usable {
         values.insert("motion.profile".into(), json!(last_profile(tips, &profiles, calibration)));
     } else if found.is_none() {
         return Err(invalid(
@@ -552,7 +565,7 @@ impl Tuning {
         let text = |key: &str| settings.values.get(key).and_then(Value::as_str).unwrap_or_default();
         let number = |key: &str| settings.values.get(key).and_then(Value::as_f64).unwrap_or_default();
         let flag = |key: &str| settings.values.get(key).and_then(Value::as_bool).unwrap_or_default();
-        let tips = tips_in(&settings.values);
+        let tips = calibration.fitted();
         let limits = Limits::for_tips(tips);
         let wanted = if calibration.may_run(tips) { text("motion.profile") } else { FIRST_RUN };
         let mut profile = settings
@@ -670,9 +683,8 @@ mod tests {
     #[test]
     fn corner_tips_start_at_about_one_quarter_turn_per_second() {
         let mut settings = defaults();
-        settings.values.insert("tips".into(), json!("corner"));
         settings.values.insert("motion.profile".into(), json!(CORNER_TIPS));
-        let mut data = CalibrationData::default();
+        let mut data = CalibrationData { tips: Some(Tips::Corner), ..CalibrationData::default() };
         for step in crate::calibration::STEPS {
             data.finish(step, Tips::Corner, 1, String::new());
         }

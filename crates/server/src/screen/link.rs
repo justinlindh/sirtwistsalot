@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
-use twist_api::{Action, Event, Problem, ScreenInfo, SettingKind, Statistics, Tips};
+use twist_api::{Action, Event, Problem, ScreenInfo, SettingKind, Statistics};
 use twist_machine::hardware::Wire;
 use twist_machine::problem::problem;
 use twist_machine::{Machine, Snapshot};
@@ -414,7 +414,7 @@ impl<'a> Link<'a> {
             now,
             &Extras {
                 statistics: &self.statistics,
-                tips: twist_machine::settings::tips(&now.settings),
+                tips: now.machine.tips,
                 speed: speed.and_then(|i| u8::try_from(i).ok()),
                 pattern: &pattern,
                 mock: self.about.mock,
@@ -526,13 +526,6 @@ impl<'a> Link<'a> {
                         .map(|id| Action::Pattern { id: id.into() }),
                 };
                 self.on_tap(now, seq, action.map(Job::Choose));
-            }
-            FromScreen::SetTips(tips) => {
-                let value = match tips {
-                    Tips::Claw => "claw",
-                    Tips::Corner => "corner",
-                };
-                self.on_tap(now, seq, Ok(Job::Set("tips", json!(value))));
             }
             FromScreen::SetSpeed(pick) => {
                 let job =

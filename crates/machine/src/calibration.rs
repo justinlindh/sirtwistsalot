@@ -107,6 +107,9 @@ pub struct CalibrationData {
     pub done: BTreeMap<CalibrationStep, Done>,
     #[serde(default)]
     pub sets: TipSets,
+    /// The tips that the pictures last showed. `None` until they did for the first time.
+    #[serde(default)]
+    pub tips: Option<Tips>,
     /// The places that the Pico has stored as square, on the same scale as [`TipSet::square_at`].
     #[serde(default)]
     pub stored_at: [f32; 6],
@@ -146,6 +149,7 @@ impl Default for CalibrationData {
         CalibrationData {
             done: BTreeMap::new(),
             sets: TipSets::default(),
+            tips: None,
             stored_at: [0.0; 6],
             fresh_tips: false,
             reversed: [false; 6],
@@ -190,6 +194,11 @@ fn is_per_set(step: CalibrationStep) -> bool {
 }
 
 impl CalibrationData {
+    /// The tips on the motors, as far as anybody knows.
+    pub fn fitted(&self) -> Tips {
+        self.tips.unwrap_or_default()
+    }
+
     pub fn set(&self, tips: Tips) -> &TipSet {
         match tips {
             Tips::Claw => &self.sets.claw,

@@ -27,6 +27,7 @@ import type { SafetyState } from '../src/lib/api/SafetyState';
 import type { Settings } from '../src/lib/api/Settings';
 import type { SettingsVersion } from '../src/lib/api/SettingsVersion';
 import type { State } from '../src/lib/api/State';
+import type { Tips } from '../src/lib/api/Tips';
 import type { StickerCorrection } from '../src/lib/api/StickerCorrection';
 import type { StopReason } from '../src/lib/api/StopReason';
 import { checkCube } from '../src/lib/cube/check.ts';
@@ -148,7 +149,7 @@ export class Machine {
   private seen: Orientation | null = null;
   /** What the last reading's pictures show. */
   private photo: { cube: string; held: Held } | null = null;
-  private readonly lastProfile: Record<string, string> = { claw: 'Careful', corner: CORNER };
+  private readonly lastProfile: Record<Tips, string> = { claw: 'Careful', corner: CORNER };
   private readonly notice: Problem | null;
   private nextId = 1;
   private sentStatus = '';
@@ -334,6 +335,7 @@ export class Machine {
       motors_on: this.active?.progress.stage === 'turn',
       lights_on: this.lightsOn,
       square_known: true,
+      tips: this.mockState.tips,
       blocked: this.blocked(),
       notice: this.notice,
     };
@@ -451,7 +453,7 @@ export class Machine {
     const steps: Turn[][] = [];
     for (const t of turns) {
       const last = steps.at(-1);
-      const pairs = this.settings.values['motion.pair_opposite'] === true && this.settings.values['tips'] === 'claw';
+      const pairs = this.settings.values['motion.pair_opposite'] === true && this.mockState.tips === 'claw';
       if (pairs && last?.length === 1 && last[0]!.face === OPPOSITE[t.face]) last.push(t);
       else steps.push([t]);
     }
@@ -772,7 +774,7 @@ export class Machine {
   }
 
   getSchema() {
-    return schema(this.settings);
+    return schema(this.settings, this.mockState.tips);
   }
 
   getSettings(): Settings {
@@ -793,19 +795,9 @@ export class Machine {
     const old = this.settings;
     const changed = Object.keys(next.values).filter((k) => next.values[k] !== old.values[k]);
     if (JSON.stringify(next.profiles) !== JSON.stringify(old.profiles)) changed.push('profiles');
-    if (changed.includes('tips') && !changed.includes('motion.profile')) {
-      // Each kind of tip comes back with the profile last used with it.
-      this.lastProfile[String(old.values['tips'])] = String(old.values['motion.profile']);
-      next = { ...next, values: { ...next.values, 'motion.profile': this.lastProfile[String(next.values['tips'])]! } };
-      changed.push('motion.profile');
-    }
     this.settings = { ...next, version: old.version + 1 };
     this.saveVersion(changed);
     this.emit({ event: 'settings', data: this.settings });
-    if (changed.includes('tips')) {
-      this.steps = this.steps.map((s) => (s.step === 'square' || s.step === 'speed' ? { ...s, done_at: null, result: 'Cleared, since the tips changed' } : s));
-      this.emit({ event: 'calibration', data: this.calibration() });
-    }
     return this.settings;
   }
 
@@ -815,10 +807,24 @@ export class Machine {
     return this.saveSettings({ ...structuredClone(old.settings), version: this.settings.version });
   }
 
+  /** The real machine sees them in its pictures. Each kind comes back with the profile last used with it. */
+  private fitTips(tips: Tips): void {
+    const old = this.mockState.tips;
+    this.mockState = { ...this.mockState, tips };
+    if (tips === old) return;
+    this.lastProfile[old] = String(this.settings.values['motion.profile']);
+    this.update();
+    const values = { ...this.settings.values, 'motion.profile': this.lastProfile[tips] };
+    this.settings = { ...this.settings, version: this.settings.version + 1, values };
+    this.saveVersion(['motion.profile']);
+    this.emit({ event: 'settings', data: this.settings });
+    this.emit({ event: 'calibration', data: this.calibration() });
+  }
+
   // ---- Calibration ---------------------------------------------------------------------------
 
   private get slack() {
-    return SLACK[String(this.settings.values['tips'])]!;
+    return SLACK[this.mockState.tips]!;
   }
 
   calibration(): State['calibration'] {
@@ -982,7 +988,7 @@ export class Machine {
       case 'fit_tips':
         this.reach();
         if (m.cube !== null) throw new Refusal(409, 'cube_inside', 'The cube is in the way of the tips.', 'Take it out first.');
-        this.mockState = { ...m, tips: action.tips };
+        this.fitTips(action.tips);
         break;
       case 'turn_by_hand':
         this.reach();

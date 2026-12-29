@@ -12,8 +12,7 @@ const BACK = [60, 60];
 const STOP = [640, 410];
 const OK = [230, 410];
 const FIRST = [300, 124];
-const TIPS = { claw: [620, 190], corner: [620, 380] };
-const CONFIRM = [340, 410];
+const TIPS = [620, 190];
 
 let all;
 let desk;
@@ -270,13 +269,11 @@ test('speed and tips', async () => {
   await desk.drag([300, 440], [300, 120]);
   await picture('speed-scrolled');
 
-  assert.equal(await changes(() => desk.tap(...TIPS.claw)), false, 'the fitted tips ask nothing');
-  await desk.tap(...TIPS.corner);
-  await picture('tips-corner');
-  await desk.tap(...BACK);
-  await desk.tap(...TIPS.corner);
-  await desk.tap(...CONFIRM);
-  await asked({ SetSpeed: { revision: 40, index: 0 } }, { SetTips: 'corner' });
+  assert.equal(await changes(() => desk.tap(...TIPS)), false, 'the tips are only shown');
+  desk.show({ tips: 'corner', speed: null });
+  await picture('speed-and-corner-tips');
+  await asked({ SetSpeed: { revision: 40, index: 0 } });
+});
   desk.show({ tips: 'corner', speed: null });
   await picture('speed-and-corner-tips');
   await desk.tap(...TIPS.claw);

@@ -160,3 +160,14 @@ async fn a_backup_from_the_time_of_other_tips_changes_nothing_on_the_motors() {
     swap(&b, CLAWS, scrambled("R")).await;
     assert_eq!(b.run(Action::Solve).await.profile, "Careful");
 }
+
+#[tokio::test(start_paused = true)]
+async fn earlier_settings_can_be_restored_with_other_tips_on() {
+    let b = Bench::ready(scrambled("R")).await;
+    let version = b.set("button.hold_ms", 700.into()).await.unwrap().version;
+    swap(&b, CORNERS, scrambled("R")).await;
+    b.set("button.hold_ms", 800.into()).await.unwrap();
+    let restored = b.machine.restore_settings(version).await.unwrap();
+    assert_eq!(restored.values["button.hold_ms"], 700);
+    assert_eq!(restored.values["motion.profile"], "Corner tips");
+}

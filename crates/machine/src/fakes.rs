@@ -248,8 +248,8 @@ impl Rig {
 
     /// The machine's software, on top of this rig, with the tips on the motors that it believes in.
     pub fn machine(&self, store: Arc<dyn Store>) -> Machine {
-        if let Ok(Saved { settings: Some(settings), .. }) = store.load() {
-            self.truth().tips = [Some(crate::settings::tips(&settings)); 6];
+        if let Ok(Saved { calibration: Some(data), .. }) = store.load() {
+            self.truth().tips = [Some(data.fitted()); 6];
         }
         let parts = Parts {
             link: Arc::new(self.clone()),
@@ -873,7 +873,7 @@ pub struct Memory {
 impl MemoryStore {
     /// As after all six guided steps with the fitted tips, which have proven themselves.
     fn set_up(tips: Tips, profile: &str) -> Self {
-        let mut data = CalibrationData::default();
+        let mut data = CalibrationData { tips: Some(tips), ..CalibrationData::default() };
         for step in STEPS {
             data.finish(step, tips, 1, "Done.".into());
         }
@@ -883,7 +883,6 @@ impl MemoryStore {
         data.set_mut(tips).slack = Some(Slack { overshoot_deg: 0.0, return_deg: 0.0 });
         let mut settings = crate::settings::defaults();
         settings.values.insert("motion.profile".into(), profile.into());
-        settings.values.insert("tips".into(), if tips == Tips::Claw { "claw" } else { "corner" }.into());
         let store = MemoryStore::default();
         {
             let mut memory = store.memory();

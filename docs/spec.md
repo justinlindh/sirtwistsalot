@@ -84,7 +84,7 @@ A cube may be put in any way round. The cameras watch it go in and see which col
 
 Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
 
-There are two sets of tips. Orange claws hold robot caps, and yellow corner tips hold the center pieces of an ordinary cube. The software has to know which are fitted, since they hide different places and have the color of a sticker.
+There are two sets of tips. Orange claws hold robot caps, and yellow corner tips hold the center pieces of an ordinary cube. They hide different places and turn at different speeds, so the software looks which are fitted (section 4.4).
 
 The tips also cover part of the two edge stickers beside each hidden corner, and the rim of the deck's opening covers the lower camera's view of the corner `URF`. What is left of each sticker follows from the camera's position and the sizes in `crates/vision/src/design.rs`, which come from the 3D design.
 
@@ -108,7 +108,7 @@ A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12
 4. **Read.** Lights on and steady, then a short and a long exposure from both cameras. Turn the pictures into 54 stickers. The lights stay on until the check is done, so that people can watch the cube turn. They go out when the run ends, however it ends, and in the rests of an endurance run. The Pi renews them every few seconds, so they also go out if it hangs.
 5. **Plan.** Find a turn list from the detected state to the goal state.
 6. **Turn.** Send the whole list to the Pico, which runs it and reports each finished turn. While a set of tips is new, or after a problem, send one step at a time and look at every tip and face in between (section 4.3).
-7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half the speed, twice at most. Then learn from what the run has shown (section 4.4).
+7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half the speed, twice at most. Then learn from what the run has shown (section 4.5).
 
 Every kind of run is the same pipeline with a different goal:
 
@@ -160,13 +160,25 @@ A tip or face that isn't square blocks its neighbors. So the machine looks befor
 | Tip within 1.5°, face within 3° | Go on |
 | Face 3 to 5° off | Push it to square first |
 | Face more than 5° off | Find square again, read the cube, and plan afresh |
-| Tip 1.5 to 5° off | Bring it back to square and find out why it was off (section 4.4). Then read the cube, and plan afresh |
+| Tip 1.5 to 5° off | Bring it back to square and find out why it was off (section 4.5). Then read the cube, and plan afresh |
 | Claw tip more than 5° off, and all six faces measured within 5° | The motor missed steps, but nothing is stuck. As above |
 | Tip more than 5° off otherwise, or out of sight | A jam. Stop at once, and let nothing move until the lid has been opened. Ask the user to look for loose pieces, since a jam can break a finger of a corner tip |
 
 To find square after a stop, look at the tip of each face that may have been cut short, then approach from both sides. The motor stands halfway between the two results, because the tip lags by the same amount either way. If a tip then still stands crooked, the slack must have changed, so measure it again.
 
-### 4.4 Keeping the calibration right
+### 4.4 Noticing which tips are fitted
+
+Nobody tells the machine which tips are on its motors, and nobody has to do anything before or after a swap. Every picture that is taken anyway is also asked for that: the loading photos, one more photo right after the lid was closed, and every look in a run.
+
+- **How.** Between its two outlines a claw is 21.9 mm wide as its camera sees it, and a corner tip 24.6 mm. The pictures are parted into tip and background once at each width, and the better one counts. Color plays no part. A corner tip more than 14° off square looks as narrow as a claw, so there the answer is "can't tell".
+- **All six count together.** At least four must be seen, and all of them alike. In doubt the last known ones stay in use, and the next picture is asked again.
+- **Then** the speed last used with these tips, their slack, their calibration and their kind of cube are in use at once. It goes to the log, and the page and the touchscreen name the tips. There is no message.
+- **One odd tip.** Two pictures in a row must show it, with the lid closed. Then nothing moves, and the machine says which side has it.
+- **The wrong ones in a run.** If a look in a run shows other tips than the ones in use, that comes before any verdict such as a jam. The run changes over, finds square, reads the cube and goes on to the same goal. Nothing that it had learned is kept. The same goes for a run in which no picture confirmed the tips.
+
+**Square after a swap.** Tips click onto the same hubs, so a motor's square for one set is a fixed angle away from its square for the other. The machine keeps that angle once it knows it. So after a swap it moves each motor by it, looks at all six tips in one picture, corrects those that are more than 1.2° off, and looks again. A tip without a rubber ring hangs back behind its hub, so its hub pushes it. The first time a set is used, the first look gives the angle, and no guided step is needed. If a tip is more than 10° off or a face more than 3°, square is found the thorough way.
+
+### 4.5 Keeping the calibration right
 
 The guided steps in section 6.6 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
 
@@ -413,9 +425,10 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 | 6. Speed | Raises speed in small steps, checking square after each, and stops at the first miss. Suggests a profile with a margin |
 
 - Until steps 1 to 3 are done, only the *First run* profile and single turns are available.
-- Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so choosing the other tips switches to what was saved for them.
+- Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so a swap switches to what was saved for them.
 - Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The machine does that by itself once the usual values don't fit.
-- After choosing other tips, nothing runs until the machine has been opened and closed. The page says which tips to fit and which cube to load: one with robot caps for claws, and an ordinary one for corner tips.
+- Which tips are fitted shows in the pictures, even before step 4. So no step asks for it.
+- Once steps 4 and 5 are done, a second set of tips needs no guided step. The machine finds its square in the first run, and its slack after that.
 
 ### 6.7 History
 
@@ -445,7 +458,6 @@ Every setting is defined once, in Rust, with its type, unit, range, default and 
 | Setting | Default | Range | Meaning |
 |---|---|---|---|
 | `load_orientation` | White up, green front | 24 | How a cube is put in whose caps all look the same. Not used for any other cube |
-| `tips` | Claw | Claw, corner | Which tips are fitted |
 | `motion.profile` | First run | – | Speed profile in use. Each set of tips remembers its own |
 | `motion.pair_opposite` | Off | – | Turn opposite faces together |
 | `motion.microsteps` | 8 | 1–32 | Microsteps per full step |
@@ -734,7 +746,7 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 | Running | The stage, the time counting, the turns done, and **Stop**, labeled as a convenience |
 | More | The way to the four pages below |
 | Patterns | The names, to scroll and pick |
-| Speed and tips | The speed profiles, and which tips are fitted. A change of tips asks first, with a picture of both kinds |
+| Speed and tips | The speed profiles, and a picture of the tips that the machine sees on its motors |
 | Times | Last, best, average of five, and the number of solves |
 | Connect | The web address as text and as a QR code. Calibration and pictures are there |
 
@@ -753,8 +765,8 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 - `Progress` says how the machine starts or ends, about once a second. While the Pi starts, nobody there listens to the screen. So its form never changes, it needs no greeting, and it counts with any version.
 - Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
-- `Choose`, `SetTips` and `SetSpeed` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
-- `SetTips` and `SetSpeed` are refused while anything is going on.
+- `Choose` and `SetSpeed` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `SetSpeed` is refused while anything is going on.
 - The Pi drops what comes faster than a person can tap, without an answer. It never drops `Stop`.
 - With another protocol version, only `Hello`, `Progress` and the update messages count.
 

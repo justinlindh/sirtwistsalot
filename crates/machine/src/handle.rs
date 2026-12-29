@@ -274,8 +274,8 @@ impl Machine {
     }
 
     pub fn schema(&self) -> Vec<SettingDef> {
-        let settings = self.shared.snapshot().settings;
-        settings::schema(&settings.profiles, settings::tips(&settings))
+        let Snapshot { settings, machine, .. } = self.snapshot();
+        settings::schema(&settings.profiles, machine.tips)
     }
 
     pub async fn save_settings(&self, new: Settings) -> Result<Settings, Problem> {
@@ -300,8 +300,13 @@ impl Machine {
             .ok_or_else(|| {
                 problem::problem("not_found", "There is no such version of the settings.", "Reload the page.")
             })?;
-        let current = self.shared.snapshot().settings.version;
-        self.save_settings(Settings { version: current, ..settings::repair(old) }).await
+        let Snapshot { settings, machine, .. } = self.snapshot();
+        let mut old = Settings { version: settings.version, ..settings::repair(old) };
+        if !settings::suits_tips(&old, machine.tips) {
+            // It was the speed of the other tips. These keep theirs.
+            settings::take_profile(&mut old, &settings);
+        }
+        self.save_settings(old).await
     }
 
     pub async fn calibrate(&self, step: CalibrationStep) -> Result<(), Problem> {

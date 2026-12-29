@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -168,7 +168,6 @@ pub enum FromScreen {
     Choose(Choice),
     /// A convenience like the web page's. It cuts no power by itself, as the lid does.
     Stop,
-    SetTips(Tips),
     SetSpeed(Pick),
 }
 

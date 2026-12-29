@@ -631,7 +631,6 @@ async fn a_flood_neither_slows_a_run_nor_fills_the_log() {
         let some = [
             // From a list that is long gone.
             FromScreen::Choose(Choice::Pattern(Pick { revision: 9, index: 1 })),
-            FromScreen::SetTips(Tips::Corner),
             FromScreen::SetSpeed(Pick { revision: 0, index: 1 }),
             FromScreen::Heartbeat,
             FromScreen::Update { next: Ok(5) },

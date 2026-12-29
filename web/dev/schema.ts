@@ -5,6 +5,7 @@ import type { SettingDef } from '../src/lib/api/SettingDef';
 import type { Settings } from '../src/lib/api/Settings';
 import type { Slack } from '../src/lib/api/Slack';
 import type { SettingKind } from '../src/lib/api/SettingKind';
+import type { Tips } from '../src/lib/api/Tips';
 import { correction, curve } from '../src/lib/motion.ts';
 import type { JsonValue } from '../src/lib/api/serde_json/JsonValue';
 
@@ -42,8 +43,6 @@ for (const up of ['white', 'yellow', 'green', 'blue', 'red', 'orange']) {
 
 export const SCHEMA: SettingDef[] = [
   def('load_orientation', 'Cube', 'How the cube is loaded', choice(orientations), 'white_green', 'Only matters if all the caps look alike. Otherwise the cameras see it.'),
-  def('tips', 'Cube', 'Tips', choice([{ value: 'claw', label: 'Claw' }, { value: 'corner', label: 'Corner' }]), 'claw', 'The drive tips fitted to the motors.', null,
-    'The wrong choice lets the motors turn faster than the fitted tips can hold. Changing it also clears the square and speed calibration.'),
   def('button.hold_ms', 'Safety', 'Hold to scramble', number(500, 2000, 50), 1000, 'Hold Start this long to scramble.', 'ms'),
   def('button.stuck_ms', 'Safety', 'Stuck button', number(3000, 10_000, 100), 5000, 'A press longer than this is ignored.', 'ms'),
   def('motion.profile', 'Motion', 'Speed profile', choice(PROFILES.map((p) => ({ value: p.name, label: p.name }))), 'First run', 'How fast the faces turn.'),
@@ -66,9 +65,9 @@ def('profile.overshoot_deg', 'Motion', 'Overshoot', number(0, 20, 0.1), 0, 'Turn
   def('endurance.rest_s', 'Runs', 'Rest', number(5, 600, 5), 10, 'The wait after each scramble and solve in an endurance run.', 's'),
 ];
 
-/** The definitions as they are for these settings. */
-export function schema(settings: Settings): SettingDef[] {
-  const corner = settings.values['tips'] === 'corner';
+/** The definitions as they are for these settings and tips. */
+export function schema(settings: Settings, tips: Tips): SettingDef[] {
+  const corner = tips === 'corner';
   const usable = settings.profiles.filter((p) => (corner ? p.speed <= 360 : p.name !== CORNER));
   return SCHEMA.map((d) => {
     if (d.key === 'motion.profile') return { ...d, kind: choice(usable.map((p) => ({ value: p.name, label: p.name }))) };
@@ -80,12 +79,12 @@ export const defaults = (): Record<string, JsonValue> =>
   Object.fromEntries(SCHEMA.filter((d) => !d.key.startsWith('profile.')).map((d) => [d.key, d.default]));
 
 /** What a profile without its own overshoot and return uses. */
-export const SLACK: Record<string, Slack> = {
+export const SLACK: Record<Tips, Slack> = {
   claw: { overshoot_deg: 3.5, return_deg: 3.5, measured: true },
   corner: { overshoot_deg: 8, return_deg: 11.5, measured: false },
 };
 
-export function turnMs(p: Profile, quarters: number, slower = 1, slack: Slack = SLACK['claw']!): number {
+export function turnMs(p: Profile, quarters: number, slower = 1, slack: Slack = SLACK.claw): number {
   const slow = { speed: p.speed / slower, accel: p.accel / slower };
   return curve(slow, quarters === 2 ? 180 : 90, correction(p, slack)).seconds * 1000 + p.settle_ms;
 }

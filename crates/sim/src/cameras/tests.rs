@@ -1290,3 +1290,18 @@ fn the_kind_of_tips_is_told_whatever_their_color() {
         }
     }
 }
+
+/// So the first guided steps need no answer about the tips.
+#[test]
+fn the_kind_of_tips_is_told_before_anybody_has_placed_the_corners() {
+    let faces = twist_machine::calibration::CalibrationData::default().vision.faces;
+    let mut noise = Noise::new(5);
+    for kind in KINDS {
+        let calibration = Calibration { faces, tips: Tips::Claw, ..calibration(kind) };
+        for n in 0..4 {
+            let mut world = closed(kind, scrambled(&mut noise));
+            loose_tips(&mut world, &mut noise, 5.0);
+            assert_eq!(kinds(&shoot(&world, n), &calibration), [Some(kind.tips); 6]);
+        }
+    }
+}
