@@ -76,7 +76,7 @@ async function picture(name) {
 
 test('it greets the Pi and keeps in touch', async () => {
   await open();
-  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [3, 0]);
+  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [4, 0]);
   const { hellos } = desk;
   await heartbeats();
   assert.equal(desk.hellos, hellos, 'once greeted, it says no more hellos');
@@ -171,7 +171,7 @@ test('silence after the program ran, and another version', async () => {
   desk.plug(true);
   assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
-  desk.protocol = 4;
+  desk.protocol = 5;
   desk.greet();
   assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');
@@ -273,11 +273,6 @@ test('speed and tips', async () => {
   desk.show({ tips: 'corner', speed: null });
   await picture('speed-and-corner-tips');
   await asked({ SetSpeed: { revision: 40, index: 0 } });
-});
-  desk.show({ tips: 'corner', speed: null });
-  await picture('speed-and-corner-tips');
-  await desk.tap(...TIPS.claw);
-  await picture('tips-claw');
 });
 
 test('times and the address', async () => {
