@@ -216,7 +216,7 @@ Someone could press a web button while another person's hands are in the machine
 | Pressing Start during a run | No, the Pico switches the drivers off | Only without the Pi |
 | **Stop** on the web page or the touchscreen | No, the Pico switches the drivers off | No |
 
-There is no emergency stop button. A run is over about as fast as anyone could reach one, and the lid and the lever cut the power by themselves. So the two of them need a test on each day of use, and each **Stop** says next to it that it's no emergency stop.
+There is no emergency stop button. A run is over about as fast as anyone could reach one, and the lid and the lever cut the power by themselves. Each **Stop** says next to it that it's no emergency stop.
 
 ### 5.5 Ring
 
@@ -325,7 +325,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 
 | Step | What it does |
 |---|---|
-| 1. Cutoffs | Walks through lid, lever and heat plug, and sees to it that each one alone cuts the motor voltage. Later on, the heat plug is only tested on request |
+| 1. Cutoffs | Walks through lid, lever and heat plug, and sees to it that each one alone cuts the motor voltage |
 | 2. Directions | Turns each motor slowly, asks which way it went, and stores a flip if needed |
 | 3. Square | With a cube inside, brings each motor to square from both sides. Then turns each face slowly by a quarter and back, and measures the overshoot from when the face starts to move, and the return that leaves the tip square in the end. If the cameras can't measure that, offers the usual values |
 | 4. Cameras | Sets focus, and lets the user drag the corners of each face over the picture |
@@ -336,7 +336,6 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so choosing the other tips switches to what was saved for them.
 - Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The page says to do it again afterwards.
 - After choosing other tips, nothing runs until the machine has been opened and closed. The page says which tips to fit and which cube to load: one with robot caps for claws, and an ordinary one for corner tips.
-- The lid and the lever need a test on each day of use. The page shows a reminder until the Cutoffs step has seen both. Changing a cube doesn't count, since they share one wire and only that step knows which of them was opened.
 
 ### 6.7 History
 

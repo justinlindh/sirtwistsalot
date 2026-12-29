@@ -141,7 +141,6 @@ export class Machine {
   private lightsUntil = 0;
   private startDownAt = 0;
   private holdReached = false;
-  private switchTestDue = true;
   /** How the cube really sits in the machine, and what the cameras made of it. */
   private get held(): Held {
     return { up: this.mockState.up, front: this.mockState.front };
@@ -341,7 +340,6 @@ export class Machine {
       armed_ms_left: Math.max(0, this.armedUntil - Date.now()),
       square_known: true,
       blocked: this.blocked(),
-      switch_test_due: this.switchTestDue,
       notice: this.notice,
     };
   }
@@ -952,7 +950,6 @@ export class Machine {
     const now = CUTOFFS[at];
     if (!now || !now.seen({ loop: this.loop, mv: this.motorMv })) return;
     this.sessionData++;
-    if (now.label === 'Lever closes it') this.switchTestDue = false;
     const checks = s.checks.map((c, i) => (i === at ? { ...c, passed: true } : c));
     if (this.sessionData === CUTOFFS.length) this.finish('cutoffs', 'All three seen');
     else this.showSession({ ...s, checks, progress: this.sessionData / CUTOFFS.length, prompt: CUTOFFS[this.sessionData]!.prompt });
@@ -1125,7 +1122,6 @@ export class Machine {
         this.open();
         this.mockState = { ...this.mockState, cube: null, faults: [] };
         this.steps = this.steps.map((s) => ({ ...s, done_at: null, result: null }));
-        this.switchTestDue = true;
         this.forgetCube();
         this.mockChanged();
         break;

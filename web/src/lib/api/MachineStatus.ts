@@ -12,8 +12,4 @@ blocked: Problem | null,
 /**
  * Something the user should know that doesn't stop a run.
  */
-notice: Problem | null, 
-/**
- * True until the lid and the lever have both been tested today.
- */
-switch_test_due: boolean, };
+notice: Problem | null, };

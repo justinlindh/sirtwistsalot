@@ -63,7 +63,7 @@ The Pi decides what to turn. The Pico decides whether it's safe, and times every
 **[See the design in 3D](https://claude.ai/artifact/3R4xdr6PnHCqUwSbXdvS4C)**, with the parts list, wiring and step-by-step build guide.
 
 > [!WARNING]
-> The motors are strong enough to hurt fingers and throw pieces of a cube. Fit the panes before running fast. Test every cutoff before the first cube goes in, and the lid and lever again on each day of use. Times and forces in the design are estimates until your own machine proves them.
+> The motors are strong enough to hurt fingers and throw pieces of a cube. Fit the panes before running fast. Test every cutoff before the first cube goes in. Times and forces in the design are estimates until your own machine proves them.
 
 ## The software
 

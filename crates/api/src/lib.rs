@@ -75,8 +75,6 @@ api! {
         pub blocked: Option<Problem>,
         /// Something the user should know that doesn't stop a run.
         pub notice: Option<Problem>,
-        /// True until the lid and the lever have both been tested today.
-        pub switch_test_due: bool,
     }
 
     /// Something the user should know, and what to do about it. Also the body of every API error.

@@ -4,7 +4,7 @@
   import type { State } from '../lib/api/State';
   import { client } from '../lib/client.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { isCalibrated, volts, whenInText } from '../lib/state/describe.ts';
+  import { isCalibrated, whenInText } from '../lib/state/describe.ts';
   import { Latest } from '../lib/state/latest.ts';
   import Corners from '../lib/ui/Corners.svelte';
 
@@ -23,7 +23,6 @@
   const active = $derived(machine.calibration.active);
   const steps = $derived(machine.calibration.steps);
   const ready = $derived(isCalibrated(machine));
-  const isDone = (step: CalibrationStep) => steps.some((s) => s.step === step && s.done_at !== null);
   let busy = $state(false);
 
   async function send(f: () => Promise<void>) {
@@ -55,16 +54,6 @@
     {#if !ready}<p>Until steps 1 to 3 are done, only the <strong>First run</strong> profile and single turns work.</p>{/if}
     {#if active}<p class="muted">{STEPS[active.step].name} is open. Finish or cancel it before you start another step.</p>{/if}
   </div>
-
-  {#if machine.machine.switch_test_due}
-    <section class="daily" aria-labelledby="daily">
-      <div>
-        <h2 id="daily">Test the lid and the lever today</h2>
-        <p>They keep the motors off while your hands are inside. {isDone('cutoffs') ? 'Repeat' : 'Start'} Cutoffs below, and open them one at a time.</p>
-      </div>
-      <p class="volts number" role="status">{volts(machine.machine.inputs.motor_mv)}</p>
-    </section>
-  {/if}
 
   <ol>
     {#each steps as s, i (s.step)}
@@ -118,27 +107,6 @@
 <style>
   .page {
     max-width: 1060px;
-  }
-  .daily {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 8px 24px;
-    padding: 4px 0 4px 18px;
-    border-left: 6px solid var(--accent);
-  }
-  .daily > div {
-    flex: 1 1 300px;
-  }
-  .daily p {
-    margin-top: 4px;
-  }
-  .volts {
-    font-variation-settings: 'wdth' 118;
-    font-size: 1.9rem;
-    font-weight: 800;
-    white-space: nowrap;
   }
   ol > li {
     display: grid;

@@ -281,7 +281,6 @@ impl Machine {
             square_known: false,
             blocked: Some(problem::link_down()),
             notice: None,
-            switch_test_due: true,
         };
         let tuning = Tuning::new(&settings, &calibration);
         let snapshot = Snapshot {
@@ -1055,7 +1054,6 @@ impl Owner {
             square_known: status.square_known,
             blocked: if self.busy { Some(self.occupied()) } else { self.blocked() },
             notice: self.notice(),
-            switch_test_due: self.switch_test_due(),
         };
         // The Pico reports 20 times a second. Voltage ripple and a running countdown aren't news.
         let news = self.published.as_ref().is_none_or(|(old, at)| {
@@ -1097,13 +1095,6 @@ impl Owner {
     pub fn store_calibration(&self) {
         let (data, at) = (self.calibration.clone(), (self.clock)());
         self.writer.write(move |store| store.save_calibration(&data, at));
-    }
-
-    fn switch_test_due(&self) -> bool {
-        let day = |ms: i64| {
-            chrono::DateTime::from_timestamp_millis(ms).map(|t| t.with_timezone(&chrono::Local).date_naive())
-        };
-        self.calibration.switches_tested_at.is_none_or(|at| day(at) != day((self.clock)()))
     }
 
     pub fn set_cube(&mut self, cube: Option<Cube>) {
