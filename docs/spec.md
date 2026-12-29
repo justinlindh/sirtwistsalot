@@ -801,7 +801,7 @@ pub trait MatPort: Send + Sync {
 
 ### 8.2 Pi to Pico
 
-Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encoded, with a sequence number and a CRC, in COBS frames. Commands are acknowledged, and repeated if not. A version mismatch refuses everything but flashing.
+Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encoded, with a sequence number and a CRC, in COBS frames. Commands are acknowledged, and repeated if not, three times at most. A version mismatch refuses everything but flashing. The port may be missing or go away at any time. The Pi looks for it twice a second, and the link counts as down after 500 ms without a frame.
 
 | To the Pico | Purpose |
 |---|---|
