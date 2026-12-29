@@ -9,14 +9,19 @@
 //!   stay ahead of them.
 #![no_std]
 
+use core::fmt::Write;
+
+use heapless::String;
 use twist_controller::{Controller, Outputs};
 use twist_protocol::frame::{self, Decoder, MAX_FRAME};
 use twist_protocol::{FromPico, LogLevel, ResetReason, ToPico};
 use twist_types::{Inputs, SafetyState};
 
+pub mod bringup;
 pub mod journal;
 pub mod machine;
 pub mod pins;
+pub mod start;
 pub mod steps;
 pub mod volts;
 
@@ -61,6 +66,8 @@ pub trait Hardware: Pins + Serial + Steppers + Flash {}
 
 impl<T: Pins + Serial + Steppers + Flash> Hardware for T {}
 
+/// The controller wants to be called at least this often.
+const ROUND_US: u64 = 500;
 /// Bytes from the Pi that one round of the loop takes at most. More than can arrive meanwhile.
 const BYTES_A_ROUND: usize = 128;
 /// Messages to the Pi that one round of the loop sends at most.
@@ -75,6 +82,8 @@ pub struct Program<H> {
     motors_on: bool,
     /// When the present movement is over. `None` without one.
     ends_at: Option<u64>,
+    /// The longest round that was too long. The log tells of each one that is longer still.
+    slowest_us: u64,
     seq: u16,
 }
 
@@ -92,6 +101,7 @@ impl<H: Hardware> Program<H> {
             journal,
             motors_on: false,
             ends_at: None,
+            slowest_us: ROUND_US,
             seq: 0,
         };
         if let Some(words) = last_words {
@@ -108,6 +118,7 @@ impl<H: Hardware> Program<H> {
 
     /// One round of the main loop.
     pub fn round(&mut self) {
+        let began = self.hardware.now();
         self.keep_ahead();
         self.listen();
 
@@ -128,7 +139,18 @@ impl<H: Hardware> Program<H> {
             self.apply();
         }
         self.speak();
+        self.watch(began);
         self.hardware.feed_watchdog();
+    }
+
+    fn watch(&mut self, began: u64) {
+        let took = self.hardware.now() - began;
+        if took > self.slowest_us && self.hardware.has_room(MAX_FRAME) {
+            self.slowest_us = took;
+            let mut text = String::new();
+            let _ = write!(text, "A round of the main loop took {took} µs.");
+            self.send(&FromPico::Log { level: LogLevel::Warn, text });
+        }
     }
 
     /// Works out the next pulses. If that comes too late, the movement is over.

@@ -22,6 +22,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `cargo run -p twist-smartcube --example watch` | Shows what a real smart cube says. Uses this computer's Bluetooth |
 | `deploy/test-room.sh` | Makes room for the data partition on cards of many sizes, and takes the power away meanwhile. Needs KVM. Run it after changing how that is done |
 | `deploy/test-wifi.sh` | Takes the real Raspberry Pi OS from one simulated Wi-Fi to another in an emulator. Run it after changing `crates/wifi/src/nm.rs` or where the networks are stored. Takes an hour or two |
+| `make pico-emulator` | Tries the Pico's finished programs in an emulator of the chip. Run it after changing `firmware` or `crates/pico`. Takes minutes |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
 ## Where things live
@@ -36,6 +37,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/startup` | What the touchscreen hears while the Pi starts, before `sirtwist` runs | A small static program |
 | `crates/motion` | How long turns take, and when each step happens | `no_std` |
 | `crates/controller` | Safety rules, square tracking, ring colors | `no_std`. Runs on the Pico and in the mock |
+| `crates/pico` | The Pico's main loop, apart from its pins | `no_std`. The controller's tests run through it too |
 | `crates/cube`, `crates/solver` | Cube state, notation, finding turns | |
 | `crates/practice` | The cases of PLL, OLL and F2L, random cubes that have them, and the parts of a solve | The names are checked against the cube's geometry |
 | `crates/famous` | The library of famous solves: format and check | The file is `famous/solves.json` |
@@ -51,7 +53,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `web/` | The web page | `src/lib/api` is generated. Never edit it |
 | `deploy/` | The package for the Pi, its service, and installing it | See its README |
 | `screen/` | The touchscreen's pages, and its programs | C with LVGL. Logic belongs in `screen-core`. See its README |
-| `firmware/` | The Pico program | Thin. Logic belongs in the crates above |
+| `firmware/` | The Pico program, and one for trying out a new board | Thin. Logic belongs in the crates above. See its README |
 
 ## What it's for
 

@@ -101,3 +101,18 @@ fn the_voltage_is_the_mean_of_many_readings() {
     // They take less time than the controller allows between two looks.
     assert!(READINGS as u32 * 1_000_000 / READINGS_PER_S < 500);
 }
+
+#[test]
+fn the_last_words_before_a_restart_reach_the_pi() {
+    let mut hardware = Hardware::new(Default::default(), Chip::new(3));
+    hardware.now = 5;
+    let words = format!("Panic in somewhere.rs:7: {}", "ä long story ".repeat(20));
+    let reset = twist_protocol::ResetReason::Watchdog;
+    let mut program = twist_pico::Program::new(hardware, reset, "test", Some(&words));
+    program.round();
+    let mut decoder = frame::Decoder::new();
+    let first = program.hardware.to_pi.iter().find_map(|b| decoder.push::<FromPico>(*b)).unwrap().unwrap();
+    assert!(
+        matches!(first.message, FromPico::Log { text, .. } if text.starts_with("Panic in somewhere.rs:7"))
+    );
+}

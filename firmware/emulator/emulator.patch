@@ -1,0 +1,83 @@
+diff --git a/internal/m33/vfp.go b/internal/m33/vfp.go
+index 5899b8f..83f5e95 100644
+--- a/internal/m33/vfp.go
++++ b/internal/m33/vfp.go
+@@ -415,7 +415,7 @@ func (c *CPU) vfpCompare(a, b float32) {
+ 
+ // vfpExpandImm expands the 8-bit VFP immediate encoding to a float.
+ func vfpExpandImm(imm8 uint32) float32 {
+-	bits := (imm8&0x80)<<24 | ((imm8 & 0x40) << 25) | (imm8&0x3F)<<19
++	bits := (imm8&0x80)<<24 | (imm8&0x3F)<<19
+ 	if imm8&0x40 == 0 {
+ 		bits |= 0x40000000
+ 	} else {
+diff --git a/internal/rp2350/adc.go b/internal/rp2350/adc.go
+index dfa9439..9cd3a39 100644
+--- a/internal/rp2350/adc.go
++++ b/internal/rp2350/adc.go
+@@ -193,7 +193,7 @@ func (a *adcBlock) start() {
+ 	}
+ 	a.inProgress = true
+ 	a.active = true
+-	cycles := max(uint64(float64(adcConversionCycles)*(1+a.div())), 1)
++	cycles := uint64(float64(adcConversionCycles) * max(1, (1+a.div())/96))
+ 	a.doneAt = a.chip.Cycles + cycles
+ }
+ 
+diff --git a/internal/rp2350/psram.go b/internal/rp2350/psram.go
+index eefe2cd..4650de4 100644
+--- a/internal/rp2350/psram.go
++++ b/internal/rp2350/psram.go
+@@ -61,6 +61,7 @@ type qmiBlock struct {
+ 	// DIRECT_CSR write. A change ends the current command.
+ 	csBits uint32
+ 	rx     []byte
++	nor    norFlash
+ }
+ 
+ func newQMI() *qmiBlock {
+@@ -71,7 +72,7 @@ func newQMI() *qmiBlock {
+ 		switch off {
+ 		case 0x00: // DIRECT_CSR: never busy, TXEMPTY tracks the write FIFO.
+ 			v := q.block.regs[0]
+-			v &^= 1 << 1 // BUSY
++			v &^= 1<<1 | 1<<16 // BUSY, and RXEMPTY as it was written back
+ 			v |= 1 << 11 // TXEMPTY: transfers complete instantly
+ 			if len(q.rx) == 0 {
+ 				v |= 1 << 16 // RXEMPTY
+@@ -115,10 +116,15 @@ func newQMI() *qmiBlock {
+ 				q.csBits = cs
+ 			}
+ 			q.enabled = en
++			q.nor.selectChip(c, en && v&(1<<2) != 0)
+ 		case 0x04:
+ 			if !q.enabled {
+ 				return
+ 			}
++			if q.nor.selected && !q.idMode && (byte(v) != 0x9f || len(q.nor.command) > 0) {
++				q.rx = append(q.rx, q.nor.swap(c, byte(v)))
++				return
++			}
+ 			// 0x9F is the JEDEC ID read. The firmware clocks seven more
+ 			// bytes; positions 5 and 6 are KGD and EID.
+ 			if !q.idMode && byte(v) == 0x9f {
+diff --git a/internal/rp2350/watchdog.go b/internal/rp2350/watchdog.go
+index d55e0de..fd66b0f 100644
+--- a/internal/rp2350/watchdog.go
++++ b/internal/rp2350/watchdog.go
+@@ -11,6 +11,7 @@ type watchdogBlock struct {
+ 	remaining      uint32
+ 	remainingValid bool
+ 	load           uint32
++	loads          uint64
+ 	reason         uint32
+ 	// scratch survives a watchdog/chip reset in hardware; the SDK stores the
+ 	// "enabled reboot" marker in scratch[4].
+@@ -111,6 +112,7 @@ func (w *watchdogBlock) write(c *Chip, off uint32, v uint32) {
+ 		w.deadline = c.NowMicros() + uint64(delay)
+ 		w.block.regs[0] = wdCtrlEnable | (v & wdTimeMask)
+ 	case wdRegLoad:
++		w.loads++
+ 		w.load = v & wdTimeMask
+ 		w.block.regs[wdRegLoad/4] = w.load
+ 		if w.running {

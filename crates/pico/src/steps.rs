@@ -26,8 +26,6 @@ pub const ROOM: usize = 4096;
 
 /// Pulses per motor that are worked out at once.
 const CHUNK: usize = 32;
-/// Pulses per motor that are ready before the first one. All of an alignment.
-const HEAD_START: u32 = 64;
 /// A motor that comes this close to the last word has caught up. The PIO takes up to 9 words ahead of time, and
 /// the rest are at least 4 µs each, while storing a chunk takes less than that.
 const TOO_CLOSE: u32 = 12;
@@ -102,13 +100,15 @@ pub struct Player {
 }
 
 impl Player {
-    /// Gets a movement ready, up to where [`start`](Self::start) only has to let go.
+    /// Gets a movement ready, up to where [`start`](Self::start) only has to let go. An alignment is over so soon
+    /// that all of it has to be there.
     pub fn prepare(&mut self, steppers: &mut impl Steppers, movement: Movement) {
+        let head_start = if movement.rate().is_none() { ROOM } else { CHUNK } as u32;
         for (motor, (reel, track)) in self.reels.iter_mut().zip(movement.tracks()).enumerate() {
             let total = track.pulses().min(ROOM as u32 - 1);
             *reel = (total > 0).then(|| Reel { track: track.clone(), total, ready: 0, last_rise: None });
             if let Some(reel) = reel {
-                while reel.ready < reel.total.min(HEAD_START) {
+                while reel.ready < reel.total.min(head_start) {
                     reel.extend(motor, steppers, false);
                 }
             }

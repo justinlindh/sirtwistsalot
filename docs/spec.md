@@ -19,7 +19,7 @@ Not goals: logins or user accounts, access from outside the home network, cubes 
 |---|---|---|
 | Operating system | Raspberry Pi OS Lite, 64-bit | It carries Raspberry Pi's own camera software and Pico flashing tools. Nothing here needs a desktop |
 | Pi language | Rust | One fast binary, and it shares code with the Pico |
-| Pico language | Rust, `no_std`, with Embassy | Safety and motion code is then the same code in the mock and on the Pico |
+| Pico language | Rust, `no_std`, on Embassy's hardware crate, without its executor | Safety and motion code is then the same code in the mock and on the Pico. One loop without interrupts has a longest round that can be measured |
 | Camera access | Rust, with the `libcamera` crate | It sets exposure, gain, white balance and focus on every single frame, which the short and long exposures need. The `rpicam` command-line tools document no way to change exposure while running |
 | Web server | axum, on Tokio | HTTP, WebSocket and embedded files in one process |
 | Web page | TypeScript, Svelte 5 and Vite, with three.js for the 3D cube | Compiled into the Rust binary, so there is nothing else to deploy |
@@ -66,6 +66,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/startup` | A small program that tells the touchscreen how the Pi's start goes on, before `sirtwist` runs | |
 | `crates/motion` | Speed profiles and step timing | yes |
 | `crates/controller` | The safety state machine, square tracking, ring colors | yes |
+| `crates/pico` | The Pico's main loop, apart from its pins: feeding the step pulses, the record in flash, the serial line, trying out a new board | yes |
 | `crates/vision` | Regions, color reading, sticker assignment | |
 | `crates/machine` | Runs, hardware traits, settings, calibration | |
 | `crates/sim` | Mock Pico, mock cameras, mock Wi-Fi, virtual cube, fault injection | |
@@ -74,7 +75,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/smartcube` | Smart cubes: what they say, mending lost turns, and the connections | |
 | `crates/server` | API, WebSocket, storage. Builds the `sirtwist` binary | |
 | `web/` | The web page | |
-| `firmware/` | Pico program. Thin: pins, timers and flash around `controller` and `motion` | yes |
+| `firmware/` | Pico program. Thin: pins, timers and flash for `crates/pico` | yes |
 | `screen/` | The touchscreen's pages, and its programs for the board and the browser | |
 | `deploy/` | systemd unit, package, install notes | |
 | `famous/` | The library's file, how to add to it, and its own license note | |
@@ -447,7 +448,7 @@ The web page uses the same colors for the same states.
 
 ### 5.6 Where this differs from the build guide
 
-- **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving. It writes to two places in turn, so if the power fails during a write, the one before still counts. Otherwise all six squares would be lost.
+- **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving. Each record goes to a new page of flash, in two sectors in turn, so if the power fails during a write, the one before still counts. Otherwise all six squares would be lost. A sector is erased once in 16 runs, and ahead of time, so no run waits for it. That lasts for more than a million runs.
 - **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
 - **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, until nothing has moved in the pictures for 2 minutes. So there is time to swap six tips. After that the cameras look once a second without the lights. If something moves by the light of the room, or somebody presses Start or chooses something, the lights come back. All of it ends 20 minutes after the machine was opened. The Pi renews the lights, and the Pico still turns them off by itself after 2 minutes.
 
@@ -855,7 +856,7 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | Claw | 3.5° | 3.5° | Half of the slack. Without it every face ends short |
 | Corner | 8° | 13° | Leaves the tip square if a ring carries it, and within 2° if not, with the slack as drawn. The Square step finds the right value |
 
-STEP pulses are 2 µs high and at least 2 µs low. The DRV8825 needs 1.9 µs of each. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
+STEP pulses are 2 µs high and at least 2 µs low. The DRV8825 needs 1.9 µs of each. The Pico's PIO times them to 20 ns. The fastest that the limits allow is 160 000 a second on each of two motors, and the profile *Full* at 1/32 step takes 80 000. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
 
 ### 8.3 Browser to Pi
 
