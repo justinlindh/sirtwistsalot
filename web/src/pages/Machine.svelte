@@ -12,6 +12,7 @@
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
+  import PuppetView from '../lib/ui/PuppetView.svelte';
   import RacePanel from '../lib/ui/RacePanel.svelte';
   import SmartCube from '../lib/ui/SmartCube.svelte';
   import SpeedPicker from '../lib/ui/SpeedPicker.svelte';
@@ -33,6 +34,7 @@
   let dismissed = $state<number | null>(null);
 
   const run = $derived(machine.run);
+  const smart = $derived(machine.smart_cubes.connected[0]);
   const turnsBy = $derived(run?.action.kind === 'repeat' ? run.action.turns_by : null);
   const last = $derived(machine.last_run);
   const steps = $derived(run?.plan?.steps ?? []);
@@ -85,6 +87,10 @@
   </div>
 {/snippet}
 
+{#if run?.action.kind === 'puppet'}
+  <h1 class="sr">Machine</h1>
+  <PuppetView {run} hand={machine.smart_cubes.connected.find((c) => !c.in_machine)} />
+{:else}
 <div class="machine">
   <h1 class="sr">Machine</h1>
 
@@ -193,12 +199,11 @@
     {/if}
   </section>
 
-  <div class="show">
+  <div class={['show', { with: smart }]}>
     <section class="stage" aria-label="Cube">
       <LiveCube />
     </section>
-    {#if machine.smart_cubes.connected[0]}
-      {const smart = $derived(machine.smart_cubes.connected[0])}
+    {#if smart}
       <div class="smart">{#key smart.id}<SmartCube cube={smart} clock={machine.smart_clocks.find((c) => c.id === smart.id)} />{/key}</div>
     {/if}
 
@@ -234,6 +239,7 @@
     <CameraPicture camera="lower" />
   </section>
 </div>
+{/if}
 
 
 <style>
@@ -258,16 +264,27 @@
   }
   .show {
     grid-area: show;
-    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
   }
   .stage {
     height: clamp(380px, 64dvh, 720px);
   }
-  /* In a corner that the large cube leaves free, so that nothing moves when it comes and goes. */
+  /* Beside the large cube, which makes room for it. */
+  .with {
+    grid-template-columns: 160px minmax(0, 1fr);
+    grid-template-areas: 'smart stage' 'strip strip';
+    column-gap: 16px;
+  }
+  .with .stage {
+    grid-area: stage;
+  }
+  .with .strip {
+    grid-area: strip;
+  }
   .smart {
-    position: absolute;
-    top: 0;
-    left: 0;
+    grid-area: smart;
   }
   .strip {
     display: grid;
@@ -472,9 +489,12 @@
       height: min(92vw, 460px);
       margin-top: 12px;
     }
+    .with {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'smart' 'stage' 'strip';
+    }
     .smart {
-      position: static;
-      margin-top: 8px;
+      margin-top: 16px;
     }
   }
 </style>

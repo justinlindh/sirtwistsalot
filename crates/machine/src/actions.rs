@@ -35,6 +35,8 @@ pub enum Aim {
         minutes: Option<u32>,
     },
     Repeat(Repeat),
+    /// Whatever the cube in somebody's hand does.
+    Hand,
 }
 
 /// A solve that somebody did. Everything is for a cube held the usual way.
@@ -205,6 +207,8 @@ pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Resu
             timed = Some(clock);
             (Action::Repeat { name, scramble, turns, turns_by, total_ms, pace }, Aim::Repeat(aim))
         }
+        // It begins with `Machine::follow`, which knows the hand.
+        Action::Puppet => return Err(crate::problem::no_hand()),
         Action::Practice { set, cases, color, handover: Some(handover) } => {
             let goal = cube(&handover.cube, planner)?;
             (Action::Practice { set, cases, color, handover: Some(handover) }, Aim::Goal(goal))
@@ -351,7 +355,7 @@ pub fn preview(
             out.estimated_ms = Some(estimate(&steps, &pace).as_millis() as u32);
             out.steps = step_text(&steps);
         }
-        Aim::Endurance { .. } => {}
+        Aim::Endurance { .. } | Aim::Hand => {}
     }
     Ok(out)
 }

@@ -221,6 +221,7 @@ fn kind(action: &Action) -> &'static str {
         Action::Endurance { .. } => "endurance",
         Action::SolveIn { .. } => "solve_in",
         Action::Repeat { .. } => "repeat",
+        Action::Puppet => "puppet",
         Action::Practice { .. } => "practice",
         Action::SolveUpTo { .. } => "solve_up_to",
     }

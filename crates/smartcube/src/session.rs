@@ -25,6 +25,9 @@ const WATCHED_MS: u64 = 400;
 const PACE_MS: u64 = 200;
 /// How far the two clocks may drift apart: one part in so many.
 const DRIFT: u64 = 10_000;
+/// Turns that say how long packets take.
+const REMEMBERED: usize = 1000;
+const ENOUGH: usize = 20;
 const BATTERY_MS: u64 = 5 * 60_000;
 /// Beyond this many turns, looking at the whole cube is better than asking for each.
 const LARGEST_GAP: u8 = 32;
@@ -74,6 +77,16 @@ struct Timed {
     heard: u64,
 }
 
+/// How long packets are on their way, as far as anybody can tell from this side. In milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timing {
+    /// The quickest time from a question to its answer, which is two ways and whatever the cube does between.
+    pub answer: Option<u64>,
+    /// How much later than the quickest one a turn arrived: in the middle, and for 95 of 100.
+    pub later: [u64; 2],
+    pub turns: usize,
+}
+
 struct Waiting {
     counter: u8,
     turn: Turn,
@@ -117,6 +130,9 @@ pub struct Session {
     still: Option<u64>,
     /// See [`Session::watch`].
     watched: bool,
+    answer: Option<u64>,
+    /// How much later than the quickest one each turn arrived.
+    later: VecDeque<u64>,
     heard_turn: u64,
     /// When to see if any turn was missed.
     check: Option<u64>,
@@ -147,6 +163,8 @@ impl Session {
             lag: 0,
             still: None,
             watched: false,
+            answer: None,
+            later: VecDeque::new(),
             heard_turn: 0,
             check: None,
             doubt: None,
@@ -179,6 +197,15 @@ impl Session {
 
     pub fn reports(&mut self) -> Vec<Report> {
         std::mem::take(&mut self.reports)
+    }
+
+    /// `None` after only a few turns.
+    pub fn timing(&self) -> Option<Timing> {
+        let mut later: Vec<u64> = self.later.iter().copied().collect();
+        later.sort_unstable();
+        let part = |percent: usize| later[(later.len() - 1) * percent / 100];
+        let turns = later.len();
+        (turns >= ENOUGH).then(|| Timing { answer: self.answer, later: [part(50), part(95)], turns })
     }
 
     /// When to call [`Session::tick`] at the latest.
@@ -305,6 +332,14 @@ impl Session {
         let since = now.heard.saturating_sub(self.timed.map_or(now.heard, |t| t.heard));
         self.lag = (now.heard as i64 - now.clock as i64).min(self.lag + (since / DRIFT) as i64);
         self.timed = Some(now);
+        self.later.push_back(now.heard.saturating_sub(self.on_our_clock(now.clock)));
+        if self.later.len() > REMEMBERED {
+            self.later.pop_front();
+        }
+    }
+
+    fn on_our_clock(&self, its: u64) -> u64 {
+        (its as i64 + self.lag).max(0) as u64
     }
 
     /// The times of `count` turns that nobody has heard of in time. The next turn after them was at `until`,
@@ -455,6 +490,10 @@ impl Session {
     fn compare(&mut self, counter: u16, cube: Cube, now: u64) {
         // Some cubes always say 0, so that tells nothing.
         let counter = (counter != 0 || self.generation == Generation::Two).then_some(counter as u8);
+        if let Some(open) = &self.state {
+            let took = now.saturating_sub(open.asked);
+            self.answer = Some(self.answer.map_or(took, |a| a.min(took)));
+        }
         // The answer is later than the question.
         let still = self.state.as_ref().map(|open| self.on_its_clock(open.asked));
         let Some(ours) = self.cube else {

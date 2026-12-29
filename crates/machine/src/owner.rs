@@ -19,6 +19,7 @@ use twist_api::{
 };
 use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, Status, ToPico};
+use twist_solver::Options;
 use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason, Tips};
 use twist_vision::{ReadingFrames, Scene};
 
@@ -32,6 +33,7 @@ use crate::memory::{Expected, Memory};
 use crate::movement::Movement;
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
+use crate::puppet::{Chase, Hand, HandNews};
 use crate::run::{Armed, Early, Waiting};
 use crate::selftest::{Light, SelfTest};
 use crate::settings::{self, Tuning};
@@ -82,6 +84,12 @@ enum Input {
     Photo(Photo),
     /// The machine without its lights, and the opening that this belongs to.
     Dark(u64, Scene),
+    /// From the cube that the machine follows. `None` once nothing more can come.
+    Hand(Option<HandNews>),
+    /// The Pico didn't take the steps from this one on.
+    Refused(u16),
+    /// The solver's answer to the question with this number.
+    Found(u64, Option<Vec<Step>>),
     Tick,
     /// Nobody holds a handle to the machine any more.
     Closed,
@@ -95,7 +103,22 @@ struct Inputs {
     lower: Option<watch::Receiver<bool>>,
     photos: mpsc::UnboundedReceiver<Photo>,
     dark: mpsc::UnboundedReceiver<(u64, Scene)>,
+    hand: Option<mpsc::UnboundedReceiver<HandNews>>,
+    refused: mpsc::UnboundedReceiver<u16>,
+    found: mpsc::UnboundedReceiver<(u64, Option<Vec<Step>>)>,
     tick: Interval,
+}
+
+/// Waits forever without a hand to follow.
+async fn heard(hand: &mut Option<mpsc::UnboundedReceiver<HandNews>>) -> Option<HandNews> {
+    let news = match hand {
+        Some(hand) => hand.recv().await,
+        None => std::future::pending().await,
+    };
+    if news.is_none() {
+        *hand = None;
+    }
+    news
 }
 
 /// Waits for a change. Whoever stopped reporting is dropped, and then waits forever.
@@ -139,6 +162,9 @@ impl Inputs {
             biased;
             command = asked(&mut self.commands) => command,
             message = received(&mut self.pico) => message,
+            Some(from) = self.refused.recv() => Input::Refused(from),
+            news = heard(&mut self.hand) => Input::Hand(news),
+            Some((id, way)) = self.found.recv() => Input::Found(id, way),
             up = changed(&mut self.link) => Input::Link(up),
             _ = changed(&mut self.top) => Input::Cameras,
             _ = changed(&mut self.lower) => Input::Cameras,
@@ -194,6 +220,23 @@ pub(crate) struct Motion {
     pub ended_us: u64,
 }
 
+impl Motion {
+    pub fn new(pico_run: u32, steps: Vec<Step>) -> Self {
+        Motion {
+            pico_run,
+            steps,
+            offset: 0,
+            accepted: false,
+            finished: false,
+            started_us: 0,
+            started_at: None,
+            late: Duration::ZERO,
+            done_us: Vec::new(),
+            ended_us: 0,
+        }
+    }
+}
+
 type Sending = (ToPico, Option<oneshot::Sender<Result<(), LinkError>>>);
 
 pub(crate) struct Owner {
@@ -210,6 +253,8 @@ pub(crate) struct Owner {
     outbox: mpsc::UnboundedSender<Sending>,
     photo_done: mpsc::UnboundedSender<Photo>,
     dark_done: mpsc::UnboundedSender<(u64, Scene)>,
+    refusals: mpsc::UnboundedSender<u16>,
+    ways: mpsc::UnboundedSender<(u64, Option<Vec<Step>>)>,
     alive: Arc<Mutex<Instant>>,
     helpers: JoinSet<()>,
 
@@ -276,6 +321,10 @@ pub(crate) struct Owner {
     pub progress: Option<RunProgress>,
     pub log: Vec<LogLine>,
     pub motion: Option<Motion>,
+    /// Somebody wants the machine to follow this cube.
+    pub to_follow: Option<Hand>,
+    /// While it does.
+    pub chase: Option<Chase>,
     /// Steps that the Pico has already, for the run that begins now.
     pub loaded_run: Option<u32>,
     /// When the run that begins now should have begun.
@@ -322,6 +371,8 @@ impl Machine {
         let (photo_done, photos) = mpsc::unbounded_channel();
         let (dark_done, dark) = mpsc::unbounded_channel();
         let (outbox, sending) = mpsc::unbounded_channel();
+        let (refusals, refused) = mpsc::unbounded_channel();
+        let (ways, found) = mpsc::unbounded_channel();
         let pico = parts.link.events();
         let link_up = parts.link.is_up();
         let camera_up = [CameraId::Top, CameraId::Lower].map(|c| parts.cameras.is_up(c));
@@ -377,6 +428,9 @@ impl Machine {
                 lower: Some(camera_up[1].clone()),
                 photos,
                 dark,
+                hand: None,
+                refused,
+                found,
                 tick,
             },
             shared: shared.clone(),
@@ -391,6 +445,8 @@ impl Machine {
             outbox,
             photo_done,
             dark_done,
+            refusals,
+            ways,
             alive,
             helpers,
             settings,
@@ -434,6 +490,8 @@ impl Machine {
             progress: None,
             log: Vec::new(),
             motion: None,
+            to_follow: None,
+            chase: None,
             loaded_run: None,
             due_since: None,
             early: None,
@@ -542,6 +600,7 @@ impl Owner {
         self.watch_stops = false;
         self.halt = None;
         self.motion = None;
+        self.to_follow = None;
         self.progress = None;
         self.configure();
         self.set_lights();
@@ -567,6 +626,11 @@ impl Owner {
         let input = self.inputs.next().await;
         self.handle(input);
         self.check_halt()
+    }
+
+    /// Whose turns come in from now on, if anybody's.
+    pub fn listen_to(&mut self, hand: Option<mpsc::UnboundedReceiver<HandNews>>) {
+        self.inputs.hand = hand;
     }
 
     pub fn check_halt(&mut self) -> Result<(), Halt> {
@@ -620,6 +684,28 @@ impl Owner {
     /// Sends without waiting for an answer. Everything arrives in the order it was sent.
     pub fn post(&self, command: ToPico) {
         let _ = self.outbox.send((command, None));
+    }
+
+    /// Says what an open run does from this step on. If that comes too late, it's heard of again.
+    pub fn post_steps(&self, run: u32, from: u16, steps: &[Step]) {
+        let (reply, answer) = oneshot::channel();
+        let steps = steps.iter().copied().collect();
+        let _ = self.outbox.send((ToPico::Steps { run, from, steps }, Some(reply)));
+        let refusals = self.refusals.clone();
+        tokio::spawn(async move {
+            if let Ok(Err(_)) = answer.await {
+                let _ = refusals.send(from);
+            }
+        });
+    }
+
+    /// Asks the solver, and hears of its answer later.
+    pub fn find_way(&self, id: u64, from: Cube, to: Cube, options: Options) {
+        let (planner, ways) = (self.planner.clone(), self.ways.clone());
+        tokio::task::spawn_blocking(move || {
+            let plan = planner.plan(&from, &to, &options);
+            let _ = ways.send((id, plan.ok().map(|p| p.steps)));
+        });
     }
 
     pub async fn send(&mut self, command: ToPico) -> Result<(), Halt> {
@@ -747,6 +833,9 @@ impl Owner {
                 self.note_scene(scene);
             }
             Input::Dark(..) => {}
+            Input::Hand(news) => self.on_hand(news),
+            Input::Refused(from) => self.on_refused(from),
+            Input::Found(id, way) => self.on_found(id, way),
             Input::Tick => self.on_tick(),
             Input::Closed => {
                 self.closed = true;
@@ -767,6 +856,14 @@ impl Owner {
         match command {
             Command::Act(prepared, reply) => {
                 let _ = reply.send(self.on_act(prepared));
+            }
+            Command::Follow(hand, reply) => {
+                let result =
+                    self.on_act(Prepared { action: Action::Puppet, aim: Aim::Hand, note: None, timed: None });
+                if result.is_ok() {
+                    self.to_follow = Some(hand);
+                }
+                let _ = reply.send(result);
             }
             Command::Arm(prepared, reply) => {
                 self.somebody_is_there();
@@ -1330,6 +1427,7 @@ impl Owner {
                     (m.started_us, m.started_at) = (at_us, Some(Instant::now()));
                 }
             }
+            FromPico::StepBegun { run, step, what, .. } => self.on_begun(run, step, what),
             FromPico::StepDone { run, step, at_us } => self.on_step(run, step, at_us),
             FromPico::RunFinished { run, at_us } => {
                 if let Some(m) = self.motion.as_mut().filter(|m| m.pico_run == run) {
@@ -1354,7 +1452,7 @@ impl Owner {
         }
     }
 
-    fn on_step(&mut self, run: u32, step: u8, at_us: u64) {
+    fn on_step(&mut self, run: u32, step: u16, at_us: u64) {
         let Some(m) = self.motion.as_mut().filter(|m| m.pico_run == run) else { return };
         // A message that got lost still means that its step was done.
         while m.done_us.len() <= usize::from(step) {
@@ -1371,6 +1469,7 @@ impl Owner {
                 self.shared.publish(Event::StepDone { run: progress.id, step: count, cube });
             }
         }
+        self.show_puppet();
     }
 
     fn on_status(&mut self, new: Status) {

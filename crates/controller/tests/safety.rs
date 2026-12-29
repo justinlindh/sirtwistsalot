@@ -14,7 +14,7 @@ fn nothing_moves(b: &mut Bench, ms: u64) {
     assert!(!b.motors_on());
 }
 
-fn run_stopped(b: &Bench) -> Option<(u8, StopReason)> {
+fn run_stopped(b: &Bench) -> Option<(u16, StopReason)> {
     b.events.iter().rev().find_map(|(_, e)| match e {
         FromPico::RunStopped { steps_done, reason, .. } => Some((*steps_done, *reason)),
         _ => None,
@@ -677,18 +677,18 @@ fn s6_a_tip_seen_out_of_square_is_a_slip_once_it_is_moved() {
     only_slow_moves_until_confirmed(&mut b);
 }
 
+/// A pair that could never be made here, but can arrive over the wire.
+fn forged(a: Turn, b: Turn) -> Step {
+    postcard::from_bytes(&postcard::to_allocvec(&(a, Some(b))).unwrap()).unwrap()
+}
+
 #[test]
 fn s7_only_opposite_faces_turn_together() {
-    // A pair that could never be made here, but can arrive over the wire.
-    #[derive(serde::Serialize)]
-    struct Forged(Turn, Option<Turn>);
     let (r, u, l) = (Face::R, Face::U, Face::L);
     let quarter = |face| Turn::new(face, Amount::Cw);
     for bad in [u, r] {
-        let bytes = postcard::to_allocvec(&Forged(quarter(r), Some(quarter(bad)))).unwrap();
-        let step: Step = postcard::from_bytes(&bytes).unwrap();
         let mut b = Bench::asked();
-        assert_eq!(b.start(FAST, vec![step]), Err(Refusal::BadStep));
+        assert_eq!(b.start(FAST, vec![forged(quarter(r), quarter(bad))]), Err(Refusal::BadStep));
         nothing_moves(&mut b, 100);
     }
     // The bench checks that each movement has one motor, or two opposite ones.
@@ -948,4 +948,176 @@ fn s11_the_ring_shows_red_without_the_pi() {
     b.heartbeat = false;
     b.ms(10_000);
     assert_eq!(b.ring(), Ring::Red);
+}
+
+// ---- Open runs, whose steps come one after the other ----
+
+/// An open run that has done one turn, and waits for more.
+fn following() -> Bench {
+    let mut b = Bench::asked();
+    b.follow(FAST).unwrap();
+    b.steps(0, vec![turn(Face::R, Amount::Cw)]).unwrap();
+    b.until("the turn", |b| b.steps_done() == 1);
+    b
+}
+
+/// The open run has ended. Whatever comes for it now is refused, and moves nothing.
+fn hears_no_more_steps(b: &mut Bench) {
+    let from = b.steps_done() as u16;
+    for from in [0, from, from + 1] {
+        assert_eq!(b.steps(from, four_turns()), Err(Refusal::NoSuchRun));
+    }
+    nothing_moves(b, 2000);
+}
+
+#[test]
+fn s1_an_open_run_needs_a_request_and_steps_alone_begin_nothing() {
+    let mut b = Bench::ready();
+    assert_eq!(b.steps(0, four_turns()), Err(Refusal::NoSuchRun));
+    assert_eq!(b.follow(FAST), Err(Refusal::NotAsked));
+    hears_no_more_steps(&mut b);
+    b.tap();
+    hears_no_more_steps(&mut b);
+    // A run that is only loaded, or an ordinary one, takes no steps either.
+    b.load(FAST, four_turns(), &[]).unwrap();
+    hears_no_more_steps(&mut b);
+    b.start(FAST, four_turns()).unwrap();
+    assert_eq!(b.steps(4, four_turns()), Err(Refusal::NoSuchRun));
+    b.until("the end", |b| !b.running());
+    assert_eq!(b.steps_done(), 4);
+    b.follow(FAST).unwrap();
+    assert_eq!(b.send(ToPico::Steps { run: 2, from: 0, steps: Default::default() }), Err(Refusal::NoSuchRun));
+}
+
+#[test]
+fn s2_after_any_stop_an_open_run_takes_no_more_steps() {
+    let press: Stop = ("press", |i| i.start_pressed = true, StopReason::StartPressed, false);
+    for (name, change, reason, _) in stops().into_iter().chain([press]) {
+        for moving in [false, true] {
+            let mut b = following();
+            if moving {
+                b.steps(1, four_turns()).unwrap();
+                b.ms(20);
+            }
+            assert!(b.motors_on());
+            b.set(change);
+            if name == "press" {
+                // A button bounces.
+                b.ms(20);
+            }
+            assert!(!b.motors_on(), "{name}");
+            // Right after, and once the reason is gone.
+            assert_eq!(b.steps(1, four_turns()), Err(Refusal::NoSuchRun), "{name}");
+            hears_no_more_steps(&mut b);
+            assert_eq!(run_stopped(&b), Some((1, reason)), "{name}");
+            b.set(|i| i.start_pressed = false);
+            b.cycle_lid();
+            hears_no_more_steps(&mut b);
+            assert_eq!(b.follow(FAST), Err(Refusal::NotAsked), "{name}");
+        }
+    }
+    let mut b = following();
+    b.send(ToPico::Stop).unwrap();
+    hears_no_more_steps(&mut b);
+    assert_eq!(b.follow(FAST), Err(Refusal::NotReady));
+}
+
+#[test]
+fn s7_steps_of_an_open_run_are_checked_like_any_others() {
+    let mut b = following();
+    let bad = forged(Turn::new(Face::U, Amount::Cw), Turn::new(Face::R, Amount::Cw));
+    assert_eq!(b.steps(1, vec![turn(Face::U, Amount::Cw), bad]), Err(Refusal::BadStep));
+    b.ms(2100);
+    nothing_moves(&mut b, 100);
+    assert_eq!(b.steps_done(), 1);
+}
+
+#[test]
+fn s8_motors_hold_for_two_seconds_at_most_in_an_open_run() {
+    let mut b = following();
+    b.ms(1900);
+    assert!(b.motors_on());
+    b.ms(200);
+    assert!(!b.motors_on() && b.running());
+    let writes = b.writes;
+    b.steps(1, vec![turn(Face::U, Amount::Cw)]).unwrap();
+    b.us(600);
+    assert!(b.motors_on(), "it waits for something");
+    b.until("the turn", |b| b.steps_done() == 2);
+    assert!(b.is_square() && b.writes == writes);
+}
+
+#[test]
+fn s8_an_open_run_ends_after_half_a_minute_without_a_step() {
+    let mut b = following();
+    b.ms(29_900);
+    assert!(b.running());
+    b.steps(1, vec![turn(Face::U, Amount::Cw)]).unwrap();
+    b.until("the turn", |b| b.steps_done() == 2);
+    b.ms(29_900);
+    assert!(b.running());
+    // Neither a repeat nor an empty list is a step.
+    assert_eq!(b.steps(1, four_turns()), Err(Refusal::TooLate));
+    b.steps(2, vec![]).unwrap();
+    b.ms(200);
+    assert!(!b.running());
+    assert_eq!(b.count(|e| matches!(e, FromPico::RunFinished { .. })), 1);
+    hears_no_more_steps(&mut b);
+    assert!(b.square_known());
+
+    // It never had a step at all.
+    b.events.clear();
+    b.follow(FAST).unwrap();
+    b.ms(30_100);
+    assert!(!b.running());
+    hears_no_more_steps(&mut b);
+}
+
+#[test]
+fn s8_an_open_run_is_over_after_a_quarter_of_an_hour() {
+    let mut b = Bench::asked();
+    b.follow(FAST).unwrap();
+    let began = b.now;
+    let mut from = 0;
+    while b.running() {
+        // Always more than it can do.
+        let _ = b.steps(from, [four_turns(), four_turns()].concat());
+        b.ms(100);
+        from = b.steps_done() as u16;
+        assert!(b.now - began < 1_000_000_000);
+    }
+    let lasted = (b.now - began) / 1_000_000;
+    assert!((899..=901).contains(&lasted), "{lasted} s");
+    assert!(b.is_square() && b.square_known());
+    hears_no_more_steps(&mut b);
+}
+
+#[test]
+fn s9_an_open_run_is_held_to_the_limit_of_the_tips() {
+    let mut b = Bench::asked();
+    b.follow(Speed { speed: 1e9, accel: 1e9, ..FAST }).unwrap();
+    b.steps(0, four_turns()).unwrap();
+    b.until("the turns", |b| b.steps_done() == 4);
+    assert!(b.fastest <= 9000.0 && b.fastest > 0.0, "{}", b.fastest);
+}
+
+#[test]
+fn s10_an_open_run_ends_when_the_pi_goes_silent_and_never_in_the_middle_of_a_turn() {
+    // While it waits, and while it has more to do than there is time for.
+    for more in [vec![], [four_turns(), four_turns(), four_turns()].concat()] {
+        let mut b = Bench::asked();
+        let slow = Speed { speed: 360.0, accel: 4000.0, settle_ms: 50, ..FAST };
+        b.follow(slow).unwrap();
+        let waits = more.is_empty();
+        b.steps(0, more).unwrap();
+        b.heartbeat = false;
+        b.ms(1500);
+        assert_eq!(run_stopped(&b).unwrap().1, StopReason::LinkLost);
+        assert!(b.is_square() && b.square_known());
+        assert!((b.steps_done() == 0) == waits && b.steps_done() < 5);
+        b.heartbeat = true;
+        b.ms(100);
+        hears_no_more_steps(&mut b);
+        assert_eq!(b.follow(slow), Err(Refusal::NotReady));
+    }
 }

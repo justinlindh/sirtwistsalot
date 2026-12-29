@@ -1,7 +1,7 @@
 import type { SmartCube } from '../src/lib/api/SmartCube';
 import { applyTurns, SOLVED } from '../src/lib/cube/cube.ts';
 import { parseNotation } from '../src/lib/cube/notation.ts';
-import { expect, open, test } from './fixture.ts';
+import { expect, open, openUp, test } from './fixture.ts';
 
 const CUBE: SmartCube = { id: 'C0:00:00:00:00:01', model: 'GAN i3', name: 'GANi3-01', cube: SOLVED, battery: 80, held: null, in_machine: false };
 const turns = (text: string) => {
@@ -58,6 +58,71 @@ test('its clock starts and stops by itself, and shows where the time went', asyn
   await expect(page.getByTestId('smart-clock').getByText('Looking Turning')).toBeVisible();
   await page.getByRole('button', { name: /^Delete time 42,/ }).click();
   await expect(page.getByTestId('smart-clock')).toHaveCount(0);
+});
+
+test('the machine follows the smart cube with one tap, until it is stopped', async ({ page, standIn }) => {
+  const puppet = page.getByRole('button', { name: 'Puppet' });
+  await expect(puppet).toHaveCount(0);
+  standIn.machine.setSmartCubes({ connected: [CUBE] });
+  // Right beside the cube that it is about.
+  await expect(page.getByRole('region', { name: 'Smart cube' }).getByRole('button', { name: 'Puppet' })).toBeEnabled();
+  await puppet.click();
+  const [hand, inside] = [page.getByTestId('puppet-hand'), page.getByTestId('puppet-inside')];
+  const status = page.getByRole('region', { name: 'Puppet' }).getByRole('status');
+  await expect(status).toHaveText(/Both are alike/);
+  standIn.machine.smartTurns(turns("R U R' F2 D L"));
+  const there = applyTurns(SOLVED, turns("R U R' F2 D L"));
+  await expect(hand).toHaveAttribute('data-cube', there);
+  await expect(status).toHaveText(/[2-5] turns behind/);
+  await expect(inside).toHaveAttribute('data-cube', there);
+  await expect(status).toHaveText(/Both are alike/);
+
+  // Two cubes of one size, both in view at once.
+  const [a, b] = [(await hand.boundingBox())!, (await inside.boundingBox())!];
+  expect([b.width, b.height]).toEqual([a.width, a.height]);
+  const { width, height } = page.viewportSize()!;
+  if (width < 700) expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+  else expect([b.y, b.x >= a.x + a.width]).toEqual([a.y, true]);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const navigation = (await page.getByRole('navigation', { name: 'Pages' }).boundingBox())!;
+  const free = width < 700 ? navigation.y : height;
+  expect(b.y + b.height).toBeLessThanOrEqual(free);
+  expect(a.height).toBeGreaterThan(width < 700 ? 200 : 400);
+
+  openUp(standIn);
+  await expect(hand).toHaveCount(0);
+  await expect(page.getByText('Puppet: stopped', { exact: true })).toBeVisible();
+  await expect(puppet).toBeDisabled();
+});
+
+test('the small cube never covers the large one or any words, however wide the page is', async ({ page, standIn }) => {
+  test.setTimeout(120_000);
+  // With all that can stand beside it.
+  const splits = ['Cross', 'F2L', 'OLL', 'PLL'].map((name) => ({ name, ms: 12_340, look_ms: 0 }));
+  const clock = { id: CUBE.id, phase: 'stopped' as const, ms: 62_340, unsure_ms: 0, time: 1, splits };
+  standIn.machine.setSmartCubes({ connected: [{ ...CUBE, model: 'GAN i Carry 4', battery: 9 }] });
+  standIn.machine.setSmartClocks([clock]);
+  await expect(page.getByTestId('smart-cube')).toHaveAttribute('data-drawing', 'false');
+  standIn.machine.smartHeld([0, 0.7071, 0, 0.7071]);
+  const panel = page.getByRole('region', { name: 'Smart cube' });
+  await expect(panel.getByRole('button', { name: 'Straighten' })).toBeVisible();
+  for (const height of [700, 1050]) {
+    for (let width = 360; width <= 1600; width += 40) {
+      await page.setViewportSize({ width, height });
+      const covered = await panel.evaluate((panel) => {
+        const large = document.querySelector('[data-testid=cube]')!.closest('section')!;
+        const small = panel.querySelector('[data-testid=smart-cube]')!;
+        const words = [...panel.querySelectorAll('h2, p, dt, dd, button')].filter((e) => !small.contains(e));
+        const apart = (a: Element, b: Element) => {
+          const [p, q] = [a.getBoundingClientRect(), b.getBoundingClientRect()];
+          return p.right <= q.left || q.right <= p.left || p.bottom <= q.top || q.bottom <= p.top;
+        };
+        const wide = words.filter((e) => e.getBoundingClientRect().right > panel.getBoundingClientRect().right + 1);
+        return [...[small, ...words].filter((e) => !apart(e, large)), ...words.filter((e) => !apart(e, small)), ...wide].map((e) => e.textContent);
+      });
+      expect(covered, `at ${width} × ${height}`).toEqual([]);
+    }
+  }
 });
 
 test('a low battery is said in a line that goes away by itself', async ({ page, standIn }) => {

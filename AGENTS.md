@@ -57,7 +57,7 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 
 - **Safety lives in `crates/controller`, and nowhere else.** No message may switch a rule off. Each rule has a test named after it, such as `s2_...`, that fails without the rule.
 - **Every Solve button solves.** Start, the touchscreen and the web page count the same, with no second press. Nothing moves unless somebody asked since the last stop, and the machine works without the touchscreen.
-- **The Pi never times steps.** It sends a whole run, and the Pico carries it out.
+- **The Pi never times steps.** It sends a whole run, and the Pico carries it out. In Puppet it sends whole steps ahead, and the Pico begins each the moment it can.
 - **Nothing above `crates/machine/src/hardware.rs` knows whether the machine is real.** If mock mode needs a special case there, the traits are wrong.
 - **The mock's true cube reaches the software only through pictures.** No shortcuts, even in tests of whole runs.
 - **`types`, `protocol`, `api` and the hardware traits are contracts.** Say so in the pull request when you change one, and raise `PROTOCOL_VERSION` when a message changes.

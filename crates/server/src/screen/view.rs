@@ -309,6 +309,7 @@ pub fn action_name(action: &Action, extras: &Extras) -> String {
         Action::Endurance { .. } => "Endurance".into(),
         Action::SolveIn { .. } => "Race".into(),
         Action::Repeat { name, .. } => name.clone(),
+        Action::Puppet => "Puppet".into(),
         Action::Practice { set, .. } => format!("{} practice", twist_practice::title(*set, None)),
         Action::SolveUpTo { stage, .. } => up_to(*stage),
     }

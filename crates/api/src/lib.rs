@@ -265,6 +265,8 @@ api! {
             #[serde(default)]
             handover: Option<Handover>,
         },
+        /// Follow a smart cube in somebody's hand. `POST /api/puppet` begins it.
+        Puppet,
         /// Solve until this much is done and no more, and leave the rest to a person. If more than that is
         /// done already, the result is a random cube that is solved up to there. `color` is as in `Practice`.
         /// `handover` is filled in once the cube has been read.
@@ -441,6 +443,17 @@ api! {
         pub preparing: bool,
         /// Seconds until the first turn: 3, 2, 1.
         pub countdown: Option<u32>,
+        /// While the machine follows a cube in the hand, once it has seen its own.
+        pub puppet: Option<Puppet>,
+    }
+
+    /// How far the machine has got with following the hand.
+    #[derive(PartialEq, Eq)]
+    pub struct Puppet {
+        /// The cube inside, held the usual way, once the turns under way are done.
+        pub cube: String,
+        /// Turns until both cubes are alike, with those under way. `None` while the machine looks for the way.
+        pub behind: Option<u32>,
     }
 
     #[derive(Default)]

@@ -16,6 +16,7 @@ pub mod orientation;
 mod owner;
 mod pacing;
 pub mod problem;
+mod puppet;
 mod run;
 mod selftest;
 pub mod settings;
@@ -27,4 +28,5 @@ mod writer;
 
 pub use handle::{Backup, Clock, Health, Machine, Parts, Snapshot, wall_clock};
 pub use pacing::LONGEST as LONGEST_RUN;
+pub use puppet::{Hand, HandNews};
 pub use run::{Armed, Early};

@@ -21,7 +21,7 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 | 3 | Speed mats. **Built**, and not yet tried with a real one | 20 | A jack, a transistor and three resistors per mat |
 | 4 | Smart cube: connection and a live cube on the screen. **Built**, and not yet tried with a real one | (groundwork) | A GAN cube |
 | 5 | A clock that runs by itself, and a solve in four bars. **Built** | 11, 12 | Steps 1 and 4 |
-| 6 | Watch yourself, then Puppet | 13, 15 | Step 4, a new message to the Pico |
+| 6 | Watch yourself, and Puppet. Puppet is **built** | 13, 15 | Step 4, a new message to the Pico |
 | 7 | Duel: two people, two cubes, the same scramble | 22 | Steps 1 and 3, a second mat or something that stands in for it |
 
 Steps 1 to 4 don't depend on each other and can be built at the same time, once section 4 is agreed. Left for later, but allowed for: inspection, +2 and DNF, players, the coach and the rest of the list.
@@ -69,12 +69,7 @@ Built. It's in section 14.7 of the main spec. Still to be done: the parts of 50 
 
 - A run can say when each step begins. It holds 64 steps, so long solves take several, which fit together.
 
-**Puppet.** Turn a smart cube in the hand, and the machine turns the cube inside along with it.
-
-- The person starts it with one tap, and it ends by itself after half a minute without a turn, with any stop, or with an opened lid.
-- Every turn goes out as a short run of its own. If the hand is quicker, the machine catches up and joins turns of the same side.
-- It aims at a quarter of a second from hand to motor. A test with the first real cube says if that's within reach, before the rest gets built.
-- Both cubes begin solved, or the machine first brings its own to the state of the one in the hand.
+**Puppet.** Built. It's in sections 4.12 and 5.9 of the main spec. Still to be done with the owner's cube: how long a turn takes from the cube to the Pi. The aim is a quarter of a second from hand to motor.
 
 ## 11. Step 7: Duel
 

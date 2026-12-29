@@ -137,6 +137,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
       };
       return json(res, { watch: time('watch'), slow: time('slow') });
     }
+    if (is('POST', '/api/puppet')) return done(res, () => machine.puppet());
     if (is('POST', '/api/race')) return done(res, () => races.start(body), await read(req));
     if (is('POST', '/api/race/swapped')) return done(res, () => races.swapped());
     if (is('POST', '/api/race/skip')) return done(res, () => races.skip());
