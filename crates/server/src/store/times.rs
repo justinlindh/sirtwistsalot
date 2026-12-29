@@ -29,6 +29,8 @@ pub struct NewTime {
     /// For a source that repeats a time until it gets an answer. The same number and time as the last one
     /// from this source are the same solve.
     pub number: Option<u32>,
+    /// Only for a typed time, which has nothing to do with the cube that left the machine last.
+    pub scramble: Option<String>,
     pub splits: Vec<Split>,
     pub turns: Vec<TimedTurn>,
     /// What the machine took for the same scramble, if this was a race.
@@ -37,7 +39,16 @@ pub struct NewTime {
 
 impl NewTime {
     pub fn new(source: TimeSource, at: i64, ms: u32) -> Self {
-        NewTime { source, at, ms, number: None, splits: Vec::new(), turns: Vec::new(), machine_ms: None }
+        NewTime {
+            source,
+            at,
+            ms,
+            number: None,
+            scramble: None,
+            splits: Vec::new(),
+            turns: Vec::new(),
+            machine_ms: None,
+        }
     }
 
     fn began_at(&self) -> i64 {
@@ -266,6 +277,7 @@ impl SqliteStore {
         }
         let half = other_half(&change, new).map_err(failed)?;
         let is_new = half.is_none();
+        let typed = new.source == TimeSource::Typed;
         let mut with_given = false;
         let mut whole = half.unwrap_or_else(|| Time {
             id: 0,
@@ -273,7 +285,7 @@ impl SqliteStore {
             ms: new.ms,
             session: 0,
             source: new.source,
-            scramble: None,
+            scramble: new.scramble.clone(),
             case: None,
             splits: Vec::new(),
             turns: Vec::new(),
@@ -297,7 +309,8 @@ impl SqliteStore {
                     .query_row("SELECT deleted FROM times WHERE id = ?1", [id], |r| r.get(0))
                     .unwrap_or(false)
             };
-            if let Some(given) = hands.given(new.began_at(), is_deleted) {
+            let given = hands.given(new.began_at(), is_deleted).filter(|_| !typed);
+            if let Some(given) = given {
                 (whole.scramble, whole.case) = (given.scramble.clone(), given.case.clone());
                 whole.machine_ms = whole.machine_ms.or(given.machine_ms);
                 with_given = true;
@@ -343,7 +356,7 @@ impl SqliteStore {
         };
         whole.id = write().map_err(failed)?;
         change.commit().map_err(failed)?;
-        if is_new {
+        if is_new && !typed {
             hands.timed(whole.id, with_given);
         }
         self.tell_times_changed();
@@ -525,6 +538,21 @@ mod tests {
             store.hands().opened(0);
         }
         store.add_time(&NewTime::new(Mat, 10_000_000, ms)).unwrap().id
+    }
+
+    #[test]
+    fn a_typed_time_leaves_the_cube_in_the_hands_alone() {
+        let (_folder, store) = store();
+        store.hands().made(Given { scramble: Some("R".into()), ..Given::default() }, None);
+        store.hands().opened(0);
+        let typed = NewTime { scramble: Some("F2".into()), ..NewTime::new(Typed, 100_000, 20_000) };
+        assert_eq!(store.add_time(&typed).unwrap().scramble.as_deref(), Some("F2"));
+        let bare = NewTime { scramble: None, ..typed };
+        assert_eq!(store.add_time(&bare).unwrap().scramble, None);
+        assert_eq!(
+            store.add_time(&NewTime::new(Mat, 200_000, 20_000)).unwrap().scramble.as_deref(),
+            Some("R")
+        );
     }
 
     #[test]

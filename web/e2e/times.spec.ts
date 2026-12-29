@@ -66,7 +66,7 @@ test('makes, names and changes sessions', async ({ page, standIn }) => {
   await expect(session.locator('option:checked')).toHaveText('First times (41)');
   await page.getByRole('button', { name: 'New session' }).click();
   await expect(page.getByText('No times yet.')).toBeVisible();
-  await page.getByRole('button', { name: 'Rename' }).click();
+  await page.getByRole('button', { name: 'Edit' }).click();
   await page.getByLabel('Name of the session').fill('One-handed');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(session.locator('option:checked')).toHaveText('One-handed (0)');
@@ -74,6 +74,44 @@ test('makes, names and changes sessions', async ({ page, standIn }) => {
   await expect(session.locator('option:checked')).toHaveText('One-handed (1)');
   await session.selectOption('First times (41)');
   await expect(page.getByRole('button', { name: /^Delete time 41,/ })).toBeVisible();
+});
+
+test('deletes a whole session, and takes it back', async ({ page, standIn }) => {
+  await open(page, 'Times');
+  const session = page.getByLabel('Session');
+  await page.getByRole('button', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Delete session' }).click();
+  await expect(page.getByText('First times deleted')).toBeVisible();
+  // There is a fresh one at once.
+  await expect(page.getByText('No times yet.')).toBeVisible();
+  await expect(session.locator('option')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(session.locator('option:checked')).toHaveText('First times (41)');
+  await expect(session.locator('option')).toHaveCount(1);
+  expect(standIn.times.overview(0).solves).toBe(41);
+});
+
+test('takes a typed time, with or without a scramble', async ({ page, standIn }) => {
+  await open(page, 'Times');
+  const time = page.getByLabel('Type in a time');
+  await expect(page.getByLabel('Scramble')).toHaveCount(0);
+  await time.fill('1:0x');
+  await expect(page.getByText('Write it like 20.33 or 1:02.45.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add' })).toBeDisabled();
+  await time.fill('1:02,4');
+  await page.getByLabel('Scramble').fill('R U Q');
+  await expect(page.getByRole('button', { name: 'Add 1:02.40' })).toBeDisabled();
+  await page.getByLabel('Scramble').fill("R U2 F'");
+  await page.getByRole('button', { name: 'Add 1:02.40' }).click();
+  await expect(row(page, 0)).toContainText('1:02.40');
+  await expect(row(page, 0)).toContainText('Typed');
+  await expect(time).toHaveValue('');
+  await expect(time).toBeFocused();
+  await time.fill('19.5');
+  await time.press('Enter');
+  await expect(row(page, 0)).toContainText('19.50');
+  const [bare, whole] = standIn.times.overview(2).times;
+  expect([standIn.times.one(bare!.id)!.scramble, standIn.times.one(whole!.id)!.scramble]).toEqual([null, "R U2 F'"]);
 });
 
 test('lists practice by case, apart from the session', async ({ page, standIn }) => {

@@ -13,7 +13,7 @@ import { Once } from '../src/lib/state/once';
 import { reduce } from '../src/lib/state/reduce';
 import { situation } from '../src/lib/state/situation';
 import { correction, curve, speedAt, ticks } from '../src/lib/motion';
-import { digits, mark, result, scaleOf } from '../src/lib/state/times';
+import { digits, mark, readTime, result, scaleOf } from '../src/lib/state/times';
 import { neighbor } from '../src/lib/ui/net';
 import { CORNER, schema, SCHEMA } from '../dev/schema';
 
@@ -369,6 +369,12 @@ describe('times by hand', () => {
     expect(result({ ms: 18_429, penalty: 'plus_two' })).toBe('20.42+');
     expect(result({ ms: 18_429, penalty: 'dnf' })).toBe('DNF');
     expect([20_000, 20_500, 90_000].map(mark)).toEqual(['20', '20.5', '1:30']);
+  });
+  it('can be typed in the ways people write them', () => {
+    expect(['20.33', ' 20,3 ', '20', '1:02.45', '1:2.5', '0.98', '60:00', '100'].map(readTime)).toEqual([
+      20_330, 20_300, 20_000, 62_450, 62_500, 980, 3_600_000, 100_000,
+    ]);
+    for (const text of ['', 'R U', '0', '1:62', '60:01', '3601', '-3', '1:2:3', '20.3333', '.']) expect(readTime(text)).toBeNull();
   });
   it('fill the graph, even if one of them is far off', () => {
     const usual = [20_100, 21_500, 19_300, 22_800, 20_900, 21_000, 23_900, 20_200, 21_700, 20_500, 22_100];

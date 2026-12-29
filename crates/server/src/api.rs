@@ -12,8 +12,8 @@ use serde::Deserialize;
 use twist_api::{
     Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, LogLine, MockAction,
     MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading, RunDetail, RunPage, SettingDef,
-    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo, Time, TimeSummary,
-    TimesOverview,
+    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo, Time, TimeSource,
+    TimeSummary, TimesOverview,
 };
 use twist_machine::problem::{busy, internal, problem};
 
@@ -21,6 +21,7 @@ use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
 use crate::pictures::{Kind, from_files, jpeg};
 use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
+use crate::store::times::NewTime;
 use crate::system::Order;
 use crate::{App, live, origin, report, screen, web};
 
@@ -53,12 +54,13 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/runs/statistics", get(statistics))
         .route("/runs/{id}", get(run))
         .route("/runs/{id}/pictures/{name}", get(run_picture))
-        .route("/times", get(times))
+        .route("/times", get(times).post(type_time))
         .route("/times/practice", get(times_of_case))
         .route("/times/{id}", get(time).delete(delete_time))
         .route("/times/{id}/restore", post(restore_time))
         .route("/sessions", post(new_session))
-        .route("/sessions/{id}", put(rename_session))
+        .route("/sessions/{id}", put(rename_session).delete(delete_session))
+        .route("/sessions/{id}/restore", post(restore_session))
         .route("/sessions/{id}/choose", post(choose_session))
         .route("/system", get(system))
         .route("/system/log", get(log))
@@ -270,6 +272,36 @@ async fn times_of_case(
     Ok(Json(blocking(move || app.store.times_of_case(&newest.case, limit)).await??))
 }
 
+#[derive(Deserialize)]
+struct Typed {
+    ms: u32,
+    scramble: Option<String>,
+}
+
+const LONGEST_SCRAMBLE: usize = 500;
+
+/// Keeps a time that somebody has typed in.
+async fn type_time(Shared(app): Ours, Body(typed): Body<Typed>) -> Answer<Json<Time>> {
+    if !(1..=3_600_000).contains(&typed.ms) {
+        return Err(problem("bad_request", "That time can't be right.", "Use one of up to an hour.").into());
+    }
+    let words = typed.scramble.iter().flat_map(|s| s.split_whitespace()).collect::<Vec<_>>();
+    let scramble = Some(words.join(" ")).filter(|s| !s.is_empty());
+    if let Some(text) = &scramble {
+        if text.chars().count() > LONGEST_SCRAMBLE {
+            let fix = format!("Use at most {LONGEST_SCRAMBLE} letters.");
+            return Err(problem("too_long", "That scramble is too long.", fix).into());
+        }
+        if let Some(at) = app.machine.mistake(text) {
+            let wrong =
+                problem("bad_notation", "That scramble can't be read.", "Correct it, or leave it out.");
+            return Err(Refusal::at(wrong, Some(at)));
+        }
+    }
+    let new = NewTime { scramble, ..NewTime::new(TimeSource::Typed, app.machine.now(), typed.ms) };
+    Ok(Json(blocking(move || app.store.add_time(&new)).await??))
+}
+
 async fn time(Shared(app): Ours, At(id): At<i64>) -> Answer<Json<Time>> {
     blocking(move || app.store.time(id)).await??.map(Json).ok_or_else(|| Refusal::not_found("time"))
 }
@@ -295,6 +327,15 @@ async fn new_session(Shared(app): Ours) -> Answer<Json<i64>> {
 
 async fn choose_session(Shared(app): Ours, At(id): At<i64>) -> Answer<StatusCode> {
     changed("session", blocking(move || app.store.choose_session(id)).await??)
+}
+
+async fn delete_session(Shared(app): Ours, At(id): At<i64>) -> Answer<StatusCode> {
+    let now = app.machine.now();
+    changed("session", blocking(move || app.store.delete_session(id, now)).await??)
+}
+
+async fn restore_session(Shared(app): Ours, At(id): At<i64>) -> Answer<StatusCode> {
+    changed("session", blocking(move || app.store.restore_session(id)).await??)
 }
 
 #[derive(Deserialize)]

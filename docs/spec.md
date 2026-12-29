@@ -391,7 +391,7 @@ A person's own times, however they were measured (section 8.4).
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ Times       [ New cube (41) ▾ ] [Rename] [New session]   │
+│ Times       [ New cube (41) ▾ ] [Edit] [New session]     │
 │                                                          │
 │ Best      Average of 5   Average of 12   Average of 50   │
 │ 18.42     21.07          22.31           23.02           │
@@ -404,10 +404,11 @@ A person's own times, however they were measured (section 8.4).
 └──────────────────────────────────────────────────────────┘
 ```
 
-- **Sessions.** What is chosen here is where new times go, on the touchscreen too. A new one is named by its date and can be renamed. If the chosen one is still unused, it becomes the new one. An empty one without a name of its own leaves the list once another is chosen. The one used last comes first.
+- **Sessions.** What is chosen here is where new times go, on the touchscreen too. A new one is named by its date. *Edit* renames or deletes one, and there is always one left, if need be a fresh one. If the chosen one is still unused, it becomes the new one. An empty one without a name of its own leaves the list once another is chosen. The one used last comes first.
 - **Averages** as cubers count them. Of 5: without the best and the worst. Of 12: without one at each end. Of 50 and 100: without 5% at each end, rounded up. Now and best for each, once there are enough times. Times count in hundredths, cut and not rounded, and an average is rounded to the nearest hundredth. So adding up what the page shows gives the same.
 - **The graph** fits the usual times. A few that are far off stand at its edge, as small triangles, and don't squash the rest. Touching or pointing at it, or the arrow keys, read single times.
 - **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube and a scramble, it can be replayed.
+- **A time can be typed in,** such as 20.33 or 1:02.45, with its scramble if somebody wants. It never gets the scramble of the cube that left the machine last, since nobody knows when it was solved.
 - **Delete** asks nothing. *Undo* stays for ten seconds, and takes back everything deleted since it appeared.
 - **Practice** is a part of its own, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
 - A change shows on every open page at once.
@@ -626,8 +627,10 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `GET`, `POST /api/calibration/{step}/...` | Guided steps |
 | `GET /api/runs`, `/api/runs/{id}` | History |
 | `GET /api/times`, `/api/times/practice`, `/api/times/{id}` | The chosen session with its averages, the times of one case, and all of one time |
+| `POST /api/times` | Keep a typed time |
 | `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
+| `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
 | `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
 | `GET /api/ws` | Live events |
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |

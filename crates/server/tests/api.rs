@@ -589,8 +589,32 @@ async fn times_and_sessions_through_the_api() {
     }
     assert_eq!(site.send(Method::POST, "/sessions/1/choose", None).await.0, StatusCode::NO_CONTENT);
     assert_eq!(site.get("/times").await["session"], 1);
+    assert_eq!(site.send(Method::DELETE, &path, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["sessions"].as_array().unwrap().len(), 1);
+    let restored = site.send(Method::POST, &format!("{path}/restore"), None).await;
+    assert_eq!(restored.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["session"], new);
     let nowhere = site.send(Method::POST, "/sessions/99/choose", None).await;
     assert_problem(&nowhere, StatusCode::NOT_FOUND, "not_found");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_time_can_be_typed_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let (status, time) = site.post("/times", json!({"ms": 62_450, "scramble": "  R  U2 F' "})).await;
+    assert_eq!((status, &time["source"]), (StatusCode::OK, &json!("typed")));
+    assert_eq!((&time["ms"], &time["scramble"]), (&json!(62_450), &json!("R U2 F'")));
+    let (_, bare) = site.post("/times", json!({"ms": 900, "scramble": " "})).await;
+    assert_eq!(bare["scramble"], Value::Null);
+    let wrong = site.post("/times", json!({"ms": 900, "scramble": "R Q"})).await;
+    assert_problem(&wrong, StatusCode::UNPROCESSABLE_ENTITY, "bad_notation");
+    assert!(wrong.1["at"].is_u64());
+    for ms in [0, 3_600_001] {
+        let wrong = site.post("/times", json!({"ms": ms, "scramble": null})).await;
+        assert_problem(&wrong, StatusCode::BAD_REQUEST, "bad_request");
+    }
+    assert_eq!(site.get("/times").await["solves"], 2);
 }
 
 #[tokio::test(start_paused = true)]

@@ -155,6 +155,10 @@ export async function serve(options: Options & { port?: number; pages?: string }
       res.writeHead(204).end();
     };
     if (is('GET', '/api/times')) return json(res, times.overview(limit));
+    if (is('POST', '/api/times')) {
+      const { ms, scramble } = JSON.parse(await read(req));
+      return json(res, times.one(times.add({ ms, scramble, source: 'typed' })));
+    }
     if (is('GET', '/api/times/practice')) return json(res, times.ofCase(url.searchParams.get('case') ?? '', limit));
     if ((m = at(/^\/api\/times\/(\d+)$/))) {
       const time = times.one(Number(m[1]));
@@ -164,6 +168,8 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if ((m = at(/^\/api\/times\/(\d+)\/restore$/, 'POST'))) return found(times.keep(Number(m[1]), true));
     if (is('POST', '/api/sessions')) return json(res, times.newSession());
     if ((m = at(/^\/api\/sessions\/(\d+)\/choose$/, 'POST'))) return found(times.choose(Number(m[1])));
+    if ((m = at(/^\/api\/sessions\/(\d+)$/, 'DELETE'))) return found(times.keepSession(Number(m[1]), false));
+    if ((m = at(/^\/api\/sessions\/(\d+)\/restore$/, 'POST'))) return found(times.keepSession(Number(m[1]), true));
     if ((m = at(/^\/api\/sessions\/(\d+)$/, 'PUT'))) return found(times.rename(Number(m[1]), JSON.parse(await read(req)).name));
 
     if (is('GET', '/api/system')) {

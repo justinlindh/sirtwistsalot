@@ -18,7 +18,7 @@ const least = (all: readonly (number | null)[]) => all.reduce((a, b) => (a === n
 
 export class Times {
   private readonly times: Kept[] = [];
-  private readonly sessions = [{ id: 1, name: 'First times', renamed: false }];
+  private readonly sessions = [{ id: 1, name: 'First times', renamed: false, deleted: false }];
   private chosen = 1;
   private readonly changed: () => void;
 
@@ -64,16 +64,30 @@ export class Times {
 
   newSession(name = `Session ${this.sessions.length + 1}`): number {
     const id = this.sessions.length + 1;
-    this.sessions.push({ id, name, renamed: false });
+    this.sessions.push({ id, name, renamed: false, deleted: false });
     this.choose(id);
     return id;
   }
 
   choose(id: number): boolean {
-    const there = this.sessions.some((s) => s.id === id);
+    const there = this.sessions.some((s) => s.id === id && !s.deleted);
     if (there) this.chosen = id;
     this.changed();
     return there;
+  }
+
+  keepSession(id: number, keep: boolean): boolean {
+    const session = this.sessions.find((s) => s.id === id);
+    if (!session) return false;
+    session.deleted = !keep;
+    if (keep) return this.choose(id);
+    const [next] = this.overview(0).sessions;
+    if (this.chosen === id) {
+      if (next) this.choose(next.id);
+      else this.newSession();
+    }
+    this.changed();
+    return true;
   }
 
   rename(id: number, name: string): boolean {
@@ -98,6 +112,7 @@ export class Times {
     const cut = (t: number) => Math.floor(t / 10) * 10;
     const sessions: Session[] = this.sessions
       .map((s) => ({ s, solves: solves(s.id) }))
+      .filter(({ s }) => !s.deleted)
       .filter(({ s, solves }) => solves.length > 0 || s.renamed || s.id === this.chosen)
       .sort((a, b) => (b.solves.at(-1)?.id ?? Infinity) - (a.solves.at(-1)?.id ?? Infinity) || b.s.id - a.s.id)
       .map(({ s, solves }) => ({ id: s.id, name: s.name, solves: solves.length }));

@@ -12,6 +12,14 @@
 </div>
 
 <style>
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .button {
+    flex: none;
+  }
   .undo {
     position: fixed;
     right: 16px;

@@ -17,6 +17,15 @@ export function digits(ms: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}.${hundredths}`;
 }
 
+/** Reads a typed time, such as `20.33`, `20,33` or `1:02.45`, in milliseconds. `null` if it isn't one. */
+export function readTime(text: string): number | null {
+  const found = /^(?:(\d{1,2}):(?=[0-5]?\d(?:\D|$)))?(\d{1,4})(?:[.,](\d{0,3}))?$/.exec(text.trim());
+  if (!found) return null;
+  const [, minutes = '0', seconds, fraction = ''] = found;
+  const ms = (Number(minutes) * 60 + Number(seconds)) * 1000 + Number(fraction.padEnd(3, '0'));
+  return ms > 0 && ms <= 3_600_000 ? ms : null;
+}
+
 /** What a list shows for a time. A penalty of two seconds is in it, and marked. */
 export function result(time: { ms: number; penalty: Penalty | null }): string {
   if (time.penalty === 'dnf') return 'DNF';

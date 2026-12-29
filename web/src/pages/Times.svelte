@@ -8,6 +8,7 @@
   import Choice from '../lib/ui/Choice.svelte';
   import TimeList from '../lib/ui/TimeList.svelte';
   import TimesGraph from '../lib/ui/TimesGraph.svelte';
+  import TypedTime from '../lib/ui/TypedTime.svelte';
   import UndoBar from '../lib/ui/UndoBar.svelte';
 
   const FIRST = 50;
@@ -53,7 +54,7 @@
   }
   let name = $state<string | null>(null);
   let field = $state<HTMLInputElement>();
-  async function rename() {
+  async function edit() {
     name = session?.name ?? '';
     await tick();
     field?.select();
@@ -64,18 +65,39 @@
     if (text && now && text !== now.name) await app.act(() => client.renameSession(now.id, text));
   }
 
-  let deleted = $state.raw<TimeSummary[]>([]);
+  interface Deleted {
+    what: string;
+    isTime: boolean;
+    restore: () => Promise<void>;
+  }
+  let deleted = $state.raw<Deleted[]>([]);
+  const gone = $derived.by(() => {
+    if (deleted.length === 1) return `${deleted[0]!.what} deleted`;
+    return deleted.every((d) => d.isTime) ? `${deleted.length} times deleted` : `${deleted.length} deleted`;
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  async function remove(time: TimeSummary) {
-    if (deleted.includes(time) || !(await app.act(() => client.deleteTime(time.id)))) return;
-    deleted = [...deleted, time];
+  async function remove(send: () => Promise<void>, back: Deleted) {
+    if (!(await app.act(send))) return;
+    deleted = [...deleted, back];
     clearTimeout(timer);
     timer = setTimeout(() => (deleted = []), UNDO_MS);
   }
+  const removeTime = (t: TimeSummary) =>
+    remove(() => client.deleteTime(t.id), { what: result(t), isTime: true, restore: () => client.restoreTime(t.id) });
+  function removeSession() {
+    const now = session;
+    name = null;
+    if (!now) return;
+    limit = FIRST;
+    void remove(() => client.deleteSession(now.id), { what: now.name, isTime: false, restore: () => client.restoreSession(now.id) });
+  }
   async function undo() {
-    const back = deleted;
+    // The last one first, so that the session that was open at the beginning is open again.
+    const back = deleted.toReversed();
     deleted = [];
-    await app.act(() => Promise.all(back.map((t) => client.restoreTime(t.id))));
+    await app.act(async () => {
+      for (const d of back) await d.restore();
+    });
   }
   onDestroy(() => clearTimeout(timer));
 
@@ -102,7 +124,7 @@
           <select aria-label="Session" value={all.session} onchange={(e) => choose(Number(e.currentTarget.value))}>
             {#each all.sessions as s (s.id)}<option value={s.id}>{s.name} ({s.solves})</option>{/each}
           </select>
-          <button class="button" onclick={rename}>Rename</button>
+          <button class="button" onclick={edit}>Edit</button>
           <button class="button" onclick={() => app.act(client.newSession)}>New session</button>
         {:else}
           <form
@@ -111,8 +133,10 @@
               void save();
             }}
           >
-            <input type="text" aria-label="Name of the session" maxlength="60" bind:this={field} bind:value={name} onblur={save} />
+            <input type="text" aria-label="Name of the session" maxlength="60" bind:this={field} bind:value={name} onblur={(e) => e.currentTarget.form?.contains(e.relatedTarget as Node | null) || save()} />
             <button class="button main">Save</button>
+            <!-- Keeps the focus where it is, or leaving the field would close all this before the click. -->
+            <button type="button" class="button" onpointerdown={(e) => e.preventDefault()} onclick={removeSession}>Delete session</button>
           </form>
         {/if}
       </div>
@@ -134,7 +158,7 @@
       <div class="stack">
         <p><button class="button plain back" onclick={() => show(null)}>All cases</button></p>
         <h2>{practiced.case}</h2>
-        <TimeList times={ofCase} total={practiced.solves} label="Times of {practiced.case}" ondelete={remove} onmore={() => (limit += MORE)} />
+        <TimeList times={ofCase} total={practiced.solves} label="Times of {practiced.case}" ondelete={removeTime} onmore={() => (limit += MORE)} />
       </div>
     {:else if practice}
       <table class="cases">
@@ -153,6 +177,7 @@
       </table>
     {:else if all.solves === 0}
       <p class="none">No times yet. Solve a cube with the timer on the touchscreen, and your time shows up here.</p>
+      <TypedTime />
     {:else}
       <dl>
         {@render number('Best', all.best_ms)}
@@ -161,7 +186,8 @@
       {#if all.graph.length > 1}<TimesGraph points={all.graph} />{/if}
       {#key all.session}
         <div class="stack">
-          <TimeList times={all.times} total={all.solves} label="Times" ondelete={remove} onmore={() => (limit += MORE)} />
+          <TypedTime />
+          <TimeList times={all.times} total={all.solves} label="Times" ondelete={removeTime} onmore={() => (limit += MORE)} />
         </div>
       {/key}
     {/if}
@@ -169,7 +195,7 @@
 </div>
 
 {#if deleted.length > 0}
-  <UndoBar text={deleted.length === 1 ? `${result(deleted[0]!)} deleted` : `${deleted.length} times deleted`} onundo={undo} />
+  <UndoBar text={gone} onundo={undo} />
 {/if}
 
 <style>
@@ -265,6 +291,12 @@
       flex-basis: 100%;
     }
     .session > .button {
+      flex: 1;
+    }
+    form {
+      flex-wrap: wrap;
+    }
+    form .button {
       flex: 1;
     }
     dl {
