@@ -30,6 +30,7 @@ test.describe('a refusal', () => {
   test('is gone with the next thing the user does, sent or not', async ({ page }) => {
     await reachIn(page);
     // Changes nothing that the message is about.
+    await page.getByText('Faults', { exact: true }).click();
     await page.getByRole('button', { name: 'Dim lights' }).click();
     await expect(page.getByText('The lid is closed.')).toHaveCount(0);
     await reachIn(page);
@@ -52,6 +53,7 @@ test.describe('a refusal', () => {
     await released;
     await page.waitForTimeout(200);
     await expect(page.getByText('The button is stuck.')).toBeVisible();
+    await page.getByText('Faults', { exact: true }).click();
     await page.getByRole('button', { name: 'Dim lights' }).click();
     await expect(page.getByText('The button is stuck.')).toHaveCount(0);
   });
