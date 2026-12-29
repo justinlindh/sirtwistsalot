@@ -3,11 +3,12 @@
 //! Each set of tips has its own slack, speed, calibration and kind of cube. The pictures show which set is
 //! fitted, so every picture that is taken anyway is also asked for that.
 
-use twist_api::CalibrationStep;
+use twist_api::{CalibrationStep, Problem};
 use twist_protocol::LogLevel;
 use twist_types::{Face, Tips};
 use twist_vision::Calibration;
 
+use crate::brains::Angles;
 use crate::calibration::{Done, Slack, TipSets};
 use crate::owner::{Halt, Owner};
 use crate::problem;
@@ -16,6 +17,8 @@ use crate::square::FACE_FINE;
 
 /// This many tips must be seen, and all of them alike.
 const ENOUGH: usize = 4;
+/// One tip that can't be measured may stand between two square positions. So many hardly ever do.
+const UNREADABLE: usize = 2;
 /// How often a run may start over because other tips were found. More would mean that the pictures contradict
 /// each other.
 pub(crate) const MOST_CHANGES: u32 = 2;
@@ -114,7 +117,12 @@ impl Owner {
     }
 
     /// Goes by a picture from a run or a guided step, which must not go on with the wrong tips.
-    pub async fn check_tips(&mut self, kinds: [Option<Tips>; 6]) -> Result<(), Halt> {
+    pub async fn check_tips(&mut self, angles: &Angles, kinds: [Option<Tips>; 6]) -> Result<(), Halt> {
+        // They are plainly there, but don't show how they stand.
+        let there = |i: &usize| kinds[*i].is_some() && angles.tips[*i].is_none();
+        if (0..6).filter(there).count() >= UNREADABLE {
+            return Err(Halt::Failed(problem::tips_unreadable()));
+        }
         let mut fitted = Fitted::new(&kinds);
         if matches!(fitted, Fitted::Odd(..)) {
             let (reader, frames, calibration) =
@@ -134,6 +142,16 @@ impl Owner {
                 Err(Halt::Failed(problem::odd_tip(face, tips)))
             }
         }
+    }
+
+    /// Names the color of the tips as the reason why something about them went wrong, if it is.
+    pub async fn blame_color(&mut self, problem: Problem) -> Problem {
+        let about_tips = ["square_not_found", "tip_not_seen", "loose_tip", "motor_slips", "jam"];
+        let frames = self.last_frames.clone();
+        let Some(frames) = frames.filter(|_| about_tips.contains(&&*problem.code)) else { return problem };
+        let (reader, calibration) = (self.reader.clone(), self.vision());
+        let dark = tokio::task::spawn_blocking(move || reader.tips_unmeasurable(&frames, &calibration));
+        if self.through(dark).await.unwrap_or(false) { problem::tips_unreadable() } else { problem }
     }
 
     /// Uses everything that belongs to these tips from here on, and forgets what was learned about the others

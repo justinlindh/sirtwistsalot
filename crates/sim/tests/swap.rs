@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep};
-use twist_api::{Action, Event, MockAction, Outcome, RunSummary, SafetyState};
+use twist_api::{Action, Event, Face, Filament, MockAction, MockFault, Outcome, RunSummary, SafetyState};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::calibration::{PROVEN, STEPS};
 use twist_machine::fakes::MemoryStore;
@@ -156,4 +156,86 @@ async fn many_swaps_just_work() {
     }
     waits.sort_unstable();
     println!("longest waits before the first turn: {waits:?}");
+}
+
+/// The colors that work, first with one kind and then with the other.
+#[tokio::test(start_paused = true)]
+async fn tips_in_other_colors_just_work() {
+    let bench = Bench::new(5);
+    for (filament, tips) in [
+        (Filament::AvocadoGreen, Tips::Corner),
+        (Filament::White, Tips::Claw),
+        (Filament::Violet, Tips::Corner),
+        (Filament::BabyBlue, Tips::Claw),
+    ] {
+        bench.world.lock().filament = filament;
+        bench.swap(Some(tips)).await;
+        let (run, first) = bench.run(Action::Solve).await;
+        println!("{filament:?} {tips:?}: {:?}, {first:?} until the first turn", run.outcome);
+        assert!(run.outcome == Outcome::Done && run.problem.is_none(), "{:?}", run.problem);
+        assert!(bench.world.lock().cube.unwrap().is_solved());
+        assert!(first < Duration::from_secs(5));
+    }
+    assert_eq!(bench.world.lock().jams, 0);
+}
+
+/// Their angle can't be measured, so a run fails and says why. With black ones nothing moves at all.
+#[tokio::test(start_paused = true)]
+async fn tips_that_cannot_be_measured_are_named() {
+    for filament in [Filament::Black, Filament::BlackAbs, Filament::ClearBlue] {
+        let bench = Bench::new(11);
+        bench.world.lock().filament = filament;
+        bench.swap(Some(Tips::Claw)).await;
+        let (run, _) = bench.run(Action::Solve).await;
+        let said = run.problem.map(|p| p.code);
+        println!("{filament:?}: {:?} {said:?}, {} jams", run.outcome, bench.world.lock().jams);
+        assert!(run.outcome == Outcome::Failed && said.as_deref() == Some("tips_unreadable"), "{said:?}");
+        assert!(filament == Filament::ClearBlue || bench.world.lock().jams == 0);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_odd_tip_is_seen_and_named() {
+    let bench = Bench::new(7);
+    for tips in [Tips::Claw, Tips::Corner] {
+        bench.act(MockAction::Fault { fault: MockFault::OddTip { face: Face::L }, on: true });
+        bench.swap(Some(tips)).await;
+        let said = bench.machine.snapshot().machine.blocked.unwrap();
+        println!("{} {}", said.message, said.fix.unwrap());
+        assert!(said.code == "odd_tip" && said.message.contains("left"));
+        assert_eq!(bench.machine.act(Action::Solve).await.unwrap_err().code, "odd_tip");
+        bench.act(MockAction::Fault { fault: MockFault::OddTip { face: Face::L }, on: false });
+        bench.swap(None).await;
+        assert_eq!(bench.run(Action::Solve).await.0.outcome, Outcome::Done);
+    }
+}
+
+/// Whole runs with tips of each color, with both kinds. Says how each ended and what the log had to say.
+#[tokio::test(start_paused = true)]
+#[ignore = "takes minutes"]
+async fn runs_with_each_filament() {
+    use Filament::{AsDrawn, AvocadoGreen, BabyBlue, Black, BlackAbs, ClearBlue, Violet, White};
+    for filament in [AsDrawn, White, AvocadoGreen, Violet, BabyBlue, Black, BlackAbs, ClearBlue] {
+        for tips in [Tips::Claw, Tips::Corner] {
+            let bench = Bench::new(11);
+            bench.act(MockAction::TipFilament { filament });
+            bench.swap(Some(tips)).await;
+            let mut ends = Vec::new();
+            for n in 0..6 {
+                let action = if n % 2 == 0 { Action::Scramble { cube: None } } else { Action::Solve };
+                if let Some(p) = bench.machine.snapshot().machine.blocked {
+                    ends.push(p.code);
+                    break;
+                }
+                let (run, first) = bench.run(action).await;
+                let code = run.problem.map_or("done".into(), |p| p.code);
+                ends.push(format!(
+                    "{code} {:.1}+{:.0}",
+                    first.as_secs_f32(),
+                    run.times.total_ms.unwrap_or(0) as f32 / 1000.0
+                ));
+            }
+            println!("F {filament:?} {tips:?}: {ends:?}, jams {}", bench.world.lock().jams);
+        }
+    }
 }

@@ -20,6 +20,7 @@ use twist_api::{
 use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, Status, ToPico};
 use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason, Tips};
+use twist_vision::ReadingFrames;
 
 use crate::actions::{self, Aim, Prepared};
 use crate::brains::{Planner, Reader, Seen, Watch};
@@ -263,6 +264,7 @@ pub(crate) struct Owner {
     stored: Option<Problem>,
     pub self_test: SelfTest,
     pub seen_tips: TipsSeen,
+    pub last_frames: Option<Arc<ReadingFrames>>,
     /// How far each motor was moved from the place that the Pico has stored for it, in microsteps and in
     /// `Face::MOTORS` order. `None` once a move was cut short.
     pub moved: Option<[i32; 6]>,
@@ -400,6 +402,7 @@ impl Machine {
             stored: saved.notice,
             self_test: SelfTest::new(),
             seen_tips: TipsSeen::default(),
+            last_frames: None,
             moved: None,
             session: None,
             answers: VecDeque::new(),

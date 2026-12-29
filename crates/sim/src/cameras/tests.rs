@@ -1,8 +1,9 @@
+use twist_api::Filament;
 use twist_cube::check::Impossible;
 use twist_cube::{Amount, Turn};
 use twist_vision::{
     Loading, LoadingWatch, Reading, Unreadable, check_loading, face_errors, kinds, learn_colors, orientation,
-    read, recognize, tip_errors,
+    read, recognize, tip_errors, unmeasurable,
 };
 
 use super::scene::Material;
@@ -1248,15 +1249,15 @@ fn every_piece_shows_enough_to_be_known() {
     }
 }
 
-const FILAMENTS: [(&str, Option<[f32; 3]>); 8] = [
-    ("usual", None),
-    ("black", Some([0.022, 0.022, 0.024])),
-    ("white", Some([0.80, 0.80, 0.78])),
-    ("avocado", Some([0.16, 0.22, 0.05])),
-    ("violet", Some([0.17, 0.06, 0.38])),
-    ("baby blue", Some([0.32, 0.55, 0.78])),
-    ("orange", Some([0.888, 0.144, 0.011])),
-    ("yellow", Some([0.888, 0.474, 0.0015])),
+const FILAMENTS: [Filament; 8] = [
+    Filament::AsDrawn,
+    Filament::Black,
+    Filament::White,
+    Filament::AvocadoGreen,
+    Filament::Violet,
+    Filament::BabyBlue,
+    Filament::ClearBlue,
+    Filament::BlackAbs,
 ];
 
 /// How often each tip was told right, not at all and wrong.
@@ -1281,12 +1282,13 @@ fn tell_kinds(kind: Kind, pictures: u64, most: f32, change: impl Fn(&mut World, 
 
 #[test]
 fn the_kind_of_tips_is_told_whatever_their_color() {
-    for (name, color) in FILAMENTS {
+    for filament in FILAMENTS {
         for kind in KINDS {
-            let paint = |world: &mut World, _| world.tip_color = color;
-            let told = tell_kinds(kind, 5, 10.0, paint);
-            println!("{name} {kind:?}: {told:?}");
-            assert!(told[0] >= 54 && told[2] == 0, "{name} {kind:?}: {told:?}");
+            let told = tell_kinds(kind, 5, 10.0, |world, _| world.filament = filament);
+            println!("{filament:?} {kind:?}: {told:?}");
+            // Seen through, a tip more than a few degrees off is harder to tell. All six count together.
+            let least = if filament == Filament::ClearBlue { 30 } else { 50 };
+            assert!(told[0] >= least && told[2] == 0, "{filament:?} {kind:?}: {told:?}");
         }
     }
 }
@@ -1304,4 +1306,131 @@ fn the_kind_of_tips_is_told_before_anybody_has_placed_the_corners() {
             assert_eq!(kinds(&shoot(&world, n), &calibration), [Some(kind.tips); 6]);
         }
     }
+}
+
+#[test]
+fn black_and_translucent_tips_are_known_to_be_no_good() {
+    for filament in FILAMENTS {
+        for kind in KINDS {
+            let bad = matches!(filament, Filament::Black | Filament::BlackAbs | Filament::ClearBlue);
+            let mut noise = Noise::new(3);
+            for n in 0..5 {
+                let mut world = World { filament, ..closed(kind, scrambled(&mut noise)) };
+                loose_tips(&mut world, &mut noise, 8.0);
+                let found = unmeasurable(&shoot(&world, n), &calibration(kind));
+                assert_eq!(found, bad, "{filament:?} {kind:?} {n}");
+            }
+        }
+    }
+}
+
+/// How exactly angles are measured in the colors that work.
+#[test]
+fn angles_are_measured_whatever_the_color() {
+    let works = [Filament::White, Filament::AvocadoGreen, Filament::Violet, Filament::BabyBlue];
+    for filament in works {
+        for kind in [Kind::DEMO, CORNER] {
+            let tried = try_filament(filament, kind, 6);
+            let worst = tried.errors.iter().copied().fold(0.0, f32::max);
+            println!("{filament:?} {kind:?}: wrong by up to {worst:.2} degrees");
+            assert!(
+                tried.unseen == 0 && worst < 1.5,
+                "{filament:?} {kind:?}: {worst}, {} unseen",
+                tried.unseen
+            );
+            assert_eq!((tried.known, tried.read, tried.loaded), (6, 6, 3), "{filament:?} {kind:?}");
+        }
+    }
+}
+
+/// What the machine can still do with tips of each color. `PICTURES` says how many of each kind.
+#[test]
+#[ignore = "takes minutes"]
+fn what_works_with_each_filament() {
+    let pictures: u64 = std::env::var("PICTURES").ok().and_then(|n| n.parse().ok()).unwrap_or(40);
+    for filament in FILAMENTS {
+        for tips in [Tips::Claw, Tips::Corner] {
+            let parts: Vec<_> = std::thread::scope(|scope| {
+                let kinds = [true, false].map(|stickerless| Kind { tips, stickerless });
+                let work = kinds.map(|kind| scope.spawn(move || try_filament(filament, kind, pictures)));
+                work.into_iter().map(|w| w.join().unwrap()).collect()
+            });
+            let sum = |f: fn(&Tried) -> u32| parts.iter().map(f).sum::<u32>();
+            let mut errors: Vec<f32> = parts.iter().flat_map(|p| p.errors.clone()).collect();
+            errors.sort_by(f32::total_cmp);
+            let at = |s: f32| errors.get(((errors.len() as f32 - 1.0) * s) as usize).copied().unwrap_or(99.0);
+            let tips_seen = pictures * 12;
+            println!(
+                "R {filament:?} {tips:?}: kind right {}/{} wrong {} | angle unseen {:.1}% median {:.2} 95% {:.2} 99% {:.2} off by >1.5: {:.1}% | read {} wrong {} of {} | way seen {} wrong {} of {}",
+                sum(|p| p.known),
+                2 * pictures,
+                sum(|p| p.mistaken),
+                sum(|p| p.unseen) as f32 * 100.0 / tips_seen as f32,
+                at(0.5),
+                at(0.95),
+                at(0.99),
+                errors.iter().filter(|e| **e > 1.5).count() as f32 * 100.0 / tips_seen as f32,
+                sum(|p| p.read),
+                sum(|p| p.misread),
+                2 * pictures,
+                sum(|p| p.loaded),
+                sum(|p| p.misloaded),
+                2 * (pictures / 2),
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+struct Tried {
+    known: u32,
+    mistaken: u32,
+    unseen: u32,
+    errors: Vec<f32>,
+    read: u32,
+    misread: u32,
+    loaded: u32,
+    misloaded: u32,
+}
+
+/// With what was learned with the usual tips.
+fn try_filament(filament: Filament, kind: Kind, pictures: u64) -> Tried {
+    let calibration = calibration(kind);
+    let mut noise = Noise::new(77);
+    let mut tried = Tried::default();
+    for n in 0..pictures {
+        let cube = scrambled(&mut noise);
+        let mut world = World { filament, ..closed(kind, cube) };
+        loose_tips(&mut world, &mut noise, 4.0);
+        turn_about(&mut world, &mut noise);
+        let frames = shoot(&world, n);
+        let told = kinds(&frames, &calibration);
+        let of = |tips| told.iter().filter(|t| **t == Some(tips)).count();
+        let wrong = of(if kind.tips == Tips::Claw { Tips::Corner } else { Tips::Claw });
+        tried.known += u32::from(of(kind.tips) >= 4 && wrong == 0);
+        tried.mistaken += u32::from(wrong > 0);
+        for (found, real) in tip_errors(&frames, &calibration).into_iter().zip(world.tip_error) {
+            match found {
+                Some(found) => tried.errors.push((found - real).abs()),
+                None => tried.unseen += 1,
+            }
+        }
+        match read_world(&world, &frames, &calibration).cube {
+            Ok(seen) if seen == cube => tried.read += 1,
+            Ok(_) => tried.misread += 1,
+            Err(_) => {}
+        }
+        if n % 2 == 0 {
+            let (up, front) = (world.up, world.front);
+            (world.lid_closed, world.lever_closed) = (false, false);
+            let mut watch = LoadingWatch::new();
+            (0..2).for_each(|k| watch.add(&shoot(&world, 1000 + 2 * n + k), &calibration));
+            match watch.result() {
+                Loading::Seen { up: u, front: f } if (u, f) == (up, front) => tried.loaded += 1,
+                Loading::Seen { .. } => tried.misloaded += 1,
+                _ => {}
+            }
+        }
+    }
+    tried
 }

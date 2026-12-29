@@ -133,6 +133,7 @@ impl Site {
             up: twist_api::Face::U,
             front: twist_api::Face::F,
             tips: twist_api::Tips::Claw,
+            filament: twist_api::Filament::AsDrawn,
             faults: Vec::new(),
             speed: 1.0,
             scenario: None,

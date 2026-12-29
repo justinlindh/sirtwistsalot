@@ -164,6 +164,7 @@ export class Machine {
       cube: fresh ? null : randomCube(),
       ...(options.held ?? WAYS[0]!),
       tips: 'claw',
+      filament: 'as_drawn',
       faults: [],
       speed: options.speed ?? 1,
       scenario: null,
@@ -989,6 +990,10 @@ export class Machine {
         this.reach();
         if (m.cube !== null) throw new Refusal(409, 'cube_inside', 'The cube is in the way of the tips.', 'Take it out first.');
         this.fitTips(action.tips);
+        break;
+      case 'tip_filament':
+        this.reach();
+        this.mockState = { ...m, filament: action.filament };
         break;
       case 'turn_by_hand':
         this.reach();

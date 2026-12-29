@@ -105,6 +105,10 @@ impl MockMachine {
                 }
                 world.fit(*tips);
             }
+            MockAction::TipFilament { filament } => {
+                within_reach(&world)?;
+                world.filament = *filament;
+            }
             MockAction::TurnByHand { text } => {
                 within_reach(&world)?;
                 let parsed = notation::parse(text)
@@ -285,6 +289,7 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
         up: world.up,
         front: world.front,
         tips: world.tips,
+        filament: world.filament,
         faults: world.faults.clone(),
         speed: world.speed,
         scenario,
@@ -296,7 +301,16 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
 /// Everything in a state, to compare two of them.
 fn key(s: &MockState) -> impl PartialEq + '_ {
     let switches = (s.lid_closed, s.lever_closed, s.heat_tripped, s.power_on);
-    (switches, &s.cube, (s.up, s.front, s.tips), &s.faults, s.speed, &s.scenario, s.pi_on, s.start_trouble)
+    (
+        switches,
+        &s.cube,
+        (s.up, s.front, s.tips, s.filament),
+        &s.faults,
+        s.speed,
+        &s.scenario,
+        s.pi_on,
+        s.start_trouble,
+    )
 }
 
 fn problem(code: &str, message: &str, fix: &str) -> Problem {

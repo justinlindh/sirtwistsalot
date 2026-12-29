@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Face } from '../api/Face';
+  import type { Filament } from '../api/Filament';
   import type { MockFault } from '../api/MockFault';
   import type { MockScenario } from '../api/MockScenario';
   import type { MockState } from '../api/MockState';
@@ -39,6 +40,16 @@
     void app.mock({ kind: 'put_cube', scrambled, up: w?.up ?? null, front: w?.front ?? null });
   }
 
+  const FILAMENTS: Record<Filament, string> = {
+    as_drawn: 'orange or yellow',
+    black: 'matte black',
+    white: 'matte white',
+    avocado_green: 'avocado green',
+    violet: 'violet',
+    baby_blue: 'baby blue',
+    clear_blue: 'translucent blue',
+    black_abs: 'black ABS',
+  };
   const tipsInReach = $derived(mock.cube === null && !mock.lid_closed && !mock.lever_closed);
 
   const FAULTS: { label: string; fault: MockFault }[] = [
@@ -51,6 +62,7 @@
     { label: 'Dim lights', fault: { kind: 'dim_lights' } },
     { label: 'Cut lights', fault: { kind: 'dead_lights' } },
     { label: 'Misread sticker', fault: { kind: 'misread_sticker', index: 2 } },
+    { label: 'Odd left tip', fault: { kind: 'odd_tip', face: 'L' } },
     { label: 'Freeze Pi link', fault: { kind: 'link_frozen' } },
   ];
   const isOn = (fault: MockFault) =>
@@ -107,6 +119,17 @@
         <button class="button small" disabled={!tipsInReach} aria-describedby="tips-reach" onclick={() => app.mock({ kind: 'fit_tips', tips: mock.tips === 'claw' ? 'corner' : 'claw' })}>
           Swap tips <b>{mock.tips}</b>
         </button>
+        <label class="filament">
+          Printed in
+          <select
+            disabled={!tipsInReach}
+            aria-describedby="tips-reach"
+            value={mock.filament}
+            onchange={(e) => app.mock({ kind: 'tip_filament', filament: e.currentTarget.value as Filament })}
+          >
+            {#each Object.entries(FILAMENTS) as [value, name] (value)}<option {value}>{name}</option>{/each}
+          </select>
+        </label>
       </div>
       {#if !tipsInReach}<p id="tips-reach" class="muted small-text">To swap the tips, take the cube out and leave everything open.</p>{/if}
     </fieldset>
@@ -192,6 +215,11 @@
     display: flex;
     flex-wrap: wrap;
     gap: 18px 36px;
+  }
+  .filament {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
   .start {
     display: flex;

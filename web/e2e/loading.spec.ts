@@ -127,6 +127,8 @@ test('the mock takes a cube any way round, and swaps the tips', async ({ page, s
   await page.getByRole('button', { name: 'Take out' }).click();
   await page.getByRole('button', { name: 'Swap tips claw' }).click();
   await expect(page.getByRole('button', { name: 'Swap tips corner' })).toBeVisible();
+  await page.getByLabel('Printed in').selectOption('avocado green');
+  await expect.poll(() => standIn.machine.state().mock?.filament).toBe('avocado_green');
   await expect(page.getByText('Corner tips, for ordinary cubes')).toBeVisible();
 });
 

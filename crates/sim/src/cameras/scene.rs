@@ -1,6 +1,6 @@
 //! What the cameras look at: the cube, the tips, the motors, the machine around them, and the light.
 
-use twist_api::{CameraId, MockFault};
+use twist_api::{CameraId, Filament, MockFault};
 use twist_types::{Face, Tips};
 use twist_vision::design::{self, TipShape};
 use twist_vision::orientation;
@@ -125,6 +125,7 @@ pub enum Material {
     },
     /// The side of a tip. `bend` is how far its direction leans at its edges, where it is round.
     Tip {
+        look: TipLook,
         half: f32,
         bend: f32,
     },
@@ -155,6 +156,44 @@ pub struct Light {
     pub level: [f32; 3],
     /// The tips, which shade and tint what is next to them.
     pub tip: TipShape,
+}
+
+/// What light does on the plastic of a tip.
+#[derive(Clone, Copy, Debug)]
+pub struct TipLook {
+    color: [f32; 3],
+    gloss: f32,
+    /// How small the reflections of the lamps are. Matte plastic smears them.
+    sharpness: f32,
+    /// The share of the light that comes from all over the inside, whichever way the surface faces.
+    milky: f32,
+    /// The share that comes from what is behind.
+    clear: f32,
+}
+
+impl TipLook {
+    fn of(filament: Filament, tips: Tips) -> Self {
+        let matte = |color| TipLook { color, gloss: 0.03, sharpness: 40.0, milky: 0.0, clear: 0.0 };
+        match filament {
+            Filament::AsDrawn => TipLook { gloss: 0.35, sharpness: 700.0, ..matte(design::tip(tips).color) },
+            Filament::Black => matte([0.022, 0.022, 0.024]),
+            Filament::White => matte([0.80, 0.80, 0.78]),
+            Filament::AvocadoGreen => matte([0.16, 0.22, 0.05]),
+            Filament::Violet => matte([0.17, 0.06, 0.38]),
+            Filament::BabyBlue => matte([0.32, 0.55, 0.78]),
+            Filament::ClearBlue => {
+                TipLook { gloss: 0.5, sharpness: 500.0, milky: 0.5, clear: 0.3, ..matte([0.38, 0.62, 0.80]) }
+            }
+            Filament::BlackAbs => TipLook { gloss: 0.12, sharpness: 200.0, ..matte([0.018, 0.018, 0.020]) },
+        }
+    }
+}
+
+impl Material {
+    /// The share of what is behind that shows through.
+    pub fn clear(&self) -> f32 {
+        if let Material::Tip { look, .. } = self { look.clear } else { 0.0 }
+    }
 }
 
 impl Light {
@@ -204,6 +243,20 @@ impl Light {
         let light = self.arriving(point, normal);
         let glint = if gloss > 0.0 { gloss * self.glints(point, normal, to_camera, 700.0) } else { 0.0 };
         std::array::from_fn(|i| color[i] * light[i] + glint)
+    }
+
+    fn on_tip(&self, look: &TipLook, point: V3, normal: V3, to_camera: V3) -> [f32; 3] {
+        let light = self.arriving(point, normal);
+        // Milky plastic spreads what falls on it from all sides.
+        let around = Face::ALL
+            .map(|face| self.arriving(point, Frame::of(face).out))
+            .into_iter()
+            .fold([0.0; 3], |sum, light| add(sum, scale(light, 1.0 / 6.0)));
+        let glint = look.gloss * self.glints(point, normal, to_camera, look.sharpness);
+        std::array::from_fn(|i| {
+            look.color[i] * (light[i] * (1.0 - look.milky) + around[i] * look.milky) * (1.0 - look.clear)
+                + glint
+        })
     }
 
     /// The tip shades the middle of the face, and tints what is next to it.
@@ -300,9 +353,8 @@ impl Light {
                 });
                 self.surface(color, 0.4 * (1.0 - notch), point, frame.out, to_camera)
             }
-            Material::Tip { half, bend } => {
-                let normal = lean(bend * u / half, 0.0);
-                self.surface(self.tip.color, 0.35, point, normal, to_camera)
+            Material::Tip { look, half, bend } => {
+                self.on_tip(look, point, lean(bend * u / half, 0.0), to_camera)
             }
             Material::PlateFront => {
                 let screw = (u.abs() - 15.5).hypot(v.abs() - 15.5);
@@ -379,13 +431,19 @@ impl Scene {
             (false, true) => LIGHTS_DIM,
             (false, false) => 1.0,
         };
-        Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip: tip_shape(world) } }
+        let look = TipLook::of(world.filament, world.tips);
+        let tip = TipShape { color: look.color, ..design::tip(world.tips) };
+        Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip } }
     }
 }
 
-fn tip_shape(world: &World) -> TipShape {
-    let shape = design::tip(world.tips);
-    TipShape { color: world.tip_color.unwrap_or(shape.color), ..shape }
+/// The kind of tip on this motor.
+fn tips_on(world: &World, face: Face) -> Tips {
+    match world.tips {
+        tips if !world.has(&MockFault::OddTip { face }) => tips,
+        Tips::Claw => Tips::Corner,
+        Tips::Corner => Tips::Claw,
+    }
 }
 
 /// The color that a sticker is most easily taken for.
@@ -594,8 +652,9 @@ fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face, out: f32) {
     let frame = frame.turned(frame.out, turned);
     // Straight sides, with each round edge in a few flat pieces that are shaded as one curve.
     const PIECES: usize = 8;
-    let shape = tip_shape(world);
-    let plain = || Material::Plain { color: shape.color, gloss: 0.1 };
+    let tips = tips_on(world, face);
+    let (shape, look) = (design::tip(tips), TipLook::of(world.filament, tips));
+    let plain = || Material::Plain { color: look.color, gloss: look.gloss * 0.3 };
     let middle = shape.half - shape.radius;
     let mut outline = Vec::with_capacity(4 * (PIECES + 1));
     for (quarter, [u, v]) in [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].into_iter().enumerate() {
@@ -619,6 +678,7 @@ fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face, out: f32) {
         }
     }
     prism(shapes, &frame, &outline, height, |half| Material::Tip {
+        look,
         half,
         bend: if half < shape.radius { bend } else { 0.0 },
     });

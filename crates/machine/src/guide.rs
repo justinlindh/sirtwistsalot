@@ -78,6 +78,9 @@ impl Owner {
         }
         self.watch_stops = false;
         self.lights_for(Duration::ZERO);
+        if let Err(Halt::Failed(p)) = result {
+            result = Err(Halt::Failed(self.blame_color(p).await));
+        }
         match result {
             Ok(text) => {
                 self.note(LogLevel::Info, format!("Calibration: {} done. {text}", name(step)));

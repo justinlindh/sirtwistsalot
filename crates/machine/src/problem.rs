@@ -170,6 +170,15 @@ pub fn odd_tip(face: Face, odd: Tips) -> Problem {
     )
 }
 
+/// Black tips, or ones that light shines through.
+pub fn tips_unreadable() -> Problem {
+    problem(
+        "tips_unreadable",
+        "The cameras can't measure these tips. They are too dark, or light shines through them.",
+        "Use tips in a matte color that isn't black, such as green, violet or white.",
+    )
+}
+
 /// The pictures of one run showed both kinds in turn.
 pub fn tips_unclear() -> Problem {
     problem(

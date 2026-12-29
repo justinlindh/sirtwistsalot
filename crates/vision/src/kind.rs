@@ -14,6 +14,8 @@ use crate::map::{Axes, Projection, seen_from_top};
 use crate::sample::cameras;
 use crate::{Calibration, ReadingFrames, Shots};
 
+/// So much further out than `HIGHEST`, only a tip that stands back can be seen.
+const BEYOND: f32 = 8.0;
 /// Heights above the cube at which every tip is in view, in millimeters.
 const LOWEST: f32 = 4.0;
 const HIGHEST: f32 = 14.0;
@@ -36,11 +38,24 @@ const CLEAR_BY: f32 = 0.25;
 /// A corner tip that is further off square than about 14° looks as narrow as a claw. Its edge is then this far
 /// from the middle.
 const MOST_ASIDE: f32 = 2.85;
+/// Below this the lights are the problem, and not the tips.
+const DIM: f32 = 0.3;
+/// Black plastic is darker than this in the short exposure, all channels together. The next darkest is about
+/// three times as bright.
+const BLACK: f32 = 0.05;
+/// Light changes this much along a tip that something behind it shows through, as a share.
+const SEEN_THROUGH: f32 = 0.035;
+/// The part of a tip that is in view however it's turned, and how little its light changes along its axis.
+const TIP_MIDDLE: f32 = 5.0;
+const SAME: f32 = 0.04;
 /// The two sides of the edge must explain all but this share of what changes between the outlines.
 const MOST_UNEVEN: f32 = 0.5;
 
 /// The kind of each tip, in `Face::MOTORS` order. `None` where it can't be told.
 pub fn kinds(frames: &ReadingFrames, calibration: &Calibration) -> [Option<Tips>; 6] {
+    if is_dim(frames) {
+        return [None; 6];
+    }
     let cameras = cameras(frames, calibration);
     Face::MOTORS.map(|face| {
         let top = seen_from_top(face);
@@ -64,6 +79,68 @@ pub fn kinds(frames: &ReadingFrames, calibration: &Calibration) -> [Option<Tips>
                 _ => None,
             })
     })
+}
+
+/// Whether the lever is open, so that this side motor and its tip stand away from the cube.
+///
+/// Then the plastic at the outer end of a tip in place goes on beyond that end, where there is only the slim hub
+/// otherwise. That holds however the tip is turned.
+pub fn stands_back(shots: &Shots, camera: &Projection, face: Face, calibration: &Calibration) -> bool {
+    let ratio = calibration.exposure_ratio.max(1.0);
+    let reach = design::CLAW.half * SQRT_2;
+    let line = |lift| {
+        let look = Look { shots, camera, axes: Axes::of(face), ratio, lift };
+        look.line::<INSIDE>(ROWS - 1, -TIP_MIDDLE, TIP_MIDDLE, |across| reach - across.abs())
+    };
+    let (Some(on), Some(beyond)) = (line(0.0), line(BEYOND)) else { return false };
+    let power = |line: &[[f32; 3]]| line.iter().flatten().map(|c| c * c).sum::<f32>();
+    let change: Vec<[f32; 3]> =
+        on.iter().zip(&beyond).map(|(a, b)| std::array::from_fn(|i| a[i] - b[i])).collect();
+    power(&change) < power(&on) * SAME
+}
+
+/// In a well lit picture something is always bright, such as the machine's white plates.
+fn is_dim(frames: &ReadingFrames) -> bool {
+    frames.top.long.bright_end().max(frames.lower.long.bright_end()) < DIM
+}
+
+/// Whether the angles of these tips can't be right, since they are so dark that reflections of the lamps outshine
+/// them, or let through what is behind them.
+pub fn unmeasurable(frames: &ReadingFrames, calibration: &Calibration) -> bool {
+    if is_dim(frames) {
+        return false;
+    }
+    let cameras = cameras(frames, calibration);
+    let ratio = calibration.exposure_ratio.max(1.0);
+    let reach = design::CORNER.half * SQRT_2;
+    let (mut lights, mut patterns) = (Vec::with_capacity(6), Vec::with_capacity(6));
+    for face in Face::MOTORS {
+        let top = seen_from_top(face);
+        let shots = if top { &frames.top } else { &frames.lower };
+        let look = Look { shots, camera: &cameras[usize::from(top)], axes: Axes::of(face), ratio, lift: 0.0 };
+        let lines: Option<Vec<[[f32; 3]; INSIDE]>> = (0..ROWS)
+            .map(|row| look.line(row, -TIP_MIDDLE, TIP_MIDDLE, |across| reach - across.abs()))
+            .collect();
+        let Some(lines) = lines else { continue };
+        // In units of the short exposure, all channels together.
+        let light = |c: [f32; 3]| c.iter().map(|c| c * c).sum::<f32>() / ratio;
+        let mean = lines.iter().flatten().map(|c| light(*c)).sum::<f32>() / (ROWS * INSIDE) as f32;
+        // Along its axis an opaque tip looks the same.
+        let along: f32 = (0..INSIDE)
+            .map(|col| {
+                let column: Vec<f32> = lines.iter().map(|line| light(line[col])).collect();
+                let middle = column.iter().sum::<f32>() / ROWS as f32;
+                column.iter().map(|l| (l - middle).abs()).sum::<f32>()
+            })
+            .sum();
+        lights.push(mean);
+        patterns.push(along / (ROWS * INSIDE) as f32 / mean.max(1e-6));
+    }
+    let middle = |mut of: Vec<f32>| {
+        let at = of.len() / 2;
+        (!of.is_empty()).then(|| *of.select_nth_unstable_by(at, f32::total_cmp).1)
+    };
+    middle(lights).is_some_and(|l| l < BLACK) || middle(patterns).is_some_and(|p| p > SEEN_THROUGH)
 }
 
 struct Outlines {

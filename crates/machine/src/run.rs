@@ -287,6 +287,10 @@ impl Owner {
         if part_of.is_none() {
             self.light_run(false);
         }
+        let result = match result {
+            Err(Halt::Failed(p)) => Err(Halt::Failed(self.blame_color(p).await)),
+            result => result,
+        };
         self.learn(&mut rec, &result).await;
         self.finish(rec, result).await
     }
@@ -738,7 +742,9 @@ impl Owner {
         let cameras = self.cameras.clone();
         let frames = self.during(async move { cameras.read().await }).await;
         self.set_lights();
-        Ok(Arc::new(frames??))
+        let frames = Arc::new(frames??);
+        self.last_frames = Some(frames.clone());
+        Ok(frames)
     }
 
     /// Takes one reading, stores it and shows it.
@@ -754,7 +760,7 @@ impl Owner {
         };
         let seen = self.think(move || reader.read(&taken, &calibration, &way, confidence)).await?;
         let (angles, kinds) = self.during(angles).await?.map_err(|_| Halt::Failed(problem::internal()))?;
-        self.check_tips(kinds).await?;
+        self.check_tips(&angles, kinds).await?;
 
         let id = self.next_reading;
         self.next_reading += 1;

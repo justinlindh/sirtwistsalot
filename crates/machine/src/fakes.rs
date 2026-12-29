@@ -736,6 +736,10 @@ impl Reader for FakeReader {
         [Glow { level: share, contrast: share }; 2]
     }
 
+    fn tips_unmeasurable(&self, _: &ReadingFrames, _: &Calibration) -> bool {
+        false
+    }
+
     fn kinds(&self, frames: &ReadingFrames, _: &Calibration) -> [Option<Tips>; 6] {
         std::array::from_fn(|i| match frames.top.long.rgb[KINDS + i] {
             1 => Some(Tips::Claw),

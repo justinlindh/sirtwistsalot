@@ -127,7 +127,7 @@ impl Owner {
         let (reader, frames, calibration) = (self.reader.clone(), frames.clone(), self.vision());
         let look = move || (reader.angles(&frames, &calibration), reader.kinds(&frames, &calibration));
         let (angles, kinds) = self.think(look).await?;
-        self.check_tips(kinds).await?;
+        self.check_tips(&angles, kinds).await?;
         Ok(angles)
     }
 
