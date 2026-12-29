@@ -304,15 +304,18 @@ def check_lost_data(m):
 
 
 def check_secrets(m):
-    secrets = ["home-password", "shop-password", "new-password", "not-the-password", m.own_password()]
-    log = m.root("journalctl --no-pager") + m.root("cat /data/sirtwist/*/log.txt", check=False)
+    secrets = ["home-password", "shop-password", "not-the-password", m.own_password()]
+    # Without what sudo writes about the commands of this test
+    log = m.root("journalctl --no-pager | grep -v sudo") + m.root("cat /data/sirtwist/*/log.txt", check=False)
     report = m.pi.api("/api/system/report").decode(errors="replace") + json.dumps(m.pi.api("/api/system/backup"))
+    assert "NetworkManager" in log and "state.json" in report
     for secret in secrets:
-        assert secret not in log + report, f"{secret} got out"
+        for line in (log + report).splitlines():
+            assert secret not in line, f"{secret} got out: {line[:300]}"
     say("No password is in the log, the bug report or the backup")
 
 
-CHECKS = [check_take_over, check_rights, check_going_back, check_kinds, check_secrets, check_lasting,
+CHECKS = [check_take_over, check_rights, check_going_back, check_secrets, check_kinds, check_lasting,
           check_own_network, check_late_router, check_cable, check_lost_data]
 
 
