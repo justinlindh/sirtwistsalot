@@ -123,6 +123,7 @@
   const about = (s: SolveSummary) => (way === 'players' ? s.competition : s.player);
 </script>
 
+{#snippet playable()}<svg class="playable" viewBox="0 0 10 12" role="img" aria-label="Can be played"><path d="M1 1v10l8-5z" /></svg>{/snippet}
 {#snippet dot()}<span class="dot"><span class="sr">New</span></span>{/snippet}
 
 <div class="page">
@@ -171,11 +172,9 @@
                     <span class="time number">{digits(s.ms)}</span>
                     <span class="what">
                       <span class="name">{s.source === 'smart_cube' ? 'Your best with a smart cube' : about(s)}</span>
-                      <span class="muted small-text">
-                        {[...marks(s, true), ...(s.turns === null && !s.average ? ['Turns not here yet'] : [])].join(' · ')}
-                      </span>
+                      <span class="muted small-text">{marks(s, true).join(' · ')}</span>
                     </span>
-                    <span class="muted number year">{#if s.is_new}{@render dot()}{/if}{s.date?.slice(0, 4) ?? ''}</span>
+                    <span class="muted number year">{#if s.is_new}{@render dot()}{/if}{#if s.turns !== null}{@render playable()}{/if}{s.date?.slice(0, 4) ?? ''}</span>
                   </a>
                 </li>
               {/each}
@@ -240,6 +239,15 @@
   }
   .news .dot::before {
     margin-left: 0;
+  }
+  .playable {
+    width: 10px;
+    height: 12px;
+    margin-right: 8px;
+    vertical-align: -1px;
+    fill: var(--ink);
+    stroke: var(--ink);
+    stroke-linejoin: round;
   }
   .places {
     display: grid;

@@ -25,6 +25,15 @@ test('looks at the library in five ways', async ({ page, isMobile }) => {
   await expect(lines(page)).toHaveCount(15);
 });
 
+test('marks the solves that can be played, and no others', async ({ page, standIn }) => {
+  await open(page, 'Famous solves');
+  const sign = page.getByRole('img', { name: 'Can be played' });
+  const records = standIn.famous.library().solves.filter((s) => s.record !== null);
+  await expect(lines(page).filter({ has: sign })).toHaveCount(records.filter((s) => s.turns !== null).length);
+  expect(records.some((s) => s.turns === null)).toBe(true);
+  await expect(page.getByRole('list', { name: 'Solves' })).not.toContainText('Turns not here yet');
+});
+
 test('opens where it was left', async ({ page, isMobile }) => {
   await open(page, 'Famous solves');
   await page.getByText('Competitions', { exact: true }).click();

@@ -552,16 +552,17 @@ The library of section 8.6, and the solves that people added here.
 │ Famous solves                        [ Surprise me ] [ Add your own ]│
 │ ● 2 new since last week                                              │
 │ [ Records | Players | Competitions | Years | Yours ]                 │
-│ Groups      │ 9.41  Somebody    2017 │ Somebody            0.00      │
-│ with their  │ 9.86  Somebody    2012 │ Where, when        3D cube    │
-│ number of   │       Turns not here   │ 9.41               ────●────  │
+│ Groups      │ 9.41  Somebody  ▶ 2017 │ Somebody            0.00      │
+│ with their  │ 9.86  Somebody  ▶ 2012 │ Where, when        3D cube    │
+│ number of   │       One-handed       │ 9.41               ────●────  │
 │ solves      │ ...                    │ 43 turns, by whom  [Play here]│
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 - **Five ways to look.** Records and Yours are one list each, the others have groups. Another way keeps the chosen solve. The page opens where it was left, at first on the newest record. On a phone, the list and the solve take turns, and going back finds the same place in the list.
 - **One solve** shows all that's known of it, and who worked out the turns. *Play here* plays it on the 3D cube in the time it really took, with a clock, or slowly. The turns are spread evenly over that time. Pauses aren't known, and none are made up. A smart cube knows them, so there they are right. The cube turns along with middle and wide turns, as in the person's hands.
-- **Without turns** it says *Turns not here yet*, and shows the scramble if there is one. Averages and one-handed solves have a small mark.
+- **In a list,** a small play sign marks the solves that have turns. Averages and one-handed solves are marked in words.
+- **Without turns** a solve says *Turns not here yet*, and shows the scramble if there is one.
 - **Yours** has the best solve with a smart cube first, then those that were typed in. The form checks while somebody types, and says in a sentence what's missing or wrong. **Delete** asks nothing, and *Undo* stays for ten seconds.
 - *Surprise me* picks one with turns and plays it.
 - The notice of the World Cube Association stands at the bottom.
