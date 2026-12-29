@@ -20,6 +20,7 @@ use crate::owner::{Halt, Owner, POWER_OFF_MV, POWER_ON_MV};
 use crate::problem::{self, problem, side};
 use crate::settings::{Pace, accel_share};
 use crate::square::{Verdict, judge};
+use crate::tips::MOST_CHANGES;
 
 /// The choice that a press of Start makes as well.
 pub(crate) const GO: &str = "go";
@@ -69,14 +70,12 @@ impl Owner {
         });
         self.publish_machine();
         self.note(LogLevel::Info, format!("Calibration: {} started.", name(step)));
-        let result = match step {
-            CalibrationStep::Cutoffs => self.guide_cutoffs().await,
-            CalibrationStep::Directions => self.guide_directions().await,
-            CalibrationStep::Square => self.guide_square().await,
-            CalibrationStep::Cameras => self.guide_cameras().await,
-            CalibrationStep::Colors => self.guide_colors().await,
-            CalibrationStep::Speed => self.guide_speed().await,
-        };
+        let mut result = self.take_step(step).await;
+        for _ in 0..MOST_CHANGES {
+            let Err(Halt::OtherTips(tips)) = result else { break };
+            self.change_tips(tips);
+            result = self.take_step(step).await;
+        }
         self.watch_stops = false;
         self.lights_for(Duration::ZERO);
         match result {
@@ -93,6 +92,7 @@ impl Owner {
                     Halt::Cancelled => {
                         self.note(LogLevel::Info, format!("Calibration: {} cancelled.", name(step)))
                     }
+                    Halt::OtherTips(_) => drop(self.failures.insert(step, problem::tips_unclear())),
                     Halt::Stopped(p) | Halt::Failed(p) => {
                         self.note(
                             LogLevel::Warn,
@@ -109,6 +109,17 @@ impl Owner {
         self.post(ToPico::Activity(Activity::Idle));
         self.save_calibration();
         self.apply_cameras();
+    }
+
+    async fn take_step(&mut self, step: CalibrationStep) -> Guided {
+        match step {
+            CalibrationStep::Cutoffs => self.guide_cutoffs().await,
+            CalibrationStep::Directions => self.guide_directions().await,
+            CalibrationStep::Square => self.guide_square().await,
+            CalibrationStep::Cameras => self.guide_cameras().await,
+            CalibrationStep::Colors => self.guide_colors().await,
+            CalibrationStep::Speed => self.guide_speed().await,
+        }
     }
 
     // The conversation.
@@ -298,6 +309,7 @@ impl Owner {
     // 3. Square
 
     async fn guide_square(&mut self) -> Guided {
+        self.ask_for_a_cube().await?;
         let tips = self.tips();
         // What was measured before may no longer be true, so begin with the usual values.
         let before = self.calibration.set_mut(tips).slack.take();
@@ -308,19 +320,31 @@ impl Owner {
         result
     }
 
-    /// With the cube inside, since only the cube pushes a tip over on its motor, and that is what shows
-    /// where the motor stands.
-    async fn find_every_square(&mut self, tips: Tips) -> Guided {
+    /// Waits until a cube is inside and the motors may move, and looks which tips are on them.
+    async fn ask_for_a_cube(&mut self) -> Result<(), Halt> {
         let labels = Face::MOTORS.map(|f| capital(&format!("{} tip", side(f))));
         self.list_checks(labels.into_iter().chain(["Slack".into()]));
         self.watch_stops = false;
-        let prompt = format!(
-            "Put in {}, any way round. Push the lever in and close the lid.",
-            problem::matching_cube(tips)
+        let cube = match self.calibration.tips {
+            Some(tips) => problem::matching_cube(tips),
+            None => "a cube, with robot caps for claw tips and without for corner tips",
+        };
+        self.say(
+            format!("Put in {cube}. Any way round will do. Push the lever in and close the lid."),
+            Vec::new(),
         );
-        self.say(prompt, Vec::new());
         self.until(|o| o.blocked().is_none()).await?;
         self.ask_to_go("Choose Go, or press Start on the machine.").await?;
+        match self.angles_now().await {
+            Err(Halt::OtherTips(tips)) => self.change_tips(tips),
+            result => drop(result?),
+        }
+        Ok(())
+    }
+
+    /// With the cube inside, since only the cube pushes a tip over on its motor, and that is what shows
+    /// where the motor stands.
+    async fn find_every_square(&mut self, tips: Tips) -> Guided {
         // First roughly, so that no face blocks its neighbors.
         self.jog(Face::U, 0).await?;
         for face in Face::MOTORS {
@@ -332,6 +356,7 @@ impl Owner {
             self.say(format!("Bringing the {} tip to square.", side(face)), Vec::new());
             self.center_exactly(face).await?;
             self.send(ToPico::SetSquare { face }).await?;
+            self.note_stored(face);
             self.settle(face).await?;
             self.passed(i);
         }
@@ -424,6 +449,10 @@ impl Owner {
         self.say("Learning the colors.", Vec::new());
         self.progress(0.3);
         let frames = self.photograph().await?;
+        match self.angles_in(&frames).await {
+            Err(Halt::OtherTips(tips)) => self.change_tips(tips),
+            result => drop(result?),
+        }
         let (reader, vision, confidence) = (self.reader.clone(), self.vision(), self.tuning().min_confidence);
         let learned = self.think(move || {
             let learned = reader.learn_colors(&frames, &vision)?;

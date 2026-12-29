@@ -23,8 +23,6 @@ enum ScreenPage
   SCREEN_PAGE_MORE,
   SCREEN_PAGE_PATTERNS,
   SCREEN_PAGE_SPEED,
-  // Asks before the other tips count as fitted.
-  SCREEN_PAGE_TIPS,
   SCREEN_PAGE_TIMES,
   SCREEN_PAGE_CONNECT,
 };
@@ -130,9 +128,6 @@ enum ScreenAct
   SCREEN_ACT_PATTERN,
   // An entry of the speeds.
   SCREEN_ACT_SPEED,
-  SCREEN_ACT_FIT_CLAW,
-  SCREEN_ACT_FIT_CORNER,
-  SCREEN_ACT_CONFIRM_TIPS,
   SCREEN_ACT_STOP,
   // Closes the notice.
   SCREEN_ACT_DISMISS,
@@ -214,8 +209,6 @@ typedef struct ScreenLook {
   uint8_t average[25];
   uint32_t solves;
   ScreenTips tips;
-  // The tips that the question is about.
-  ScreenTips asked_tips;
   // The present entry of the speeds, or -1.
   int16_t speed;
   uint8_t speed_name[33];

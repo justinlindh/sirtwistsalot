@@ -5,7 +5,7 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
 use twist_screen::{Starting, Trouble};
-use twist_types::{Face, Ring};
+use twist_types::{Face, Ring, Tips};
 
 use super::*;
 use crate::ScreenAct as A;
@@ -331,7 +331,7 @@ fn a_run_comes_up_over_every_page() {
         &[],
         &[A::OpenMore],
         &[A::OpenMore, A::OpenPatterns],
-        &[A::OpenMore, A::OpenSpeed, A::FitCorner],
+        &[A::OpenMore, A::OpenSpeed],
         &[A::OpenMore, A::OpenTimes],
         &[A::OpenMore, A::OpenConnect],
     ];
@@ -382,18 +382,11 @@ fn ready_leaves_the_page_alone() {
 #[test]
 fn each_touch_sends_its_message() {
     let pick = Pick { revision: 7, index: 2 };
-    let cases: [(&[A], A, FromScreen); 6] = [
+    let cases: [(&[A], A, FromScreen); 4] = [
         (&[], A::Solve, FromScreen::Choose(Choice::Solve)),
         (&[], A::Scramble, FromScreen::Choose(Choice::Scramble)),
         (&[A::OpenMore, A::OpenPatterns], A::Pattern, FromScreen::Choose(Choice::Pattern(pick))),
         (&[A::OpenMore, A::OpenSpeed], A::Speed, FromScreen::SetSpeed(pick)),
-        (&[A::OpenMore, A::OpenSpeed, A::FitCorner], A::ConfirmTips, FromScreen::SetTips(Tips::Corner)),
-        // Claws are fitted already, so there is nothing to confirm.
-        (
-            &[A::OpenMore, A::OpenSpeed, A::FitClaw, A::FitCorner],
-            A::ConfirmTips,
-            FromScreen::SetTips(Tips::Corner),
-        ),
     ];
     for (way, act, expected) in cases {
         let mut desk = Desk::ready();
@@ -412,23 +405,6 @@ fn stop_works_only_during_a_run() {
     desk.tap(A::Stop);
     desk.tap(A::Stop);
     assert_eq!(desk.heard(), [FromScreen::Stop, FromScreen::Stop]);
-}
-
-#[test]
-fn a_change_of_tips_asks_first() {
-    let mut desk = Desk::ready();
-    desk.go(&[A::OpenMore, A::OpenSpeed, A::FitCorner]);
-    assert_eq!(desk.page(), P::Tips);
-    assert_eq!(desk.look().asked_tips, ScreenTips::Corner);
-    desk.go(&[A::Back]);
-    assert_eq!(desk.page(), P::Speed);
-    // Not without the question, either.
-    desk.go(&[A::ConfirmTips]);
-    desk.go(&[A::FitCorner]);
-    desk.tap(A::ConfirmTips);
-    assert_eq!(desk.page(), P::Speed);
-    desk.answer(None);
-    assert_eq!(desk.notice(), None);
 }
 
 #[test]
@@ -454,12 +430,11 @@ fn only_one_request_at_a_time() {
 
 #[test]
 fn every_refusal_is_shown_until_it_is_dismissed() {
-    let cases: [(&[A], A); 5] = [
+    let cases: [(&[A], A); 4] = [
         (&[], A::Solve),
         (&[], A::Scramble),
         (&[A::OpenMore, A::OpenPatterns], A::Pattern),
         (&[A::OpenMore, A::OpenSpeed], A::Speed),
-        (&[A::OpenMore, A::OpenSpeed, A::FitCorner], A::ConfirmTips),
     ];
     for (way, act) in cases {
         let mut desk = Desk::ready();
@@ -1129,9 +1104,6 @@ fn anything_can_happen() {
         A::Scramble,
         A::Pattern,
         A::Speed,
-        A::FitClaw,
-        A::FitCorner,
-        A::ConfirmTips,
         A::Stop,
         A::Dismiss,
     ];
@@ -1184,7 +1156,7 @@ fn anything_can_happen() {
         let n = core.take(&mut some);
         for frame in some[..n].iter().filter_map(|b| ears.push::<FromScreen>(*b)) {
             let Frame { seq, message } = frame.unwrap();
-            if matches!(message, FromScreen::Choose(_) | FromScreen::SetTips(_) | FromScreen::SetSpeed(_)) {
+            if matches!(message, FromScreen::Choose(_) | FromScreen::SetSpeed(_)) {
                 assert_ne!(last_request.replace(seq), Some(seq));
                 assert!(core.request.as_ref().is_some_and(|r| r.seq == seq && r.at == now));
             }

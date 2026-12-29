@@ -14,7 +14,7 @@ Set a cube inside, close the lid and tap the button. Two cameras read all six fa
 - **Hold** it until the ring turns purple, then let go to scramble.
 - **Press** it while the cube turns to stop.
 - **Put the cube in any way round.** The cameras watch it go in.
-- **Use the touchscreen** to pick patterns, speeds and tips, and to see your times.
+- **Use the touchscreen** to pick patterns and speeds, and to see your times.
 - **Use the web page** for everything else: set the cube to a scramble you type in, watch what the cameras see, tune the speed, and look back at past solves.
 
 ## How it works

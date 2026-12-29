@@ -125,11 +125,6 @@ const SHOTS: Shot[] = [
     await page.getByLabel('Turn opposite faces together').check();
     await page.getByRole('button', { name: 'Save' }).click();
   }],
-  ['tune-tips', {}, async (page) => {
-    await open('#/tune')(page);
-    await page.getByLabel('Tips', { exact: true }).selectOption('corner');
-    await page.getByRole('button', { name: 'Save' }).click();
-  }],
   ['calibrate', {}, open('#/calibrate')],
   ['calibrate-cameras', {}, async (page) => {
     await open('#/calibrate')(page);

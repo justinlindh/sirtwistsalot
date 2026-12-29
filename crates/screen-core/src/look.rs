@@ -18,8 +18,6 @@ pub enum ScreenPage {
     More,
     Patterns,
     Speed,
-    /// Asks before the other tips count as fitted.
-    Tips,
     Times,
     Connect,
 }
@@ -40,9 +38,6 @@ pub enum ScreenAct {
     Pattern,
     /// An entry of the speeds.
     Speed,
-    FitClaw,
-    FitCorner,
-    ConfirmTips,
     Stop,
     /// Closes the notice.
     Dismiss,
@@ -170,8 +165,6 @@ pub struct Look {
     pub average: [u8; 25],
     pub solves: u32,
     pub tips: ScreenTips,
-    /// The tips that the question is about.
-    pub asked_tips: ScreenTips,
     /// The present entry of the speeds, or -1.
     pub speed: i16,
     pub speed_name: [u8; 33],
@@ -218,7 +211,6 @@ impl Look {
         average: [0; 25],
         solves: 0,
         tips: ScreenTips::Claw,
-        asked_tips: ScreenTips::Claw,
         speed: -1,
         speed_name: [0; 33],
         patterns: ListState { revision: 0, count: 0 },

@@ -15,7 +15,7 @@ use crate::{Core, Look, ScreenAct, ScreenFlash, ScreenList, words};
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
     use ScreenAct as A;
-    const ALL: [A; 15] = [
+    const ALL: [A; 12] = [
         A::OpenMore,
         A::OpenPatterns,
         A::OpenSpeed,
@@ -26,9 +26,6 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::Scramble,
         A::Pattern,
         A::Speed,
-        A::FitClaw,
-        A::FitCorner,
-        A::ConfirmTips,
         A::Stop,
         A::Dismiss,
     ];

@@ -33,6 +33,7 @@ use crate::problem;
 use crate::selftest::{Light, SelfTest};
 use crate::settings::{self, Tuning};
 use crate::store::StoreError;
+use crate::tips::{TipsSeen, with_tips_of};
 use crate::writer::Writer;
 
 /// Motor voltages that count as on and off, as in the Pico's rules S1 and S2.
@@ -62,6 +63,8 @@ pub(crate) enum Halt {
     Failed(Problem),
     /// The user left a guided step.
     Cancelled,
+    /// The pictures show other tips than the ones in use.
+    OtherTips(Tips),
 }
 
 enum Input {
@@ -153,6 +156,7 @@ struct Photo {
     compared: Option<(Expected, Option<bool>)>,
     /// The cube, if this photo was only taken to remember it.
     read: Option<Cube>,
+    kinds: [Option<Tips>; 6],
 }
 
 /// Steps that the Pico is performing.
@@ -219,7 +223,7 @@ pub(crate) struct Owner {
     watch: Option<Box<dyn Watch>>,
     opening: u64,
     photo_running: bool,
-    /// The lid is closed, and one last photo has been taken because the ones before weren't clear.
+    /// The lid is closed, and one last photo has been taken.
     looked_again: bool,
     /// Which way round the cube is, as last told to everybody.
     shown: Option<Orientation>,
@@ -256,6 +260,10 @@ pub(crate) struct Owner {
     /// What to tell the user while square is being looked for.
     pub finding_square: Option<Problem>,
     pub self_test: SelfTest,
+    pub seen_tips: TipsSeen,
+    /// How far each motor was moved from the place that the Pico has stored for it, in microsteps and in
+    /// `Face::MOTORS` order. `None` once a move was cut short.
+    pub moved: Option<[i32; 6]>,
 
     pub session: Option<CalibrationSession>,
     pub answers: VecDeque<CalibrationInput>,
@@ -265,9 +273,12 @@ impl Machine {
     /// Starts the machine's task. It ends when the last handle is dropped.
     pub fn start(parts: Parts) -> Result<Machine, StoreError> {
         let saved = parts.store.load()?;
+        let named = saved.settings.as_ref().and_then(settings::named_tips);
         let settings = saved.settings.map_or_else(settings::defaults, settings::repair);
-        let tips = settings::tips(&settings);
-        let calibration = saved.calibration.unwrap_or_default().sort_by_set(tips);
+        let mut calibration = saved.calibration.unwrap_or_default();
+        calibration.tips = calibration.tips.or(named);
+        let tips = calibration.fitted();
+        let calibration = calibration.sort_by_set(tips);
         let (commands, command_queue) = mpsc::channel(32);
         let (photo_done, photos) = mpsc::unbounded_channel();
         let (outbox, sending) = mpsc::unbounded_channel();
@@ -288,6 +299,7 @@ impl Machine {
             motors_on: false,
             lights_on: false,
             square_known: false,
+            tips,
             blocked: Some(problem::link_down()),
             notice: None,
         };
@@ -384,6 +396,8 @@ impl Machine {
             suspects: None,
             finding_square: None,
             self_test: SelfTest::new(),
+            seen_tips: TipsSeen::default(),
+            moved: None,
             session: None,
             answers: VecDeque::new(),
         };
@@ -554,7 +568,7 @@ impl Owner {
     }
 
     pub fn tips(&self) -> Tips {
-        settings::tips(&self.settings)
+        self.calibration.fitted()
     }
 
     fn greet(&mut self) {
@@ -764,7 +778,7 @@ impl Owner {
 
     /// Whether this changes something that the present job is based on.
     fn is_basic_change(&self, new: &Settings) -> bool {
-        let basic = ["tips", "load_orientation", "motion.microsteps"];
+        let basic = ["load_orientation", "motion.microsteps"];
         basic.iter().any(|key| new.values.get(*key) != self.settings.values.get(*key))
     }
 
@@ -774,7 +788,7 @@ impl Owner {
 
     /// Somebody wants something, or the machine changes under a test that nobody has asked for.
     pub fn is_wanted(&self) -> bool {
-        self.is_occupied() || self.pressed.is_some() || self.closed || self.must_swap()
+        self.is_occupied() || self.pressed.is_some() || self.closed
     }
 
     /// The cameras can measure the tips, and nothing else needs them.
@@ -869,19 +883,18 @@ impl Owner {
     }
 
     pub fn use_settings(&mut self, new: Settings, reply: Reply<Settings>) {
+        let answer = new.clone();
+        let written = self.adopt_settings(new);
+        self.helpers.spawn(async move {
+            let saved = written.await.ok().flatten().is_some();
+            let _ = reply.send(if saved { Ok(answer) } else { Err(problem::storage()) });
+        });
+    }
+
+    /// Uses these settings from now on, and says when they have been stored.
+    pub fn adopt_settings(&mut self, new: Settings) -> oneshot::Receiver<Option<()>> {
         let changed = settings::changed(&self.settings, &new);
-        let old = std::mem::replace(&mut self.settings, new.clone());
-        let (old_tips, new_tips) = (settings::tips(&old), settings::tips(&new));
-        if old_tips != new_tips {
-            let last = old.values.get("motion.profile").and_then(|v| v.as_str()).map(String::from);
-            self.calibration.set_mut(old_tips).profile = last;
-            self.calibration.fitted.get_or_insert(old_tips);
-            // Other tips sit on their motors at other angles.
-            self.suspects = None;
-            self.failures.remove(&CalibrationStep::Square);
-            self.failures.remove(&CalibrationStep::Speed);
-            self.save_calibration();
-        }
+        self.settings = new.clone();
         if self.loaded == Seen::SameCaps {
             self.show_way(Some(self.tuning().usual_orientation));
         }
@@ -893,12 +906,7 @@ impl Owner {
         self.apply_cameras();
         self.publish_machine();
         let at = (self.clock)();
-        let answer = new.clone();
-        let written = self.writer.write(move |store| store.save_settings(&new, at, &changed));
-        self.helpers.spawn(async move {
-            let saved = written.await.ok().flatten().is_some();
-            let _ = reply.send(if saved { Ok(answer) } else { Err(problem::storage()) });
-        });
+        self.writer.write(move |store| store.save_settings(&new, at, &changed))
     }
 
     fn on_restore(&mut self, backup: crate::Backup, reply: Reply<Settings>) {
@@ -906,14 +914,25 @@ impl Owner {
             let _ = reply.send(Err(self.occupied()));
             return;
         }
-        let settings = Settings { version: self.settings.version, ..settings::repair(backup.settings) };
+        let named = settings::named_tips(&backup.settings);
+        let mut settings = Settings { version: self.settings.version, ..settings::repair(backup.settings) };
         // The backup's own calibration says which profiles it may use.
-        let calibration = backup.calibration.sort_by_set(settings::tips(&settings));
+        let then = backup.calibration.tips.or(named).unwrap_or_default();
+        let mut calibration = backup.calibration.sort_by_set(then);
+        // No backup changes what is on the motors, nor what the Pico has stored.
+        let now = self.tips();
+        if then != now {
+            let profile = settings::last_profile(now, &settings.profiles, &calibration).to_string();
+            let used = settings.values.insert("motion.profile".into(), profile.into());
+            calibration.set_mut(then).profile = used.and_then(|p| p.as_str().map(String::from));
+        }
+        calibration.tips = Some(now);
         match settings::edit(&self.settings, settings, &calibration) {
             Ok(new) => {
                 self.use_settings(new, reply);
-                let fitted = self.calibration.fitted;
-                self.calibration = CalibrationData { fitted, ..calibration };
+                let CalibrationData { stored_at, fresh_tips, .. } = self.calibration;
+                self.calibration = CalibrationData { stored_at, fresh_tips, ..calibration };
+                self.doubt_tips();
                 self.failures.clear();
                 self.save_calibration();
                 self.configure();
@@ -937,7 +956,6 @@ impl Owner {
         let power = status.inputs.motor_mv >= POWER_OFF_MV;
         match status.safety {
             SafetyState::SwitchStuck => return Some(problem::switch_stuck()),
-            _ if self.must_swap() => return Some(problem::swap_tips(self.tips())),
             _ if !status.inputs.loop_closed => return Some(problem::lid_open()),
             SafetyState::Open => return Some(problem::lid_open()),
             SafetyState::NoPower => return Some(problem::no_power()),
@@ -952,6 +970,9 @@ impl Owner {
         }
         if self.jammed {
             return Some(problem::look_inside());
+        }
+        if let Some((face, odd)) = self.seen_tips.odd {
+            return Some(problem::odd_tip(face, odd));
         }
         if !self.calibration.can_see() {
             return None;
@@ -977,11 +998,6 @@ impl Owner {
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
         let waiting = !self.looked_again && self.memory.may_be_recognized() && self.expected().is_some();
         closed && self.calibration.can_see() && (self.photo_running || waiting)
-    }
-
-    /// Other tips were chosen in the settings, and the machine hasn't been opened and closed since.
-    fn must_swap(&self) -> bool {
-        self.calibration.fitted.is_some_and(|fitted| fitted != self.tips())
     }
 
     fn notice(&self) -> Option<Problem> {
@@ -1072,6 +1088,7 @@ impl Owner {
             motors_on: status.motors_on,
             lights_on: status.lights_on,
             square_known: status.square_known,
+            tips: self.tips(),
             blocked: if self.busy { Some(self.occupied()) } else { self.blocked() },
             notice: self.notice(),
         };
@@ -1167,6 +1184,7 @@ impl Owner {
                 if square_known && self.suspects.is_none() {
                     self.suspects = Some(BTreeSet::new());
                 }
+                self.moved = square_known.then_some([0; 6]);
                 self.mismatch = protocol != PROTOCOL_VERSION;
                 let mut health = lock(&self.shared.health);
                 health.firmware = Some(firmware.as_str().into());
@@ -1250,10 +1268,6 @@ impl Owner {
         } else if closed && !was_closed {
             self.erase_if_due(true);
             self.loading_until = None;
-            if self.must_swap() {
-                self.calibration.fitted = Some(self.tips());
-                self.save_calibration();
-            }
             self.set_lights();
             self.finish_watching();
         }
@@ -1369,6 +1383,7 @@ impl Owner {
 
     /// Forgets how the cube lay, and gets ready to watch the next one go in.
     fn start_watching(&mut self) {
+        self.doubt_tips();
         self.loaded = Seen::Unclear;
         self.opening += 1;
         self.watch = Some(self.reader.watch());
@@ -1376,7 +1391,8 @@ impl Owner {
         self.looked_again = false;
     }
 
-    /// Takes one more photo after the lid was closed, if the ones before leave a doubt.
+    /// Takes one more photo after the lid was closed. Only then all six tips are in view, and the ones before may
+    /// have left a doubt about the cube.
     fn finish_watching(&mut self) {
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
         if !closed || self.photo_running {
@@ -1391,7 +1407,7 @@ impl Owner {
     }
 
     /// Looks at the side caps, without holding up anything else. False if that isn't possible now.
-    fn take_photo(&mut self) -> bool {
+    pub fn take_photo(&mut self) -> bool {
         // The user is dragging corners, or a job needs the cameras for itself.
         let dragging = self.session.as_ref().is_some_and(|s| s.step == CalibrationStep::Cameras);
         let free = !self.photo_running && !dragging && !self.cameras_taken && !self.self_test.is_trying();
@@ -1430,6 +1446,9 @@ impl Owner {
                 Ok(frames) => {
                     let reader = reader.clone();
                     let look = move || {
+                        // What the rest of the picture means depends on the tips.
+                        let kinds = reader.kinds(&frames, &calibration);
+                        let calibration = with_tips_of(calibration, &kinds);
                         if known.is_none() {
                             watch.add(&frames, &calibration);
                         }
@@ -1441,12 +1460,21 @@ impl Owner {
                             (e, reader.recognize(&frames, &calibration, &e.way, &e.cube, confidence))
                         });
                         let seen = Ok(known.map_or_else(|| watch.result(), |(seen, _)| seen));
-                        Photo { opening, watch, seen, light, compared, read }
+                        Photo { opening, watch, seen, kinds, light, compared, read }
                     };
                     tokio::task::spawn_blocking(look).await.ok()
                 }
                 Err(e) => {
-                    Some(Photo { opening, watch, seen: Err(e), light: None, compared: None, read: None })
+                    let kinds = [None; 6];
+                    Some(Photo {
+                        opening,
+                        watch,
+                        seen: Err(e),
+                        kinds,
+                        light: None,
+                        compared: None,
+                        read: None,
+                    })
                 }
             };
             // A crash while looking says nothing about the cube.
@@ -1454,6 +1482,7 @@ impl Owner {
                 opening,
                 watch: reader.watch(),
                 seen: Ok(Seen::Unclear),
+                kinds: [None; 6],
                 light: None,
                 compared: None,
                 read: None,
@@ -1483,6 +1512,9 @@ impl Owner {
         }
         self.photo_running = false;
         self.watch = Some(photo.watch);
+        if !self.busy {
+            self.note_kinds(&photo.kinds);
+        }
         match photo.seen {
             Ok(seen) => {
                 self.loaded = seen;

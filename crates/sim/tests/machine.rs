@@ -313,7 +313,11 @@ async fn corner_tips_solve_an_ordinary_cube_once_the_software_knows() {
     mock.machine.act(MockAction::Scenario { id: "corner_tips".into() }).unwrap();
     sleep(Duration::from_secs(5)).await;
     let waiting = mock.world.snapshot();
-    assert_eq!((waiting.tips, waiting.cube), (Tips::Corner, None), "it waits for the setting");
+    assert_eq!(
+        (waiting.tips, waiting.cube),
+        (Tips::Corner, None),
+        "it waits until the software has seen them"
+    );
     mock.tips.send(Tips::Corner).unwrap();
     sleep(Duration::from_secs(1)).await;
     let before = mock.world.snapshot().cube.expect("a cube goes in");
@@ -325,15 +329,11 @@ async fn corner_tips_solve_an_ordinary_cube_once_the_software_knows() {
     let world = mock.world.snapshot();
     assert_eq!((world.cube, world.jams), (Some(before.turned(TURNS)), 0));
 
-    // Whatever is on the motors, a demo starts with the tips that the software believes in.
+    // A demo leaves on the motors what somebody put there.
     mock.play("demo").await;
     sleep(Duration::from_secs(5)).await;
     assert_eq!((mock.finished(), mock.world.snapshot().jams), (2, 0));
-    mock.tips.send(Tips::Claw).unwrap();
-    sleep(Duration::from_secs(1)).await;
-    mock.play("demo").await;
-    sleep(Duration::from_secs(5)).await;
-    assert_eq!((mock.finished(), mock.world.snapshot().tips), (3, Tips::Claw));
+    assert_eq!(mock.world.snapshot().tips, Tips::Corner);
 }
 
 #[tokio::test(start_paused = true)]

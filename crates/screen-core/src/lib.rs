@@ -10,7 +10,6 @@ use twist_screen::{
     Choice, FromScreen, List, Mode, Name, PROTOCOL_VERSION, Pick, Progress, Refused, SILENCE_MS, Step,
     ToScreen, View,
 };
-use twist_types::Tips;
 
 pub mod ffi;
 mod list;
@@ -104,7 +103,6 @@ pub struct Core {
     notice: Option<Refused>,
     /// The page that touches have led to. Others may cover it.
     open: ScreenPage,
-    asked_tips: Tips,
     /// The last touch or run.
     awake: u64,
     /// When a page last came up by itself.
@@ -140,7 +138,6 @@ impl Core {
             request: None,
             notice: None,
             open: ScreenPage::Home,
-            asked_tips: Tips::Claw,
             awake: 0,
             moved: None,
             updates: Updates::new(),
@@ -252,17 +249,8 @@ impl Core {
                     self.choose(now, Choice::Pattern(Pick { revision, index }));
                 }
             }
-            (P::Speed, A::Speed) => {
-                if self.still_there(List::Speeds, revision, index) {
-                    self.ask(now, &FromScreen::SetSpeed(Pick { revision, index }));
-                }
-            }
-            (P::Speed, A::FitClaw) => self.ask_tips(Tips::Claw),
-            (P::Speed, A::FitCorner) => self.ask_tips(Tips::Corner),
-            (P::Tips, A::Back) => self.open = P::Speed,
-            (P::Tips, A::ConfirmTips) => {
-                self.ask(now, &FromScreen::SetTips(self.asked_tips));
-                self.open = P::Speed;
+            (P::Speed, A::Speed) if self.still_there(List::Speeds, revision, index) => {
+                self.ask(now, &FromScreen::SetSpeed(Pick { revision, index }));
             }
             _ => {}
         }
@@ -292,7 +280,6 @@ impl Core {
         look.page = self.page(now);
         look.dimmed = self.dimmed(now);
         look.asking = self.request.as_ref().is_some_and(|r| now.saturating_sub(r.at) >= ASKING_MS);
-        look.asked_tips = self.asked_tips.into();
         look.patterns = self.patterns.state();
         look.speeds = self.speeds.state();
         if let Some(percent) = self.updates.progress(now) {
@@ -476,13 +463,6 @@ impl Core {
         }
         self.notice = Some(note("The list has just changed.", "Pick again."));
         false
-    }
-
-    fn ask_tips(&mut self, tips: Tips) {
-        if self.request.is_none() && self.seen.as_ref().is_some_and(|s| s.view.tips != tips) {
-            self.asked_tips = tips;
-            self.open = ScreenPage::Tips;
-        }
     }
 
     fn choose(&mut self, now: u64, choice: Choice) {

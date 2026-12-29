@@ -69,6 +69,8 @@ api! {
         pub motors_on: bool,
         pub lights_on: bool,
         pub square_known: bool,
+        /// The tips on the motors, as the pictures last showed them.
+        pub tips: Tips,
         /// Why no run can start now. `None` when one can.
         pub blocked: Option<Problem>,
         /// Something the user should know that doesn't stop a run.

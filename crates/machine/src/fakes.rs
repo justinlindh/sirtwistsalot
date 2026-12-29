@@ -93,6 +93,8 @@ pub struct Truth {
     pub lit: bool,
     /// The lights, each time a picture was taken or a step was done.
     pub light_log: Vec<bool>,
+    /// What is on the motors, in `Face::MOTORS` order. `None` where the pictures can't tell.
+    pub tips: [Option<Tips>; 6],
     /// The cameras can measure how the faces stand.
     pub shows_faces: bool,
     /// Stickers that can't be made out, for the coming readings.
@@ -195,6 +197,7 @@ impl Default for Rig {
             loading: Seen::Empty,
             lit: false,
             light_log: Vec::new(),
+            tips: [Some(Tips::Claw); 6],
             shows_faces: true,
             unclear: VecDeque::new(),
             troubles: VecDeque::new(),
@@ -243,8 +246,11 @@ impl Rig {
         Arc::new(move || *now.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// The machine's software, on top of this rig.
+    /// The machine's software, on top of this rig, with the tips on the motors that it believes in.
     pub fn machine(&self, store: Arc<dyn Store>) -> Machine {
+        if let Ok(Saved { calibration: Some(data), .. }) = store.load() {
+            self.truth().tips = [Some(data.fitted()); 6];
+        }
         let parts = Parts {
             link: Arc::new(self.clone()),
             cameras: Arc::new(self.clone()),
@@ -451,7 +457,12 @@ impl Rig {
                 reset: ResetReason::PowerUp,
                 square_known: true,
             }),
-            ToPico::Configure(config) => self.truth().config = Some(config),
+            ToPico::Configure(config) => {
+                let mut t = self.truth();
+                // Other tips have their square elsewhere.
+                t.status.square_known &= t.config.as_ref().is_none_or(|old| old.tips == config.tips);
+                t.config = Some(config);
+            }
             ToPico::LoadRun { run, speed, steps } => {
                 self.truth().loaded = Some((run, steps.to_vec(), speed));
             }
@@ -552,8 +563,9 @@ const NUDGE: f32 = 2.25;
 
 const TIPS: usize = 4;
 const FACES: usize = TIPS + 12;
-const STICKERS: usize = FACES + 12;
-const CODED: usize = 84;
+const KINDS: usize = FACES + 12;
+const STICKERS: usize = KINDS + 6;
+const CODED: usize = 90;
 const UNKNOWN: i16 = i16::MAX;
 
 fn picture(bytes: &[u8]) -> Picture {
@@ -604,6 +616,13 @@ impl CameraSource for Rig {
                 let tip = if shaft.tip.abs() < 29.0 { code(shaft.tip) } else { UNKNOWN.to_le_bytes() };
                 bytes[TIPS + 2 * i..][..2].copy_from_slice(&tip);
                 bytes[FACES + 2 * i..][..2].copy_from_slice(&face);
+            }
+            for (b, tips) in bytes[KINDS..].iter_mut().zip(t.tips) {
+                *b = match tips {
+                    None => 0,
+                    Some(Tips::Claw) => 1,
+                    Some(Tips::Corner) => 2,
+                };
             }
             if let Some(cube) = t.cube {
                 for (b, side) in bytes[STICKERS..STICKERS + 54].iter_mut().zip(cube.0) {
@@ -715,6 +734,14 @@ impl Reader for FakeReader {
     fn glow(&self, frames: &ReadingFrames) -> [Glow; 2] {
         let share = if frames.top.long.rgb[0] == 1 { 0.4 } else { 0.0 };
         [Glow { level: share, contrast: share }; 2]
+    }
+
+    fn kinds(&self, frames: &ReadingFrames, _: &Calibration) -> [Option<Tips>; 6] {
+        std::array::from_fn(|i| match frames.top.long.rgb[KINDS + i] {
+            1 => Some(Tips::Claw),
+            2 => Some(Tips::Corner),
+            _ => None,
+        })
     }
 
     fn brightest(&self, _: &ReadingFrames, _: &Calibration) -> f32 {
@@ -846,7 +873,7 @@ pub struct Memory {
 impl MemoryStore {
     /// As after all six guided steps with the fitted tips, which have proven themselves.
     fn set_up(tips: Tips, profile: &str) -> Self {
-        let mut data = CalibrationData::default();
+        let mut data = CalibrationData { tips: Some(tips), ..CalibrationData::default() };
         for step in STEPS {
             data.finish(step, tips, 1, "Done.".into());
         }
@@ -856,7 +883,6 @@ impl MemoryStore {
         data.set_mut(tips).slack = Some(Slack { overshoot_deg: 0.0, return_deg: 0.0 });
         let mut settings = crate::settings::defaults();
         settings.values.insert("motion.profile".into(), profile.into());
-        settings.values.insert("tips".into(), if tips == Tips::Claw { "claw" } else { "corner" }.into());
         let store = MemoryStore::default();
         {
             let mut memory = store.memory();

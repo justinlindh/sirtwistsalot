@@ -8,12 +8,17 @@ use twist_api::{Action, Outcome, Profile, SettingKind, Settings, Tips};
 use twist_cube::Cube;
 use twist_machine::calibration::{CalibrationData, STEPS};
 use twist_machine::fakes::MemoryStore;
-use twist_machine::settings::{built_in_profiles, changed, defaults, edit, repair, schema};
-use twist_protocol::ToPico;
+use twist_machine::settings::{
+    built_in_profiles, change_tips, changed, defaults, edit, named_tips, repair, schema,
+};
 
-/// Every step done with either set of tips.
+/// Every step done with either set of tips, and claws on the motors.
 fn set_up() -> CalibrationData {
-    let mut data = CalibrationData::default();
+    fitted(Tips::Claw)
+}
+
+fn fitted(tips: Tips) -> CalibrationData {
+    let mut data = CalibrationData { tips: Some(tips), ..CalibrationData::default() };
     for step in STEPS {
         for tips in [Tips::Claw, Tips::Corner] {
             data.finish(step, tips, 1, String::new());
@@ -51,7 +56,6 @@ fn every_setting_of_the_spec_is_there_with_its_default() {
     let s = defaults();
     let expected = [
         ("load_orientation", json!("white_green")),
-        ("tips", json!("claw")),
         ("motion.profile", json!("First run")),
         ("motion.pair_opposite", json!(false)),
         ("motion.microsteps", json!("8")),
@@ -73,7 +77,7 @@ fn every_setting_of_the_spec_is_there_with_its_default() {
     let defs = schema(&s.profiles, Tips::Claw);
     assert_eq!(defs.len(), expected.len() + 5);
     assert!(defs.iter().all(|d| !d.help.is_empty() && !d.label.is_empty()));
-    for key in ["tips", "motion.microsteps", "profile.speed", "profile.accel"] {
+    for key in ["motion.microsteps", "profile.speed", "profile.accel"] {
         assert!(defs.iter().find(|d| d.key == key).unwrap().confirm.is_some(), "{key}");
     }
     let names: Vec<_> = s.profiles.iter().map(|p| p.name.as_str()).collect();
@@ -148,22 +152,21 @@ fn built_in_profiles_are_locked_and_copies_are_not() {
 
 #[test]
 fn limits_follow_the_tips() {
-    let with_tips = |tips: &str, speed| {
-        let mut s = with("tips", json!(tips));
+    let try_speed = |tips, speed| {
+        let mut s = defaults();
         s.profiles.push(fresh("Mine", speed));
-        s
+        edit(&defaults(), s, &fitted(tips)).map_err(|p| p.message)
     };
-    edit(&defaults(), with_tips("claw", 9000.0), &set_up()).unwrap();
-    refused(with_tips("claw", 9001.0));
-    edit(&defaults(), with_tips("corner", 360.0), &set_up()).unwrap();
-    assert!(refused(with_tips("corner", 361.0)).contains("Mine"));
-    refused(with_tips("claw", 44.0));
+    try_speed(Tips::Claw, 9000.0).unwrap();
+    try_speed(Tips::Claw, 9001.0).unwrap_err();
+    try_speed(Tips::Corner, 360.0).unwrap();
+    assert!(try_speed(Tips::Corner, 361.0).unwrap_err().contains("Mine"));
+    try_speed(Tips::Claw, 44.0).unwrap_err();
 
     // A profile made for claws stays when the tips change, but only the limits of the tips count.
-    let claws = edit(&defaults(), with_tips("claw", 5000.0), &set_up()).unwrap();
-    let mut s = claws.clone();
-    s.values.insert("tips".into(), json!("corner"));
-    let corner = edit(&claws, s, &set_up()).unwrap();
+    let claws = try_speed(Tips::Claw, 5000.0).unwrap();
+    let corner = change_tips(&claws, Tips::Corner, &fitted(Tips::Corner));
+    let corner = edit(&corner, corner.clone(), &fitted(Tips::Corner)).unwrap();
     let max = |tips| {
         let defs = schema(&corner.profiles, tips);
         match defs.iter().find(|d| d.key == "profile.speed").unwrap().kind {
@@ -187,19 +190,27 @@ fn each_set_of_tips_has_its_own_speed() {
     assert_eq!(choices(Tips::Claw).len(), 5);
 
     let claws = edit(&defaults(), with("motion.profile", json!("Fast")), &set_up()).unwrap();
-    let mut s = claws.clone();
-    s.values.insert("tips".into(), json!("corner"));
-    let corner = edit(&claws, s, &set_up()).unwrap();
-    assert_eq!(corner.values["motion.profile"], "Corner tips");
+    let mut data = fitted(Tips::Corner);
+    let corner = change_tips(&claws, Tips::Corner, &data);
+    assert_eq!(
+        (&corner.values["motion.profile"], corner.version),
+        (&json!("Corner tips"), claws.version + 1)
+    );
     let mut s = corner.clone();
     s.values.insert("motion.profile".into(), json!("Fast"));
-    assert!(edit(&corner, s, &set_up()).unwrap_err().message.contains("too fast for corner tips"));
+    assert!(edit(&corner, s, &data).unwrap_err().message.contains("too fast for corner tips"));
 
-    let mut data = set_up();
     data.sets.claw.profile = Some("Fast".into());
-    let mut s = corner.clone();
-    s.values.insert("tips".into(), json!("claw"));
-    assert_eq!(edit(&corner, s, &data).unwrap().values["motion.profile"], "Fast");
+    assert_eq!(change_tips(&corner, Tips::Claw, &data).values["motion.profile"], "Fast");
+}
+
+/// Settings that were stored when somebody still had to say which tips are fitted.
+#[test]
+fn tips_named_in_old_settings_are_found_once() {
+    let mut old = with("tips", json!("corner"));
+    assert_eq!(named_tips(&old), Some(Tips::Corner));
+    old = repair(old);
+    assert_eq!((named_tips(&old), old.values.contains_key("tips")), (None, false));
 }
 
 #[test]
@@ -209,7 +220,7 @@ fn stored_settings_from_another_version_are_repaired() {
     old.values.insert("gone.key".into(), json!(1));
     old.values.insert("run.retries".into(), json!(99));
     old.values.insert("run.keep".into(), json!(50));
-    old.values.remove("tips");
+    old.values.remove("vision.gain");
     old.profiles[0].speed = 1.0;
     old.profiles.push(fresh("Mine", 700.0));
     let s = repair(old);
@@ -252,52 +263,11 @@ async fn settings_saved_during_a_run_count_from_the_next_one() {
     b.machine.act(Action::Solve).await.unwrap();
     wait(10).await;
     b.set("button.hold_ms", 900.into()).await.unwrap();
-    assert_eq!(b.set("tips", "corner".into()).await.unwrap_err().code, "busy");
+    assert_eq!(b.set("load_orientation", "red_green".into()).await.unwrap_err().code, "busy");
     assert_ne!(b.rig.truth().config.as_ref().unwrap().hold_ms, 900);
     b.ended().await;
     wait(60).await;
     assert_eq!(b.rig.truth().config.as_ref().unwrap().hold_ms, 900);
-}
-
-#[tokio::test(start_paused = true)]
-async fn swapping_tips_changes_speed_calibration_and_what_to_load() {
-    let mut b = Bench::ready(scrambled("R")).await;
-    b.set("motion.pair_opposite", true.into()).await.unwrap();
-    let saved = b.set("tips", "corner".into()).await.unwrap();
-    assert_eq!(saved.values["motion.profile"], "Corner tips");
-    // The reminder stays until the machine has been opened and closed.
-    let reminder = b.machine.snapshot().machine.blocked.unwrap();
-    assert_eq!(reminder.code, "swap_tips");
-    assert!(reminder.fix.unwrap().contains("corner tips on all six motors and load an ordinary cube"));
-    b.rig.open();
-    wait(60).await;
-    assert_eq!(b.blocked().as_deref(), Some("swap_tips"));
-    b.load(scrambled("R")).await;
-
-    // The new set has to be calibrated, and until then only single turns work.
-    assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "not_calibrated");
-    let run = b.run(turns("R")).await;
-    assert_eq!((run.outcome, run.profile.as_str()), (Outcome::Done, "First run"));
-    let mut data = b.machine.backup().await.unwrap();
-    data.calibration.finish(twist_api::CalibrationStep::Square, Tips::Corner, 1, String::new());
-    b.machine.restore(data).await.unwrap();
-    b.rig.truth().commands.clear();
-    assert_eq!(b.run(Action::Solve).await.profile, "Corner tips");
-    let turned = |b: &Bench| {
-        let commands = b.rig.truth().commands.clone();
-        commands.into_iter().rev().find_map(|c| match c {
-            ToPico::LoadRun { speed, .. } => Some(speed),
-            _ => None,
-        })
-    };
-    let speed = turned(&b).unwrap();
-    assert_eq!((speed.speed, speed.overshoot_deg, speed.return_deg), (200.0, 8.0, 13.0));
-
-    // Going back needs no calibration, and brings back the speed.
-    b.set("tips", "claw".into()).await.unwrap();
-    b.load(scrambled("R")).await;
-    assert_eq!(b.run(Action::Solve).await.profile, "Careful");
-    assert_eq!(turned(&b).unwrap().speed, 720.0);
 }
 
 #[tokio::test(start_paused = true)]

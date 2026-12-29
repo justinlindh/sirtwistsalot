@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-const PROTOCOL = 3;
+const PROTOCOL = 4;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -124,7 +124,7 @@ export class Desk {
       this.greet();
     } else {
       this.asked.push(message);
-      const wants = ['Choose', 'SetTips', 'SetSpeed'].some((k) => k in Object(message));
+      const wants = ['Choose', 'SetSpeed'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }

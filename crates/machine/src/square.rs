@@ -100,6 +100,7 @@ impl Owner {
     /// tip to where its motor holds it.
     pub async fn jog(&mut self, face: Face, microsteps: i32) -> Result<(), Halt> {
         self.jogged = None;
+        let moved = self.moved.take();
         self.reading_fresh = false;
         self.corrected = None;
         self.send(ToPico::Jog { face, microsteps }).await?;
@@ -115,12 +116,19 @@ impl Owner {
             self.pump().await?;
         }
         self.suspects = before;
+        self.moved = moved;
+        if let Some(moved) = &mut self.moved {
+            moved[face.motor()] += microsteps;
+        }
         Ok(())
     }
 
     pub async fn angles_in(&mut self, frames: &Arc<ReadingFrames>) -> Result<Angles, Halt> {
         let (reader, frames, calibration) = (self.reader.clone(), frames.clone(), self.vision());
-        self.think(move || reader.angles(&frames, &calibration)).await
+        let look = move || (reader.angles(&frames, &calibration), reader.kinds(&frames, &calibration));
+        let (angles, kinds) = self.think(look).await?;
+        self.check_tips(kinds).await?;
+        Ok(angles)
     }
 
     /// Takes new pictures if only some faces could be measured, since the next ones often show the rest.
@@ -258,6 +266,12 @@ impl Owner {
     /// takes a few seconds for each face in doubt, so the page says what is going on. Afterwards the motors
     /// hold every tip where a run would, so that the next look shows if that's square.
     pub async fn find_square(&mut self) -> Result<(), Halt> {
+        if self.calibration.fresh_tips {
+            self.note(LogLevel::Info, "Finding square for the tips that were put on.");
+            if self.square_fresh_tips().await? {
+                return Ok(());
+            }
+        }
         let all = self.suspects.is_none();
         self.note(
             LogLevel::Info,
@@ -349,6 +363,7 @@ impl Owner {
     pub async fn confirm_square(&mut self) -> Result<(), Halt> {
         self.send(ToPico::ConfirmSquare).await?;
         self.suspects = Some(BTreeSet::new());
+        self.note_square();
         Ok(())
     }
 

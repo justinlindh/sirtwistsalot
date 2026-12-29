@@ -482,21 +482,20 @@ async fn tips_and_speed_go_through_the_same_checks_as_on_the_web_page() {
     let run = b.solve(async {
         s.mode(Mode::Turning).await;
         let careful = Pick { revision, index: index("Careful") };
-        for change in [FromScreen::SetSpeed(careful), FromScreen::SetTips(Tips::Corner)] {
-            assert_eq!(s.ask(change).await.unwrap().message, "The machine is already busy.");
-        }
+        let change = FromScreen::SetSpeed(careful);
+        assert_eq!(s.ask(change).await.unwrap().message, "The machine is already busy.");
         b.machine.stop().await;
     });
     assert_eq!((run.await.outcome, profile(&b)), (Outcome::Stopped, "Fast".into()));
 
     s.mode(Mode::Failed).await;
-    s.send(FromScreen::SetTips(Tips::Corner)).await;
+    b.rig.open();
+    b.rig.truth().tips = [Some(Tips::Corner); 6];
     // Other tips have other speeds, and the old list no longer counts.
     let (newer, corner) = s.list(List::Speeds).await;
     assert!(newer != revision && !corner.contains(&"Fast".into()), "{corner:?}");
     assert!(s.ask(FromScreen::SetSpeed(fast)).await.is_some());
-    let view = s.mode(Mode::Blocked).await;
-    assert_eq!((view.title.as_str(), view.tips), ("Swap the tips", Tips::Corner));
+    assert_eq!(s.view(|_| true).await.tips, Tips::Corner);
 }
 
 #[tokio::test(start_paused = true)]
@@ -632,7 +631,6 @@ async fn a_flood_neither_slows_a_run_nor_fills_the_log() {
         let some = [
             // From a list that is long gone.
             FromScreen::Choose(Choice::Pattern(Pick { revision: 9, index: 1 })),
-            FromScreen::SetTips(Tips::Corner),
             FromScreen::SetSpeed(Pick { revision: 0, index: 1 }),
             FromScreen::Heartbeat,
             FromScreen::Update { next: Ok(5) },

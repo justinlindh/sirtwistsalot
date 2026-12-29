@@ -288,14 +288,14 @@ describe('unsaved settings', () => {
   const saved = fresh().settings;
   const edited = () => {
     const draft = structuredClone(saved);
-    draft.values['tips'] = 'corner';
+    draft.values['motion.pair_opposite'] = true;
     draft.values['solver.budget_ms'] = 200;
     return draft;
   };
   it('are found, checked and confirmed', () => {
     expect(changes(saved, structuredClone(saved))).toEqual([]);
-    expect(changes(saved, edited()).sort()).toEqual(['solver.budget_ms', 'tips']);
-    expect(toConfirm(SCHEMA, changes(saved, edited())).map((c) => c.label)).toEqual(['Tips']);
+    expect(changes(saved, edited()).sort()).toEqual(['motion.pair_opposite', 'solver.budget_ms']);
+    expect(toConfirm(SCHEMA, changes(saved, edited())).map((c) => c.label)).toEqual(['Turn opposite faces together']);
     const budget = SCHEMA.find((d) => d.key === 'solver.budget_ms')!;
     expect([invalid(budget, 80), invalid(budget, null), invalid(budget, 9)]).toEqual([
       null, 'Enter a number.', 'Must be from 10 to 5,000.',
@@ -307,13 +307,13 @@ describe('unsaved settings', () => {
     theirs.values['run.retries'] = 4;
     const merged = rebase(saved, edited(), theirs);
     expect(merged.version).toBe(theirs.version);
-    expect([merged.values['run.retries'], merged.values['tips']]).toEqual([4, 'corner']);
+    expect([merged.values['run.retries'], merged.values['motion.pair_opposite']]).toEqual([4, true]);
   });
   it('leave out profiles that the fitted tips cannot use, but never the one in use', () => {
     expect(unusable([], saved)).toEqual([]);
-    expect(unusable(schema(saved), saved)).toEqual([CORNER]);
-    const corner = { ...saved, values: { ...saved.values, tips: 'corner', 'motion.profile': 'Fast' } };
-    expect(unusable(schema(corner), corner)).toEqual(['Careful', 'Full']);
+    expect(unusable(schema(saved, 'claw'), saved)).toEqual([CORNER]);
+    const corner = { ...saved, values: { ...saved.values, 'motion.profile': 'Fast' } };
+    expect(unusable(schema(corner, 'corner'), corner)).toEqual(['Careful', 'Full']);
   });
   it('get free profile names', () => {
     const p = saved.profiles[0]!;

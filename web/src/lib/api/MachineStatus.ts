@@ -3,8 +3,13 @@ import type { Inputs } from "./Inputs";
 import type { Problem } from "./Problem";
 import type { Ring } from "./Ring";
 import type { SafetyState } from "./SafetyState";
+import type { Tips } from "./Tips";
 
 export type MachineStatus = { link_up: boolean, top_camera_up: boolean, lower_camera_up: boolean, inputs: Inputs, safety: SafetyState, ring: Ring, motors_on: boolean, lights_on: boolean, square_known: boolean, 
+/**
+ * The tips on the motors, as the pictures last showed them.
+ */
+tips: Tips, 
 /**
  * Why no run can start now. `None` when one can.
  */

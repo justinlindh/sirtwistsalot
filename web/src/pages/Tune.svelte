@@ -7,7 +7,7 @@
   import type { State } from '../lib/api/State';
   import { client } from '../lib/client.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { TIPS, tipsOf, when } from '../lib/state/describe.ts';
+  import { when } from '../lib/state/describe.ts';
   import { changes, freeName, invalid, rebase, toConfirm, unusable } from '../lib/state/draft.ts';
   import SpeedGraph from '../lib/ui/SpeedGraph.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
@@ -25,13 +25,7 @@
   let saved = $state(false);
 
   const changed = $derived(changes(base, draft));
-  const newTips = $derived(changed.includes('tips') ? TIPS[tipsOf(draft)] : null);
-  const confirms = $derived([
-    ...(newTips
-      ? [{ label: `Fit the ${newTips.name.toLowerCase()} as well`, reason: `This only tells the program. Swap the real tips on all six motors before the next run. ${newTips.name} are ${newTips.use}.` }]
-      : []),
-    ...toConfirm(defs, changed),
-  ]);
+  const confirms = $derived(toConfirm(defs, changed));
   const profile = $derived(draft.profiles.find((p) => p.name === draft.values['motion.profile']));
   const hidden = $derived(unusable(defs, base));
   const profileDefs = $derived(defs.filter((d) => d.key.startsWith('profile.')));
@@ -76,17 +70,10 @@
   $effect(() => {
     const now = machine.settings;
     if (now.version === base.version) return;
-    remind(base, now);
     draft = structuredClone(rebase(base, $state.snapshot(draft), now));
     base = now;
     void load();
   });
-
-  // Stays until it's dismissed, since the machine can't see which tips are on the motors.
-  let swap = $state(false);
-  function remind(before: Settings, after: Settings) {
-    if (tipsOf(before) !== tipsOf(after)) swap = true;
-  }
 
   async function save(): Promise<boolean> {
     if (wrong || saving) return false;
@@ -97,7 +84,6 @@
     saving = true;
     const ok = await app.act(async () => {
       const now = await client.saveSettings($state.snapshot(draft) as Settings);
-      remind(base, now);
       base = now;
       draft = structuredClone(now);
     });
@@ -141,14 +127,6 @@
 
 <div class="page">
   <h1>Tune</h1>
-  {#if swap && machine.mock?.tips !== tipsOf(base)}
-    <Trouble
-      tone="note"
-      problem={{ code: 'swap_tips', message: `The program now expects ${TIPS[tipsOf(base)].name.toLowerCase()}, ${TIPS[tipsOf(base)].use}.`, fix: 'Fit them to all six motors before the next run.' }}
-      ondismiss={() => (swap = false)}
-    />
-  {/if}
-
   <section class="motion" aria-labelledby="profiles">
     <div class="stack">
       <h2 id="profiles">Speed profile</h2>

@@ -491,13 +491,12 @@ static lv_obj_t *speed_make(void) {
     lv_obj_t *root = sub_page("Speed and tips");
     int32_t y = 108, w = 300, tips_x = BODY_X + w + GAP, tips_w = BODY_W - w - GAP;
     label(root, BODY_X, BODY_Y, 0, TEXT_24, MUTED, "Speed");
-    label(root, tips_x, BODY_Y, 0, TEXT_24, MUTED, "Fitted tips");
+    label(root, tips_x, BODY_Y, 0, TEXT_24, MUTED, "On the motors");
     choices_make(&speed.speeds, root, BODY_X, y, w);
-    int32_t h = (UI_HEIGHT - MARGIN - y - GAP) / 2;
+    /* The machine sees which tips it has, so there is nothing to choose. */
     for (int i = 0; i < 2; i++) {
-        ScreenAct act = i ? SCREEN_ACT_FIT_CORNER : SCREEN_ACT_FIT_CLAW;
-        speed.tips[i] = button(root, tips_x, y + i * (h + GAP), tips_w, h, PLAIN, act);
-        tip_picture(speed.tips[i], 13, (h - 142) / 2, i);
+        speed.tips[i] = box(root, tips_x, y, tips_w, 180);
+        tip_picture(speed.tips[i], 13, 19, i);
         lv_obj_t *words = column(speed.tips[i], 125, 28, tips_w - 144, 6);
         label(words, 0, 0, tips_w - 144, TEXT_30, INK, TIP_NAMES[i]);
         label(words, 0, 0, tips_w - 144, TEXT_24, MUTED, TIP_USES[i]);
@@ -509,47 +508,8 @@ static void speed_fill(const ScreenLook *look, bool lit) {
     (void)lit;
     choices_fill(&speed.speeds, look->speeds, look->speed, !look->asking);
     for (int i = 0; i < 2; i++) {
-        bool fitted = (look->tips == SCREEN_TIPS_CORNER) == i;
-        set_marked(speed.tips[i], fitted);
-        set_enabled(speed.tips[i], !look->asking);
+        set_shown(speed.tips[i], (look->tips == SCREEN_TIPS_CORNER) == i);
     }
-}
-
-/* Other tips? */
-
-static struct {
-    lv_obj_t *cards[2], *state[2], *confirm;
-} tips;
-
-static lv_obj_t *tips_make(void) {
-    lv_obj_t *root = sub_page("Change tips");
-    int32_t w = (BODY_W - GAP) / 2, h = 186;
-    for (int i = 0; i < 2; i++) {
-        tips.cards[i] = box(root, BODY_X + i * (w + GAP), BODY_Y, w, h);
-        lv_obj_set_style_radius(tips.cards[i], 12, 0);
-        tip_picture(tips.cards[i], 13, (h - 142) / 2, i);
-        lv_obj_t *words = column(tips.cards[i], 125, 18, w - 144, 6);
-        tips.state[i] = label(words, 0, 0, w - 144, TEXT_24, MUTED, "");
-        label(words, 0, 0, w - 144, TEXT_30, INK, TIP_NAMES[i]);
-        label(words, 0, 0, w - 144, TEXT_24, MUTED, TIP_USES[i]);
-    }
-    label(root, BODY_X, BODY_Y + h + 16, BODY_W, TEXT_26, INK,
-          "Swap them on all six motors first. The wrong tips can break the cube.");
-    int32_t y = UI_HEIGHT - MARGIN - TOUCH;
-    tips.confirm = text_button(root, BODY_X, y, 400, TOUCH, MAIN, SCREEN_ACT_CONFIRM_TIPS, WIDE_30, "");
-    text_button(root, BODY_X + 400 + GAP, y, BODY_W - 400 - GAP, TOUCH, PLAIN, SCREEN_ACT_BACK, TEXT_30, "Cancel");
-    return root;
-}
-
-static void tips_fill(const ScreenLook *look, bool lit) {
-    (void)lit;
-    for (int i = 0; i < 2; i++) {
-        bool new = (look->asked_tips == SCREEN_TIPS_CORNER) == i;
-        set_marked(tips.cards[i], new);
-        set_text(tips.state[i], new ? "Put on" : "Take off");
-    }
-    set_text(lv_obj_get_child(tips.confirm, 0),
-             look->asked_tips == SCREEN_TIPS_CORNER ? "Corner tips are on" : "Claw tips are on");
 }
 
 /* Times */
@@ -668,7 +628,6 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_MORE] = {more_make, more_fill, NULL},
     [SCREEN_PAGE_PATTERNS] = {patterns_make, patterns_fill, NULL},
     [SCREEN_PAGE_SPEED] = {speed_make, speed_fill, NULL},
-    [SCREEN_PAGE_TIPS] = {tips_make, tips_fill, NULL},
     [SCREEN_PAGE_TIMES] = {times_make, times_fill, NULL},
     [SCREEN_PAGE_CONNECT] = {connect_make, connect_fill, NULL},
 };

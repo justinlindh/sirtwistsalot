@@ -132,7 +132,7 @@ pub fn matching_cube(tips: Tips) -> &'static str {
     }
 }
 
-fn tips_name(tips: Tips) -> &'static str {
+pub fn tips_name(tips: Tips) -> &'static str {
     match tips {
         Tips::Claw => "claw",
         Tips::Corner => "corner",
@@ -156,12 +156,26 @@ pub fn same_caps(up: &str, front: &str) -> Problem {
     )
 }
 
-pub fn swap_tips(tips: Tips) -> Problem {
-    let name = tips_name(tips);
+/// One motor has a tip of this kind, and the others don't.
+pub fn odd_tip(face: Face, odd: Tips) -> Problem {
+    let others = match odd {
+        Tips::Claw => Tips::Corner,
+        Tips::Corner => Tips::Claw,
+    };
+    let (odd, others) = (tips_name(odd), tips_name(others));
     problem(
-        "swap_tips",
-        format!("You chose {name} tips. The machine hasn't been opened and closed since."),
-        format!("Put {name} tips on all six motors and load {}. Then close the lid.", matching_cube(tips)),
+        "odd_tip",
+        format!("The {} side has a {odd} tip, and the others have {others} tips.", side(face)),
+        format!("Open the machine and put a {others} tip there."),
+    )
+}
+
+/// The pictures of one run showed both kinds in turn.
+pub fn tips_unclear() -> Problem {
+    problem(
+        "tips_unclear",
+        "The cameras can't make out which tips are on the motors.",
+        "Check that nothing is in the way of the cameras, then press Start again.",
     )
 }
 
@@ -321,8 +335,7 @@ pub fn wrong_result(attempts: u32) -> Problem {
 
 pub fn finding_square(all: bool) -> Problem {
     if all {
-        let message =
-            "The machine is finding square for all six motors, as after a swap of tips or a power cut.";
+        let message = "The machine is finding square for all six motors, as after a power cut.";
         problem("finding_square", message, "This takes about half a minute. Nothing is wrong.")
     } else {
         let message = "The machine is finding square again.";
