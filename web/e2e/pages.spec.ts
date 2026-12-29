@@ -300,7 +300,7 @@ test('asks before shutting down', async ({ page, standIn }) => {
 test('every page fits its width and passes the accessibility checks', async ({ page, standIn }) => {
   standIn.machine.read();
   await page.getByRole('button', { name: 'MOCK' }).click();
-  for (const name of ['Machine', 'Times', 'Practice', 'Cameras', 'Cube', 'Tune', 'Calibrate', 'History', 'System']) {
+  for (const name of ['Machine', 'Times', 'Practice', 'Cameras', 'Cube', 'Tune', 'Calibrate', 'History', 'Famous solves', 'System']) {
     await open(page, name);
     await expect(page.getByRole('heading', { level: 1 })).toBeAttached();
     await page.waitForTimeout(300);

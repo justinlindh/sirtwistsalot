@@ -22,6 +22,7 @@ workspace = true
 [dependencies]
 twist-api.workspace = true
 twist-cube.workspace = true
+twist-famous.workspace = true
 twist-machine.workspace = true
 twist-mats.workspace = true
 twist-practice.workspace = true
@@ -42,6 +43,8 @@ futures-util.workspace = true
 heapless.workspace = true
 jpeg-decoder.workspace = true
 jpeg-encoder.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["rustls"] }
 rusqlite.workspace = true
 rust-embed.workspace = true
 rustix.workspace = true
@@ -54,10 +57,8 @@ tracing-subscriber.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
-rand.workspace = true
 twist-screen-core.workspace = true
 twist-machine = { workspace = true, features = ["fakes"] }
-reqwest.workspace = true
 rustix = { workspace = true, features = ["pty"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

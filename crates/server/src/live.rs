@@ -53,6 +53,7 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
     mats.mark_unchanged();
     // Before the state, so that nothing falls in between. Hearing something twice does no harm.
     let (_, mut cubes) = app.cubes.subscribe();
+    let mut famous = app.famous.changed();
     let (now, mut events) = app.machine.subscribe();
     if !send(&mut socket, &Event::State(app.state_of(now))).await {
         return;
@@ -87,6 +88,7 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
             },
             state = mock_changed => Event::Mock(state),
             Ok(()) = times.changed() => Event::TimesChanged,
+            Ok(()) = famous.changed() => Event::FamousChanged,
             line = logs.recv() => match line {
                 Ok(line) => Event::Log(line),
                 Err(_) => continue,

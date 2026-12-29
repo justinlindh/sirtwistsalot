@@ -155,6 +155,17 @@ in_box curl --silent http://localhost/api/system | grep '"screen":null'
 said=$(in_box journalctl --unit sirtwist --no-pager "_PID=$(process)" | grep -c 'No touchscreen: /dev/ttyAMA4')
 test "$said" = 1
 
+step "Looking for famous solves can be switched off, and needs no line in the file"
+updates() { in_box sh -c "tr '\\0' ' ' < /proc/$(process)/cmdline" | grep -q -- "--famous-updates $1 "; }
+updates auto
+in_box sed -i 's/^FAMOUS_UPDATES=.*/FAMOUS_UPDATES=off/' /etc/sirtwist.conf
+in_box systemctl restart sirtwist
+updates off
+in_box sed -i '/^FAMOUS_UPDATES=/d' /etc/sirtwist.conf
+in_box systemctl restart sirtwist
+updates auto
+test "$(api http://localhost/api/famous)" = 200
+
 step "Remove, then purge"
 in_box apt-get remove --yes sirtwist > /dev/null
 no in_box test -e /usr/bin/sirtwist

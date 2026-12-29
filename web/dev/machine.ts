@@ -117,6 +117,8 @@ export interface Options {
   history?: number;
   /** Solves by hand to begin with. */
   times?: number;
+  /** Famous solves to begin with, all of them made up. */
+  famous?: number;
   /** Begins open and empty, with nothing calibrated. */
   fresh?: boolean;
   profile?: string;

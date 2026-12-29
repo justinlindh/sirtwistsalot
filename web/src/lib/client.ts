@@ -3,6 +3,8 @@ import type { Action } from './api/Action';
 import type { CalibrationInput } from './api/CalibrationInput';
 import type { CalibrationStep } from './api/CalibrationStep';
 import type { CameraId } from './api/CameraId';
+import type { FamousSolve } from './api/FamousSolve';
+import type { Library } from './api/Library';
 import type { LogLine } from './api/LogLine';
 import type { MockAction } from './api/MockAction';
 import type { MockScenario } from './api/MockScenario';
@@ -17,6 +19,7 @@ import type { RunPage } from './api/RunPage';
 import type { SettingDef } from './api/SettingDef';
 import type { Settings } from './api/Settings';
 import type { SettingsVersion } from './api/SettingsVersion';
+import type { SolveCheck } from './api/SolveCheck';
 import type { State } from './api/State';
 import type { Statistics } from './api/Statistics';
 import type { StickerCorrection } from './api/StickerCorrection';
@@ -24,6 +27,16 @@ import type { SystemInfo } from './api/SystemInfo';
 import type { Time } from './api/Time';
 import type { TimesOverview } from './api/TimesOverview';
 import type { TimeSummary } from './api/TimeSummary';
+
+/** A solve as somebody types it in. */
+export interface TypedSolve {
+  player: string;
+  /** `null` while there is no time yet. */
+  ms: number | null;
+  scramble: string;
+  turns: string;
+  turns_by: string;
+}
 
 export class RequestError extends Error {
   readonly problem: Problem;
@@ -139,6 +152,16 @@ export const client = {
     await send('PUT', `/api/sessions/${id}`, { name });
   },
 
+  famous: () => get<Library>('/api/famous'),
+  famousSolve: (id: string) => get<FamousSolve>(`/api/famous/${encodeURIComponent(id)}`),
+  checkSolve: async (solve: TypedSolve) => (await send('POST', '/api/famous/check', solve)).json() as Promise<SolveCheck>,
+  /** Returns its id. */
+  addSolve: async (solve: TypedSolve) => (await send('POST', '/api/famous', solve)).json() as Promise<string>,
+  deleteSolve: async (id: string) => {
+    await send('DELETE', `/api/famous/${encodeURIComponent(id)}`);
+  },
+  restoreSolve: (id: string) => post(`/api/famous/${encodeURIComponent(id)}/restore`),
+
   system: () => get<SystemInfo>('/api/system'),
   systemDo: (what: 'restart' | 'reboot' | 'shutdown' | 'flash') => post(`/api/system/${what}`),
   log: () => get<LogLine[]>('/api/system/log'),
@@ -147,6 +170,8 @@ export const client = {
   },
 
   scenarios: () => get<MockScenario[]>('/api/mock/scenarios'),
+  /** Lets the mock find out that there is a new famous solve. */
+  mockFamous: () => post('/api/mock/famous'),
   mock: (action: MockAction) => post('/api/mock/actions', action),
 };
 

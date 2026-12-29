@@ -24,8 +24,11 @@ use crate::pictures::{Kind, jpeg};
 
 mod averages;
 pub mod cubes;
+pub mod famous;
 pub mod sessions;
 pub mod times;
+
+use famous::OwnSolve;
 
 /// Each entry brings the database from its position to the next version. Only ever add to the end.
 const MIGRATIONS: &[&str] = &[
@@ -120,6 +123,30 @@ const MIGRATIONS: &[&str] = &[
     INSERT INTO last_heard SELECT 'touchscreen', number, ms, id FROM by_hand ORDER BY id DESC LIMIT 1;
     DROP TABLE by_hand;
 ",
+    "
+    -- The newest list of famous solves that was fetched, as it came.
+    CREATE TABLE famous_list (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        body TEXT NOT NULL,
+        sum INTEGER NOT NULL,
+        etag TEXT
+    ) STRICT;
+    -- When each famous solve was first here, or 0 if it was from the beginning.
+    CREATE TABLE famous_seen (
+        solve TEXT PRIMARY KEY,
+        at INTEGER NOT NULL,
+        with_turns INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE own_solves (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    -- For the best solve with a smart cube.
+    CREATE INDEX times_with_turns ON times (ms)
+        WHERE deleted = 0 AND practiced IS NULL AND penalty IS NULL AND scramble IS NOT NULL AND turns <> '[]';
+",
 ];
 
 /// Tells an entry that was damaged on the memory card from a whole one.
@@ -207,6 +234,9 @@ pub struct BackupFile {
     pub machine: String,
     #[serde(flatten)]
     pub backup: Backup,
+    /// Solves that somebody added to the library here. The copy next to the database has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_solves: Vec<OwnSolve>,
 }
 
 /// Writes a file so that a power cut leaves the old or the new one, but never a part of it. It's
@@ -423,7 +453,7 @@ impl SqliteStore {
             // What was made up for something lost must not take the place of a real copy.
             let (None, Some(calibration)) = (self.lost()?, saved.calibration) else { return Ok(()) };
             let backup = Backup { settings: saved.settings.unwrap_or_else(settings::defaults), calibration };
-            let file = BackupFile { machine: self.mode.clone(), backup };
+            let file = BackupFile { machine: self.mode.clone(), backup, own_solves: Vec::new() };
             let text = serde_json::to_string_pretty(&file)?;
             replace(&self.folder, COPY, format!("{}\n{text}", checksum(&text)).as_bytes())?;
             Ok(sync(&self.folder)?)

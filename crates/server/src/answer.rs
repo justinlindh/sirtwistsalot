@@ -54,9 +54,8 @@ fn status(code: &str) -> StatusCode {
         "not_found" => StatusCode::NOT_FOUND,
         "method_not_allowed" => StatusCode::METHOD_NOT_ALLOWED,
         "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
-        "invalid_setting" | "bad_notation" | "bad_cube" | "impossible_cube" | "no_turns" | "too_long" => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        "invalid_setting" | "bad_notation" | "bad_cube" | "impossible_cube" | "no_turns" | "too_long"
+        | "bad_solve" => StatusCode::UNPROCESSABLE_ENTITY,
         "link_down" | "camera_missing" | "camera_timeout" => StatusCode::SERVICE_UNAVAILABLE,
         "storage" | "internal" | "order_failed" => StatusCode::INTERNAL_SERVER_ERROR,
         // Everything else is about the present state of the machine.

@@ -630,6 +630,122 @@ api! {
         Cancel,
     }
 
+    /// Famous solves, and those of the people here.
+    pub struct Library {
+        /// Without scrambles and turns, in no particular order.
+        pub solves: Vec<SolveSummary>,
+        /// How many of them are new since last week.
+        pub new: u32,
+        /// What the World Cube Association asks to be shown with its results.
+        pub notice: String,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum SolveSource {
+        /// The library that everybody has.
+        Famous,
+        /// Somebody typed it in here.
+        Own,
+        /// The best one that a smart cube has seen here.
+        SmartCube,
+    }
+
+    /// The highest that it was, even if it's beaten by now.
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum RecordKind {
+        World,
+        African,
+        Asian,
+        European,
+        NorthAmerican,
+        Oceanian,
+        SouthAmerican,
+        National,
+    }
+
+    #[derive(PartialEq)]
+    pub struct SolveSummary {
+        /// Stays the same for good.
+        pub id: String,
+        pub source: SolveSource,
+        pub player: String,
+        pub ms: u32,
+        /// Only for famous ones, like the next two.
+        pub competition: Option<String>,
+        /// Such as `2018-11-24`.
+        pub date: Option<String>,
+        /// Only if nobody knows the day of the solve. Then these two are the first and the last day of the
+        /// competition.
+        pub until: Option<String>,
+        /// When it was solved with a smart cube, or typed in.
+        #[ts(type = "number | null")]
+        pub at: Option<i64>,
+        pub one_handed: bool,
+        /// Of five solves. There are never turns for it.
+        pub average: bool,
+        pub record: Option<RecordKind>,
+        /// It was the first one under so many seconds.
+        pub first_under: Option<u32>,
+        /// How many there are, as cubers count them. `None` while nobody has given them to the library.
+        pub turns: Option<u32>,
+        pub has_scramble: bool,
+        /// It came, or its turns did, since last week.
+        pub is_new: bool,
+    }
+
+    /// Everything about one of them.
+    #[derive(PartialEq)]
+    pub struct FamousSolve {
+        pub summary: SolveSummary,
+        /// Why it's known, in a line.
+        pub why: Option<String>,
+        /// Such as `Final`.
+        pub round: Option<String>,
+        /// Which of the five in that round.
+        pub attempt: Option<u8>,
+        /// Of an average, in order.
+        pub average_of: Vec<u32>,
+        /// The average that this solve is a part of, if that is what it's known for.
+        pub part_of_average_ms: Option<u32>,
+        /// The page of the competition's results.
+        pub results: Option<String>,
+        /// A page about this solve.
+        pub link: Option<String>,
+        pub scramble: Option<String>,
+        /// The cube after the scramble, the usual way.
+        pub start: Option<String>,
+        /// Empty if there are none. They end in a solved cube.
+        pub turns: Vec<WrittenTurn>,
+        /// Who worked out the turns. Show the name wherever the turns are shown or played.
+        pub turns_by: Option<String>,
+    }
+
+    /// A turn as somebody made it, and what the outer sides do for it.
+    #[derive(PartialEq, Eq)]
+    pub struct WrittenTurn {
+        /// Such as `R2`, `r'`, `M` or `y`.
+        pub name: String,
+        /// Of the cube held the usual way. Two for a middle layer, and none for turning the whole cube.
+        pub turns: Vec<String>,
+        /// How the person holds the cube afterwards.
+        pub hold: Orientation,
+        /// When it was done, measured from the first turn. Only a smart cube knows.
+        pub ms: Option<u32>,
+    }
+
+    /// Whether typed turns solve a typed scramble.
+    #[derive(PartialEq, Eq)]
+    pub struct SolveCheck {
+        pub solved: bool,
+        /// A plain sentence, on what's wrong or missing if it isn't solved.
+        pub message: String,
+        /// For a typing mistake: how many characters come before it, and whether it's in the scramble.
+        pub at: Option<u32>,
+        pub in_scramble: bool,
+    }
+
     pub struct SystemInfo {
         pub version: String,
         pub firmware: Option<String>,
@@ -935,6 +1051,8 @@ api! {
         Log(LogLine),
         /// Something about times or sessions is different. Ask for them again.
         TimesChanged,
+        /// The same for the library of famous solves.
+        FamousChanged,
     }
 }
 
