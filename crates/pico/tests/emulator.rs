@@ -3,6 +3,9 @@
 //! The test is the Pi, the lid, the drivers and an oscilloscope on every pin. In the emulator each instruction
 //! takes one cycle of the clock, which is less than on the real chip.
 
+#[path = "bench/limit.rs"]
+mod limit;
+
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -60,6 +63,7 @@ impl Chip {
     }
 
     fn with(variable: &str) -> Self {
+        limit::minutes(15);
         let command = std::env::var(variable).expect("make pico-emulator sets this");
         let mut words = command.split_whitespace();
         let mut process = Command::new(words.next().unwrap())

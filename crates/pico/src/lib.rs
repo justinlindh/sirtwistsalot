@@ -68,6 +68,8 @@ impl<T: Pins + Serial + Steppers + Flash> Hardware for T {}
 
 /// The controller wants to be called at least this often.
 const ROUND_US: u64 = 500;
+/// An erase from before a restart is over after this long. A flash chip that is busy for longer is broken.
+const FLASH_US: u64 = 1_000_000;
 /// Bytes from the Pi that one round of the loop takes at most. More than can arrive meanwhile.
 const BYTES_A_ROUND: usize = 128;
 /// Messages to the Pi that one round of the loop sends at most.
@@ -91,6 +93,9 @@ impl<H: Hardware> Program<H> {
     /// `last_words` is what the program said before the watchdog restarted it, if anything.
     pub fn new(mut hardware: H, reset: ResetReason, firmware: &str, last_words: Option<&str>) -> Self {
         hardware.motors(false);
+        let until = hardware.now() + FLASH_US;
+        while hardware.is_busy() && hardware.now() < until {}
+        let broken = hardware.is_busy();
         let (journal, saved) = Journal::open(&mut hardware);
         let (now, inputs) = (hardware.now(), read(&mut hardware));
         let mut program = Program {
@@ -107,6 +112,11 @@ impl<H: Hardware> Program<H> {
         if let Some(words) = last_words {
             let text = words.chars().filter(char::is_ascii).take(96).collect();
             program.send(&FromPico::Log { level: LogLevel::Error, text });
+        }
+        if broken {
+            // Without a mark in flash the controller never switches the motors on.
+            let text = String::try_from("The flash chip doesn't answer, so nothing can move.");
+            program.send(&FromPico::Log { level: LogLevel::Error, text: text.unwrap_or_default() });
         }
         program.apply();
         program

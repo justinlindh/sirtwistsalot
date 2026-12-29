@@ -1,5 +1,8 @@
 //! From a movement to the levels of the STEP and DIR pins.
 
+#[path = "bench/limit.rs"]
+mod limit;
+
 use pio::{InstructionOperands as Op, JmpCondition, OutDestination, SetDestination, SideSet};
 use twist_motion::{Drive, Limits, MIN_PERIOD_NS, Movement, PULSE_HIGH_NS, Rate};
 use twist_pico::machine::{HZ, before_rise, program};
@@ -23,6 +26,7 @@ struct StateMachine {
 
 impl StateMachine {
     fn new() -> Self {
+        limit::minutes(3);
         let p = program();
         StateMachine {
             code: p.code.to_vec(),

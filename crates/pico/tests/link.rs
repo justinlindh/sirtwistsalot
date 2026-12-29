@@ -116,3 +116,24 @@ fn the_last_words_before_a_restart_reach_the_pi() {
         matches!(first.message, FromPico::Log { text, .. } if text.starts_with("Panic in somewhere.rs:7"))
     );
 }
+
+#[test]
+fn a_dead_flash_chip_is_told_and_keeps_the_motors_off_without_hanging() {
+    let mut chip = Chip::new(4);
+    chip.dead = true;
+    let inputs = twist_types::Inputs { loop_closed: true, motor_mv: 24_000, ..Default::default() };
+    let reset = twist_protocol::ResetReason::PowerUp;
+    let mut program = twist_pico::Program::new(Hardware::new(inputs, chip), reset, "test", None);
+    for _ in 0..20_000 {
+        program.hardware.pass(100);
+        program.round();
+        assert!(!program.hardware.on);
+    }
+    let mut decoder = frame::Decoder::new();
+    let told = std::mem::take(&mut program.hardware.to_pi);
+    let told: Vec<FromPico> =
+        told.iter().filter_map(|b| decoder.push(*b)).map(|f| f.unwrap().message).collect();
+    let says = |e: &FromPico| matches!(e, FromPico::Log { text, .. } if text.contains("flash chip"));
+    assert!(told.iter().any(says));
+    assert!(told.iter().any(|e| matches!(e, FromPico::Status(s) if !s.square_known)));
+}

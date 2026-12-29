@@ -5,6 +5,7 @@
 #![allow(dead_code)] // Each test program uses a part of it.
 
 mod hardware;
+mod limit;
 
 use std::ops::{Deref, DerefMut};
 
@@ -79,6 +80,7 @@ impl Bench {
     /// Just plugged in, lid open.
     pub fn plugged_in(flash: Option<Saved>) -> Self {
         let inputs = Inputs { loop_closed: false, motor_mv: 0, fault: true, start_pressed: false };
+        limit::minutes(3);
         let mut chip = Chip::new(1);
         if let Some(saved) = flash {
             store(&mut chip, saved);

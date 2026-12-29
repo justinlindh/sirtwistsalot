@@ -94,9 +94,8 @@ fn is_blank(flash: &mut impl Flash, sector: usize, page: usize) -> bool {
 }
 
 impl Journal {
-    /// Finds the newest record. This is the only part that waits, in case the flash is still busy.
+    /// Finds the newest record. The flash shouldn't be busy. If it is, nothing can be found.
     pub fn open(flash: &mut impl Flash) -> (Self, Option<Saved>) {
-        while flash.is_busy() {}
         let mut newest: Option<(u32, Saved, usize)> = None;
         for sector in 0..SECTORS {
             for page in 0..PAGES {
@@ -137,7 +136,8 @@ impl Journal {
     /// Goes on with whatever there is to do, and tells when a save is over and if it worked. `resting` allows
     /// it to erase ahead of time.
     pub fn poll(&mut self, flash: &mut impl Flash, resting: bool) -> Option<bool> {
-        if self.doing != Doing::Nothing && flash.is_busy() {
+        let idle = self.doing == Doing::Nothing && self.waiting.is_none() && self.spare;
+        if idle || flash.is_busy() {
             return None;
         }
         let mut over = None;

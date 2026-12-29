@@ -3,6 +3,8 @@
 #[path = "bench/hardware.rs"]
 #[allow(dead_code)]
 mod hardware;
+#[path = "bench/limit.rs"]
+mod limit;
 
 use hardware::Chip;
 use rand::{Rng, SeedableRng, rngs::StdRng};
@@ -28,6 +30,7 @@ struct Bench {
 
 impl Bench {
     fn new(chip: Chip) -> (Self, Option<Saved>) {
+        limit::minutes(3);
         let mut chip = chip;
         chip.rest();
         let (journal, saved) = Journal::open(&mut chip);

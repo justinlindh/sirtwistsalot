@@ -182,6 +182,8 @@ impl Hardware {
 
 impl Pins for Hardware {
     fn now(&mut self) -> u64 {
+        // Whoever waits for a dead chip needs a clock that goes on.
+        self.now += u64::from(self.flash.dead);
         self.now
     }
 
@@ -308,6 +310,8 @@ pub struct Chip {
     pub changed: bool,
     pub writes: u32,
     pub erased: [u32; SECTORS],
+    /// It never gets anything done.
+    pub dead: bool,
     /// So many of the next writes fail.
     pub broken: u32,
 }
@@ -329,6 +333,7 @@ impl Chip {
             changed: false,
             writes: 0,
             erased: [0; SECTORS],
+            dead: false,
             broken: 0,
         }
     }
@@ -364,6 +369,9 @@ impl Chip {
     }
 
     pub fn read(&mut self, at: usize, out: &mut [u8]) {
+        if self.dead {
+            return out.fill(0xff);
+        }
         assert!(!self.is_busy());
         out.copy_from_slice(&self.cells[at..at + out.len()]);
     }
@@ -397,7 +405,7 @@ impl Chip {
     }
 
     pub fn is_busy(&mut self) -> bool {
-        self.now < self.busy_until
+        self.dead || self.now < self.busy_until
     }
 }
 
