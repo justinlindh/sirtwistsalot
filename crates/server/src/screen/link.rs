@@ -230,7 +230,8 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
 enum News {
     Answer(u16, Result<(), Problem>),
     Statistics(Statistics),
-    Yours(Box<yours::Now>),
+    /// `None` if they couldn't be read.
+    Yours(Option<Box<yours::Now>>),
     Facts(Facts),
     Program(Option<Program>),
 }
@@ -292,6 +293,8 @@ pub struct Link<'a> {
     statistics: Statistics,
     yours: Option<Box<yours::Now>>,
     times: watch::Receiver<u64>,
+    /// They are being read, and whether they have changed since that began.
+    reading_yours: Option<bool>,
     /// When `yours` last went out. `None` if it has changed since.
     yours_at: Option<Instant>,
     facts: Option<Facts>,
@@ -342,6 +345,7 @@ impl<'a> Link<'a> {
             statistics: Statistics::default(),
             yours: None,
             times: store.times_changed(),
+            reading_yours: None,
             yours_at: None,
             facts: None,
             facts_at: None,
@@ -477,6 +481,11 @@ impl<'a> Link<'a> {
     fn send_view(&mut self, now: Instant) {
         self.changed = false;
         let snapshot = self.machine.snapshot();
+        // A run is about to begin, or something short is going on. Only if it lasts is it worth a word.
+        let busy = snapshot.run.is_none() && !is_idle(&snapshot) && snapshot.calibration.active.is_none();
+        if busy && self.view.as_ref().is_some_and(|(_, at)| now < *at + LONGEST_GAP) {
+            return;
+        }
         let missing = self.missing(now, &snapshot);
         let new = View { starting: missing.is_some(), ..self.look(&snapshot) };
         let due = self.view.as_ref().is_none_or(|(old, at)| now >= *at + LONGEST_GAP || is_news(old, &new));
@@ -596,8 +605,17 @@ impl<'a> Link<'a> {
         self.ask_store("statistics", |store| Ok(News::Statistics(store.statistics()?)));
     }
 
-    fn read_yours(&self) {
-        self.ask_store("times by hand", |store| Ok(News::Yours(Box::new(yours::read(store)?))));
+    /// One reading at a time, or an older one could come last and stay.
+    fn read_yours(&mut self) {
+        if self.reading_yours.is_some() {
+            self.reading_yours = Some(true);
+            return;
+        }
+        self.reading_yours = Some(false);
+        self.ask_store("times by hand", |store| {
+            let read = yours::read(store).inspect_err(|e| tracing::warn!("the times couldn't be read: {e}"));
+            Ok(News::Yours(read.ok().map(Box::new)))
+        });
     }
 
     /// The answer comes as news.
@@ -623,7 +641,11 @@ impl<'a> Link<'a> {
                 self.statistics = statistics;
                 self.changed = true;
             }
-            News::Yours(mut yours) => {
+            News::Yours(yours) => {
+                if self.reading_yours.take() == Some(true) {
+                    self.read_yours();
+                }
+                let Some(mut yours) = yours else { return };
                 self.check_sessions(std::mem::take(&mut yours.sessions));
                 self.yours = Some(yours);
                 self.yours_at = None;

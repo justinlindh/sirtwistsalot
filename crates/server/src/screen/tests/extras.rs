@@ -52,7 +52,8 @@ fn cube(m: &Mocked) -> String {
 
 #[tokio::test(start_paused = true)]
 async fn a_race_scrambles_solves_and_scrambles_the_same_way_again() {
-    let m = Mocked::used("R U2 F'").await;
+    // Four turns, which no random scramble of this planner has. One like it would be over at once.
+    let m = Mocked::used("R U2 F' D").await;
     let mut s = m.screen().await;
     let before = m.machine.snapshot().last_run.unwrap().id;
     assert_eq!(s.ask(FromScreen::Choose(Choice::Race)).await, None);
@@ -246,6 +247,19 @@ async fn times_and_sessions_from_elsewhere_reach_the_screen() {
     b.store.rename_session(1, "One-handed, with a name that is far too long for the screen").unwrap();
     s.collect(1000).await;
     assert_eq!(s.sessions[0].1, "One-handed, with a name that...");
+}
+
+#[tokio::test(start_paused = true)]
+async fn however_quickly_times_come_the_screen_ends_up_with_all_of_them() {
+    let b = Bench::ready("R").await;
+    let mut s = b.screen().await;
+    for round in 1..=10 {
+        let store = b.store.clone();
+        let add =
+            move || (0..8).for_each(|n| drop(store.add_time(&NewTime::new(TimeSource::Mat, n, 20_000))));
+        tokio::task::spawn_blocking(add);
+        s.yours(|y| y.solves == round * 8).await;
+    }
 }
 
 #[tokio::test(start_paused = true)]
