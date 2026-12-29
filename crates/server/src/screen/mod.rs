@@ -13,6 +13,7 @@ mod tests;
 mod text;
 mod update;
 mod view;
+mod yours;
 
 use std::path::PathBuf;
 use std::sync::Arc;

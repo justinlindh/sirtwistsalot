@@ -15,7 +15,7 @@ use crate::{Core, Look, ScreenAct, ScreenFlash, ScreenList, SolveRow, words};
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
     use ScreenAct as A;
-    const ALL: [A; 20] = [
+    const ALL: [A; 22] = [
         A::OpenMore,
         A::OpenPatterns,
         A::OpenSpeed,
@@ -36,6 +36,8 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::DeleteLast,
         A::Delete,
         A::Undo,
+        A::OpenSessions,
+        A::Session,
     ];
     let number = number as usize;
     if number < ALL.len() { Some(ALL[number]) } else { None }
@@ -187,6 +189,7 @@ pub unsafe extern "C" fn screen_entry(list: u8, index: u8, name: *mut u8, len: u
     let list = match list {
         l if l == ScreenList::Patterns as u8 => List::Patterns,
         l if l == ScreenList::Speeds as u8 => List::Speeds,
+        l if l == ScreenList::Sessions as u8 => List::Sessions,
         _ => return false,
     };
     if name.is_null() || len == 0 {
@@ -239,7 +242,10 @@ mod tests {
     #[test]
     fn numbers_stand_for_their_own_act_or_for_none() {
         for number in 0..=u8::MAX {
-            assert_eq!(act_of(number).map(|a| a as u8), (number <= ScreenAct::Undo as u8).then_some(number));
+            assert_eq!(
+                act_of(number).map(|a| a as u8),
+                (number <= ScreenAct::Session as u8).then_some(number)
+            );
         }
     }
 

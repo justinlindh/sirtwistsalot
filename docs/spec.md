@@ -168,7 +168,7 @@ To find square after a stop, look at the tip of each face that may have been cut
 
 ### 4.4 Keeping the calibration right
 
-The guided steps in section 6.6 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
+The guided steps in section 6.7 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
 
 **A crooked tip.** Hold it with its motor, then bring the motor to square from both sides. How far the motor had to go tells the reason:
 
@@ -349,12 +349,12 @@ The nudge gives way to everything. The machine counts as ready meanwhile, and th
 - A button that can't work now is disabled and says why, for example "Close the lid".
 - Esc is Stop, on every page.
 
-Every page has this bar on top:
+Every page has this bar on top. On a phone the first four pages are at the bottom, and *More* beside them opens a list of the others:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ Sir Twists-a-Lot  ● READY  Lid ✓ Lever ✓ Heat ✓ 24.1 V ✓   [ STOP ]  │
-│ Machine   Cameras   Cube   Tune   Calibrate   History   System       │
+│ Machine   Times   Cube   History   Cameras  Tune  Calibrate  System  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -385,7 +385,35 @@ The page for daily use.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
 
-### 6.3 Cameras
+### 6.3 Times
+
+A person's own times, however they were measured (section 8.4).
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ Times       [ New cube (41) ▾ ] [Edit] [New session]     │
+│                                                          │
+│ Best      Average of 5   Average of 12   Average of 50   │
+│ 18.42     21.07          22.31           23.02           │
+│           best 19.80     best 21.90      best 22.75      │
+│                                                          │
+│    ·  ·. · ─── · ··  (last 100, with the average of 12)  │
+│                                                          │
+│ 41  20.33   Mat           Today 9:41            Delete   │
+│ 40  21.90   Smart cube    Today 9:39            Delete   │
+└──────────────────────────────────────────────────────────┘
+```
+
+- **Sessions.** What is chosen here is where new times go, on the touchscreen too. A new one is named by its date. *Edit* renames or deletes one, and there is always one left, if need be a fresh one. If the chosen one is still unused, it becomes the new one. An empty one without a name of its own leaves the list once another is chosen. The one used last comes first.
+- **Averages** as cubers count them. Of 5: without the best and the worst. Of 12: without one at each end. Of 50 and 100: without 5% at each end, rounded up. Now and best for each, once there are enough times. Times count in hundredths, cut and not rounded, and an average is rounded to the nearest hundredth. So adding up what the page shows gives the same.
+- **The graph** fits the usual times. A few that are far off stand at its edge, as small triangles, and don't squash the rest. Touching or pointing at it, or the arrow keys, read single times.
+- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube and a scramble, it can be replayed.
+- **A time can be typed in,** such as 20.33 or 1:02.45, with its scramble if somebody wants. It never gets the scramble of the cube that left the machine last, since nobody knows when it was solved.
+- **Delete** asks nothing. *Undo* stays for ten seconds, and takes back everything deleted since it appeared.
+- **Cases** is a part of its own for practice, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
+- A change shows on every open page at once.
+
+### 6.4 Cameras
 
 For seeing what the machine sees.
 
@@ -396,7 +424,7 @@ For seeing what the machine sees.
 - *Read now* does a reading without moving anything.
 - Click a sticker to correct it. A corrected reading can be used for the next run.
 
-### 6.4 Cube
+### 6.5 Cube
 
 For choosing a goal state.
 
@@ -408,7 +436,7 @@ For choosing a goal state.
 - Everything here is for a cube held with white on top and green in front, whichever way it lies in the machine.
 - A 3D preview of the result, the planned turns, and the estimated time. Then *Go*.
 
-### 6.5 Tune
+### 6.6 Tune
 
 All settings, grouped as in section 7. Each has its unit, its allowed range, its default, and one line on what it does.
 
@@ -418,7 +446,7 @@ All settings, grouped as in section 7. Each has its unit, its allowed range, its
 - Unsaved changes are marked. Saved versions are kept, so an earlier one can be restored.
 - Settings that could damage the machine ask for confirmation, with the reason.
 
-### 6.6 Calibrate
+### 6.7 Calibrate
 
 A checklist of guided steps. Each shows whether it's done, when, and its result.
 
@@ -437,14 +465,14 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Which tips are fitted shows in the pictures, even before step 4. So no step asks for it.
 - Once steps 4 and 5 are done, a second set of tips needs no guided step. The machine finds its square in the first run, and its slack after that.
 
-### 6.7 History
+### 6.8 History
 
 - A list of runs: time, action, result, number of turns, and total time. Filter by result.
 - One run shows its pictures, detected stickers, turn list, time per stage, time per turn, settings used, and events. *Replay* plays it on the 3D cube.
 - Statistics: best, average, average of the last 5 and 12, success rate, and a chart over time.
 - *Endurance* repeats scramble and solve for a number of rounds or minutes. It rests between rounds so the motors stay cool, and stops at the first failure, and reminds the user to do the heat check afterwards.
 
-### 6.8 System
+### 6.9 System
 
 - Versions, uptime, Pi temperature, power warnings, free space, and link quality to the Pico and cameras.
 - Live log with a level filter, and a download of everything needed for a bug report.
@@ -452,7 +480,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Back up and restore settings and calibration.
 - *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
 
-### 6.9 Access
+### 6.10 Access
 
 There is no login. The page is plain HTTP for a trusted home network.
 
@@ -598,14 +626,42 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `GET /api/settings/versions`, `POST .../restore` | Earlier settings |
 | `GET`, `POST /api/calibration/{step}/...` | Guided steps |
 | `GET /api/runs`, `/api/runs/{id}` | History |
+| `GET /api/times`, `/api/times/practice`, `/api/times/{id}` | The chosen session with its averages, the times of one case, and all of one time |
+| `POST /api/times` | Keep a typed time |
+| `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
+| `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
+| `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
 | `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
 | `GET /api/ws` | Live events |
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `log`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `log`, `times_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
+
+### 8.4 Times of solves by hand
+
+The touchscreen, a mat and a smart cube all hand in a time through one function, `add_time` in `crates/server/src/store/times.rs`. They differ only in what they can fill in.
+
+| Field | Contents |
+|---|---|
+| `at`, `ms` | When it ended, and how long it took |
+| `session` | The one chosen at that moment |
+| `source` | Touchscreen, mat, smart cube, or typed |
+| `scramble` | In ordinary notation, if it's certain |
+| `case` | Such as "PLL T", if it was practice |
+| `splits` | Up to eight parts with their names, and how much of each was looking. Empty if unknown |
+| `turns` | From a smart cube: each turn with its time. Empty otherwise |
+| `machine_ms` | What the machine took for the same scramble, after a race |
+| `penalty`, `player` | Nothing sets them yet |
+
+- A source gives what it measured. The Pi adds session, scramble and case.
+- The scramble comes from the last run, and a wrong one is worse than none. So a time gets it only if the solve began after the machine was opened, and if no other cube was seen inside since. It's good for one time. If that one is deleted before the next, the cube is taken as still scrambled.
+- **Two sources for one solve make one time,** if they overlap by more than half of the shorter one. The mat's counts if there is one, as in competitions, then the touchscreen's. A smart cube adds its splits and turns. Two times from the same kind of source are always two solves.
+- A source that repeats a time until it gets an answer gives it a number. The repeat makes no second time.
+- A time is on disk before anything shows it.
+- These times and the machine's runs stay apart.
 
 ## 9. Mock mode
 
@@ -761,7 +817,8 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 | More | The way to the pages below. The tiles have room for two more |
 | Timer | For solving by hand (section 13.7) |
 | Times | Last, best, average of five, and the number of solves, of the machine and of the person side by side |
-| Your times | The person's last eight, each with **Delete**. Reached from Timer and Times |
+| Your times | The person's last eight in the chosen session, each with **Delete**. Practice shows its case. Reached from Timer and Times |
+| Session | Where new times go. The last 40 that were used, and **New session** at the end. A tap picks one and goes back to Timer |
 | Patterns | The names, to scroll and pick |
 | Speed and tips | The speed profiles, and a picture of the tips that the machine sees on its motors |
 | Health | One line that says if all is well, or else what is worst. Below it the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, version and the web address. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them |
@@ -785,9 +842,9 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 - `Progress` says how the machine starts or ends, about once a second. While the Pi starts, nobody there listens to the screen. So its form never changes, it needs no greeting, and it counts with any version.
 - Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
-- `Yours` holds the person's times and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
-- `Choose`, `SetSpeed` and `Keep` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
-- `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time.
+- `Yours` holds the person's last times with their averages and the session, `Splits` where the newest of them went, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
+- `Choose`, `SetSpeed`, `SetSession` and `Keep` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time, and it says how long ago the solve ended.
 - `SetSpeed` is refused while anything is going on.
 - The Pi drops what comes faster than a person can tap, without an answer. It never drops `Stop`.
 - With another protocol version, only `Hello`, `Progress` and the update messages count.
@@ -846,14 +903,18 @@ It works like the timers of speedcubers:
 - **Nothing interrupts it.** While a finger rests or the time runs, no other page, message or Idle comes up, and it works without the Pi. After an hour it ends by itself, with no result.
 - An open lid leaves this page up, since that is how the cube gets out. So does a run that ends well, so that the machine can scramble between two solves.
 - Less than a second was a slip of the finger, and doesn't count.
+- Below the large area are the averages of 5 and 12 and the best, of the chosen session. The session's name is under **Back**, and a tap on it lists all of them.
+- **A time from elsewhere,** such as a mat, shows here as soon as it's in, and wakes the screen. It never disturbs a solve that the timer measures. If both measured the same solve, the page takes over the one that counts (section 8.4).
+- **Bars** show where the time went, grey for looking and orange for turning, if a smart cube has told. They take the place of the machine's time.
+- After practice the page names the case, and compares with nothing.
 - Beside the time stands the machine's: the one for the same scramble in a race, or else its average of five, or its best.
 - **Delete** takes one tap and asks nothing. **Undo** takes its place until the page closes or the next solve starts.
-- The Pi keeps the times in a table of their own, `by_hand`, apart from the machine's runs.
+- The Pi keeps the times apart from the machine's runs (section 8.4).
 
 **Race** gives both the same scramble with one tap. The machine goes first: it scrambles the cube at random, solves it, and scrambles it the same way again. Then it is the person's turn, and the result is there as soon as they are done. If the person went first, the solved cube would have to go back into the machine, and somebody would have to tap again.
 
 - These are three ordinary runs, under the same rules as any other. **Stop**, an open lid or a failure in any of them ends the race.
-- The race waits until there is a time for it. Any other run ends it. If its time is deleted, it waits again.
+- The race waits until there is a time for it, from the timer, a mat or a smart cube. Any other run ends it. If its time is deleted, it waits again.
 - Above **Race** it says what it does, or why there can't be one now.
 
 ## 14. Later

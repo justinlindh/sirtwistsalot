@@ -16,7 +16,7 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 
 | Step | Contents | Ideas | Needs |
 |---|---|---|---|
-| 1 | Times: storage, sessions, averages, graph | 1, 2 | Nothing new |
+| 1 | Times: storage, sessions, averages, graph. **Built** | 1, 2 | Nothing new |
 | 2 | Practice: cases on the real cube, "solve up to here" | 7, 8 | Nothing new |
 | 3 | Speed mats | 20 | A jack, a transistor and three resistors per mat |
 | 4 | Smart cube: connection and a live cube on the screen | (groundwork) | A GAN cube |
@@ -39,49 +39,11 @@ Steps 1 to 4 don't depend on each other and can be built at the same time, once 
 
 ## 4. Shared by all: a time
 
-Every source hands in the same thing, through one function on the Pi, `add_time`. The touchscreen, a mat and a smart cube differ only in what they can fill in.
-
-| Field | Contents |
-|---|---|
-| `at`, `ms` | When it ended, and how long it took |
-| `session` | The one chosen at that moment |
-| `source` | Touchscreen, mat, smart cube, or typed |
-| `scramble` | In ordinary notation, if there was one |
-| `case` | Such as "PLL T", if it was practice |
-| `splits` | Up to eight, with names. Empty if unknown |
-| `turns` | From a smart cube: each turn with its time. Empty otherwise |
-| `penalty` | None, +2 or DNF. Nothing sets it yet |
-| `player` | Empty. Nothing sets it yet |
-
-- The scramble comes from the last thing the machine did to the cube. If the cube was turned or swapped in between, a wrong scramble is worse than none, so it's only filled in if the cube went from the machine into the hands.
-- **Two sources for one solve,** such as a mat and a smart cube, make one time. The mat's counts if there is one, since that's how competitions do it, and the cube adds the splits.
-- A person's times and the machine's runs stay apart. The history of runs is as it was.
-- Deleting shows **Undo** for ten seconds, and asks nothing.
+Built. Section 8.4 of the [main spec](spec.md) says how every source hands in its times.
 
 ## 5. Step 1: Times
 
-**On the touchscreen,** the timer shows the last time large, and below it the current average of 5 and 12 and the best. A tap on the session's name lists the sessions, with **New** at the end. A new one is named by its date and can be renamed on the web page.
-
-**On the web page,** a page called *Times*:
-
-```
-┌──────────────────────────────────────────────────────────┐
-│ Times      [ New cube ▾ ]  [ + ]                         │
-│                                                          │
-│   Best 18.42     Average of 5  21.07     of 12  22.31    │
-│                                                          │
-│   ▁▃▅▄▆▅▃▄▂▃▂▂▁▂   (last 100, with the average of 12)    │
-│                                                          │
-│ 41  20.33  R2 F U' …                     mat        ✕    │
-│ 40  21.90  PLL T                         cube  ▤    ✕    │
-└──────────────────────────────────────────────────────────┘
-```
-
-- Averages the way cubers count them. Of 5: without the best and the worst. Of 12: without one at each end. Of 50 and 100: without 5% at each end, rounded up. Best and current for each, and only once there are enough times.
-- A tap on a time shows its scramble, splits and replay, whatever there is.
-- Practice times are listed by case and don't count in a session's averages.
-
-**Done when** 10 000 times load in under half a second on the Pi, all averages match examples worked out by hand, and every time survives a power cut the moment it's shown.
+Built. The page is in section 6.3 of the main spec, and the touchscreen's part in section 13.7.
 
 ## 6. Step 2: Practice
 

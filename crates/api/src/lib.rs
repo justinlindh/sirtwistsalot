@@ -223,6 +223,141 @@ api! {
         pub average_of_12_ms: Option<u32>,
     }
 
+    /// One cube solved by hand, whatever measured it.
+    #[derive(PartialEq)]
+    pub struct Time {
+        #[ts(type = "number")]
+        pub id: i64,
+        /// When it ended.
+        #[ts(type = "number")]
+        pub at: i64,
+        /// As it was measured, without any penalty.
+        pub ms: u32,
+        /// The one that was chosen when it ended.
+        #[ts(type = "number")]
+        pub session: i64,
+        pub source: TimeSource,
+        /// In ordinary notation. `None` if it isn't certain that the cube came from the machine.
+        pub scramble: Option<String>,
+        /// Such as `PLL T`, if it was practice.
+        pub case: Option<String>,
+        /// Eight at most. Empty if unknown.
+        pub splits: Vec<Split>,
+        /// Empty without a smart cube.
+        pub turns: Vec<TimedTurn>,
+        /// Nothing sets it yet.
+        pub penalty: Option<Penalty>,
+        /// Nothing sets it yet.
+        pub player: Option<String>,
+        /// What the machine took for the same scramble, if this was a race.
+        pub machine_ms: Option<u32>,
+    }
+
+    /// One line of a list of times.
+    #[derive(PartialEq)]
+    pub struct TimeSummary {
+        #[ts(type = "number")]
+        pub id: i64,
+        #[ts(type = "number")]
+        pub at: i64,
+        pub ms: u32,
+        pub source: TimeSource,
+        pub penalty: Option<Penalty>,
+    }
+
+    /// Times that belong together, such as those with one cube.
+    #[derive(PartialEq, Eq)]
+    pub struct Session {
+        #[ts(type = "number")]
+        pub id: i64,
+        pub name: String,
+        /// Without practice, like everything about a session.
+        pub solves: u32,
+    }
+
+    /// The chosen session, and what there is besides it.
+    #[derive(PartialEq)]
+    pub struct TimesOverview {
+        #[ts(type = "number")]
+        pub session: i64,
+        /// The one used last comes first.
+        pub sessions: Vec<Session>,
+        pub solves: u32,
+        pub best_ms: Option<u32>,
+        /// Of 5, 12, 50 and 100, as far as there are enough times.
+        pub averages: Vec<Average>,
+        /// The last 100, oldest first.
+        pub graph: Vec<TimePoint>,
+        /// The newest first, as many as were asked for.
+        pub times: Vec<TimeSummary>,
+        /// Of all sessions, by the name of the case.
+        pub practice: Vec<PracticedCase>,
+    }
+
+    /// As cubers count it, without the best and the worst: 5% at each end, rounded up. `None` if more solves
+    /// than that didn't count.
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct Average {
+        pub of: u32,
+        pub now_ms: Option<u32>,
+        pub best_ms: Option<u32>,
+    }
+
+    /// With any penalty. `None` for a solve that didn't count.
+    #[derive(PartialEq, Eq)]
+    pub struct TimePoint {
+        #[ts(type = "number")]
+        pub id: i64,
+        #[ts(type = "number")]
+        pub at: i64,
+        pub ms: Option<u32>,
+        /// Of this one and the 11 before it.
+        pub average_of_12_ms: Option<u32>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct PracticedCase {
+        pub case: String,
+        pub solves: u32,
+        pub best_ms: Option<u32>,
+        pub average_of_5_ms: Option<u32>,
+        pub average_of_12_ms: Option<u32>,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum TimeSource {
+        Touchscreen,
+        Mat,
+        SmartCube,
+        Typed,
+    }
+
+    /// A part of a solve, such as the cross.
+    #[derive(PartialEq, Eq)]
+    pub struct Split {
+        pub name: String,
+        /// How long this part took.
+        pub ms: u32,
+        /// How much of that passed before its first turn. The rest was turning.
+        pub look_ms: Option<u32>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct TimedTurn {
+        /// Such as `R'`.
+        pub turn: String,
+        /// When it was done, measured from the first turn.
+        pub ms: u32,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum Penalty {
+        PlusTwo,
+        Dnf,
+    }
+
     pub struct Reading {
         #[ts(type = "number")]
         pub id: i64,
@@ -558,5 +693,7 @@ api! {
         Calibration(Calibration),
         Mock(MockState),
         Log(LogLine),
+        /// Something about times or sessions is different. Ask for them again.
+        TimesChanged,
     }
 }

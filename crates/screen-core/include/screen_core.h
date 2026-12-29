@@ -28,6 +28,8 @@ enum ScreenPage
   SCREEN_PAGE_TIMER,
   // The last times that were taken by hand.
   SCREEN_PAGE_YOURS,
+  // Where new times go.
+  SCREEN_PAGE_SESSIONS,
   SCREEN_PAGE_HEALTH,
   // Comes up by itself after a while without a touch or a run.
   SCREEN_PAGE_IDLE,
@@ -188,6 +190,9 @@ enum ScreenAct
   SCREEN_ACT_DELETE,
   // Takes back the last deletion.
   SCREEN_ACT_UNDO,
+  SCREEN_ACT_OPEN_SESSIONS,
+  // An entry of the sessions.
+  SCREEN_ACT_SESSION,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -204,6 +209,7 @@ enum ScreenList
  {
   SCREEN_LIST_PATTERNS,
   SCREEN_LIST_SPEEDS,
+  SCREEN_LIST_SESSIONS,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -235,6 +241,15 @@ typedef struct ScreenListState {
   uint16_t revision;
   uint8_t count;
 } ScreenListState;
+
+// A part of a solve, as a bar.
+typedef struct ScreenSplitRow {
+  uint8_t name[13];
+  uint8_t time[17];
+  // Of the longest part, in percent. Looking comes before turning.
+  uint8_t looking;
+  uint8_t turning;
+} ScreenSplitRow;
 
 typedef struct ScreenHealthRow {
   ScreenHealth state;
@@ -302,14 +317,23 @@ typedef struct ScreenLook {
   uint8_t timer_words[97];
   // Why there can't be a race now, or nothing.
   uint8_t timer_why[97];
+  // Where the time of the last solve went. `parts` says how many there are.
+  struct ScreenSplitRow splits[8];
+  uint8_t parts;
   bool can_delete;
   bool can_undo;
+  // Where new times go, by name and by entry of the sessions. The entry is -1 if it isn't known.
+  int16_t session;
+  uint8_t session_name[33];
+  struct ScreenListState sessions;
   // The last times that were taken by hand, newest first.
   struct ScreenListState yours;
   uint32_t your_solves;
   uint8_t your_last[25];
   uint8_t your_best[25];
   uint8_t your_average[25];
+  // The averages and the best in one line, as far as there are any.
+  uint8_t your_averages[97];
   // Whether the Pi has said how the machine is. The rest needs that.
   bool health_known;
   bool is_healthy;
@@ -324,8 +348,8 @@ typedef struct ScreenLook {
 // A time that was taken by hand.
 typedef struct ScreenSolve {
   uint8_t time[25];
-  // The machine's time for the same scramble, or nothing.
-  uint8_t machine[49];
+  // The machine's time for the same scramble, or the case that was practiced, or nothing.
+  uint8_t about[49];
 } ScreenSolve;
 
 #ifdef __cplusplus

@@ -23,7 +23,7 @@ use crate::storage::Storage;
 use crate::store::SqliteStore;
 use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
 use crate::time_of_day::TimeOfDay;
-use crate::{App, clock, real, router, systemd};
+use crate::{App, clock, hands, real, router, systemd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Half {
@@ -180,6 +180,7 @@ async fn run(
         store: store.clone(),
         clock,
     })?;
+    hands::follow(machine.clone(), store.clone());
 
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
     let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock || options.control_pi) {

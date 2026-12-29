@@ -1,13 +1,17 @@
 // The page's own state: which page is open, and whether anyone can see it.
+/** What's used most comes first. */
 export const PAGES = [
   { id: 'machine', name: 'Machine' },
-  { id: 'cameras', name: 'Cameras' },
+  { id: 'times', name: 'Times' },
   { id: 'cube', name: 'Cube' },
+  { id: 'history', name: 'History' },
+  { id: 'cameras', name: 'Cameras' },
   { id: 'tune', name: 'Tune' },
   { id: 'calibrate', name: 'Calibrate' },
-  { id: 'history', name: 'History' },
   { id: 'system', name: 'System' },
 ] as const;
+/** So many of them have a place of their own on a phone. The others are behind More. */
+export const AT_HAND = 4;
 
 export type PageId = (typeof PAGES)[number]['id'];
 

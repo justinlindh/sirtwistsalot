@@ -253,6 +253,20 @@ test.describe('calibration', () => {
   });
 });
 
+test('keeps the pages used less behind More on a phone', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'all pages fit on a wide screen');
+  const menu = page.getByRole('navigation', { name: 'Pages' });
+  const more = menu.getByRole('button', { name: 'More' });
+  await expect(menu.getByRole('link')).toHaveText(['Machine', 'Times', 'Cube', 'History']);
+  await more.click();
+  await menu.getByRole('link', { name: 'Tune' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Tune' })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Tune' })).toBeHidden();
+  await more.click();
+  await page.getByRole('heading', { level: 1 }).click();
+  await expect(menu.getByRole('link', { name: 'Tune' })).toBeHidden();
+});
+
 test('replays an old run', async ({ page, standIn }) => {
   await open(page, 'History');
   await page.getByText('Done', { exact: true }).first().click();
@@ -287,7 +301,7 @@ test('every page fits its width and passes the accessibility checks', async ({ p
   test.setTimeout(40_000);
   standIn.machine.read();
   await page.getByRole('button', { name: 'MOCK' }).click();
-  for (const name of ['Machine', 'Cameras', 'Cube', 'Tune', 'Calibrate', 'History', 'System']) {
+  for (const name of ['Machine', 'Times', 'Cameras', 'Cube', 'Tune', 'Calibrate', 'History', 'System']) {
     await open(page, name);
     await expect(page.getByRole('heading', { level: 1 })).toBeAttached();
     await page.waitForTimeout(300);

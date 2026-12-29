@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { PageId } from '../state/view.svelte.ts';
 
-  let { name }: { name: PageId } = $props();
+  let { name }: { name: PageId | 'more' } = $props();
 
-  const paths: Record<PageId, string> = {
+  const paths: Record<PageId | 'more', string> = {
+    more: 'M5 7h14M5 12h14M5 17h14',
     machine: 'M12 3 4 7.500v9L12 21l8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9',
+    times: 'M12 5.500a8 8 0 1 1 0 16 8 8 0 0 1 0-16M12 9v4.500l2.500 2.500M9.500 2.500h5M12 2.500v3',
     cameras: 'M3 7h4l2-3h6l2 3h4v13H3zM12 9.500a3.500 3.500 0 1 1 0 7 3.500 3.500 0 0 1 0-7',
     cube: 'M4 4h16v16H4zM9.330 4v16M14.670 4v16M4 9.330h16M4 14.670h16',
     tune: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.500v5M9 14.500v5',

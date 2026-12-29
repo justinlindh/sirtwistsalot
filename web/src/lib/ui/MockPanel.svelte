@@ -157,17 +157,7 @@
       </form>
     </fieldset>
 
-    <fieldset>
-      <legend>Faults</legend>
-      <div class="set">
-        {#each FAULTS as { label, fault } (label)}
-          <button class="button small" aria-pressed={isOn(fault)} onclick={() => app.mock({ kind: 'fault', fault, on: !isOn(fault) })}>
-            {label}{#if isOn(fault)}<b>on</b>{/if}
-          </button>
-        {/each}
-        <button class="button small" disabled={!mock.power_on} onclick={() => app.mock({ kind: 'power', on: false })}>Cut power now</button>
-      </div>
-    </fieldset>
+    {#if app.state?.mode.mock_screen}<Touchscreen {mock} />{/if}
 
     <fieldset>
       <legend>Scenario and speed</legend>
@@ -185,7 +175,18 @@
       </div>
     </fieldset>
 
-    {#if app.state?.mode.mock_screen}<Touchscreen {mock} />{/if}
+    <!-- Used the least, so it's folded away, unless one is on. -->
+    <details open={mock.faults.length > 0}>
+      <summary>Faults</summary>
+      <div class="set">
+        {#each FAULTS as { label, fault } (label)}
+          <button class="button small" aria-pressed={isOn(fault)} onclick={() => app.mock({ kind: 'fault', fault, on: !isOn(fault) })}>
+            {label}{#if isOn(fault)}<b>on</b>{/if}
+          </button>
+        {/each}
+        <button class="button small" disabled={!mock.power_on} onclick={() => app.mock({ kind: 'power', on: false })}>Cut power now</button>
+      </div>
+    </details>
   </div>
   <p class="sr" role="status"><Ring ring={app.state?.machine.ring ?? null} /> Ring: {(app.state?.machine.ring ?? 'unknown').replace('_', ' ')}</p>
 </section>
@@ -220,6 +221,15 @@
     display: flex;
     align-items: center;
     gap: 8px;
+  }
+  details {
+    flex-basis: 100%;
+  }
+  summary {
+    padding: 4px 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+    cursor: pointer;
   }
   .start {
     display: flex;

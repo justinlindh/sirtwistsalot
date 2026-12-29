@@ -67,6 +67,20 @@ pub fn by_hand(ms: Option<u32>) -> String<24> {
     out
 }
 
+/// Such as `Average of 5: 24.31, of 12: 25.02, best: 20.11`, as far as there are any.
+pub fn averages(into: &mut [u8], of_5: Option<u32>, of_12: Option<u32>, best: Option<u32>) {
+    let mut line = String::<96>::new();
+    for (name, ms) in [("Average of 5", of_5), ("of 12", of_12), ("best", best)] {
+        let Some(ms) = ms else { continue };
+        let _ = match line.is_empty() {
+            true if name == "best" => write!(line, "Best: {}", digits(ms.into())),
+            true => write!(line, "{name}: {}", digits(ms.into())),
+            false => write!(line, ", {name}: {}", digits(ms.into())),
+        };
+    }
+    copy(into, &line);
+}
+
 /// Such as `21:49`, or `9:49` where people count up to twelve. Nothing for a time that no day has.
 pub fn clock(clock: Clock) -> String<8> {
     let mut out = String::new();

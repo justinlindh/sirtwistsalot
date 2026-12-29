@@ -63,6 +63,7 @@ test('the touchscreen is dark without power, and begins afresh with it', async (
   const corner = () => screen.evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(5, 5, 1, 1).data].slice(0, 3).join(' '));
   await expect.poll(() => standIn.screen.plugged()).toBe(true);
   expect(await corner()).toBe('34 51 68');
+  await page.getByText('Faults', { exact: true }).click();
   await button(page, 'Cut power now').click();
   await expect.poll(() => standIn.screen.plugged()).toBe(false);
   await expect(page.getByText('It is dark, since the power is off.')).toBeVisible();

@@ -3,6 +3,7 @@
 mod answer;
 mod api;
 mod clock;
+pub mod hands;
 mod live;
 pub mod logs;
 pub mod mock;

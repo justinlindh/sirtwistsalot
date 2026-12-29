@@ -23,6 +23,8 @@ pub enum ScreenPage {
     Timer,
     /// The last times that were taken by hand.
     Yours,
+    /// Where new times go.
+    Sessions,
     Health,
     /// Comes up by itself after a while without a touch or a run.
     Idle,
@@ -59,6 +61,9 @@ pub enum ScreenAct {
     Delete,
     /// Takes back the last deletion.
     Undo,
+    OpenSessions,
+    /// An entry of the sessions.
+    Session,
 }
 
 #[repr(u8)]
@@ -87,6 +92,7 @@ pub enum ScreenHealth {
 pub enum ScreenList {
     Patterns,
     Speeds,
+    Sessions,
 }
 
 #[repr(u8)]
@@ -177,8 +183,23 @@ pub struct ListState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SolveRow {
     pub time: [u8; 25],
-    /// The machine's time for the same scramble, or nothing.
-    pub machine: [u8; 49],
+    /// The machine's time for the same scramble, or the case that was practiced, or nothing.
+    pub about: [u8; 49],
+}
+
+/// A part of a solve, as a bar.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitRow {
+    pub name: [u8; 13],
+    pub time: [u8; 17],
+    /// Of the longest part, in percent. Looking comes before turning.
+    pub looking: u8,
+    pub turning: u8,
+}
+
+impl SplitRow {
+    pub const EMPTY: SplitRow = SplitRow { name: [0; 13], time: [0; 17], looking: 0, turning: 0 };
 }
 
 #[repr(C)]
@@ -255,14 +276,23 @@ pub struct Look {
     pub timer_words: [u8; 97],
     /// Why there can't be a race now, or nothing.
     pub timer_why: [u8; 97],
+    /// Where the time of the last solve went. `parts` says how many there are.
+    pub splits: [SplitRow; 8],
+    pub parts: u8,
     pub can_delete: bool,
     pub can_undo: bool,
+    /// Where new times go, by name and by entry of the sessions. The entry is -1 if it isn't known.
+    pub session: i16,
+    pub session_name: [u8; 33],
+    pub sessions: ListState,
     /// The last times that were taken by hand, newest first.
     pub yours: ListState,
     pub your_solves: u32,
     pub your_last: [u8; 25],
     pub your_best: [u8; 25],
     pub your_average: [u8; 25],
+    /// The averages and the best in one line, as far as there are any.
+    pub your_averages: [u8; 97],
     /// Whether the Pi has said how the machine is. The rest needs that.
     pub health_known: bool,
     pub is_healthy: bool,
@@ -325,13 +355,19 @@ impl Look {
         timer_machine_name: [0; 25],
         timer_words: [0; 97],
         timer_why: [0; 97],
+        splits: [SplitRow::EMPTY; 8],
+        parts: 0,
         can_delete: false,
         can_undo: false,
+        session: -1,
+        session_name: [0; 33],
+        sessions: ListState { revision: 0, count: 0 },
         yours: ListState { revision: 0, count: 0 },
         your_solves: 0,
         your_last: [0; 25],
         your_best: [0; 25],
         your_average: [0; 25],
+        your_averages: [0; 97],
         health_known: false,
         is_healthy: false,
         health_words: [0; 97],

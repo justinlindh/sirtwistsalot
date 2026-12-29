@@ -14,7 +14,7 @@ use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
-use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem};
+use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem, Time, TimeSource};
 use twist_cube::Cube;
 use twist_machine::Machine;
 use twist_machine::brains::Planner;
@@ -25,8 +25,9 @@ use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
 use twist_server::logs::Logs;
 use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
+use twist_server::store::times::NewTime;
 use twist_server::system::{Control, NoControl, Order, Vitals};
-use twist_server::{App, Panel, router};
+use twist_server::{App, Panel, hands, router};
 
 #[derive(Default)]
 struct Orders(Mutex<Vec<Order>>);
@@ -60,6 +61,7 @@ impl Panel for FakePanel {
 
 struct Site {
     rig: Rig,
+    store: Arc<SqliteStore>,
     /// Without a handle, the machine would end tidily, which a power cut doesn't let it.
     _machine: Machine,
     address: String,
@@ -86,6 +88,7 @@ impl Site {
         }
         let rig = Rig::default();
         let machine = rig.machine(store.clone());
+        hands::follow(machine.clone(), store.clone());
         let mock_screen = panel.is_some().then(|| Arc::new(SocketPort::default()));
         let screen = match &mock_screen {
             Some(port) => {
@@ -106,7 +109,7 @@ impl Site {
         let app = App {
             screen,
             machine: machine.clone(),
-            store,
+            store: store.clone(),
             logs: Logs::default(),
             mode: Mode {
                 mock_motion: true,
@@ -124,7 +127,7 @@ impl Site {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let server = tokio::spawn(async move { axum::serve(listener, router(Arc::new(app))).await.unwrap() });
-        Site { rig, _machine: machine, address, client: reqwest::Client::new(), server }
+        Site { rig, store, _machine: machine, address, client: reqwest::Client::new(), server }
     }
 
     async fn new(folder: &Path) -> Site {
@@ -498,6 +501,120 @@ async fn history_has_pages_filters_and_statistics() {
     assert!(statistics["average_of_5_ms"].is_u64() && statistics["average_of_12_ms"].is_null());
     let bad = site.send(Method::GET, "/runs?limit=many", None).await;
     assert_problem(&bad, StatusCode::BAD_REQUEST, "bad_request");
+}
+
+impl Site {
+    /// A mat's time that ends a minute from now by the clock of the rig, which stands still.
+    fn time(&self, ms: u32) -> Time {
+        self.store.add_time(&NewTime::new(TimeSource::Mat, self._machine.now() + 60_000, ms)).unwrap()
+    }
+
+    async fn take_cube(&self) {
+        self.rig.open();
+        self.rig.truth().cube = None;
+        wait(1200).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_time_has_its_scramble_only_if_the_cube_came_from_the_machine() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::ready(folder.path(), scrambled("L")).await;
+    site.run(json!({"kind": "set_scramble", "text": "F R"})).await;
+    wait(500).await;
+    // It's still inside, so this was another cube.
+    assert_eq!(site.time(20_000).scramble, None);
+    site.take_cube().await;
+    // This one began before the machine was opened.
+    assert_eq!(site.time(70_000).scramble, None);
+    assert_eq!(site.time(20_000).scramble.as_deref(), Some("F R"));
+    assert_eq!(site.time(20_000).scramble, None);
+
+    // Any goal has a scramble that leads to it.
+    site.load(scrambled("R")).await;
+    site.run(json!({"kind": "set_state", "cube": scrambled("B2").to_string()})).await;
+    wait(500).await;
+    site.take_cube().await;
+    let scramble = site.time(20_000).scramble.unwrap();
+    assert_eq!(scrambled(&scramble), scrambled("B2"));
+
+    // Another cube went in and came out again.
+    site.load(scrambled("R")).await;
+    site.run(json!({"kind": "set_scramble", "text": "F R"})).await;
+    wait(500).await;
+    site.load(scrambled("U")).await;
+    wait(2000).await;
+    site.take_cube().await;
+    assert_eq!(site.time(20_000).scramble, None);
+
+    // A solved cube has none.
+    site.load(scrambled("R")).await;
+    site.run(json!({"kind": "solve"})).await;
+    wait(500).await;
+    site.take_cube().await;
+    assert_eq!(site.time(20_000).scramble, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn times_and_sessions_through_the_api() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let mut socket = site.socket().await;
+    let id = site.time(20_334).id;
+    socket.until("times_changed").await;
+    let all = site.get("/times?limit=10").await;
+    assert_eq!((&all["solves"], &all["times"][0]["id"]), (&json!(1), &json!(id)));
+    assert_eq!(site.get(&format!("/times/{id}")).await["ms"], 20_334);
+
+    let path = format!("/times/{id}");
+    assert_eq!(site.send(Method::DELETE, &path, None).await.0, StatusCode::NO_CONTENT);
+    socket.until("times_changed").await;
+    assert_eq!(site.get("/times").await["solves"], 0);
+    assert_problem(&site.send(Method::GET, &path, None).await, StatusCode::NOT_FOUND, "not_found");
+    let restored = site.send(Method::POST, &format!("{path}/restore"), None).await;
+    assert_eq!(restored.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["solves"], 1);
+    assert_problem(&site.send(Method::DELETE, "/times/99", None).await, StatusCode::NOT_FOUND, "not_found");
+    assert_eq!(site.get("/times/practice?case=PLL%20T").await, json!([]));
+
+    let (_, new) = site.send(Method::POST, "/sessions", None).await;
+    let all = site.get("/times").await;
+    assert_eq!((&all["session"], &all["solves"]), (&new, &json!(0)));
+    let path = format!("/sessions/{new}");
+    let rename = |name: String| site.send(Method::PUT, &path, Some(json!({"name": name})));
+    assert_eq!(rename(" One-handed ".into()).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["sessions"][0]["name"], "One-handed");
+    for name in ["  ".into(), "x".repeat(61)] {
+        assert_problem(&rename(name).await, StatusCode::BAD_REQUEST, "bad_request");
+    }
+    assert_eq!(site.send(Method::POST, "/sessions/1/choose", None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["session"], 1);
+    assert_eq!(site.send(Method::DELETE, &path, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["sessions"].as_array().unwrap().len(), 1);
+    let restored = site.send(Method::POST, &format!("{path}/restore"), None).await;
+    assert_eq!(restored.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/times").await["session"], new);
+    let nowhere = site.send(Method::POST, "/sessions/99/choose", None).await;
+    assert_problem(&nowhere, StatusCode::NOT_FOUND, "not_found");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_time_can_be_typed_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let (status, time) = site.post("/times", json!({"ms": 62_450, "scramble": "  R  U2 F' "})).await;
+    assert_eq!((status, &time["source"]), (StatusCode::OK, &json!("typed")));
+    assert_eq!((&time["ms"], &time["scramble"]), (&json!(62_450), &json!("R U2 F'")));
+    let (_, bare) = site.post("/times", json!({"ms": 900, "scramble": " "})).await;
+    assert_eq!(bare["scramble"], Value::Null);
+    let wrong = site.post("/times", json!({"ms": 900, "scramble": "R Q"})).await;
+    assert_problem(&wrong, StatusCode::UNPROCESSABLE_ENTITY, "bad_notation");
+    assert!(wrong.1["at"].is_u64());
+    for ms in [0, 3_600_001] {
+        let wrong = site.post("/times", json!({"ms": ms, "scramble": null})).await;
+        assert_problem(&wrong, StatusCode::BAD_REQUEST, "bad_request");
+    }
+    assert_eq!(site.get("/times").await["solves"], 2);
 }
 
 #[tokio::test(start_paused = true)]

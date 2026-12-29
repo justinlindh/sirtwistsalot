@@ -8,7 +8,7 @@ use heapless::Vec;
 use twist_protocol::frame::{self, Decoder};
 use twist_screen::{
     Choice, FromScreen, Health, List, Mode, Name, PROTOCOL_VERSION, Pick, Progress, Race, Refused,
-    SILENCE_MS, Step, ToScreen, View, Yours,
+    SILENCE_MS, Splits, Step, ToScreen, View, Yours,
 };
 use twist_types::Ring;
 
@@ -25,7 +25,7 @@ use list::Names;
 use look::ListState;
 pub use look::{
     HealthRow, Look, ScreenAct, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenRing, ScreenStep,
-    ScreenTimer, ScreenTips, SolveRow,
+    ScreenTimer, ScreenTips, SolveRow, SplitRow,
 };
 use startup::Startup;
 use timer::Timer;
@@ -120,6 +120,7 @@ pub struct Core {
     seen: Option<Seen>,
     patterns: Names,
     speeds: Names,
+    sessions: Names,
     /// Since when a list has been waited for, and how often it was asked for again.
     list_since: u64,
     list_tries: u8,
@@ -130,6 +131,8 @@ pub struct Core {
     open: ScreenPage,
     timer: Timer,
     yours: Option<Yours>,
+    /// Of the newest of these, if it has any.
+    splits: Option<Splits>,
     /// Counts the changes to `yours`, so that a tap never deletes what has moved under the finger.
     yours_revision: u16,
     /// The page that led to the last times.
@@ -168,6 +171,7 @@ impl Core {
             seen: None,
             patterns: Names::new(),
             speeds: Names::new(),
+            sessions: Names::new(),
             list_since: 0,
             list_tries: 0,
             address: heapless::String::new(),
@@ -176,6 +180,7 @@ impl Core {
             open: ScreenPage::Home,
             timer: Timer::new(),
             yours: None,
+            splits: None,
             yours_revision: 0,
             yours_from: ScreenPage::Timer,
             left_out: None,
@@ -231,8 +236,8 @@ impl Core {
                 self.send(&FromScreen::Heartbeat);
             }
             self.mend_lists(now);
-            if let Some((number, ms)) = self.timer.due(now) {
-                self.send(&FromScreen::ByHand { number, ms });
+            if let Some(time) = self.timer.due(now) {
+                self.send(&time);
                 self.timer.sent(self.seq, now);
             }
         } else if self.hello_at.is_none_or(|at| now.saturating_sub(at) >= HELLO_MS) {
@@ -329,6 +334,8 @@ impl Core {
                 self.open = P::More;
             }
             (P::Patterns | P::Speed | P::Times | P::Connect | P::Health, A::Back) => self.open = P::More,
+            (P::Timer, A::OpenSessions) => self.open = P::Sessions,
+            (P::Sessions, A::Back) => self.open = P::Timer,
             (P::Timer, A::Rest) => self.timer.rest(now),
             (P::Timer, A::Race) => self.choose(now, Choice::Race),
             (P::Timer, A::DeleteLast) => {
@@ -356,6 +363,15 @@ impl Core {
             }
             (P::Speed, A::Speed) if self.still_there(List::Speeds, revision, index) => {
                 self.ask(now, &FromScreen::SetSpeed(Pick { revision, index }));
+            }
+            (P::Sessions, A::Session)
+                if self.still_there(List::Sessions, revision, index)
+                    && self.ask(now, &FromScreen::SetSession(Pick { revision, index })) =>
+            {
+                // The last time belongs to the session before.
+                self.timer.clear();
+                self.left_out = None;
+                self.open = P::Timer;
             }
             _ => {}
         }
@@ -413,6 +429,7 @@ impl Core {
         look.asking = self.request.as_ref().is_some_and(|r| now.saturating_sub(r.at) >= ASKING_MS);
         look.patterns = self.patterns.state();
         look.speeds = self.speeds.state();
+        look.sessions = self.sessions.state();
         if let Some(percent) = self.updates.progress(now) {
             look.updating = true;
             look.updated_percent = percent;
@@ -450,9 +467,16 @@ impl Core {
             words::copy(&mut look.your_last, &words::by_hand(yours.recent.first().map(|s| s.ms)));
             words::copy(&mut look.your_best, &words::by_hand(yours.best_ms));
             words::copy(&mut look.your_average, &words::by_hand(yours.average_of_5_ms));
+            let averages = (yours.average_of_5_ms, yours.average_of_12_ms);
+            words::averages(&mut look.your_averages, averages.0, averages.1, yours.best_ms);
+            if let Some(name) = self.sessions.get(yours.entry) {
+                look.session = yours.entry.into();
+                words::copy(&mut look.session_name, name);
+            }
         }
         if look.page == ScreenPage::Timer {
-            self.timer.look(now, self.seen.as_ref().map(|s| &s.view), self.left_out, look);
+            let view = self.seen.as_ref().map(|s| &s.view);
+            self.timer.look(now, view, self.splits.as_ref(), self.left_out, look);
         }
         look.can_undo = self.left_out.is_some();
     }
@@ -460,10 +484,12 @@ impl Core {
     /// One of the last times that were taken by hand.
     pub fn solve(&self, index: u8) -> Option<SolveRow> {
         let solve = self.yours.as_ref()?.recent.get(usize::from(index))?;
-        let mut row = SolveRow { time: [0; 25], machine: [0; 49] };
+        let mut row = SolveRow { time: [0; 25], about: [0; 49] };
         words::copy(&mut row.time, &words::by_hand(Some(solve.ms)));
-        if let Some(ms) = solve.machine_ms {
-            words::join(&mut row.machine, &["Race. The machine: ", &words::time(Some(ms))]);
+        if let Some(case) = &solve.case {
+            words::copy(&mut row.about, case);
+        } else if let Some(ms) = solve.machine_ms {
+            words::join(&mut row.about, &["Race. The machine: ", &words::time(Some(ms))]);
         }
         Some(row)
     }
@@ -477,6 +503,7 @@ impl Core {
         match list {
             List::Patterns => &self.patterns,
             List::Speeds => &self.speeds,
+            List::Sessions => &self.sessions,
         }
     }
 
@@ -490,15 +517,23 @@ impl Core {
         self.seen = None;
         self.patterns.clear();
         self.speeds.clear();
+        self.sessions.clear();
         self.address.clear();
         self.request = None;
         self.notice = None;
         self.yours = None;
+        self.splits = None;
         self.health = None;
         self.left_out = None;
-        if self.open != ScreenPage::Timer {
-            self.open = ScreenPage::Home;
-        }
+        self.go_home_but_to_the_timer();
+    }
+
+    /// Whoever solves by hand opens the lid, and may let the machine scramble in between.
+    fn go_home_but_to_the_timer(&mut self) {
+        self.open = match self.open {
+            ScreenPage::Timer | ScreenPage::Sessions => ScreenPage::Timer,
+            _ => ScreenPage::Home,
+        };
     }
 
     fn note_move(&mut self, now: u64, before: ScreenPage) {
@@ -535,15 +570,21 @@ impl Core {
                 let names = match list {
                     List::Patterns => &mut self.patterns,
                     List::Speeds => &mut self.speeds,
+                    List::Sessions => &mut self.sessions,
                 };
                 names.add(revision, index, count, name);
             }
             ToScreen::Address { url } => self.address = url,
-            ToScreen::Yours(yours) => self.on_yours(yours),
+            ToScreen::Yours(yours) => self.on_yours(now, yours),
+            ToScreen::Splits(splits) => self.splits = Some(splits),
             ToScreen::Health(health) => self.health = Some(health),
             ToScreen::Answer { to, refused } => {
                 if self.timer.answered(to) {
                     self.notice = refused;
+                    // What the Pi made of it may have come first.
+                    if let Some(yours) = self.yours.clone() {
+                        self.on_yours(now, yours);
+                    }
                 } else if self.request.as_ref().is_some_and(|r| r.seq == to) {
                     self.request = None;
                     self.notice = refused;
@@ -589,6 +630,7 @@ impl Core {
         if self.hello_at.is_none_or(|at| now.saturating_sub(at) >= HELLO_MS) {
             self.patterns.clear();
             self.speeds.clear();
+            self.sessions.clear();
             self.list_since = now;
             self.list_tries = 0;
             self.hello(now);
@@ -621,10 +663,7 @@ impl Core {
         }
         if covers || new_problem {
             self.notice = None;
-            // Whoever solves by hand opens the lid, and may let the machine scramble in between.
-            if self.open != ScreenPage::Timer {
-                self.open = ScreenPage::Home;
-            }
+            self.go_home_but_to_the_timer();
         }
         if failed {
             self.open = ScreenPage::Home;
@@ -640,11 +679,15 @@ impl Core {
         self.seen = Some(Seen { view, at: now, floor });
     }
 
-    fn on_yours(&mut self, yours: Yours) {
+    fn on_yours(&mut self, now: u64, yours: Yours) {
         if self.yours.as_ref() != Some(&yours) {
             self.yours_revision = self.yours_revision.wrapping_add(1);
         }
-        self.timer.on_yours(&yours);
+        let view = self.seen.as_ref().map(|s| &s.view);
+        if self.timer.on_yours(&yours, self.yours.as_ref(), view) {
+            self.left_out = None;
+            self.awake = now;
+        }
         self.yours = Some(yours);
     }
 
@@ -656,7 +699,7 @@ impl Core {
 
     /// Asks for everything again if part of a list got lost.
     fn mend_lists(&mut self, now: u64) {
-        if self.patterns.is_whole() && self.speeds.is_whole() {
+        if [&self.patterns, &self.speeds, &self.sessions].iter().all(|l| l.is_whole()) {
             self.list_since = now;
             self.list_tries = 0;
         } else if self.list_tries < LIST_TRIES && now.saturating_sub(self.list_since) >= LIST_MS {

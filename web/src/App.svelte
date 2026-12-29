@@ -11,6 +11,7 @@
   import Machine from './pages/Machine.svelte';
   import Run from './pages/Run.svelte';
   import System from './pages/System.svelte';
+  import Times from './pages/Times.svelte';
   import Tune from './pages/Tune.svelte';
 
   const page = $derived(view.at.page);
@@ -57,6 +58,8 @@
     </div>
   {:else if page === 'machine'}
     <Machine state={app.state} />
+  {:else if page === 'times'}
+    <Times />
   {:else if page === 'cameras'}
     <Cameras state={app.state} />
   {:else if page === 'cube'}

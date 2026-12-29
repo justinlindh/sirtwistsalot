@@ -8,6 +8,7 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 use twist_api::{
     Action, Outcome, Problem, Reading, RunDetail, RunPage, RunSummary, Settings, SettingsVersion, StageTimes,
     Statistics,
@@ -16,10 +17,14 @@ use twist_machine::calibration::CalibrationData;
 use twist_machine::memory::KnownCube;
 use twist_machine::store::{Result, Saved, Store, StoreError};
 use twist_machine::{Backup, problem, settings};
-use twist_screen::{ByHand, RECENT, Yours};
 use twist_vision::ReadingFrames;
 
+use crate::hands::Hands;
 use crate::pictures::{Kind, jpeg};
+
+mod averages;
+pub mod sessions;
+pub mod times;
 
 /// Each entry brings the database from its position to the next version. Only ever add to the end.
 const MIGRATIONS: &[&str] = &[
@@ -73,6 +78,46 @@ const MIGRATIONS: &[&str] = &[
         number INTEGER NOT NULL,
         deleted INTEGER NOT NULL DEFAULT 0
     ) STRICT;
+",
+    "
+    CREATE TABLE sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        renamed INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    INSERT INTO sessions (id, name, created_at) SELECT 1, 'First times', coalesce(min(at), 0) FROM by_hand;
+    INSERT INTO meta VALUES ('session', '1');
+    CREATE TABLE times (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session INTEGER NOT NULL REFERENCES sessions (id),
+        at INTEGER NOT NULL,
+        ms INTEGER NOT NULL,
+        source TEXT NOT NULL,
+        scramble TEXT,
+        practiced TEXT,
+        splits TEXT NOT NULL DEFAULT '[]',
+        turns TEXT NOT NULL DEFAULT '[]',
+        penalty TEXT,
+        player TEXT,
+        machine_ms INTEGER,
+        deleted INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    -- These hold all that averages need, so that a long session is read quickly.
+    CREATE INDEX times_that_count ON times (session, id, ms, penalty) WHERE deleted = 0 AND practiced IS NULL;
+    CREATE INDEX times_of_practice ON times (practiced, id, ms, penalty) WHERE deleted = 0 AND practiced IS NOT NULL;
+    -- The last one from each source that repeats itself until it gets an answer.
+    CREATE TABLE last_heard (
+        source TEXT PRIMARY KEY,
+        number INTEGER NOT NULL,
+        ms INTEGER NOT NULL,
+        time INTEGER NOT NULL REFERENCES times (id)
+    ) STRICT;
+    INSERT INTO times (id, session, at, ms, source, machine_ms, deleted)
+        SELECT id, 1, at, ms, 'touchscreen', machine_ms, deleted FROM by_hand;
+    INSERT INTO last_heard SELECT 'touchscreen', number, ms, id FROM by_hand ORDER BY id DESC LIMIT 1;
+    DROP TABLE by_hand;
 ",
 ];
 
@@ -232,6 +277,9 @@ pub struct SqliteStore {
     folder: PathBuf,
     pictures: PathBuf,
     notice: Option<Problem>,
+    hands: Mutex<Hands>,
+    /// Counts the changes to times and sessions.
+    times_changed: watch::Sender<u64>,
 }
 
 impl SqliteStore {
@@ -273,8 +321,15 @@ impl SqliteStore {
             "UPDATE runs SET outcome = 'failed', problem = ?1 WHERE outcome IS NULL",
             [serde_json::to_string(&cut)?],
         )?;
-        let mut store =
-            SqliteStore { db: Mutex::new(db), mode: made_for, folder: folder.into(), pictures, notice: None };
+        let mut store = SqliteStore {
+            db: Mutex::new(db),
+            mode: made_for,
+            folder: folder.into(),
+            pictures,
+            notice: None,
+            hands: Mutex::default(),
+            times_changed: watch::Sender::new(0),
+        };
         let restored = store.restore_copy()?;
         store.notice = (damaged || restored).then(|| problem::data_lost(restored));
         store.clean_up();
@@ -394,7 +449,8 @@ impl SqliteStore {
                      SELECT max(started_at + coalesce(total_ms, 0)) AS at FROM runs
                      UNION ALL SELECT max(saved_at) FROM settings
                      UNION ALL SELECT max(saved_at) FROM calibration
-                     UNION ALL SELECT max(at) FROM readings)",
+                     UNION ALL SELECT max(at) FROM readings
+                     UNION ALL SELECT at FROM (SELECT at FROM times ORDER BY id DESC LIMIT 1))",
                 [],
                 |r| r.get(0),
             )
@@ -551,57 +607,6 @@ impl SqliteStore {
             .map_err(failed)
     }
 
-    /// Keeps the time of a cube solved by hand, and returns what it is called. The touchscreen repeats one
-    /// whose answer got lost, with the same `number`.
-    pub fn add_by_hand(&self, number: u16, ms: u32, machine_ms: Option<u32>, at: i64) -> Result<i64> {
-        let db = self.db();
-        let last = db
-            .query_row("SELECT id, number, ms FROM by_hand ORDER BY id DESC LIMIT 1", [], |r| {
-                Ok((r.get::<_, i64>(0)?, (r.get::<_, u16>(1)?, r.get::<_, u32>(2)?)))
-            })
-            .optional()
-            .map_err(failed)?;
-        if let Some((id, _)) = last.filter(|(_, last)| *last == (number, ms)) {
-            return Ok(id);
-        }
-        db.execute(
-            "INSERT INTO by_hand (at, ms, machine_ms, number) VALUES (?1, ?2, ?3, ?4)",
-            params![at, ms, machine_ms, number],
-        )
-        .map_err(failed)?;
-        Ok(db.last_insert_rowid())
-    }
-
-    /// Leaves a time out of everything, or takes it back in.
-    pub fn keep_by_hand(&self, id: i64, keep: bool) -> Result<()> {
-        self.db()
-            .execute("UPDATE by_hand SET deleted = ?2 WHERE id = ?1", params![id, !keep])
-            .map(drop)
-            .map_err(failed)
-    }
-
-    pub fn by_hand(&self) -> Result<Yours> {
-        let db = self.db();
-        let read = || -> rusqlite::Result<Yours> {
-            let (solves, best_ms) =
-                db.query_row("SELECT count(*), min(ms) FROM by_hand WHERE deleted = 0", [], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
-            let mut query = db.prepare(
-                "SELECT id, ms, machine_ms FROM by_hand WHERE deleted = 0 ORDER BY id DESC LIMIT ?1",
-            )?;
-            let recent = query
-                .query_map([RECENT as i64], |r| {
-                    Ok(ByHand { id: r.get(0)?, ms: r.get(1)?, machine_ms: r.get(2)? })
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let times: Vec<u32> = recent.iter().map(|s| s.ms).collect();
-            let recent = recent.into_iter().collect();
-            Ok(Yours { solves, best_ms, average_of_5_ms: trimmed_mean(&times, 5), recent })
-        };
-        read().map_err(failed)
-    }
-
     pub fn settings_versions(&self) -> Result<Vec<SettingsVersion>> {
         let db = self.db();
         let read = || -> rusqlite::Result<Vec<_>> {
@@ -708,6 +713,9 @@ impl Store for SqliteStore {
     }
 
     fn save_cube(&self, cube: Option<&KnownCube>) -> Result<()> {
+        if let Some(known) = cube {
+            self.hands().seen(&known.cube);
+        }
         let db = self.db();
         match cube {
             Some(cube) => db.execute("INSERT OR REPLACE INTO meta VALUES ('cube', ?1)", [to_json(cube)?]),
@@ -815,41 +823,6 @@ mod tests {
     fn averages_leave_out_the_best_and_the_worst() {
         assert_eq!(trimmed_mean(&[10, 20, 30, 40, 1000], 5), Some(30));
         assert_eq!(trimmed_mean(&[10, 20, 30, 40], 5), None);
-    }
-
-    #[test]
-    fn times_by_hand_survive_a_restart_and_can_be_left_out() {
-        let folder = tempfile::tempdir().unwrap();
-        let open = || SqliteStore::open(folder.path(), "test").unwrap();
-        assert_eq!(open().by_hand().unwrap(), Yours::default());
-        let times = [30_000, 25_000, 24_310, 60_000, 26_000];
-        let mut ids = Vec::new();
-        for (i, ms) in times.into_iter().enumerate() {
-            let machine = (i == 2).then_some(1420);
-            ids.push(open().add_by_hand(i as u16, ms, machine, 1).unwrap());
-            // The answer got lost, so it comes again.
-            assert_eq!(open().add_by_hand(i as u16, ms, None, 2).unwrap(), ids[i]);
-        }
-        let yours = open().by_hand().unwrap();
-        assert_eq!((yours.solves, yours.best_ms, yours.average_of_5_ms), (5, Some(24_310), Some(27_000)));
-        assert_eq!(
-            yours.recent.iter().map(|s| s.ms).collect::<Vec<_>>(),
-            [26_000, 60_000, 24_310, 25_000, 30_000]
-        );
-        assert_eq!(yours.recent[2].machine_ms, Some(1420));
-
-        open().keep_by_hand(ids[2], false).unwrap();
-        let without = open().by_hand().unwrap();
-        assert_eq!((without.solves, without.best_ms, without.average_of_5_ms), (4, Some(25_000), None));
-        open().keep_by_hand(ids[2], true).unwrap();
-        assert_eq!(open().by_hand().unwrap(), yours);
-        // The same time once more is another solve.
-        open().add_by_hand(5, 26_000, None, 3).unwrap();
-        assert_eq!(open().by_hand().unwrap().solves, 6);
-        for i in 0..20 {
-            open().add_by_hand(100 + i, 40_000, None, 4).unwrap();
-        }
-        assert_eq!(open().by_hand().unwrap().recent.len(), RECENT);
     }
 
     #[test]

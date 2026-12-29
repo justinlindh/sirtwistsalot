@@ -15,6 +15,7 @@ include = ["ScreenAct", "ScreenList"]
 "ListState" = "ScreenListState"
 "SolveRow" = "ScreenSolve"
 "HealthRow" = "ScreenHealthRow"
+"SplitRow" = "ScreenSplitRow"
 
 [enum]
 prefix_with_name = true
