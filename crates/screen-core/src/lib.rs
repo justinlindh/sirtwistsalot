@@ -13,6 +13,7 @@ use twist_screen::{
 use twist_types::Ring;
 
 pub mod ffi;
+mod gadgets;
 mod health;
 mod list;
 mod look;
@@ -24,8 +25,8 @@ mod words;
 use list::Names;
 use look::ListState;
 pub use look::{
-    HealthRow, Look, ScreenAct, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenRing, ScreenStep,
-    ScreenTimer, ScreenTips, SolveRow, SplitRow,
+    HealthRow, Look, ScreenAct, ScreenGadget, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenRing,
+    ScreenStep, ScreenTimer, ScreenTips, SolveRow, SplitRow,
 };
 use startup::Startup;
 use timer::Timer;
@@ -140,6 +141,7 @@ pub struct Core {
     /// The solve that was deleted last, until its page closes.
     left_out: Option<u32>,
     health: Option<Health>,
+    gadgets: gadgets::Watch,
     /// As the machine last knew it, however long ago.
     cube: [u8; 54],
     /// The last touch or run.
@@ -185,6 +187,7 @@ impl Core {
             yours_from: ScreenPage::Timer,
             left_out: None,
             health: None,
+            gadgets: gadgets::Watch::new(),
             cube: SOLVED,
             awake: 0,
             moved: None,
@@ -250,6 +253,10 @@ impl Core {
             self.awake = now;
         }
         self.updates.tick(now, busy || solving);
+        let covered = busy || solving || self.notice.is_some() || !self.is_in_use(now);
+        if self.gadgets.tick(now, covered) {
+            self.awake = now;
+        }
         self.note_move(now, before);
     }
 
@@ -308,6 +315,11 @@ impl Core {
         match (self.page(now), act) {
             (P::Running, A::Stop) => self.send(&FromScreen::Stop),
             (_, A::Dismiss) => self.notice = None,
+            (_, A::News) => {
+                if self.gadgets.tapped() {
+                    self.open = P::Timer;
+                }
+            }
             // It covers the page.
             _ if self.notice.is_some() => {}
             (P::Home, A::OpenMore) => self.open = P::More,
@@ -406,6 +418,12 @@ impl Core {
         }
     }
 
+    /// Neither starting, nor waiting for the Pi. A page may have been dimmed.
+    fn is_in_use(&self, now: u64) -> bool {
+        use ScreenPage as P;
+        !matches!(self.page_in_use(now), P::Startup | P::Silent | P::Mismatch)
+    }
+
     fn idle_for(&self, now: u64) -> u64 {
         now.saturating_sub(self.awake)
     }
@@ -474,6 +492,10 @@ impl Core {
                 words::copy(&mut look.session_name, name);
             }
         }
+        if self.is_in_use(now) {
+            self.gadgets.look(look);
+            look.signs = !asleep && !look.notice && !self.timer.is_busy();
+        }
         if look.page == ScreenPage::Timer {
             let view = self.seen.as_ref().map(|s| &s.view);
             self.timer.look(now, view, self.splits.as_ref(), self.left_out, look);
@@ -524,6 +546,7 @@ impl Core {
         self.yours = None;
         self.splits = None;
         self.health = None;
+        self.gadgets.forget();
         self.left_out = None;
         self.go_home_but_to_the_timer();
     }
@@ -578,6 +601,7 @@ impl Core {
             ToScreen::Yours(yours) => self.on_yours(now, yours),
             ToScreen::Splits(splits) => self.splits = Some(splits),
             ToScreen::Health(health) => self.health = Some(health),
+            ToScreen::Gadgets(gadgets) => self.gadgets.hear(now, &gadgets, self.timer.is_solving()),
             ToScreen::Answer { to, refused } => {
                 if self.timer.answered(to) {
                     self.notice = refused;

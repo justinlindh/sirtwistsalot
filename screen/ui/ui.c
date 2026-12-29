@@ -10,7 +10,7 @@
 
 static uint64_t time_now;
 static lv_obj_t *roots[PAGES];
-static lv_obj_t *notice;
+static lv_obj_t *notice, *signs, *news;
 static ScreenLook look;
 static ScreenPage shown;
 /* Whether the pages show anything yet. */
@@ -53,6 +53,8 @@ static void draw(void) {
     if (pages[look.page].fill) pages[look.page].fill(&look, lit);
     if (look.notice) notice_fill(&look);
     set_shown(notice, look.notice);
+    signs_fill(signs, &look);
+    news_fill(news, &look);
     if (look.page != shown) {
         lv_obj_set_hidden(roots[shown], true);
         lv_obj_set_hidden(roots[look.page], false);
@@ -74,6 +76,8 @@ void ui_start(uint64_t now, const char *version, uint16_t chip) {
         roots[page] = pages[page].make();
         lv_obj_set_hidden(roots[page], true);
     }
+    signs = signs_make(screen);
+    news = news_make(screen);
     notice = notice_make(screen);
 
     finger = lv_indev_create();

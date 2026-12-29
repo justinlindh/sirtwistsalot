@@ -119,6 +119,7 @@ impl Site {
                     url,
                     mock: true,
                     time_of_day: Arc::new(|| None),
+                    gadgets: watch::channel(Default::default()).1,
                     vitals: Vitals::start(),
                     data: folder.into(),
                     programs: None,

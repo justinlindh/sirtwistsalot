@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-const PROTOCOL = 6;
+const PROTOCOL = 7;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -77,6 +77,7 @@ export class Desk {
   address = 'http://sirtwist.local';
   yours = { solves: 0, best_ms: null, average_of_5_ms: null, average_of_12_ms: null, session: 1, entry: 0, recent: [] };
   health = HEALTH;
+  gadgets = { mats: ['Absent', 'Absent'], cubes: [] };
   protocol = PROTOCOL;
   /** Whether the program runs that answers a greeting. Before that, only `progress` is said. */
   runs = true;
@@ -146,6 +147,7 @@ export class Desk {
     for (const list of ['Patterns', 'Speeds', 'Sessions']) this.sendList(list);
     this.say({ Yours: this.yours });
     this.say({ Health: this.health });
+    this.say({ Gadgets: this.gadgets });
     this.show({});
   }
   sendList(list) {
@@ -172,6 +174,12 @@ export class Desk {
     const best_ms = solves.length > 0 ? Math.min(...solves.map(([ms]) => ms)) : null;
     this.yours = { ...this.yours, solves: solves.length, best_ms, average_of_5_ms, recent, ...more };
     this.say({ Yours: this.yours });
+  }
+  /** Which mats are there, and a cube as `[name, battery, where it is]`. */
+  connect(mats, cube = null) {
+    const cubes = cube ? [{ id: 7, name: cube[0], battery: cube[1], at: cube[2] ?? 'Here' }] : [];
+    this.gadgets = { mats: mats.map((m) => (m === true ? 'There' : m || 'Absent')), cubes };
+    this.say({ Gadgets: this.gadgets });
   }
   /** Where the newest time went, from `[name, ms, looking]`. */
   showSplits(parts) {

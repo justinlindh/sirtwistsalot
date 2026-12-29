@@ -11,6 +11,7 @@ const MORE = { timer: [130, 200], times: [400, 200], patterns: [660, 200], speed
 const TIMER = { pad: [460, 200], race: [240, 410], delete: [460, 410], yours: [680, 410] };
 const UNDO = [60, 180];
 const SESSION = [70, 240];
+const NEWS = [260, 34];
 const BACK = [60, 60];
 const STOP = [640, 410];
 const OK = [230, 410];
@@ -79,7 +80,7 @@ async function picture(name) {
 
 test('it greets the Pi and keeps in touch', async () => {
   await open();
-  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [6, 0]);
+  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [7, 0]);
   const { hellos } = desk;
   await heartbeats();
   assert.equal(desk.hellos, hellos, 'once greeted, it says no more hellos');
@@ -174,7 +175,7 @@ test('silence after the program ran, and another version', async () => {
   desk.plug(true);
   assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
-  desk.protocol = 7;
+  desk.protocol = 8;
   desk.greet();
   assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');
@@ -472,6 +473,28 @@ test('sessions', async () => {
   await picture('sessions-end');
   await desk.tap(...BACK);
   await asked({ SetSession: { revision: 40, index: 0 } });
+});
+
+test('what connects is said for a moment, and shown for good', async () => {
+  await open();
+  desk.connect([true, false]);
+  await picture('news-mat');
+  await desk.tap(...NEWS);
+  await picture('news-tapped');
+  await desk.tap(...TIMER.pad);
+  desk.connect([true, false], ['GAN i Carry 4', 100]);
+  await picture('news-cube');
+  await desk.settle(4200);
+  await picture('signs');
+  desk.connect([true, true], ['GAN i Carry 4', 9]);
+  await picture('news-second-mat');
+  await desk.settle(4200);
+  await picture('signs-battery-low');
+  desk.show({ mock: true });
+  await desk.tap(...BACK);
+  await desk.tap(...BACK);
+  await picture('signs-on-home-of-the-mock');
+  await asked();
 });
 
 test('a race', async () => {

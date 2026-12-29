@@ -58,6 +58,13 @@ typedef struct {
 void choices_make(Choices *c, lv_obj_t *root, int32_t x, int32_t y, int32_t w);
 void choices_fill(Choices *c, ScreenListState now, int32_t marked, bool enabled);
 
+/* What is connected, in the corner of every page, and the notice about it. The top left has room for a notice
+ * on every page, with nothing to tap below it. */
+lv_obj_t *signs_make(lv_obj_t *parent);
+void signs_fill(lv_obj_t *signs, const ScreenLook *look);
+lv_obj_t *news_make(lv_obj_t *parent);
+void news_fill(lv_obj_t *news, const ScreenLook *look);
+
 /* Covers any page. */
 lv_obj_t *notice_make(lv_obj_t *parent);
 void notice_fill(const ScreenLook *look);

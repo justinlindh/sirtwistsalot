@@ -3,6 +3,7 @@
 //! All of this is a task of its own, next to the web page's. The machine never waits for it, and it never
 //! waits for the screen: what can't be sent now is made afresh later, or dropped.
 
+pub mod gadgets;
 pub mod herald;
 mod link;
 mod race;
@@ -24,7 +25,7 @@ use tokio::time::sleep;
 use twist_api::ScreenInfo;
 use twist_machine::Machine;
 use twist_machine::hardware::{ScreenPort, Wire};
-use twist_screen::Clock;
+use twist_screen::{Clock, Gadgets};
 
 use crate::store::SqliteStore;
 use crate::system::Vitals;
@@ -42,6 +43,8 @@ pub struct About {
     pub mock: bool,
     /// The time on the wall, while it's known.
     pub time_of_day: Arc<dyn Fn() -> Option<Clock> + Send + Sync>,
+    /// The mats and smart cubes.
+    pub gadgets: watch::Receiver<Gadgets>,
     pub vitals: Vitals,
     /// Where the data is, for the free space.
     pub data: PathBuf,

@@ -4,7 +4,9 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
-use twist_screen::{ByHand, Clock, Controller, Split, Starting, Trouble};
+use twist_screen::{
+    ByHand, Clock, Controller, Gadgets, Mat, SmartCube, Split, Starting, Trouble, Whereabouts as W,
+};
 use twist_types::{Face, Ring, Tips};
 
 use super::*;
@@ -13,6 +15,7 @@ use crate::ScreenPage as P;
 use crate::update::TRIAL_MS;
 
 mod extras;
+mod gadgets;
 mod startup;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
@@ -1001,7 +1004,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         Mode::Failed,
     ];
     let steps = [Step::Waiting, Step::UnderWay, Step::Done, Step::Trouble];
-    match rng.random_range(0..28) {
+    match rng.random_range(0..32) {
         0 => ToScreen::Hello {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
@@ -1053,6 +1056,17 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
                     ms: rng.random(),
                     machine_ms: rng.random_bool(0.3).then(|| rng.random()),
                     case: rng.random_bool(0.3).then(|| anything(rng)),
+                })
+                .collect(),
+        }),
+        28..32 => ToScreen::Gadgets(Gadgets {
+            mats: [(); 2].map(|()| *[Mat::Absent, Mat::There, Mat::Running].choose(rng).unwrap()),
+            cubes: (0..rng.random_range(0..=3))
+                .map(|_| SmartCube {
+                    id: rng.random_range(0..12),
+                    name: anything(rng),
+                    battery: rng.random_bool(0.7).then(|| rng.random()),
+                    at: *[W::Here, W::Solving, W::Asleep, W::LetGo, W::Lost].choose(rng).unwrap(),
                 })
                 .collect(),
         }),
@@ -1146,6 +1160,7 @@ fn anything_can_happen() {
         A::Undo,
         A::OpenSessions,
         A::Session,
+        A::News,
     ];
     let mut last_request = None;
     let mut look = Look::EMPTY;

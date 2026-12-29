@@ -953,6 +953,8 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 - Running comes up by itself, whatever page is open. Home follows it. It also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
 - For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
 - A refusal covers the page until it is dismissed, or until a run starts.
+- **What connects** is said for 4 s in the top left, where there is nothing to tap: a mat, or a smart cube with its battery. A tap on it opens the timer for a mat. Nothing has to be confirmed. Section 13.8 has the rules.
+- In the top right of every page are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
 - Buttons are at least 12 mm on each side.
 - With the lever open, its handle hangs over the top edge, right of the middle. Nothing to read or touch goes into the top 60 pixels between 400 and 640 across.
 - When a Pi whose program ran is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
@@ -968,6 +970,7 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 - Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
 - `Yours` holds the person's last times with their averages and the session, `Splits` where the newest of them went, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
+- `Gadgets` says which mats and smart cubes there are, and why a cube has gone. The Pi sends it on a change and every 5 s. It says nothing about notices: the screen decides on those.
 - `Choose`, `SetSpeed`, `SetSession` and `Keep` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
 - `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time, and it says how long ago the solve ended.
 - `SetSpeed` is refused while anything is going on.
@@ -1041,6 +1044,17 @@ It works like the timers of speedcubers:
 - These are three ordinary runs, under the same rules as any other. **Stop**, an open lid or a failure in any of them ends the race.
 - The race waits until there is a time for it, from the timer, a mat or a smart cube. Any other run ends it. If its time is deleted, it waits again.
 - Above **Race** it says what it does, or why there can't be one now.
+
+### 13.8 What connects
+
+`gadgets.rs` in `screen-core` decides what is worth a notice.
+
+- It wakes the idle screen. It never covers a run, a message, or a clock that runs, on the screen or on a mat. Then it comes afterwards, or not at all if it's older than 10 s.
+- What is there when the Pi speaks for the first time is no news.
+- **One word for a loose plug.** What comes back within a minute comes back without a notice.
+- A cube that the machine had let go of comes back without a notice, however long that took. Falling asleep is never said.
+- What is lost for 3 s in the middle of a timed solve is said once, and so is its return.
+- A new cube's notice waits up to 1.5 s for its battery.
 
 ## 14. Smart cubes
 

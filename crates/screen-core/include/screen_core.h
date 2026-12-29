@@ -157,6 +157,22 @@ typedef uint8_t ScreenHealth;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+enum ScreenGadget
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_GADGET_MAT,
+  SCREEN_GADGET_SMART_CUBE,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenGadget ScreenGadget;
+#else
+typedef uint8_t ScreenGadget;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
 // What can be tapped.
 enum ScreenAct
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -193,6 +209,8 @@ enum ScreenAct
   SCREEN_ACT_OPEN_SESSIONS,
   // An entry of the sessions.
   SCREEN_ACT_SESSION,
+  // The notice about a mat or a smart cube.
+  SCREEN_ACT_NEWS,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -339,6 +357,18 @@ typedef struct ScreenLook {
   bool is_healthy;
   uint8_t health_words[97];
   struct ScreenHealthRow health[8];
+  // A mat or a smart cube has come, or was lost. This goes by itself, and nothing waits for it.
+  bool news;
+  ScreenGadget news_about;
+  uint8_t news_name[17];
+  uint8_t news_text[33];
+  // What is connected, while there is room on the page to say so.
+  bool signs;
+  uint8_t mats;
+  bool has_smart_cube;
+  // In percent, or -1 while it isn't known.
+  int16_t cube_battery;
+  bool cube_battery_low;
   // The time of day, or nothing if it isn't known.
   uint8_t idle_clock[9];
   // What is wrong with the machine, if it needs somebody.
