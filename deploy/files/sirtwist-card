@@ -295,11 +295,12 @@ use_networks() {
 # numbers, so there are no spaces.
 netplan_wifi() { grep -lsx type=wifi /run/NetworkManager/system-connections/netplan-*.nmconnection; }
 
-# Whether this is a whole settings file with a choice that the program understands.
+# Whether this is a whole settings file that says what is real. The other choices only have to look like some,
+# whatever kinds there are.
 is_choice() {
     [ -z "$(tail -c 1 "$1" 2> /dev/null)" ] &&
         [ "$(grep -cE '^MOTION=(mock|real)$|^CAMERAS=(mock|real)$' "$1" 2> /dev/null)" = 2 ] &&
-        ! grep -qvE '^(#.*|[A-Z_]+=(mock|real)|[[:space:]]*)$' "$1"
+        ! LC_ALL=C grep -aqvE '^(#[[:print:]]*|[A-Z_]+=[[:alnum:]_./:-]*|[[:space:]]*)$' "$1"
 }
 
 # Replaces a file with another, so that a power cut leaves one of them.
