@@ -129,6 +129,8 @@ Every kind of run is the same pipeline with a different goal:
 | Apply turns | The current state with the typed turns applied, done literally |
 | Practice | A random cube with a chosen case (section 4.8) |
 | Solve up to here | The cube solved up to a stage, whichever such cube is the quickest to reach (section 4.8) |
+| Solve in a given time | Solved, exactly when the time is up (section 4.9) |
+| Repeat a solve | A person's scramble, and then what their own turns make of it (section 4.10) |
 
 Targets, on the Pi:
 
@@ -273,6 +275,42 @@ The machine hands over a cube that a person goes on with. The case lies on the s
 - **How it finds the way.** Any cube that fits will do, so it doesn't go by way of a solved one. Up to three pairs it looks at the cross and the pairs alone, and mostly proves that nothing is quicker. For F2L and OLL it goes in two phases, like the solver, where the second one ignores the last layer. The time budget is the solver's, and its tables are made in memory after the start, in the background. If the result of a run is wrong, it searches again from there.
 - **What it leaves** is in the run: the case or the stage, the cube, and how to hold it. That is with the last layer on top, after tipping the cube over once at most, or turning it upside down.
 
+### 4.9 Runs that end at a given time
+
+A run can be given a total time, from the first step of its first turn until its last turn stops moving. It ends then within 50 ms, for any number of turns and up to 15 minutes.
+
+- **Spread evenly.** The turns begin at equal distances. A half turn counts as one turn, and so does a middle turn as a person writes it, whether it takes the motors one step or two. A step that isn't done when the next turn is due holds that one up, and the ones after it catch up as soon as there is room. A single turn comes at the end of its time.
+- **Gently, if there is time.** The turns get slower too, down to a third of a second for a quarter turn, as long as the longest one leaves a fifth of its place free. The rest of the time lies between the turns.
+- **Too short a time** never changes a limit. The run goes as fast as the speed profile, the tips and the calibration allow. Its plan and its result carry the real time, and say that it was limited.
+- **The Pico keeps the time.** It gets the start of every step in advance (`starts_ms` in `LoadRun`). The Pi works out how long each turn takes with the same code as the Pico.
+- **Looks on the way,** while tips are new or may be loose, fit between the turns. If there is no room for them, the run takes longer and says so.
+- **What it leaves alone.** Such a run is no solve in the statistics, so it's never the machine's best time. If its turns were slower than the speed profile, it changes nothing about the speed, the slack or a tip's square, whether it went well or not. A tip that stood crooked in it still gets a closer look in the next runs.
+
+### 4.10 Repeating a solve
+
+One action takes a scramble, a person's turns, their time and a name. It brings the cube to the scramble, counts down 3, 2, 1 on every page, and does the turns in the real time, in four times as long, or in half of it. Slow motion ends after 15 minutes at the latest. Any stop ends all of it.
+
+- **The turns** may include wide ones, middle ones and ones of the whole cube. They are the person's, for a cube held with white on top and green in front, and are converted by color. The scramble may turn the whole cube as well.
+- **A middle turn** is two opposite faces. Robot tips turn both at once, also with `motion.pair_opposite` off, which is about the machine's own solutions. Standard tips turn one after the other.
+- **Turning the whole cube** moves no motor. In the middle of a solve it takes a place like any turn. Before the first turn and after the last one it takes no time.
+- **The plan** lists the turns as they were written, in their short form such as `r'`, each with its number of steps, next to what the motors do. So a page can show both.
+- **Without turns** the machine shows its own way, as fast as it goes.
+- The result needn't be a solved cube. A preview tells how it ends.
+
+How fast a person's turns can be repeated depends on the profile and the tips. `cargo test -p twist-sim --test pacing -- --ignored --nocapture` works it out for 30, 45 and 60 turns. With half as much time again as the least, every turn begins in its place. Only middle turns with Standard tips need twice the time for that.
+
+### 4.11 Races
+
+- **Levels:** Even, Easy, Hard and Full speed, each with its time in view. The machine ends exactly at that time, or as fast as it can.
+- **Even** begins at the session's average of 12, or else of 5, or of the times there are, or at 1:00 without any. Then the first race is its guide. After a race that was quicker than Even it gets 4% quicker, and otherwise it goes back by the same step, so it settles where half of the races are won. A solve that takes a third more or less than Even is far off. If two in a row are, on the same side, Even goes half of the way at once, and the first race of a session needs no second one. One mishap alone moves it no further than any loss.
+- **Easy** is 20% slower than Even, and **Hard** 20% quicker. Only races at Even move it.
+- **Where it's kept:** each race belongs to the time that it ended with. So each session has its own Even, and deleting a time undoes its race.
+- **One cube:** the machine scrambles it, solves it at its level, and scrambles it the same way for the person. *Skip, my turn* ends the machine's part after the turn under way. Its time stays the one to beat.
+- **Two cubes:** the machine scrambles the cube inside, which the person takes. The other cube goes in, and *My other cube is in* gives it the same scramble. Then the machine works out its solve, hands it to the Pico and waits (section 5.8). The person's clock starts both. The first motor turns within 150 ms after the program has heard of it. A mat only says so with its next frame, up to 0.2 s after the hands have left it. The machine's time counts from the real start all the same: it catches up in its pauses, and ends at the level's time after the hands have left. Once the person is done, the machine does the rest at full speed. Whoever wants the next race doesn't have to wait for that.
+- **Beating a solve** gives the person its scramble, and compares the times. The machine isn't in it, and Even stays as it is.
+- **Any clock will do:** the touchscreen's, a mat's, a smart cube's or the web page's (section 8.4). With one cube, one that only hands in its time is enough.
+- **Any other run ends a race,** and so does a stop. With one cube, a race that only waits for the person survives a restart for an hour.
+
 ## 5. Safety
 
 ### 5.1 Rules the Pico enforces
@@ -288,9 +326,9 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
 | S6 | A stop during a turn, except in the self-test, a missing count, or a tip seen out of square is a slip. After a slip, only slow square-finding moves are allowed until the cameras confirm square. The hardware watchdog is always on |
 | S7 | One step at a time. A step turns one face, or two opposite faces. With corner tips, always one face |
-| S8 | Motors go off after every run, and after 2 s without movement |
+| S8 | Motors go off after every run, and after 2 s without movement. In a run, they go off at once if the next step is more than 2 s away |
 | S9 | Speed and acceleration are held to firmware limits for the fitted tips, whatever the Pi asks for |
-| S10 | If the Pi goes silent for 500 ms during a run, finish the turn in progress, then stop as in S2 |
+| S10 | If the Pi goes silent for 500 ms during a run, finish the turn in progress, then stop as in S2. In a pause, stop at once |
 | S11 | The Pico drives the ring by itself, so red still shows if the Pi hangs |
 
 A smart cube plays no part in any of these rules. It is never a reason to move, nor a reason not to stop.
@@ -368,6 +406,26 @@ The self-test (section 4.5) moves each motor a little way and back without anybo
 
 The nudge gives way to everything. The machine counts as ready meanwhile, and the ring says so. A press of Start isn't a stop then. The motor goes back as soon as the button is down, and letting go starts the run.
 
+### 5.8 Runs with pauses, and runs that wait
+
+**Pauses.** A run may tell the Pico when each step begins. That adds waiting, and no movement:
+
+- No step begins more than 15 minutes after its run, or the run is refused. That is as long as a request lasts.
+- In a pause everything that stops a run stops it, at once. The ring stays white, so Start stops it too. Nothing turned, so it's no slip.
+- After a pause without current, the motors go on under the same conditions as at the start of a run.
+- In shorter pauses the motors hold, for 2 s at most. So a slow run warms them no more than ordinary turning does in the same time, and it's over after 15 minutes. An endurance run goes on for longer.
+- A run may be told that it should have begun earlier (`late_ms` in `StartRun`). That only shortens its pauses. The turns stay as they are.
+- `EndRun` leaves out the steps that haven't begun. It only ever takes movement away.
+
+**A race with two cubes** is asked for with *Race* and *My other cube is in*. The person's clock doesn't ask for anything. It picks the moment for what was asked before, so a clock alone can never move the machine:
+
+- The run waits on the Pico. `StartRun` needs a request since the last stop, less than 15 minutes ago, like any run.
+- The Pi lets go of it after 10 minutes, and with anything else that happens: an opened lid, a stop, a press of Start, another choice, or new settings. A press of Start solves, as always.
+- **With the lid open,** the person solves alone, and the page says so. Closing it again brings nothing back. *My other cube is in* does.
+- **The wrong cube:** if nobody has taken out the scrambled cube, or it went back in, the page says that it's the person's. Any other cube gets the scramble, whatever state it was in.
+- **Nobody starts:** after 10 minutes the machine waits no more, and the page says so.
+- **If the machine gives up** on the way, the person goes on alone. The time is kept without a winner.
+
 ## 6. Web page
 
 ### 6.1 Overall
@@ -411,6 +469,9 @@ The page for daily use.
 - **Scramble** shows the sequence first, with *Another* and *Go*.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
+- **Race it** has the levels with their times, one cube or two, and a clock to start and stop with a tap.
+- **Repeat a solve** takes a name, a scramble, turns, a time and a pace. From there it's *Watch it*, *The machine's way* or *Beat it*. It says at once where a mistake is, or if the turns leave the cube unsolved.
+- A repeated solve shows its turns as they were written, and which motors turn.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
 - While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it.
@@ -646,9 +707,10 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 |---|---|
 | `Hello`, `Heartbeat` | Versions, and proof that the Pi is alive |
 | `Configure` | Tips, microsteps, directions |
-| `LoadRun` | Run number, speed profile, up to 64 steps |
+| `LoadRun` | Run number, speed profile, up to 64 steps, and when each begins |
 | `Go` | Somebody chose something on the touchscreen or the web page. Counts like a press of Start |
-| `StartRun` | Start the loaded run. Refused unless somebody has asked since the last stop |
+| `StartRun` | Start the loaded run, and say how late it is. Refused unless somebody has asked since the last stop |
+| `EndRun` | Leave out the steps of a run that haven't begun. Not a stop |
 | `Stop` | Stop now |
 | `Jog` | Move one motor by microsteps, slowly. For calibration |
 | `SetSquare` | Store the present phase as square |
@@ -700,7 +762,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | Request | Purpose |
 |---|---|
 | `GET /api/state` | Everything the page needs to draw itself |
-| `POST /api/actions` | Start a run: `solve`, `scramble`, `set_scramble`, `set_state`, `pattern`, `turns`, `endurance`, `practice`, `solve_up_to` |
+| `POST /api/actions` | Start a run: `solve`, `scramble`, `set_scramble`, `set_state`, `pattern`, `turns`, `endurance`, `practice`, `solve_up_to`, `solve_in`, `repeat` |
 | `POST /api/actions/preview` | The same, returning the plan without moving |
 | `GET /api/practice`, `PUT /api/practice/choice` | The cases, and what was chosen last |
 | `POST /api/stop` | Stop |
@@ -718,6 +780,8 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
+| `POST /api/race`, `/api/race/beat` | Race the machine at a level, or beat somebody's solve |
+| `POST /api/race/{swapped,skip,clock}` | The other cube is in, leave out the machine's part, and the web page's own clock |
 | `POST /api/smart-cubes/{id}/{take,forget,solved}` | Connect to a smart cube, let go of it, or say that it's solved |
 | `GET /api/famous`, `/api/famous/{id}` | The library with what's new since last week, and all of one solve |
 | `POST /api/famous/check`, `POST /api/famous` | Check typed turns, and add a solve of one's own |
@@ -727,7 +791,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_turn`, `smart_held`, `log`, `times_changed`, `famous_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `famous_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -739,7 +803,7 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 |---|---|
 | `at`, `ms` | When it ended, and how long it took |
 | `session` | The one chosen at that moment |
-| `source` | Touchscreen, mat, smart cube, or typed |
+| `source` | Touchscreen, mat, smart cube, web page, or typed |
 | `scramble` | In ordinary notation, if it's certain |
 | `case` | Such as "PLL T", if it was practice |
 | `splits` | Up to eight parts with their names, and how much of each was looking. Empty if unknown |
@@ -753,6 +817,7 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 - A source that repeats a time until it gets an answer gives it a number. The repeat makes no second time.
 - A time is on disk before anything shows it.
 - These times and the machine's runs stay apart.
+- **While a clock runs:** whatever measures a time also calls `Races::clock` in `crates/server/src/race/mod.rs` the moment its clock starts and the moment it stops. That starts a race with two cubes. With the start it says how long ago that was, as far as it can tell: a mat shows it in its frame, which is itself 0.1 s old by then. It returns at once and does nothing if no race waits. If several clocks measure the same solve, the first one to start counts. The time still goes through `add_time`.
 
 ### 8.5 Speed mats
 
