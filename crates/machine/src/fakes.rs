@@ -90,6 +90,8 @@ pub struct Truth {
     pub loose: Looseness,
     /// How the loading photos look.
     pub loading: Seen,
+    /// Layers between two positions hide the caps, but the photos show that a cube is there.
+    pub layers_in_the_way: bool,
     pub lit: bool,
     /// The lights, each time a picture was taken or a step was done.
     pub light_log: Vec<bool>,
@@ -197,6 +199,7 @@ impl Default for Rig {
             shafts: [Shaft::default(); 6],
             loose: Looseness::default(),
             loading: Seen::Empty,
+            layers_in_the_way: false,
             lit: false,
             light_log: Vec::new(),
             scene: 0,
@@ -622,6 +625,7 @@ impl CameraSource for Rig {
             (bytes[2], bytes[3]) = (way.up.index() as u8, way.front.index() as u8);
             bytes[1] = match t.loading {
                 Seen::Empty => 0,
+                _ if t.layers_in_the_way => 4,
                 Seen::Unclear => 1,
                 Seen::Cube(_) => 2,
                 Seen::SameCaps => 3,
@@ -675,14 +679,22 @@ impl CameraSource for Rig {
 
 pub struct FakeReader;
 
-/// Goes by the latest photo alone.
-struct FakeWatch(Seen);
+/// Goes by the latest photo alone, except for whether the cube was taken out.
+struct FakeWatch {
+    seen: Seen,
+    there: bool,
+    moved: bool,
+    crooked: bool,
+}
 
 impl Watch for FakeWatch {
     fn add(&mut self, frames: &ReadingFrames, _: &Calibration) {
         let bytes = &frames.top.long.rgb;
         let face = |code: u8| Face::ALL[usize::from(code)];
-        self.0 = match bytes[1] {
+        let code = if bytes[0] == 0 { 1 } else { bytes[1] };
+        self.moved |= code == 0;
+        (self.there, self.crooked) = (code >= 2, code == 4);
+        self.seen = match bytes[1] {
             _ if bytes[0] == 0 => Seen::Unclear,
             0 => Seen::Empty,
             2 => Orientation::new(face(bytes[2]), face(bytes[3])).map_or(Seen::Unclear, Seen::Cube),
@@ -692,7 +704,15 @@ impl Watch for FakeWatch {
     }
 
     fn result(&self) -> Seen {
-        self.0
+        self.seen
+    }
+
+    fn stayed(&self) -> bool {
+        self.there && !self.moved
+    }
+
+    fn is_crooked(&self) -> bool {
+        self.crooked
     }
 }
 
@@ -728,7 +748,7 @@ impl Reader for FakeReader {
     }
 
     fn watch(&self) -> Box<dyn Watch> {
-        Box::new(FakeWatch(Seen::Unclear))
+        Box::new(FakeWatch { seen: Seen::Unclear, there: false, moved: false, crooked: false })
     }
 
     fn angles(&self, frames: &ReadingFrames, _: &Calibration) -> Angles {

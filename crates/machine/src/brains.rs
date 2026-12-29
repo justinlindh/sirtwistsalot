@@ -61,6 +61,10 @@ pub enum Seen {
 pub trait Watch: Send {
     fn add(&mut self, frames: &ReadingFrames, calibration: &Calibration);
     fn result(&self) -> Seen;
+    /// Whether the cube still lies as it did in the first photo that showed one.
+    fn stayed(&self) -> bool;
+    /// Whether layers between two positions hide how the cube lies.
+    fn is_crooked(&self) -> bool;
 }
 
 /// How far each tip and each face stands from square, clockwise in degrees, in `Face::MOTORS` order.
@@ -194,6 +198,14 @@ impl Watch for LoadingWatch {
             Loading::Seen { up, front } => Orientation::new(up, front).map_or(Seen::Unclear, Seen::Cube),
             Loading::SameCaps => Seen::SameCaps,
         }
+    }
+
+    fn stayed(&self) -> bool {
+        LoadingWatch::stayed(self)
+    }
+
+    fn is_crooked(&self) -> bool {
+        LoadingWatch::is_crooked(self)
     }
 }
 

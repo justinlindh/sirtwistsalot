@@ -81,6 +81,8 @@ pub struct LoadingWatch {
     other: Option<Lying>,
     /// Whether the last photo showed the cube still in place.
     confirmed: bool,
+    /// The cube was gone, or lay another way, since the first photo that showed one.
+    moved: bool,
 }
 
 /// A cube that hasn't moved.
@@ -112,7 +114,7 @@ impl LoadingWatch {
         self.confirmed = false;
         let seen = match photo {
             Photo::Empty => {
-                *self = LoadingWatch { empty: true, ..Self::default() };
+                *self = LoadingWatch { empty: true, moved: true, ..Self::default() };
                 return;
             }
             Photo::Unclear => {
@@ -134,19 +136,32 @@ impl LoadingWatch {
                 self.confirmed = true;
             }
             Some(share) if share < OTHER => {
-                *self = LoadingWatch { cube: Some(seen), confirmed: true, ..Self::default() };
+                (self.cube, self.other, self.confirmed, self.moved) = (Some(seen), None, true, true);
             }
             Some(_) => {
                 // Perhaps a hand, or perhaps someone turned a face.
                 let again = self.other.as_ref().and_then(|o| o.agreement(&seen)).is_some_and(|s| s >= SAME);
                 if again {
-                    *self = LoadingWatch { cube: Some(seen), confirmed: true, ..Self::default() };
+                    (self.cube, self.other, self.confirmed) = (Some(seen), None, true);
                 } else {
                     self.other = Some(seen);
                 }
             }
             None => {}
         }
+    }
+
+    /// Whether the cube lies as it did in the first photo that showed one, as far as the last photo can tell.
+    ///
+    /// Any other way of putting it in moves all of its corners and edges. A corner then agrees in two stickers at
+    /// most and an edge in one, which is less than `OTHER`. So somebody who only turns a layer doesn't count.
+    pub fn stayed(&self) -> bool {
+        self.confirmed && !self.moved
+    }
+
+    /// Whether layers between two positions hide so many caps that no photo can show how the cube lies.
+    pub fn is_crooked(&self) -> bool {
+        self.cube.as_ref().is_some_and(|c| (0..4).all(|i| c.blocked[i] || c.blocked[(i + 1) % 4]))
     }
 
     /// `Unclear` until all four caps have been seen, and whenever the last photo couldn't confirm that the
@@ -357,5 +372,40 @@ mod tests {
         assert_eq!(w.result(), Loading::Unclear);
         w.clear();
         assert_eq!(w.result(), Loading::Unclear);
+    }
+
+    #[test]
+    fn a_cube_that_stayed_is_told_from_one_that_was_taken_out() {
+        let there = || cube(1, Face::U, Face::F, NONE);
+        assert!(!watch([]).stayed());
+        assert!(watch([there(), there()]).stayed());
+        // A hand in between, and a layer that somebody turned.
+        let turned = || {
+            let Photo::Cube { mut stickers, caps, blocked } = there() else { unreachable!() };
+            stickers[..15].fill(Some(Face::B));
+            Photo::Cube { stickers, caps, blocked }
+        };
+        let mut w = watch([there(), Photo::Unclear]);
+        assert!(!w.stayed(), "nobody can say right now");
+        w.add_photo(turned());
+        w.add_photo(turned());
+        assert!(w.stayed());
+        // Out and back in the same way, or another way.
+        assert!(!watch([there(), Photo::Empty, there()]).stayed());
+        assert!(!watch([there(), cube(2, Face::U, Face::R, NONE), there()]).stayed());
+    }
+
+    #[test]
+    fn layers_hide_how_a_cube_lies_only_if_no_two_caps_beside_each_other_are_left() {
+        let hidden = |blocked| {
+            let Photo::Cube { stickers, caps, .. } = cube(1, Face::U, Face::F, NONE) else { unreachable!() };
+            watch([Photo::Cube { stickers, caps, blocked }]).is_crooked()
+        };
+        assert!(hidden([true; 4]) && hidden([true, false, true, false]) && hidden([true, true, true, false]));
+        assert!(
+            !hidden([false; 4])
+                && !hidden([true, true, false, false])
+                && !hidden([true, false, false, false])
+        );
     }
 }
