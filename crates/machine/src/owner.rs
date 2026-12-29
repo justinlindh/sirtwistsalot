@@ -249,8 +249,6 @@ pub(crate) struct Owner {
 
     pub session: Option<CalibrationSession>,
     pub answers: VecDeque<CalibrationInput>,
-    /// The voltage fell while the loop was closed, as when the red button is pressed.
-    power_fell: bool,
 }
 
 impl Machine {
@@ -283,7 +281,7 @@ impl Machine {
             square_known: false,
             blocked: Some(problem::link_down()),
             notice: None,
-            stop_test_due: true,
+            switch_test_due: true,
         };
         let tuning = Tuning::new(&settings, &calibration);
         let snapshot = Snapshot {
@@ -380,7 +378,6 @@ impl Machine {
             finding_square: None,
             session: None,
             answers: VecDeque::new(),
-            power_fell: false,
         };
         tokio::spawn(owner.work(up));
         Ok(Machine {
@@ -1058,7 +1055,7 @@ impl Owner {
             square_known: status.square_known,
             blocked: if self.busy { Some(self.occupied()) } else { self.blocked() },
             notice: self.notice(),
-            stop_test_due: self.stop_test_due(),
+            switch_test_due: self.switch_test_due(),
         };
         // The Pico reports 20 times a second. Voltage ripple and a running countdown aren't news.
         let news = self.published.as_ref().is_none_or(|(old, at)| {
@@ -1102,11 +1099,11 @@ impl Owner {
         self.writer.write(move |store| store.save_calibration(&data, at));
     }
 
-    fn stop_test_due(&self) -> bool {
+    fn switch_test_due(&self) -> bool {
         let day = |ms: i64| {
             chrono::DateTime::from_timestamp_millis(ms).map(|t| t.with_timezone(&chrono::Local).date_naive())
         };
-        self.calibration.stop_tested_at.is_none_or(|at| day(at) != day((self.clock)()))
+        self.calibration.switches_tested_at.is_none_or(|at| day(at) != day((self.clock)()))
     }
 
     pub fn set_cube(&mut self, cube: Option<Cube>) {
@@ -1254,16 +1251,6 @@ impl Owner {
             self.lit_since = None;
         } else if self.lit_since.is_none() {
             self.lit_since = Some(Instant::now());
-        }
-
-        if closed && was_closed && new.inputs.motor_mv < POWER_OFF_MV {
-            self.power_fell |= old.is_some_and(|s| s.inputs.motor_mv >= POWER_OFF_MV);
-        } else if !closed {
-            self.power_fell = false;
-        } else if new.inputs.motor_mv >= POWER_ON_MV && std::mem::take(&mut self.power_fell) {
-            tracing::info!("The red button cut the motor power and gave it back.");
-            self.calibration.stop_tested_at = Some((self.clock)());
-            self.save_calibration();
         }
 
         if new.safety == SafetyState::Moving {

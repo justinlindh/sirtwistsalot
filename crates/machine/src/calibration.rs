@@ -85,8 +85,8 @@ pub struct CalibrationData {
     pub vision: Vision,
     pub white_balance: [f32; 2],
     pub focus: [f32; 2],
-    /// When the red button was last seen to cut the power.
-    pub stop_tested_at: Option<i64>,
+    /// When the lid and the lever were last seen to cut the power, each on its own.
+    pub switches_tested_at: Option<i64>,
 }
 
 impl Default for CalibrationData {
@@ -126,7 +126,7 @@ impl Default for CalibrationData {
             },
             white_balance: [1.0, 1.0],
             focus: [8.0, 8.0],
-            stop_tested_at: None,
+            switches_tested_at: None,
         }
     }
 }

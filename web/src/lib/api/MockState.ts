@@ -3,7 +3,7 @@ import type { Face } from "./Face";
 import type { MockFault } from "./MockFault";
 import type { Tips } from "./Tips";
 
-export type MockState = { lid_closed: boolean, lever_closed: boolean, heat_tripped: boolean, stop_pressed: boolean, power_on: boolean, 
+export type MockState = { lid_closed: boolean, lever_closed: boolean, heat_tripped: boolean, power_on: boolean, 
 /**
  * The true cube in the machine, which the software never sees. `None` when empty. As in the rest of
  * the program, a letter stands for the face of the machine whose center has that color.

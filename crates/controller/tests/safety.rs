@@ -209,6 +209,68 @@ fn s2_a_fault_line_that_falls_just_before_the_loop_is_not_blamed() {
 }
 
 #[test]
+fn s2_start_pressed_during_a_turn_stops_it_before_it_is_let_go() {
+    let mut b = Bench::mid_turn();
+    let presses = b.count(|e| matches!(e, FromPico::StartButton(_)));
+    b.set(|i| i.start_pressed = true);
+    b.ms(16);
+    assert!(!b.motors_on());
+    assert_eq!(b.safety(), Bench::stopped(StopReason::StartPressed, false));
+    assert_eq!(b.ring(), Ring::Red);
+    b.ms(10);
+    assert_eq!(run_stopped(&b), Some((0, StopReason::StartPressed)));
+
+    // Letting go starts nothing, however long that press was.
+    nothing_moves(&mut b, 2000);
+    b.set(|i| i.start_pressed = false);
+    nothing_moves(&mut b, 2000);
+    assert_eq!(b.count(|e| matches!(e, FromPico::StartButton(_))), presses);
+    assert_eq!(b.safety(), Bench::stopped(StopReason::StartPressed, false));
+
+    b.tap();
+    assert_eq!(b.safety(), SafetyState::Armed);
+    assert!(!b.square_known(), "a stop in mid-turn is a slip");
+}
+
+#[test]
+fn s2_start_stops_whatever_the_white_ring_announces() {
+    for activity in [Activity::AboutToMove, Activity::Reading] {
+        let mut b = Bench::armed();
+        b.send(ToPico::LoadRun { run: 1, speed: FAST, steps: four_turns().into_iter().collect() }).unwrap();
+        b.send(ToPico::Activity(activity)).unwrap();
+        b.set(|i| i.start_pressed = true);
+        b.ms(16);
+        assert_eq!(b.safety(), Bench::stopped(StopReason::StartPressed, false), "{activity:?}");
+        // The run that was on its way comes too late.
+        assert_eq!(b.send(ToPico::StartRun { run: 1 }), Err(Refusal::NotReady), "{activity:?}");
+        b.set(|i| i.start_pressed = false);
+        nothing_moves(&mut b, 1000);
+    }
+}
+
+#[test]
+fn s2_only_a_new_press_stops() {
+    // Shorter than a real press, as a spike on the wire would be.
+    let mut b = Bench::mid_turn();
+    for _ in 0..20 {
+        b.set(|i| i.start_pressed = true);
+        b.ms(5);
+        b.set(|i| i.start_pressed = false);
+        b.ms(5);
+    }
+    b.until("the end of the run", |b| !b.running());
+    assert!(b.is_square());
+
+    // Down since before the web page started the run.
+    let mut b = Bench::armed();
+    b.set(|i| i.start_pressed = true);
+    b.ms(100);
+    b.run(FAST, four_turns());
+    assert_eq!(run_stopped(&b), None);
+    assert!(b.is_square());
+}
+
+#[test]
 fn s3_a_stuck_motor_switch_blocks_everything_until_power_is_removed() {
     let mut b = Bench::ready();
     b.set(|i| *i = Inputs { loop_closed: false, fault: true, ..*i });
@@ -219,7 +281,7 @@ fn s3_a_stuck_motor_switch_blocks_everything_until_power_is_removed() {
     assert_eq!(b.safety(), SafetyState::SwitchStuck);
     assert_eq!(b.ring(), Ring::Red);
 
-    // Neither closing the lid nor the red button clears it.
+    // Neither closing the lid nor pressing Start clears it.
     b.close_lid();
     b.tap();
     assert_eq!(b.safety(), SafetyState::SwitchStuck);

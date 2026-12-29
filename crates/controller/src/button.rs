@@ -35,6 +35,11 @@ impl Button {
         self.down == Some(true)
     }
 
+    /// Seen up, bounces aside. The next change is a new press.
+    pub fn is_up(&self) -> bool {
+        self.down == Some(false)
+    }
+
     /// Down long enough that letting go now means a hold.
     pub fn is_held(&self) -> bool {
         self.press.is_some_and(|p| p.long)

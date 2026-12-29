@@ -75,8 +75,8 @@ api! {
         pub blocked: Option<Problem>,
         /// Something the user should know that doesn't stop a run.
         pub notice: Option<Problem>,
-        /// True until the red button has been tested today.
-        pub stop_test_due: bool,
+        /// True until the lid and the lever have both been tested today.
+        pub switch_test_due: bool,
     }
 
     /// Something the user should know, and what to do about it. Also the body of every API error.
@@ -429,7 +429,6 @@ api! {
         pub lid_closed: bool,
         pub lever_closed: bool,
         pub heat_tripped: bool,
-        pub stop_pressed: bool,
         pub power_on: bool,
         /// The true cube in the machine, which the software never sees. `None` when empty. As in the rest of
         /// the program, a letter stands for the face of the machine whose center has that color.
@@ -451,6 +450,8 @@ api! {
             face: Face,
         },
         DriverFault,
+        /// The MOTORS fuse has blown.
+        MotorFuse,
         SwitchStuck,
         CameraUnplugged { camera: CameraId },
         DimLights,
@@ -463,7 +464,6 @@ api! {
         Lid { closed: bool },
         Lever { closed: bool },
         Heat { tripped: bool },
-        StopButton { pressed: bool },
         Power { on: bool },
         /// Down and up are separate, so that holding works.
         Start { pressed: bool },

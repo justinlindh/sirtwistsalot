@@ -473,6 +473,12 @@ impl Controller {
         self.greeted && self.now - self.heard_at < PROGRAM_GONE_US
     }
 
+    /// While the ring is white, or blinks white.
+    fn is_working(&self) -> bool {
+        let announced = matches!(self.activity, Activity::AboutToMove | Activity::Reading);
+        self.gate == Gate::Ready && (self.job.is_some() || announced && self.program_runs())
+    }
+
     fn watch_button(&mut self) {
         let clear = match self.gate {
             Gate::Ready => true,
@@ -481,6 +487,7 @@ impl Controller {
             _ => false,
         };
         let counts = clear && self.job.is_none() && self.program_runs();
+        let was_up = self.button.is_up();
         let ms = |ms: u16| u64::from(ms) * 1000;
         let times = self.config.as_ref().map_or(Times { hold_us: 1_000_000, stuck_us: 5_000_000 }, |c| {
             Times { hold_us: ms(c.hold_ms), stuck_us: ms(c.stuck_ms) }
@@ -490,6 +497,9 @@ impl Controller {
             // At most two at once.
             let _ = presses.push(p);
         });
+        if was_up && self.button.is_down() && self.is_working() {
+            return self.stop(StopReason::StartPressed);
+        }
         for press in presses {
             if matches!(press, Press::Tap | Press::Hold) {
                 self.gate = Gate::Ready;

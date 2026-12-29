@@ -58,7 +58,7 @@ export function whyNot(state: State | null, link: Link): Problem | null {
     return { code: 'connecting', message: 'Connecting to the machine.', fix: null };
   }
   if (link === 'lost') {
-    return { code: 'lost', message: 'No connection to the machine.', fix: 'Use the red button on it if you need to stop.' };
+    return { code: 'lost', message: 'No connection to the machine.', fix: 'If you need to stop it, press Start on it or lift the lid.' };
   }
   if (state.run) return { code: 'running', message: `${actionTitle(state.run.action)} is running.`, fix: 'Wait for it, or press Stop.' };
   if (state.waiting) return { code: 'waiting', message: 'The machine is waiting for Start.', fix: null };

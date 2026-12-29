@@ -237,7 +237,7 @@ static lv_obj_t *running_make(void) {
     lv_obj_set_style_bg_opa(running.bar, LV_OPA_COVER, 0);
 
     int32_t y = UI_HEIGHT - MARGIN - TOUCH;
-    lv_obj_t *aside = label(root, MARGIN, y + 20, 440, TEXT_26, MUTED, "Not an emergency stop.\nUse the red button.");
+    lv_obj_t *aside = label(root, MARGIN, y + 20, 440, TEXT_26, MUTED, "Not an emergency stop.\nThe lid cuts the power.");
     lv_obj_set_style_text_align(aside, LV_TEXT_ALIGN_RIGHT, 0);
     text_button(root, 484, y, 300, TOUCH, DANGER, SCREEN_ACT_STOP, WIDE_44, "STOP");
     return root;

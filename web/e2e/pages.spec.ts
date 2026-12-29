@@ -215,6 +215,7 @@ test.describe('calibration', () => {
     await page.getByRole('button', { name: 'Start Cutoffs' }).click();
     const step = page.getByRole('region', { name: 'Cutoffs, in progress' });
     await expect(step).toContainText('Take the cube out.');
+    await expect(page.getByText('Test the lid and the lever today')).toBeVisible();
     const m = standIn.machine;
     m.mock({ kind: 'lever', closed: true });
     m.mock({ kind: 'lid', closed: true });
@@ -222,10 +223,8 @@ test.describe('calibration', () => {
     for (const closed of [false, true]) m.mock({ kind: 'lid', closed });
     for (const closed of [false, true]) m.mock({ kind: 'lever', closed });
     for (const tripped of [true, false]) m.mock({ kind: 'heat', tripped });
-    await expect(step).toContainText('Press the red button.');
-    for (const pressed of [true, false]) m.mock({ kind: 'stop_button', pressed });
-    await expect(page.getByText('All four seen')).toBeVisible();
-    await expect(page.getByText('Test the red button today')).toHaveCount(0);
+    await expect(page.getByText('All three seen')).toBeVisible();
+    await expect(page.getByText('Test the lid and the lever today')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Start Directions' }).click();
     for (const motor of ['Right', 'Back', 'Left', 'Front', 'Up', 'Down']) {

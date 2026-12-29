@@ -44,6 +44,7 @@
   const FAULTS: { label: string; fault: MockFault }[] = [
     { label: 'Stall Right', fault: { kind: 'stall_motor', face: 'R' } },
     { label: 'Trip driver', fault: { kind: 'driver_fault' } },
+    { label: 'Blow MOTORS fuse', fault: { kind: 'motor_fuse' } },
     { label: 'Stick motor switch', fault: { kind: 'switch_stuck' } },
     { label: 'Unplug top camera', fault: { kind: 'camera_unplugged', camera: 'top' } },
     { label: 'Dim lights', fault: { kind: 'dim_lights' } },
@@ -83,7 +84,7 @@
       <button data-keeps-message class={['press', { blink: app.state?.machine.ring.endsWith('_blink') }]} style:--color="var(--ring-{(app.state?.machine.ring ?? 'dark').replace('_blink', '')})" {@attach press}>
         START
       </button>
-      <p class="muted small-text">Tap to solve.<br />Hold to scramble.</p>
+      <p class="muted small-text">Tap to solve.<br />Hold to scramble.<br />Press to stop.</p>
     </div>
 
     <fieldset>
@@ -97,9 +98,6 @@
         </button>
         <button class="button small" aria-pressed={mock.heat_tripped} onclick={() => app.mock({ kind: 'heat', tripped: !mock.heat_tripped })}>
           Heat <b>{mock.heat_tripped ? 'tripped' : 'ok'}</b>
-        </button>
-        <button class="button small" aria-pressed={mock.stop_pressed} onclick={() => app.mock({ kind: 'stop_button', pressed: !mock.stop_pressed })}>
-          Red button <b>{mock.stop_pressed ? 'pressed' : 'released'}</b>
         </button>
         <button class="button small" aria-pressed={mock.power_on} onclick={() => app.mock({ kind: 'power', on: !mock.power_on })}>
           Power <b>{mock.power_on ? 'on' : 'off'}</b>

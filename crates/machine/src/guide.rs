@@ -215,36 +215,50 @@ impl Owner {
 
     // 1. Cutoffs
 
+    /// Every one of these opens the same loop, so only the user knows which it was.
     async fn guide_cutoffs(&mut self) -> Guided {
-        self.list_checks(["Lid", "Lever", "Heat switch plug", "Red button"].map(String::from));
-        let everything = "Take the cube out. Push the lever in, close the lid, plug in the heat switch, \
-                          and turn the red button until it pops out.";
+        const HEAT: &str = "Heat switch plug";
+        let again = self.calibration.is_done(CalibrationStep::Cutoffs, self.tips());
+        let first: &[&str] = if again { &["Lid", "Lever"] } else { &["Lid", "Lever", HEAT] };
+        self.list_checks(first.iter().map(|s| s.to_string()));
+        let everything = if again {
+            "Push the lever in and close the lid."
+        } else {
+            "Take the cube out. Push the lever in, close the lid, and plug in the heat switch."
+        };
         self.say(everything, Vec::new());
         self.until(|o| o.loop_closed() && o.has_power()).await?;
-        let parts = [
-            ("Open the lid. Leave everything else as it is.", "Close the lid again."),
-            ("Pull the lever out. Leave the lid closed if you can.", "Push the lever in and close the lid."),
-            ("Pull out the plug of the heat switch.", "Plug the heat switch in again."),
-        ];
-        for (i, (open, close)) in parts.into_iter().enumerate() {
-            self.say(open, Vec::new());
-            self.until(|o| !o.loop_closed()).await?;
-            // The motor supply takes a moment to run down.
-            let since = Instant::now();
-            self.until(|o| o.motor_mv() < POWER_OFF_MV || since.elapsed() >= Duration::from_secs(5)).await?;
-            if self.motor_mv() >= POWER_OFF_MV {
-                return Err(Halt::Failed(problem::switch_stuck()));
+        self.cuts_power(0, "Open the lid. Leave the lever in.", "Close the lid again.").await?;
+        self.cuts_power(1, "Pull the lever out. Leave the lid closed.", "Push the lever in again.").await?;
+        self.calibration.switches_tested_at = Some((self.clock)());
+        self.save_calibration();
+        if again {
+            let choices = vec![option("done", "Done"), option("heat", "Test the heat switch too")];
+            let question =
+                "Both cut the motor power. The heat switch needs a test only after work inside the base.";
+            if self.choose(question, choices).await? == "done" {
+                return Ok("The lid and the lever cut the motor power.".into());
             }
-            self.say(close, Vec::new());
-            self.until(|o| o.loop_closed() && o.has_power()).await?;
-            self.passed(i);
+            self.session(|s| s.checks.push(CalibrationCheck { label: HEAT.into(), passed: None }));
         }
-        self.say("Press the red button.", Vec::new());
-        self.until(|o| o.loop_closed() && o.motor_mv() < POWER_OFF_MV).await?;
-        self.say("Turn the red button until it pops out.", Vec::new());
+        self.cuts_power(2, "Pull out the plug of the heat switch.", "Plug the heat switch in again.").await?;
+        Ok("All three cut the motor power.".into())
+    }
+
+    /// Waits for the user to open something, and sees to it that the motors lose their power.
+    async fn cuts_power(&mut self, check: usize, open: &str, close: &str) -> Result<(), Halt> {
+        self.say(open, Vec::new());
+        self.until(|o| !o.loop_closed()).await?;
+        // The motor supply takes a moment to run down.
+        let since = Instant::now();
+        self.until(|o| o.motor_mv() < POWER_OFF_MV || since.elapsed() >= Duration::from_secs(5)).await?;
+        if self.motor_mv() >= POWER_OFF_MV {
+            return Err(Halt::Failed(problem::switch_stuck()));
+        }
+        self.say(close, Vec::new());
         self.until(|o| o.loop_closed() && o.has_power()).await?;
-        self.passed(3);
-        Ok("All four cut the motor power.".into())
+        self.passed(check);
+        Ok(())
     }
 
     // 2. Directions
