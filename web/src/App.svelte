@@ -54,7 +54,7 @@
     </div>
   {/if}
 
-  {#if app.live && app.state && (page === 'machine' || page === 'times')}<MatClock mats={app.state.mats} />{/if}
+  {#if app.live && app.state && !view.timing && (page === 'machine' || page === 'times')}<MatClock mats={app.state.mats} />{/if}
 
   {#if app.notice}
     <div class="notice" role={app.notice.tone === 'wrong' ? 'alert' : 'status'}>

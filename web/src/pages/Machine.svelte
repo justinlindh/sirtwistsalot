@@ -7,6 +7,7 @@
   import { FACES, writeTurn } from '../lib/cube/cube.ts';
   import { pretty, spoken } from '../lib/cube/notation.ts';
   import { app } from '../lib/state/app.svelte.ts';
+  import { view } from '../lib/state/view.svelte.ts';
   import { isSecret } from '../lib/state/duel.ts';
   import { writtenDone } from '../lib/state/race.ts';
   import { isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, verdict } from '../lib/state/describe.ts';
@@ -33,6 +34,16 @@
   });
   /** Somebody may want the machine for something else between two rounds. */
   const dueling = $derived(machine.duel !== null && (isSecret(machine.duel) || machine.run === null));
+  const puppet = $derived(machine.run?.action.kind === 'puppet');
+  const timing = $derived.by(() => {
+    if (puppet) return false;
+    if (machine.duel && dueling) return true;
+    return panel === 'race' && (machine.race.now?.phase === 'ready' || machine.race.now?.phase === 'going');
+  });
+  $effect(() => {
+    view.timing = timing;
+    return () => (view.timing = false);
+  });
   let scramble = $state.raw<Plan | null>(null);
   let picking = $state(false);
   let patterns = $state.raw<Pattern[]>([]);
@@ -92,7 +103,7 @@
   </div>
 {/snippet}
 
-{#if run?.action.kind === 'puppet'}
+{#if run && puppet}
   <h1 class="sr">Machine</h1>
   <PuppetView {run} hand={machine.smart_cubes.connected.find((c) => !c.in_machine)} />
 {:else if machine.duel && dueling}
