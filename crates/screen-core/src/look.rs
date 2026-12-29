@@ -14,7 +14,6 @@ pub enum ScreenPage {
     /// The Pi and the screen need the same version.
     Mismatch,
     Home,
-    Waiting,
     Running,
     More,
     Patterns,
@@ -44,7 +43,6 @@ pub enum ScreenAct {
     FitClaw,
     FitCorner,
     ConfirmTips,
-    Cancel,
     Stop,
     /// Closes the notice.
     Dismiss,
@@ -62,7 +60,6 @@ pub enum ScreenList {
 pub enum ScreenMode {
     Blocked,
     Ready,
-    Waiting,
     Reading,
     Planning,
     Turning,
@@ -76,7 +73,6 @@ impl From<Mode> for ScreenMode {
         match mode {
             Mode::Blocked => ScreenMode::Blocked,
             Mode::Ready => ScreenMode::Ready,
-            Mode::Waiting => ScreenMode::Waiting,
             Mode::Reading => ScreenMode::Reading,
             Mode::Planning => ScreenMode::Planning,
             Mode::Turning => ScreenMode::Turning,
@@ -173,8 +169,6 @@ pub struct Look {
     pub best: [u8; 25],
     pub average: [u8; 25],
     pub solves: u32,
-    /// Seconds until the waiting choice lapses.
-    pub waiting_s: u32,
     pub tips: ScreenTips,
     /// The tips that the question is about.
     pub asked_tips: ScreenTips,
@@ -223,7 +217,6 @@ impl Look {
         best: [0; 25],
         average: [0; 25],
         solves: 0,
-        waiting_s: 0,
         tips: ScreenTips::Claw,
         asked_tips: ScreenTips::Claw,
         speed: -1,
@@ -241,15 +234,14 @@ impl Look {
         start_text: [0; 97],
     };
 
-    /// `elapsed` is the time since the view came. `speed` is the name of the present one, if its list is here.
-    pub(crate) fn fill(&mut self, view: &View, time_ms: Option<u32>, elapsed: u32, speed: Option<&str>) {
+    /// `speed` is the name of the present one, if its list is here.
+    pub(crate) fn fill(&mut self, view: &View, time_ms: Option<u32>, speed: Option<&str>) {
         self.mode = view.mode.into();
         (self.ring, self.ring_blinks) = match view.ring {
             Ring::Dark => (ScreenRing::Dark, false),
             Ring::Blue => (ScreenRing::Blue, false),
             Ring::BlueBlink => (ScreenRing::Blue, true),
             Ring::Purple => (ScreenRing::Purple, false),
-            Ring::WhiteBlink => (ScreenRing::White, true),
             Ring::White => (ScreenRing::White, false),
             Ring::Green => (ScreenRing::Green, false),
             Ring::Red => (ScreenRing::Red, false),
@@ -270,7 +262,6 @@ impl Look {
         words::copy(&mut self.best, &words::time(view.best_ms));
         words::copy(&mut self.average, &words::time(view.average_of_5_ms));
         self.solves = view.solves;
-        self.waiting_s = view.waiting_ms.saturating_sub(elapsed).div_ceil(1000);
         self.tips = view.tips.into();
         if let (Some(index), Some(name)) = (view.speed, speed) {
             self.speed = i16::from(index);

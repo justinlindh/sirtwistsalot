@@ -7,7 +7,7 @@
   import { FACES, writeTurn } from '../lib/cube/cube.ts';
   import { pretty, spoken } from '../lib/cube/notation.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { actionTitle, clock, isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, tipsOf, verdict } from '../lib/state/describe.ts';
+  import { isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, tipsOf, verdict } from '../lib/state/describe.ts';
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
@@ -27,7 +27,7 @@
   const run = $derived(machine.run);
   const last = $derived(machine.last_run);
   const steps = $derived(run?.plan?.steps ?? []);
-  const blocked = $derived(run || machine.waiting ? null : app.whyNot);
+  const blocked = $derived(run ? null : app.whyNot);
   const cutShort = $derived(!run && last && last.outcome !== 'done' && last.id !== dismissed ? last : null);
   const notice = $derived(!run && last?.outcome === 'done' && last.problem && last.id !== dismissed ? last : null);
   const why = $derived(app.whyNot ? app.whyNot.message : null);
@@ -77,16 +77,8 @@
   <h1 class="sr">Machine</h1>
 
   <section class="actions" aria-label="Actions">
-    <div class={['first', { open: panel !== null && !run && !machine.waiting }]}>
-      {#if machine.waiting}
-        <div class="now waiting">
-          <p class="big">Press Start on the machine</p>
-          <p class="muted">
-            {actionTitle(machine.waiting.action)} is waiting for the button, for <span class="number">{Math.ceil(app.waitingLeft / 1000)} s</span> more.
-          </p>
-          <button class="button" onclick={() => app.stop()}>Cancel</button>
-        </div>
-      {:else if run}
+    <div class={['first', { open: panel !== null && !run }]}>
+      {#if run}
         <div class="now">
           <p class="big">{STAGES[run.stage]}{#if run.stage === 'turn'}{' '}<span class="number">{run.steps_done} of {steps.length}</span>{/if}</p>
           <p class="muted">{runTitle(run)}, <span class="number">{seconds(app.runTime)}</span></p>
@@ -101,10 +93,8 @@
                 <button class="button small demo" onclick={() => app.mock({ kind: 'demo' })}>Play the demo</button>
               {/if}
             </Trouble>
-          {:else if app.armedLeft > 0}
-            <p class="muted">Starts right away. The last press of Start counts for <span class="number">{clock(app.armedLeft)}</span> more.</p>
           {:else}
-            <p class="muted">You'll be asked to press Start on the machine.</p>
+            <p class="muted">Or press Start on the machine.</p>
           {/if}
         </div>
         {#if machine.machine.notice}<Trouble problem={machine.machine.notice} tone="note" />{/if}
@@ -301,10 +291,6 @@
     font-weight: 800;
     letter-spacing: -0.02em;
     line-height: 1.1;
-  }
-  .waiting {
-    padding-left: 18px;
-    border-left: 6px solid var(--ring-blue);
   }
   progress {
     appearance: none;

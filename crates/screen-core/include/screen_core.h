@@ -19,7 +19,6 @@ enum ScreenPage
   // The Pi and the screen need the same version.
   SCREEN_PAGE_MISMATCH,
   SCREEN_PAGE_HOME,
-  SCREEN_PAGE_WAITING,
   SCREEN_PAGE_RUNNING,
   SCREEN_PAGE_MORE,
   SCREEN_PAGE_PATTERNS,
@@ -44,7 +43,6 @@ enum ScreenMode
  {
   SCREEN_MODE_BLOCKED,
   SCREEN_MODE_READY,
-  SCREEN_MODE_WAITING,
   SCREEN_MODE_READING,
   SCREEN_MODE_PLANNING,
   SCREEN_MODE_TURNING,
@@ -135,7 +133,6 @@ enum ScreenAct
   SCREEN_ACT_FIT_CLAW,
   SCREEN_ACT_FIT_CORNER,
   SCREEN_ACT_CONFIRM_TIPS,
-  SCREEN_ACT_CANCEL,
   SCREEN_ACT_STOP,
   // Closes the notice.
   SCREEN_ACT_DISMISS,
@@ -216,8 +213,6 @@ typedef struct ScreenLook {
   uint8_t best[25];
   uint8_t average[25];
   uint32_t solves;
-  // Seconds until the waiting choice lapses.
-  uint32_t waiting_s;
   ScreenTips tips;
   // The tips that the question is about.
   ScreenTips asked_tips;

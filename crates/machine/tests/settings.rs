@@ -52,7 +52,6 @@ fn every_setting_of_the_spec_is_there_with_its_default() {
     let expected = [
         ("load_orientation", json!("white_green")),
         ("tips", json!("claw")),
-        ("safety.arm_minutes", json!(5)),
         ("motion.profile", json!("First run")),
         ("motion.pair_opposite", json!(false)),
         ("motion.microsteps", json!("8")),
@@ -230,10 +229,10 @@ fn changes_are_listed() {
 #[tokio::test(start_paused = true)]
 async fn saved_settings_reach_the_pico_the_cameras_and_the_store() {
     let b = Bench::ready(Cube::solved()).await;
-    b.set("safety.arm_minutes", 7.into()).await.unwrap();
+    b.set("button.hold_ms", 700.into()).await.unwrap();
     b.set("vision.long_us", 50_000.into()).await.unwrap();
     wait(100).await;
-    assert_eq!(b.rig.truth().config.as_ref().unwrap().arm_ms, 420_000);
+    assert_eq!(b.rig.truth().config.as_ref().unwrap().hold_ms, 700);
     assert_eq!(b.rig.truth().camera_config.unwrap().long_us, 50_000);
     let versions: Vec<i64> = b.store.memory().settings.iter().map(|s| s.version).collect();
     assert_eq!(versions, [1, 2, 3]);
@@ -248,21 +247,21 @@ async fn saved_settings_reach_the_pico_the_cameras_and_the_store() {
 
 #[tokio::test(start_paused = true)]
 async fn settings_saved_during_a_run_count_from_the_next_one() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().troubles.push_back(twist_machine::fakes::Trouble::Slip(0));
     b.machine.act(Action::Solve).await.unwrap();
-    wait(100).await;
-    b.set("safety.arm_minutes", 9.into()).await.unwrap();
+    wait(10).await;
+    b.set("button.hold_ms", 900.into()).await.unwrap();
     assert_eq!(b.set("tips", "corner".into()).await.unwrap_err().code, "busy");
-    assert_ne!(b.rig.truth().config.as_ref().unwrap().arm_ms, 540_000);
+    assert_ne!(b.rig.truth().config.as_ref().unwrap().hold_ms, 900);
     b.ended().await;
     wait(60).await;
-    assert_eq!(b.rig.truth().config.as_ref().unwrap().arm_ms, 540_000);
+    assert_eq!(b.rig.truth().config.as_ref().unwrap().hold_ms, 900);
 }
 
 #[tokio::test(start_paused = true)]
 async fn swapping_tips_changes_speed_calibration_and_what_to_load() {
-    let mut b = Bench::armed(scrambled("R")).await;
+    let mut b = Bench::ready(scrambled("R")).await;
     b.set("motion.pair_opposite", true.into()).await.unwrap();
     let saved = b.set("tips", "corner".into()).await.unwrap();
     assert_eq!(saved.values["motion.profile"], "Corner tips");
@@ -274,7 +273,6 @@ async fn swapping_tips_changes_speed_calibration_and_what_to_load() {
     wait(60).await;
     assert_eq!(b.blocked().as_deref(), Some("swap_tips"));
     b.load(scrambled("R")).await;
-    b.arm().await;
 
     // The new set has to be calibrated, and until then only single turns work.
     assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "not_calibrated");
@@ -298,7 +296,6 @@ async fn swapping_tips_changes_speed_calibration_and_what_to_load() {
     // Going back needs no calibration, and brings back the speed.
     b.set("tips", "claw".into()).await.unwrap();
     b.load(scrambled("R")).await;
-    b.arm().await;
     assert_eq!(b.run(Action::Solve).await.profile, "Careful");
     assert_eq!(turned(&b).unwrap().speed, 720.0);
 }

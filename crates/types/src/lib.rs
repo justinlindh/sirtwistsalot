@@ -224,10 +224,8 @@ pub enum SafetyState {
     Open,
     /// Loop closed, but the motors have no power yet.
     NoPower,
-    /// Everything in place. Waiting for Start.
+    /// Everything in place.
     Ready,
-    /// Start was pressed. Web runs are allowed for a while.
-    Armed,
     /// A run or a calibration move is in progress.
     Moving,
     /// Stopped. `needs_lid` asks for the lid to be opened and closed first.
@@ -246,7 +244,6 @@ pub enum Ring {
     Blue,
     BlueBlink,
     Purple,
-    WhiteBlink,
     White,
     Green,
     Red,
@@ -259,10 +256,8 @@ pub enum Ring {
 pub enum Activity {
     #[default]
     Idle,
-    /// A web action needs a press of Start.
+    /// A calibration step goes on once somebody says so.
     WaitingForStart,
-    /// A web action will move the cube shortly.
-    AboutToMove,
     Reading,
     Solved,
     Failed,

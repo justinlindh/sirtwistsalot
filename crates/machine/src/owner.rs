@@ -15,7 +15,7 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, Interval, MissedTickBehavior};
 use twist_api::{
     Action, Calibration, CalibrationInput, CalibrationSession, CalibrationStep, CameraId, Event, LogLine,
-    MachineStatus, Problem, Reading, RunProgress, SafetyState, Settings, StickerCorrection, WaitingAction,
+    MachineStatus, Problem, Reading, RunProgress, SafetyState, Settings, StickerCorrection,
 };
 use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, Status, ToPico};
@@ -24,7 +24,8 @@ use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason,
 use crate::actions::{self, Aim, Prepared};
 use crate::brains::{Planner, Reader, Seen, Watch};
 use crate::calibration::CalibrationData;
-use crate::handle::{Clock, Command, Machine, Origin, Parts, Reply, Shared, Snapshot, lock};
+use crate::guide::GO;
+use crate::handle::{Clock, Command, Machine, Parts, Reply, Shared, Snapshot, lock};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
@@ -40,7 +41,6 @@ const TICK: Duration = Duration::from_millis(50);
 const HEARTBEAT: Duration = Duration::from_millis(100);
 /// Without a sign of life from this task for this long, the heartbeat stops and the Pico stops the run.
 const LONGEST_SILENCE: Duration = Duration::from_millis(300);
-const WAIT_FOR_START: Duration = Duration::from_secs(30);
 const LOADING_LIGHTS: Duration = Duration::from_secs(120);
 /// Renewed while a run goes on, so they go out soon if this program doesn't end it properly.
 const LIGHTS_FOR_RUN: Duration = Duration::from_secs(10);
@@ -50,6 +50,8 @@ const LIGHTS_FOR_PHOTO: Duration = Duration::from_secs(2);
 pub(crate) const LIGHT_RISE: Duration = Duration::from_millis(20);
 /// A run that the Pico no longer performs, without having said how it ended.
 const LOST_AFTER: Duration = Duration::from_secs(1);
+/// Longer than a regular status takes to arrive.
+const STATUS_LATE: Duration = Duration::from_millis(300);
 
 /// Why a job ended early.
 #[derive(Clone, Debug)]
@@ -133,7 +135,7 @@ impl Inputs {
 }
 
 enum Job {
-    Run { prepared: Prepared, web: bool },
+    Run { prepared: Prepared, ask: bool },
     Read(Reply<Reading>),
     Calibrate(CalibrationStep),
 }
@@ -187,7 +189,7 @@ pub(crate) struct Owner {
     greeting: bool,
     configured: Option<Config>,
     cameras_were_up: [bool; 2],
-    published: Option<(MachineStatus, Instant)>,
+    published: Option<MachineStatus>,
 
     job: Option<Job>,
     pub busy: bool,
@@ -198,9 +200,10 @@ pub(crate) struct Owner {
     pub halt: Option<Halt>,
     closed: bool,
 
-    waiting: Option<(Prepared, Instant)>,
-    /// A press that is waiting for the Pico to say that it's armed.
-    pressed: Option<Prepared>,
+    /// What was asked for while the machine was still looking at the cube, or before the Pico said that a stop
+    /// is over.
+    /// Whether the Pico has yet to hear of it comes with it.
+    pressed: Option<(Prepared, bool)>,
 
     /// What the photos of the present loading show.
     loaded: Seen,
@@ -275,7 +278,6 @@ impl Machine {
             ring: Ring::Dark,
             motors_on: false,
             lights_on: false,
-            armed_ms_left: 0,
             square_known: false,
             blocked: Some(problem::link_down()),
             notice: None,
@@ -286,7 +288,6 @@ impl Machine {
             cube: None,
             orientation: None,
             run: None,
-            waiting: None,
             last_run: saved.last_run,
             reading: None,
             settings: settings.clone(),
@@ -343,7 +344,6 @@ impl Machine {
             watch_stops: false,
             halt: None,
             closed: false,
-            waiting: None,
             pressed: None,
             loaded: Seen::Unclear,
             watch: None,
@@ -438,7 +438,7 @@ impl Owner {
         self.halt = None;
         self.publish_machine();
         match job {
-            Job::Run { prepared, web } => self.run(prepared, web).await,
+            Job::Run { prepared, ask } => self.run(prepared, ask).await,
             Job::Read(reply) => {
                 let result = self.read_only().await;
                 let _ = reply.send(result);
@@ -454,9 +454,6 @@ impl Owner {
         self.progress = None;
         self.configure();
         self.set_lights();
-        if self.waiting.is_some() {
-            self.post(ToPico::Activity(Activity::WaitingForStart));
-        }
         self.publish_machine();
     }
 
@@ -657,15 +654,10 @@ impl Owner {
 
     fn on_command(&mut self, command: Command) {
         match command {
-            Command::Act(prepared, origin, reply) => {
-                let _ = reply.send(self.on_act(prepared, origin));
-            }
-            Command::Cancel(reply) => {
-                self.cancel_waiting("Cancelled.");
-                let _ = reply.send(());
+            Command::Act(prepared, reply) => {
+                let _ = reply.send(self.on_act(prepared));
             }
             Command::Stop(reply) => {
-                self.cancel_waiting("Cancelled.");
                 self.pressed = None;
                 self.stop_job(Halt::Stopped(problem::stopped_by_user()));
                 let _ = reply.send(());
@@ -727,7 +719,6 @@ impl Owner {
                 let refusal =
                     if self.is_occupied() { Some(self.occupied()) } else { self.step_blocked(step) };
                 if refusal.is_none() {
-                    self.cancel_waiting("Calibration was started instead.");
                     self.job = Some(Job::Calibrate(step));
                 }
                 let _ = reply.send(refusal.map_or(Ok(()), Err));
@@ -760,34 +751,37 @@ impl Owner {
         if self.session.is_some() { problem::calibrating() } else { problem::busy() }
     }
 
-    fn on_act(&mut self, prepared: Prepared, origin: Origin) -> Result<Option<WaitingAction>, Problem> {
+    /// A choice on the touchscreen or the web page.
+    fn on_act(&mut self, prepared: Prepared) -> Result<(), Problem> {
         if self.is_occupied() {
             return Err(self.occupied());
+        }
+        if self.is_looking() {
+            // It goes on as soon as that photo is ready.
+            self.pressed = Some((prepared, true));
+            return Ok(());
         }
         if let Some(p) = self.blocked_for(&prepared) {
             return Err(p);
         }
-        // On the touchscreen somebody may only be looking around, with hands near the machine.
-        let may_start = origin == Origin::WebPage;
-        if may_start && self.is_armed() && self.tuning().arm_minutes > 0 {
-            self.cancel_waiting("Another action was chosen.");
-            self.job = Some(Job::Run { prepared, web: true });
-            return Ok(None);
-        }
-        let ms_left = WAIT_FOR_START.as_millis() as u32;
-        let waiting = WaitingAction { action: prepared.action.clone(), ms_left };
-        self.waiting = Some((prepared, Instant::now() + WAIT_FOR_START));
-        self.shared.publish(Event::Waiting(Some(waiting.clone())));
-        self.post(ToPico::Activity(Activity::WaitingForStart));
-        Ok(Some(waiting))
+        self.job = Some(Job::Run { prepared, ask: true });
+        Ok(())
     }
 
-    fn cancel_waiting(&mut self, why: &str) {
-        if self.waiting.take().is_some() {
-            tracing::info!("An action was waiting for Start. {why}");
-            self.shared.publish(Event::Waiting(None));
-            self.post(ToPico::Activity(Activity::Idle));
+    /// Tells the Pico that somebody asked for motion, which counts like a press of Start.
+    pub async fn go(&mut self) -> Result<(), Halt> {
+        self.watch_stops = false;
+        self.send(ToPico::Go).await?;
+        // An older status may still tell of the stop that this has ended. If it stays, there was a new one.
+        let since = Instant::now();
+        while let Some(SafetyState::Stopped { reason, .. }) = self.status.map(|s| s.safety) {
+            if since.elapsed() >= STATUS_LATE {
+                return Err(Halt::Stopped(problem::stopped(reason)));
+            }
+            self.pump().await?;
         }
+        self.watch_stops = true;
+        Ok(())
     }
 
     fn on_correct(&mut self, stickers: &[StickerCorrection]) -> Result<Reading, Problem> {
@@ -895,10 +889,6 @@ impl Owner {
 
     // The state of the machine.
 
-    pub fn is_armed(&self) -> bool {
-        self.status.is_some_and(|s| s.safety == SafetyState::Armed)
-    }
-
     /// Why nothing can run now, apart from being busy.
     pub fn blocked(&self) -> Option<Problem> {
         let Some(status) = self.status.filter(|_| self.is_link_up()) else {
@@ -999,15 +989,6 @@ impl Owner {
         if !self.calibration.can_see() && !matches!(prepared.aim, Aim::Turns(_)) {
             return Some(problem::cannot_see());
         }
-        let tuning = self.tuning();
-        let armed = Duration::from_secs(u64::from(tuning.arm_minutes) * 60);
-        if matches!(prepared.aim, Aim::Endurance { .. }) && armed <= tuning.rest {
-            return Some(problem::problem(
-                "arm_too_short",
-                "Endurance needs one press of Start to last longer than its rests.",
-                "On the Tune page, raise “Time for web starts” or lower “Rest during endurance”.",
-            ));
-        }
         None
     }
 
@@ -1033,7 +1014,6 @@ impl Owner {
             ring: Ring::Dark,
             motors_on: false,
             lights_on: false,
-            armed_ms_left: 0,
             square_known: false,
         });
         // Copied first. Looking again while one of these is still borrowed can wait forever, if a camera's
@@ -1048,27 +1028,22 @@ impl Owner {
             ring: status.ring,
             motors_on: status.motors_on,
             lights_on: status.lights_on,
-            armed_ms_left: status.armed_ms_left,
             square_known: status.square_known,
             blocked: if self.busy { Some(self.occupied()) } else { self.blocked() },
             notice: self.notice(),
         };
-        // The Pico reports 20 times a second. Voltage ripple and a running countdown aren't news.
-        let news = self.published.as_ref().is_none_or(|(old, at)| {
+        // The Pico reports 20 times a second. Voltage ripple isn't news.
+        let news = self.published.as_ref().is_none_or(|old| {
             let calm = MachineStatus {
-                armed_ms_left: new.armed_ms_left,
                 inputs: PicoInputs { motor_mv: new.inputs.motor_mv, ..old.inputs },
                 ..old.clone()
             };
-            let differs = format!("{calm:?}") != format!("{new:?}")
+            format!("{calm:?}") != format!("{new:?}")
                 || old.inputs.motor_mv.abs_diff(new.inputs.motor_mv) > 250
-                || (old.armed_ms_left == 0) != (new.armed_ms_left == 0)
-                || old.armed_ms_left < new.armed_ms_left;
-            differs || (new.armed_ms_left != old.armed_ms_left && at.elapsed() >= Duration::from_secs(1))
         });
         if news {
             self.shared.publish(Event::Machine(new.clone()));
-            self.published = Some((new, Instant::now()));
+            self.published = Some(new);
         }
     }
 
@@ -1110,7 +1085,6 @@ impl Owner {
         } else {
             tracing::warn!("The motor controller stopped answering.");
             lock(&self.shared.health).link_errors += 1;
-            self.cancel_waiting("The motor controller stopped answering.");
             self.status = None;
             self.suspects = None;
             self.pressed = None;
@@ -1213,12 +1187,6 @@ impl Owner {
         let old = self.status.replace(new);
         let closed = new.inputs.loop_closed;
         let was_closed = old.is_some_and(|s| s.inputs.loop_closed);
-        let is_new_stop =
-            matches!(new.safety, SafetyState::Stopped { .. }) && old.is_none_or(|s| s.safety != new.safety);
-        if is_new_stop || (was_closed && !closed) {
-            // Even while busy, and even if all is well again by now.
-            self.cancel_waiting("The machine was stopped or opened.");
-        }
         if !closed && (was_closed || old.is_none()) {
             self.start_watching();
             self.jammed = false;
@@ -1261,15 +1229,10 @@ impl Owner {
                 self.stop_job(Halt::Stopped(problem::stopped(reason)));
             }
         }
-        if !self.busy {
-            if let Some(p) = self.blocked()
-                && self.waiting.is_some()
-            {
-                self.cancel_waiting(&p.message);
-            }
-            if let Some(prepared) = self.pressed.take() {
-                self.start_pressed(prepared);
-            }
+        if !self.busy
+            && let Some((prepared, ask)) = self.pressed.take()
+        {
+            self.start_asked(prepared, ask);
         }
         self.publish_machine();
     }
@@ -1285,6 +1248,10 @@ impl Owner {
 
     fn on_press(&mut self, press: Press) {
         if self.is_occupied() {
+            let asks = self.session.as_ref().is_some_and(|s| s.choices.iter().any(|c| c.value == GO));
+            if asks && matches!(press, Press::Tap | Press::Hold) {
+                self.answers.push_back(CalibrationInput::Choose { value: GO.into() });
+            }
             return;
         }
         let action = match press {
@@ -1293,49 +1260,36 @@ impl Owner {
                 tracing::warn!("Start was held for too long and ignored. The button may be stuck.");
                 return;
             }
-            Press::Tap => match self.waiting.take() {
-                Some((prepared, _)) => {
-                    self.shared.publish(Event::Waiting(None));
-                    Ok(prepared)
-                }
-                None => Err(Action::Solve),
-            },
-            Press::Hold => {
-                self.cancel_waiting("Start was held, so the cube is scrambled instead.");
-                Err(Action::Scramble { cube: None })
-            }
+            Press::Tap => Action::Solve,
+            Press::Hold => Action::Scramble { cube: None },
         };
-        let prepared = action.or_else(|a| actions::prepare(a, &*self.planner, &self.way()));
-        match prepared {
+        match actions::prepare(action, &*self.planner, &self.way()) {
             Ok(prepared) => match self.status.map(|s| s.safety) {
-                Some(SafetyState::Armed | SafetyState::Ready) => self.start_pressed(prepared),
+                Some(SafetyState::Ready) => self.start_asked(prepared, false),
                 // The press may have ended this. The next status says so.
-                _ => self.pressed = Some(prepared),
+                _ => self.pressed = Some((prepared, false)),
             },
             Err(p) => tracing::error!("{}", p.message),
         }
     }
 
-    fn start_pressed(&mut self, prepared: Prepared) {
+    fn start_asked(&mut self, prepared: Prepared, ask: bool) {
         if self.is_looking() {
-            self.pressed = Some(prepared);
+            self.pressed = Some((prepared, ask));
             return;
         }
-        let unarmed = !matches!(self.status.map(|s| s.safety), Some(SafetyState::Armed | SafetyState::Ready));
-        if let Some(p) = self.blocked_for(&prepared).or_else(|| unarmed.then(problem::needs_lid)) {
-            tracing::warn!("Start was pressed, but: {} {}", p.message, p.fix.unwrap_or_default());
+        let stopped = !ask && self.status.is_none_or(|s| s.safety != SafetyState::Ready);
+        if let Some(p) = self.blocked_for(&prepared).or_else(|| stopped.then(problem::needs_lid)) {
+            tracing::warn!("A run was asked for, but: {} {}", p.message, p.fix.unwrap_or_default());
             self.post(ToPico::Activity(Activity::Failed));
             return;
         }
-        self.job = Some(Job::Run { prepared, web: false });
+        self.job = Some(Job::Run { prepared, ask });
     }
 
     fn on_tick(&mut self) {
         while self.helpers.try_join_next().is_some() {}
         let now = Instant::now();
-        if self.waiting.as_ref().is_some_and(|(_, until)| now >= *until) {
-            self.cancel_waiting("Nobody pressed it in time.");
-        }
         let quiet = self.not_moving_since.is_some_and(|t| now - t >= LOST_AFTER);
         if quiet && self.motion.as_ref().is_some_and(|m| m.accepted && !m.finished) {
             self.stop_job(Halt::Failed(problem::went_quiet()));
@@ -1439,9 +1393,9 @@ impl Owner {
             self.set_lights();
         }
         if !self.busy
-            && let Some(prepared) = self.pressed.take()
+            && let Some((prepared, ask)) = self.pressed.take()
         {
-            self.start_pressed(prepared);
+            self.start_asked(prepared, ask);
         }
         self.publish_machine();
     }

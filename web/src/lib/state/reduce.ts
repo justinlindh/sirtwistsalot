@@ -9,10 +9,8 @@ export function reduce(state: State | null, event: Event): State | null {
   switch (event.event) {
     case 'machine':
       return { ...state, machine: event.data };
-    case 'waiting':
-      return { ...state, waiting: event.data };
     case 'run':
-      return { ...state, run: event.data, waiting: null };
+      return { ...state, run: event.data };
     case 'step_done': {
       const { run, step } = event.data;
       // Empty while nobody has read the cube.

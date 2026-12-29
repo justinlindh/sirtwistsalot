@@ -4,4 +4,4 @@ import type { StopReason } from "./StopReason";
 /**
  * The Pico's safety state.
  */
-export type SafetyState = "open" | "no_power" | "ready" | "armed" | "moving" | { "stopped": { reason: StopReason, needs_lid: boolean, } } | "switch_stuck";
+export type SafetyState = "open" | "no_power" | "ready" | "moving" | { "stopped": { reason: StopReason, needs_lid: boolean, } } | "switch_stuck";

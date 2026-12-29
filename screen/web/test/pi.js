@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-const PROTOCOL = 2;
+const PROTOCOL = 3;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -27,7 +27,7 @@ export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i *
 
 export const READY = {
   mode: 'Ready', ring: 'blue', title: 'Ready', detail: 'Tap Start on the machine, or choose here.',
-  cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, waiting_ms: 0, tips: 'claw',
+  cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, tips: 'claw',
   speed: 2, solves: 0, best_ms: null, average_of_5_ms: null, mock: false, starting: false,
 };
 
@@ -158,8 +158,8 @@ export class Desk {
   /** The same view again, with its times moved on. */
   repeat() {
     const gone = Date.now() - this.#shownAt;
-    const { waiting_ms, time_ms, counting } = this.view;
-    this.show({ waiting_ms: Math.max(0, waiting_ms - gone), time_ms: counting ? time_ms + gone : time_ms });
+    const { time_ms, counting } = this.view;
+    this.show({ time_ms: counting ? time_ms + gone : time_ms });
   }
   /** Unplugs the screen, or plugs it in again. */
   plug(on) {

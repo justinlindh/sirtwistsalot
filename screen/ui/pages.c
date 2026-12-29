@@ -283,44 +283,6 @@ static void home_fill(const ScreenLook *look, bool lit) {
     set_enabled(home.scramble, look->can_start && !look->asking);
 }
 
-/* Waiting for Start */
-
-static struct {
-    Status status;
-    lv_obj_t *start, *seconds;
-} waiting;
-
-static lv_obj_t *waiting_make(void) {
-    lv_obj_t *root = page();
-    waiting.status = status_make(root, 96, 480, WIDE_36);
-    /* The Start button, so that it is found by its look. */
-    waiting.start = box(root, 536, 84, 232, 232);
-    lv_obj_set_style_radius(waiting.start, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_width(waiting.start, 18, 0);
-    lv_obj_set_style_bg_color(waiting.start, BASE, 0);
-    lv_obj_set_style_bg_opa(waiting.start, LV_OPA_COVER, 0);
-    waiting.seconds = label(waiting.start, 0, 0, 180, WIDE_72, INK, "");
-    lv_obj_set_style_text_align(waiting.seconds, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(waiting.seconds, LV_ALIGN_CENTER, 0, -8);
-    lv_obj_align(label(waiting.start, 0, 0, 0, TEXT_24, MUTED, "seconds"), LV_ALIGN_CENTER, 0, 42);
-
-    text_button(root, MARGIN, UI_HEIGHT - MARGIN - TOUCH, 340, TOUCH, PLAIN, SCREEN_ACT_CANCEL, TEXT_30, "Cancel");
-    return root;
-}
-
-static void waiting_fill(const ScreenLook *look, bool lit) {
-    static const Font TITLE[] = {WIDE_60, WIDE_44, WIDE_36};
-    static const Font DETAIL[] = {WIDE_36, WIDE_26, TEXT_24};
-    static const Font SECONDS[] = {WIDE_72, WIDE_44, TEXT_24};
-    status_color(&waiting.status, look, lit);
-    lv_obj_set_style_border_color(waiting.start, ring_color(look, lit), 0);
-    fit_text(waiting.status.title, str(look->title), 450, 130, ARRAY(TITLE));
-    fit_text(waiting.status.detail, str(look->detail), 450, 120, ARRAY(DETAIL));
-    char text[12];
-    lv_snprintf(text, sizeof text, "%lu", (unsigned long)look->waiting_s);
-    fit_text(waiting.seconds, text, 180, 90, ARRAY(SECONDS));
-}
-
 /* Running */
 
 static struct {
@@ -702,7 +664,6 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_SILENT] = {silent_make, NULL, NULL},
     [SCREEN_PAGE_MISMATCH] = {mismatch_make, mismatch_fill, NULL},
     [SCREEN_PAGE_HOME] = {home_make, home_fill, NULL},
-    [SCREEN_PAGE_WAITING] = {waiting_make, waiting_fill, NULL},
     [SCREEN_PAGE_RUNNING] = {running_make, running_fill, NULL},
     [SCREEN_PAGE_MORE] = {more_make, more_fill, NULL},
     [SCREEN_PAGE_PATTERNS] = {patterns_make, patterns_fill, NULL},

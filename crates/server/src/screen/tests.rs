@@ -12,7 +12,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::prelude::*;
-use twist_api::{Action, Event, MockAction, Outcome, Ring, RunSummary, ScreenInfo, StopReason, Tips};
+use twist_api::{Action, Event, MockAction, Outcome, Ring, RunSummary, ScreenInfo, Tips};
 use twist_cube::{Cube, Face};
 use twist_machine::brains::{Planner, RealReader, Seen};
 use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
@@ -21,7 +21,6 @@ use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, Snapshot, wall_clock};
 use twist_protocol::frame::{Decoder, checksum, encode};
 use twist_screen::{Choice, FromScreen, List, Mode, PROTOCOL_VERSION, Pick, Refused, ToScreen, View};
-use twist_types::SafetyState;
 
 use super::About;
 use super::socket::SocketPort;
@@ -118,8 +117,8 @@ impl Deref for Bench {
 }
 
 impl Bench {
-    /// Calibrated, with this cube loaded and Start pressed not long ago.
-    async fn armed(text: &str) -> Bench {
+    /// Calibrated, with this cube loaded.
+    async fn ready(text: &str) -> Bench {
         let (folder, store) = open_store();
         {
             let ready = MemoryStore::calibrated();
@@ -139,14 +138,6 @@ impl Bench {
         self.rig.put_cube_as(cube, way);
         wait(1200).await;
         self.rig.close();
-        self.arm().await;
-    }
-
-    async fn arm(&self) {
-        self.rig.status(|s| {
-            s.safety = SafetyState::Armed;
-            s.armed_ms_left = 300_000;
-        });
         wait(100).await;
     }
 }
@@ -188,12 +179,12 @@ impl Mocked {
         m
     }
 
-    /// Ready, and used not long ago.
-    async fn armed(text: &str) -> Mocked {
+    /// Ready, after a run.
+    async fn used(text: &str) -> Mocked {
         let m = Mocked::ready("").await;
         m.tap().await;
         m.until(|now| now.last_run.is_some() && now.machine.blocked.is_none()).await;
-        assert!(m.machine.act(Action::Turns { text: text.into() }).await.unwrap().is_none(), "it's armed");
+        m.machine.act(Action::Turns { text: text.into() }).await.unwrap();
         m.until(|now| now.last_run.as_ref().is_some_and(|r| r.id == 2) && now.machine.blocked.is_none())
             .await;
         assert!(!m.is_solved().await);
@@ -356,7 +347,7 @@ fn views(all: &[(Instant, ToScreen)]) -> Vec<(Instant, View)> {
 
 #[tokio::test(start_paused = true)]
 async fn a_greeting_brings_everything_that_the_screen_needs() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let mut s = b.plug_in();
     let hello = |m: &ToScreen| matches!(m, ToScreen::Hello { protocol: PROTOCOL_VERSION, version } if version == "1.2.3");
     assert!(hello(&s.next().await));
@@ -381,19 +372,20 @@ async fn a_greeting_brings_everything_that_the_screen_needs() {
 
 #[tokio::test(start_paused = true)]
 async fn a_screen_that_the_pi_does_not_know_is_asked_who_it_is() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let mut s = b.plug_in();
     s.next().await;
     wait(1000).await;
     s.send(FromScreen::Choose(Choice::Solve)).await;
     assert!(matches!(s.next().await, ToScreen::Hello { .. }));
     wait(500).await;
-    assert!(b.machine.snapshot().waiting.is_none(), "it hasn't introduced itself");
+    let now = b.machine.snapshot();
+    assert!(now.run.is_none() && now.last_run.is_none(), "it hasn't introduced itself");
 }
 
 #[tokio::test(start_paused = true)]
 async fn another_protocol_gets_a_greeting_and_nothing_else() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let mut s = b.plug_in();
     s.next().await;
     let version = "7".try_into().unwrap();
@@ -401,26 +393,22 @@ async fn another_protocol_gets_a_greeting_and_nothing_else() {
     s.send(FromScreen::Choose(Choice::Solve)).await;
     let got = s.collect(3000).await;
     assert!(matches!(&got[..], [(_, ToScreen::Hello { .. })]), "{got:?}");
-    assert!(b.machine.snapshot().waiting.is_none());
+    let now = b.machine.snapshot();
+    assert!(now.run.is_none() && now.last_run.is_none());
     assert!(!b.info.borrow().clone().unwrap().matches);
 }
 
-/// The whole way of a choice. It fails if a choice may start a run while the machine is armed.
+/// The whole way of a choice, without any press of Start.
 #[tokio::test(start_paused = true)]
-async fn a_choice_waits_for_start_and_then_runs() {
-    let m = Mocked::armed("R U2 F'").await;
+async fn a_choice_runs_at_once() {
+    let m = Mocked::used("R U2 F'").await;
     let mut s = m.screen().await;
-    assert_eq!(m.machine.snapshot().machine.safety, SafetyState::Armed);
-    assert_eq!(s.ask(FromScreen::Choose(Choice::Solve)).await, None);
-    let view = s.view(|v| v.mode == Mode::Waiting && v.ring == Ring::BlueBlink).await;
-    assert_eq!((view.title.as_str(), view.detail.as_str()), ("Press Start", "Solve"));
-    assert!((29_000..=30_000).contains(&view.waiting_ms), "{view:?}");
-    for (_, view) in views(&s.collect(5000).await) {
-        assert_eq!(view.mode, Mode::Waiting, "only a press may start it");
-    }
     assert!(!m.is_solved().await);
-
-    m.tap().await;
+    let asked = Instant::now();
+    s.send(FromScreen::Choose(Choice::Solve)).await;
+    let next = s.view(|v| v.mode != Mode::Done).await;
+    assert!(matches!(next.mode, Mode::Reading | Mode::Planning | Mode::Turning), "{next:?}");
+    assert!(asked.elapsed().as_millis() < 200, "{:?}", asked.elapsed());
     let turning = s.view(|v| v.mode == Mode::Turning && v.steps_done == 1).await;
     assert_eq!((turning.steps, turning.counting, turning.detail.as_str()), (3, true, "Solve"));
     let checking = s.mode(Mode::Checking).await;
@@ -436,24 +424,22 @@ async fn a_choice_waits_for_start_and_then_runs() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn patterns_and_cancel() {
-    let b = Bench::armed("R").await;
+async fn a_pattern_is_picked_by_its_place_in_the_list() {
+    let b = Bench::ready("R").await;
     let mut s = b.plug_in();
     s.hello().await;
     let (revision, names) = s.list(List::Patterns).await;
-    assert_eq!(s.ask(FromScreen::Choose(Choice::Pattern(Pick { revision, index: 0 }))).await, None);
-    assert_eq!(s.mode(Mode::Waiting).await.detail, *names[0]);
-    s.send(FromScreen::Cancel).await;
-    s.mode(Mode::Ready).await;
     for pick in [Pick { revision: revision.wrapping_sub(1), index: 0 }, Pick { revision, index: 200 }] {
         assert!(s.ask(FromScreen::Choose(Choice::Pattern(pick))).await.is_some());
     }
-    assert!(b.machine.snapshot().waiting.is_none());
+    assert!(b.machine.snapshot().last_run.is_none());
+    assert_eq!(s.ask(FromScreen::Choose(Choice::Pattern(Pick { revision, index: 0 }))).await, None);
+    assert_eq!(s.mode(Mode::Done).await.detail, *names[0]);
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_choice_that_cannot_run_is_refused_with_the_reason() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     b.rig.open();
     let mut s = b.screen().await;
     let refused = s.ask(FromScreen::Choose(Choice::Solve)).await.unwrap();
@@ -462,7 +448,7 @@ async fn a_choice_that_cannot_run_is_refused_with_the_reason() {
 
 #[tokio::test(start_paused = true)]
 async fn stop_ends_a_run() {
-    let m = Mocked::armed("R U2 F' L D").await;
+    let m = Mocked::used("R U2 F' L D").await;
     let mut s = m.screen().await;
     let run = m.solve(async {
         s.view(|v| v.steps_done == 1).await;
@@ -475,7 +461,7 @@ async fn stop_ends_a_run() {
 
 #[tokio::test(start_paused = true)]
 async fn tips_and_speed_go_through_the_same_checks_as_on_the_web_page() {
-    let b = Bench::armed("R U F").await;
+    let b = Bench::ready("R U F").await;
     let mut s = b.plug_in();
     s.hello().await;
     let (revision, names) = s.list(List::Speeds).await;
@@ -515,7 +501,7 @@ async fn tips_and_speed_go_through_the_same_checks_as_on_the_web_page() {
 
 #[tokio::test(start_paused = true)]
 async fn the_view_comes_on_every_change_but_never_too_often() {
-    let m = Mocked::armed("R U F L D B").await;
+    let m = Mocked::used("R U F L D B").await;
     let mut s = m.screen().await;
     let quiet = views(&s.collect(10_000).await);
     assert!((9..=14).contains(&quiet.len()), "{} views in ten quiet seconds", quiet.len());
@@ -532,7 +518,7 @@ async fn the_view_comes_on_every_change_but_never_too_often() {
 
 #[tokio::test(start_paused = true)]
 async fn the_cube_is_shown_in_its_real_colors() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let way = Orientation::new(Face::D, Face::F).unwrap();
     b.load(Cube::solved().turned(FakePlanner.parse("R U").unwrap().turns), way).await;
     let mut s = b.screen().await;
@@ -545,7 +531,7 @@ async fn the_cube_is_shown_in_its_real_colors() {
 
 #[tokio::test(start_paused = true)]
 async fn a_notice_shows_while_the_machine_is_ready() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     b.rig.truth().loading = Seen::SameCaps;
     let mut s = b.screen().await;
     b.rig.open();
@@ -557,7 +543,7 @@ async fn a_notice_shows_while_the_machine_is_ready() {
 
 #[tokio::test(start_paused = true)]
 async fn a_silent_screen_counts_as_gone_until_it_speaks_again() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let mut s = b.screen().await;
     s.collect(10_000).await;
     assert!(b.info.borrow().is_some());
@@ -573,7 +559,7 @@ async fn a_silent_screen_counts_as_gone_until_it_speaks_again() {
 
 #[tokio::test(start_paused = true)]
 async fn a_second_screen_takes_over() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let mut first = b.screen().await;
     let mut second = b.plug_in();
     assert!(first._present.try_recv().is_err_and(|e| e == oneshot::error::TryRecvError::Closed));
@@ -594,13 +580,13 @@ async fn assert_undisturbed(m: &Mocked, run: &RunSummary, alone: &RunSummary) {
 }
 
 async fn undisturbed() -> RunSummary {
-    Mocked::armed(SCRAMBLE).await.solve(async {}).await
+    Mocked::used(SCRAMBLE).await.solve(async {}).await
 }
 
 #[tokio::test(start_paused = true)]
 async fn unplugging_the_screen_changes_nothing_about_a_run() {
     let alone = undisturbed().await;
-    let m = Mocked::armed(SCRAMBLE).await;
+    let m = Mocked::used(SCRAMBLE).await;
     let mut s = m.screen().await;
     let run = m.solve(async {
         s.view(|v| v.steps_done == 2).await;
@@ -616,7 +602,7 @@ async fn unplugging_the_screen_changes_nothing_about_a_run() {
 #[tokio::test(start_paused = true)]
 async fn a_screen_that_takes_nothing_does_not_hold_up_a_run() {
     let alone = undisturbed().await;
-    let m = Mocked::armed(SCRAMBLE).await;
+    let m = Mocked::used(SCRAMBLE).await;
     let mut s = m.screen().await;
     let run = m.solve(async {
         // It still sends, but no longer reads.
@@ -635,7 +621,7 @@ async fn a_flood_neither_slows_a_run_nor_fills_the_log() {
     let logs = Logs::default();
     let _guard =
         tracing_subscriber::registry().with(logs.clone().with_filter(LevelFilter::INFO)).set_default();
-    let m = Mocked::armed(SCRAMBLE).await;
+    let m = Mocked::used(SCRAMBLE).await;
     let Screen { wire, _present, .. } = m.screen().await;
     let (mut from, mut to) = tokio::io::split(wire);
     let reading = tokio::spawn(async move { while matches!(from.read(&mut [0; 512]).await, Ok(1..)) {} });
@@ -644,8 +630,8 @@ async fn a_flood_neither_slows_a_run_nor_fills_the_log() {
         println!("seed {seed}");
         let mut rng = StdRng::seed_from_u64(seed);
         let some = [
-            FromScreen::Choose(Choice::Scramble),
-            FromScreen::Cancel,
+            // From a list that is long gone.
+            FromScreen::Choose(Choice::Pattern(Pick { revision: 9, index: 1 })),
             FromScreen::SetTips(Tips::Corner),
             FromScreen::SetSpeed(Pick { revision: 0, index: 1 }),
             FromScreen::Heartbeat,
@@ -678,31 +664,6 @@ async fn a_flood_neither_slows_a_run_nor_fills_the_log() {
         lines.last()
     );
     assert_eq!(m.machine.snapshot().last_run.unwrap().id, run.id, "nothing else ran");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_choice_lapses_after_30_seconds_an_opened_lid_or_a_stop() {
-    let b = Bench::armed("R").await;
-    let mut s = b.screen().await;
-    s.ask(FromScreen::Choose(Choice::Solve)).await;
-    let from = Instant::now();
-    s.mode(Mode::Waiting).await;
-    s.view(|v| v.mode != Mode::Waiting).await;
-    assert!((29_900..=30_300).contains(&from.elapsed().as_millis()), "{:?}", from.elapsed());
-
-    s.ask(FromScreen::Choose(Choice::Solve)).await;
-    s.mode(Mode::Waiting).await;
-    b.rig.open();
-    s.mode(Mode::Blocked).await;
-    b.rig.close();
-    b.arm().await;
-    s.mode(Mode::Ready).await;
-
-    s.ask(FromScreen::Choose(Choice::Solve)).await;
-    s.mode(Mode::Waiting).await;
-    b.rig.stop(StopReason::LoopOpened);
-    s.view(|v| v.mode != Mode::Waiting).await;
-    assert!(b.machine.snapshot().waiting.is_none());
 }
 
 // ---- Updates ----
@@ -754,7 +715,7 @@ impl Screen {
 
 #[tokio::test(start_paused = true)]
 async fn an_update_goes_on_after_a_lost_connection() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let program = b.put_program("1.0", 300..=399, 100_000);
     let mut flash = Flash::default();
     let mut s = b.screen().await;
@@ -779,7 +740,7 @@ async fn an_update_goes_on_after_a_lost_connection() {
 
 #[tokio::test(start_paused = true)]
 async fn an_update_waits_while_the_machine_is_in_use() {
-    let m = Mocked::armed(SCRAMBLE).await;
+    let m = Mocked::used(SCRAMBLE).await;
     m.put_program("1.0", 300..=399, 60_000);
     let begins =
         |all: &[(Instant, ToScreen)]| all.iter().any(|(_, m)| matches!(m, ToScreen::UpdateBegin { .. }));
@@ -808,7 +769,7 @@ async fn an_update_waits_while_the_machine_is_in_use() {
 
 #[tokio::test(start_paused = true)]
 async fn a_screen_with_another_protocol_can_still_be_updated() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     b.put_program("1.0", 300..=399, 30_000);
     let mut s = b.plug_in();
     let version = "0.1".try_into().unwrap();
@@ -818,7 +779,7 @@ async fn a_screen_with_another_protocol_can_still_be_updated() {
 
 #[tokio::test(start_paused = true)]
 async fn a_screen_that_never_takes_its_program_is_left_alone() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     b.put_program("1.0", 300..=399, 30_000);
     let mut s = b.screen().await;
     let mut begun = 0;
@@ -836,7 +797,7 @@ async fn a_screen_that_never_takes_its_program_is_left_alone() {
 
 #[tokio::test(start_paused = true)]
 async fn no_update_without_a_program_for_this_screen() {
-    let b = Bench::armed("R").await;
+    let b = Bench::ready("R").await;
     let begins =
         |all: &[(Instant, ToScreen)]| all.iter().any(|(_, m)| matches!(m, ToScreen::UpdateBegin { .. }));
     assert!(!begins(&b.screen().await.collect(5000).await), "there is no folder");

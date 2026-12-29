@@ -28,13 +28,12 @@ export const STAGES: Readonly<Record<Stage, string>> = {
 export function describe(state: State | null, link: Link): Status {
   if (state === null || link === 'connecting') return { label: 'Connecting', ring: null };
   if (link === 'lost') return { label: 'Not connected', ring: null };
-  const { machine, run, waiting } = state;
+  const { machine, run } = state;
   const { safety, ring } = machine;
   const label = () => {
     if (!machine.link_up) return 'Pico not answering';
     if (safety === 'switch_stuck') return 'Unplug the machine';
     if (run) return STAGES[run.stage];
-    if (waiting) return 'Press Start';
     if (typeof safety === 'object') return 'Stopped';
     switch (safety) {
       case 'open':
@@ -61,7 +60,6 @@ export function whyNot(state: State | null, link: Link): Problem | null {
     return { code: 'lost', message: 'No connection to the machine.', fix: 'If you need to stop it, press Start on it or lift the lid.' };
   }
   if (state.run) return { code: 'running', message: `${actionTitle(state.run.action)} is running.`, fix: 'Wait for it, or press Stop.' };
-  if (state.waiting) return { code: 'waiting', message: 'The machine is waiting for Start.', fix: null };
   if (state.calibration.active) {
     return { code: 'calibrating', message: 'A calibration step is open.', fix: 'Finish or cancel it first.' };
   }
@@ -144,12 +142,6 @@ export function seconds(ms: number): string {
   if (ms < 60_000) return `${(ms / 1000).toFixed(2)}\u00a0s`;
   const s = Math.round(ms / 1000);
   return `${Math.floor(s / 60)} min ${s % 60} s`;
-}
-
-/** Such as `4:05`, for counting down. */
-export function clock(ms: number): string {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** The same, for the middle of a sentence. */

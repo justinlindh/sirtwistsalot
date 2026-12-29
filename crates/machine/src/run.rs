@@ -23,8 +23,6 @@ use crate::problem::{self, problem};
 use crate::settings::{Pace, Tuning, estimate};
 use crate::square::{TIP_LIMIT, Verdict, judge};
 
-/// The ring blinks this long before a run from the web page moves anything.
-const WARNING: Duration = Duration::from_secs(1);
 /// Longer than any picture takes. The Pico turns the lights off by itself after this.
 const LIGHTS_FOR_PICTURE: u32 = 5000;
 /// Shorter runs prove nothing.
@@ -58,8 +56,6 @@ pub(crate) struct Seen {
 struct Record {
     detail: RunDetail,
     began: Instant,
-    /// Nothing may move before this.
-    not_before: Option<Instant>,
     turning: Duration,
     /// Something went wrong on the way, even if the run ended well.
     troubled: bool,
@@ -110,11 +106,11 @@ fn camera_of(face: Face) -> CameraId {
 }
 
 impl Owner {
-    pub async fn run(&mut self, prepared: Prepared, web: bool) {
+    pub async fn run(&mut self, prepared: Prepared, ask: bool) {
         self.watch_stops = true;
         let summary = match prepared.aim {
-            Aim::Endurance { rounds, minutes } => self.endurance(prepared, rounds, minutes, web).await,
-            _ => self.one_run(prepared, None, web).await,
+            Aim::Endurance { rounds, minutes } => self.endurance(prepared, rounds, minutes, ask).await,
+            _ => self.one_run(prepared, None, ask).await,
         };
         self.shared.publish(Event::RunEnded(summary));
     }
@@ -155,7 +151,6 @@ impl Owner {
         Record {
             detail,
             began: Instant::now(),
-            not_before: None,
             turning: Duration::ZERO,
             troubled: false,
             repairs: [0; 6],
@@ -208,7 +203,7 @@ impl Owner {
         prepared: Prepared,
         rounds: Option<u32>,
         minutes: Option<u32>,
-        web: bool,
+        ask: bool,
     ) -> RunSummary {
         let mut rec = self.begin(&prepared, None);
         self.progress = Some(first_progress(&rec, Some(1)));
@@ -222,7 +217,7 @@ impl Owner {
                 p.round = Some(done + 1);
             }
             self.light_run(true);
-            let round = self.round(&mut rec, web || done > 0).await;
+            let round = self.round(&mut rec, ask && done == 0).await;
             self.light_run(false);
             if let Err(halt) = round {
                 break Err(halt);
@@ -249,11 +244,11 @@ impl Owner {
     }
 
     /// Scrambles and solves once, as two runs of their own.
-    async fn round(&mut self, parent: &mut Record, warn: bool) -> Result<(), Halt> {
-        for (action, warn) in [(Action::Scramble { cube: None }, warn), (Action::Solve, true)] {
+    async fn round(&mut self, parent: &mut Record, ask: bool) -> Result<(), Halt> {
+        for (action, ask) in [(Action::Scramble { cube: None }, ask), (Action::Solve, false)] {
             let prepared = actions::prepare(action, &*self.planner, &self.way()).map_err(Halt::Failed)?;
             let id = parent.detail.summary.id;
-            let run = self.one_run(prepared, Some(id), warn).await;
+            let run = self.one_run(prepared, Some(id), ask).await;
             parent.detail.summary.turns += run.turns;
             let problem = run.problem.unwrap_or_else(problem::internal);
             match run.outcome {
@@ -265,21 +260,19 @@ impl Owner {
         Ok(())
     }
 
-    async fn one_run(&mut self, prepared: Prepared, part_of: Option<i64>, warn: bool) -> RunSummary {
+    async fn one_run(&mut self, prepared: Prepared, part_of: Option<i64>, ask: bool) -> RunSummary {
         let mut rec = self.begin(&prepared, part_of);
         if part_of.is_none() {
             self.progress = Some(first_progress(&rec, None));
         }
-        if warn {
-            self.post(ToPico::Activity(Activity::AboutToMove));
-            rec.not_before = Some(Instant::now() + WARNING);
-        } else {
-            self.post(ToPico::Activity(Activity::Reading));
-        }
+        self.post(ToPico::Activity(Activity::Reading));
         if part_of.is_none() {
             self.light_run(true);
         }
-        let result = self.pipeline(&mut rec, &prepared).await;
+        let result = match if ask { self.go().await } else { Ok(()) } {
+            Ok(()) => self.pipeline(&mut rec, &prepared).await,
+            Err(halt) => Err(halt),
+        };
         if part_of.is_none() {
             self.light_run(false);
         }
@@ -594,10 +587,6 @@ impl Owner {
         looks: usize,
         start: Option<Cube>,
     ) -> Result<Option<Snag>, Halt> {
-        if let Some(until) = rec.not_before.take() {
-            self.during(tokio::time::sleep_until(until)).await?;
-        }
-        self.post(ToPico::Activity(Activity::Reading));
         let (alone, rest) = steps.split_at(looks.min(steps.len()));
         let uneasy = self.calibration.can_see() && self.calibration.set(rec.tuning.tips).uneasy_runs > 0;
         let mut done = 0;

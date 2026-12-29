@@ -38,7 +38,6 @@ fn view(mode: Mode) -> View {
         steps: 0,
         time_ms: None,
         counting: false,
-        waiting_ms: 30_000,
         tips: Tips::Claw,
         speed: Some(1),
         solves: 0,
@@ -327,7 +326,7 @@ fn touches_lead_to_every_page_and_back() {
 }
 
 #[test]
-fn waiting_and_running_come_up_over_every_page() {
+fn a_run_comes_up_over_every_page() {
     let ways: [&[A]; 6] = [
         &[],
         &[A::OpenMore],
@@ -337,7 +336,6 @@ fn waiting_and_running_come_up_over_every_page() {
         &[A::OpenMore, A::OpenConnect],
     ];
     let modes = [
-        (Mode::Waiting, P::Waiting),
         (Mode::Reading, P::Running),
         (Mode::Planning, P::Running),
         (Mode::Turning, P::Running),
@@ -406,18 +404,14 @@ fn each_touch_sends_its_message() {
 }
 
 #[test]
-fn cancel_and_stop_work_only_on_their_page() {
-    for (mode, act, message) in
-        [(Mode::Waiting, A::Cancel, FromScreen::Cancel), (Mode::Turning, A::Stop, FromScreen::Stop)]
-    {
-        let mut desk = Desk::ready();
-        desk.go(&[act]);
-        desk.show(mode);
-        // As often as it is tapped, since nothing answers.
-        desk.tap(act);
-        desk.tap(act);
-        assert_eq!(desk.heard(), [message.clone(), message]);
-    }
+fn stop_works_only_during_a_run() {
+    let mut desk = Desk::ready();
+    desk.go(&[A::Stop]);
+    desk.show(Mode::Turning);
+    // As often as it is tapped, since nothing answers.
+    desk.tap(A::Stop);
+    desk.tap(A::Stop);
+    assert_eq!(desk.heard(), [FromScreen::Stop, FromScreen::Stop]);
 }
 
 #[test]
@@ -502,11 +496,11 @@ fn without_an_answer_it_says_so_and_does_not_try_again() {
 }
 
 #[test]
-fn a_lost_answer_does_not_matter_once_the_choice_waits() {
+fn a_lost_answer_does_not_matter_once_the_run_begins() {
     let mut desk = Desk::ready();
     desk.tap(A::Solve);
-    desk.show(Mode::Waiting);
-    desk.pass_with(5000, &view(Mode::Waiting));
+    desk.show(Mode::Reading);
+    desk.pass_with(5000, &view(Mode::Reading));
     assert_eq!(desk.notice(), None);
 }
 
@@ -617,17 +611,6 @@ fn time_counts_on_between_views_and_never_back() {
     desk.send(ToScreen::View(at(9000, true)));
     desk.send(ToScreen::View(at(10, true)));
     assert_eq!(time(&desk), "0.01 s");
-}
-
-#[test]
-fn the_seconds_left_count_down_to_zero() {
-    let mut desk = Desk::ready();
-    desk.send(ToScreen::View(View { waiting_ms: 2100, ..view(Mode::Waiting) }));
-    assert_eq!(desk.look().waiting_s, 3);
-    desk.pass(100);
-    assert_eq!(desk.look().waiting_s, 2);
-    desk.pass(3000);
-    assert_eq!(desk.look().waiting_s, 0);
 }
 
 #[test]
@@ -1052,7 +1035,6 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
     let modes = [
         Mode::Blocked,
         Mode::Ready,
-        Mode::Waiting,
         Mode::Reading,
         Mode::Planning,
         Mode::Turning,
@@ -1102,7 +1084,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         }),
         _ => ToScreen::View(View {
             mode: *modes.choose(rng).unwrap(),
-            ring: Ring::WhiteBlink,
+            ring: Ring::BlueBlink,
             title: anything(rng),
             detail: anything(rng),
             cube: rng.random_bool(0.7).then(|| {
@@ -1113,7 +1095,6 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             steps: rng.random(),
             time_ms: rng.random_bool(0.8).then(|| rng.random()),
             counting: rng.random(),
-            waiting_ms: rng.random(),
             tips: if rng.random() { Tips::Claw } else { Tips::Corner },
             speed: rng.random_bool(0.8).then(|| rng.random()),
             solves: rng.random(),
@@ -1151,7 +1132,6 @@ fn anything_can_happen() {
         A::FitClaw,
         A::FitCorner,
         A::ConfirmTips,
-        A::Cancel,
         A::Stop,
         A::Dismiss,
     ];

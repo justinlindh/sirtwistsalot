@@ -61,14 +61,7 @@ pub struct Bench {
 }
 
 pub fn config() -> Config {
-    Config {
-        tips: Tips::Claw,
-        microsteps: 8,
-        reversed: [false; 6],
-        arm_ms: 300_000,
-        hold_ms: 1000,
-        stuck_ms: 5000,
-    }
+    Config { tips: Tips::Claw, microsteps: 8, reversed: [false; 6], hold_ms: 1000, stuck_ms: 5000 }
 }
 
 pub fn calibrated() -> Saved {
@@ -139,16 +132,16 @@ impl Bench {
         b
     }
 
-    pub fn armed() -> Self {
+    /// Somebody has pressed Start.
+    pub fn asked() -> Self {
         let mut b = Bench::ready();
         b.tap();
-        assert_eq!(b.safety(), SafetyState::Armed);
         b
     }
 
     /// In the middle of the first of four turns.
     pub fn mid_turn() -> Self {
-        let mut b = Bench::armed();
+        let mut b = Bench::asked();
         b.start(FAST, four_turns()).unwrap();
         b.until("the first turn", |b| b.motors[Face::R.motor()].tip > 400);
         b

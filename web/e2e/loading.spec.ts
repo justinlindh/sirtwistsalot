@@ -4,7 +4,7 @@ import { COLOR_NAMES } from '../src/lib/cube/colors.ts';
 import { parseNotation } from '../src/lib/cube/notation.ts';
 import { schemeOf, toUsual } from '../src/lib/cube/scheme.ts';
 import type { Face } from '../src/lib/api/Face';
-import { cubeMatches, expect, open, openUp, tapStart, test } from './fixture.ts';
+import { cubeMatches, expect, open, openUp, test } from './fixture.ts';
 
 const held = { up: 'D', front: 'R' } as const;
 const scheme = schemeOf(held);
@@ -35,7 +35,6 @@ test.describe('a cube with yellow up and red in front', () => {
 
   test('is drawn in 3D with yellow on top', async ({ page, standIn }) => {
     standIn.machine.start({ kind: 'solve' });
-    tapStart(standIn);
     await expect(page.getByRole('status').filter({ hasText: 'Solved' })).toBeVisible();
     await cubeMatches(page, standIn);
     const cube = page.getByTestId('cube');
@@ -63,7 +62,6 @@ test.describe('a cube with yellow up and red in front', () => {
     await expect(list).toBeVisible();
     const shown = (await list.locator('li').allInnerTexts()).join(' ');
     await page.getByRole('button', { name: 'Go', exact: true }).click();
-    tapStart(standIn);
     await expect(page.getByText(/^Scrambled in/)).toBeVisible();
     expect(toUsual(standIn.machine.trueCube!, scheme)).toBe(typed(shown));
 

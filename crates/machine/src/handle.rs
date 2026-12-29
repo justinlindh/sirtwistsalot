@@ -10,7 +10,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 use twist_api::{
     Action, Calibration, CalibrationInput, CalibrationStep, CameraId, Event, MachineStatus, Pattern, Plan,
-    Problem, Reading, RunProgress, RunSummary, SettingDef, Settings, StickerCorrection, WaitingAction,
+    Problem, Reading, RunProgress, RunSummary, SettingDef, Settings, StickerCorrection,
 };
 use twist_protocol::ToPico;
 use twist_vision::ReadingFrames;
@@ -50,7 +50,6 @@ pub struct Snapshot {
     pub cube: Option<String>,
     pub orientation: Option<twist_api::Orientation>,
     pub run: Option<RunProgress>,
-    pub waiting: Option<WaitingAction>,
     pub last_run: Option<RunSummary>,
     pub reading: Option<Reading>,
     pub settings: Settings,
@@ -76,18 +75,8 @@ pub struct Backup {
     pub calibration: CalibrationData,
 }
 
-/// Where an action was chosen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Origin {
-    WebPage,
-    /// Never starts anything by itself.
-    Touchscreen,
-}
-
 pub(crate) enum Command {
-    Act(actions::Prepared, Origin, Reply<Option<WaitingAction>>),
-    /// Drops the action that waits for Start, and stops nothing.
-    Cancel(oneshot::Sender<()>),
+    Act(actions::Prepared, Reply<()>),
     Stop(oneshot::Sender<()>),
     Read(Reply<Reading>),
     Correct(Vec<StickerCorrection>, Reply<Reading>),
@@ -114,7 +103,6 @@ pub(crate) struct Shared {
 
 struct Inner {
     snapshot: Snapshot,
-    waiting_until: Instant,
     /// When the run with this number was first heard of.
     run_began: Option<(i64, Instant)>,
     events: broadcast::Sender<Event>,
@@ -129,7 +117,7 @@ impl Shared {
     pub fn new(snapshot: Snapshot, tuning: Tuning) -> Self {
         let (events, _) = broadcast::channel(1024);
         Shared {
-            inner: Mutex::new(Inner { snapshot, waiting_until: Instant::now(), run_began: None, events }),
+            inner: Mutex::new(Inner { snapshot, run_began: None, events }),
             health: Mutex::default(),
             frames: Mutex::default(),
             tuning: Mutex::new(tuning),
@@ -172,11 +160,6 @@ impl Shared {
             Event::Reading(reading) => snapshot.reading = Some(reading),
             Event::Settings(settings) => snapshot.settings = settings,
             Event::Calibration(calibration) => snapshot.calibration = calibration,
-            Event::Waiting(waiting) => {
-                let left = waiting.as_ref().map_or(0, |w| w.ms_left);
-                snapshot.waiting = waiting;
-                inner.waiting_until = Instant::now() + Duration::from_millis(left.into());
-            }
             Event::State(_) | Event::Mock(_) | Event::Log(_) => {}
         }
         // Nobody listening is fine.
@@ -191,9 +174,6 @@ impl Shared {
 impl Inner {
     fn snapshot(&self) -> Snapshot {
         let mut s = self.snapshot.clone();
-        if let Some(w) = &mut s.waiting {
-            w.ms_left = self.waiting_until.saturating_duration_since(Instant::now()).as_millis() as u32;
-        }
         let began = self.run_began.filter(|(id, _)| s.run.as_ref().is_some_and(|r| r.id == *id));
         s.run_ms = began.map(|(_, at)| at.elapsed().as_millis() as u32);
         s
@@ -239,24 +219,10 @@ impl Machine {
         self.shared.snapshot().orientation.and_then(Orientation::from_api).unwrap_or_default()
     }
 
-    /// Starts a run, or lets it wait for a press of Start, in which case it says how long.
-    pub async fn act(&self, action: Action) -> Result<Option<WaitingAction>, Problem> {
+    /// Starts a run.
+    pub async fn act(&self, action: Action) -> Result<(), Problem> {
         let prepared = actions::prepare(action, &*self.planner, &self.way())?;
-        self.ask(|reply| Command::Act(prepared, Origin::WebPage, reply)).await
-    }
-
-    /// Lets an action from the touchscreen wait for a press of Start, even while armed.
-    pub async fn choose(&self, action: Action) -> Result<(), Problem> {
-        let prepared = actions::prepare(action, &*self.planner, &self.way())?;
-        self.ask(|reply| Command::Act(prepared, Origin::Touchscreen, reply)).await.map(drop)
-    }
-
-    /// Drops the action that waits for a press of Start. A run goes on.
-    pub async fn cancel(&self) {
-        let (done, cancelled) = oneshot::channel();
-        if self.commands.send(Command::Cancel(done)).await.is_ok() {
-            let _ = cancelled.await;
-        }
+        self.ask(|reply| Command::Act(prepared, reply)).await
     }
 
     /// Plans the action from the last known cube, without moving.

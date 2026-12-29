@@ -274,16 +274,6 @@ pub fn schema(profiles: &[Profile], tips: Tips) -> Vec<SettingDef> {
         "",
     );
     add(
-        "safety.arm_minutes",
-        "Start button",
-        "Time for web starts",
-        "min",
-        number(0.0, 30.0, 1.0),
-        json!(5),
-        "How long one press of Start allows runs from the web page. With 0, every run needs a press.",
-        "",
-    );
-    add(
         "button.hold_ms",
         "Start button",
         "Hold to scramble",
@@ -531,7 +521,6 @@ pub struct Tuning {
     /// Which way round a cube is whose caps all look alike.
     pub usual_orientation: Orientation,
     pub tips: Tips,
-    pub arm_minutes: u32,
     /// The one in use, within the limits of the fitted tips, and slower if its own speed was too much.
     pub profile: Profile,
     /// The speed that was chosen.
@@ -584,7 +573,6 @@ impl Tuning {
         Tuning {
             usual_orientation: Orientation::from_key(text("load_orientation")).unwrap_or_default(),
             tips,
-            arm_minutes: number("safety.arm_minutes") as u32,
             profile,
             full_speed,
             own_slack,
@@ -618,7 +606,6 @@ impl Tuning {
             tips: self.tips,
             microsteps: self.microsteps,
             reversed,
-            arm_ms: self.arm_minutes * 60_000,
             hold_ms: self.hold_ms,
             stuck_ms: self.stuck_ms,
         }

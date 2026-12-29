@@ -1,7 +1,7 @@
 //! Messages between the Pi and the touchscreen. They travel in the frames of `twist_protocol::frame`.
 //!
-//! The screen chooses and shows things. It never starts a motor: every choice waits for a press of the
-//! Start button. The Pi treats all that it sends as unchecked input, and works the same without it.
+//! The screen chooses and shows things. The Pi treats all that it sends as unchecked input, and works the
+//! same without it.
 #![no_std]
 
 use heapless::{String, Vec};
@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -164,10 +164,8 @@ pub enum FromScreen {
         next: Result<u32, ()>,
     },
     Heartbeat,
-    /// Waits for a press of Start, armed or not.
+    /// Starts at once.
     Choose(Choice),
-    /// Drops the choice that is waiting.
-    Cancel,
     /// A convenience like the web page's. It cuts no power by itself, as the lid does.
     Stop,
     SetTips(Tips),
@@ -206,8 +204,6 @@ pub enum Mode {
     /// No run can start. `title` and `detail` say why, and what to do.
     Blocked,
     Ready,
-    /// A choice from the screen or the web page waits for Start.
-    Waiting,
     Reading,
     Planning,
     Turning,
@@ -233,8 +229,6 @@ pub struct View {
     /// Of the run going on, or else of the last one. The screen counts on by itself while `counting`.
     pub time_ms: Option<u32>,
     pub counting: bool,
-    /// Until the waiting choice lapses.
-    pub waiting_ms: u32,
     pub tips: Tips,
     /// Entry of [`List::Speeds`]. `None` if the present speed isn't in it.
     pub speed: Option<u8>,
@@ -271,7 +265,7 @@ mod tests {
     fn the_largest_messages_fit_in_a_frame() {
         round_trip(ToScreen::View(View {
             mode: Mode::Checking,
-            ring: Ring::WhiteBlink,
+            ring: Ring::White,
             title: full(),
             detail: full(),
             cube: Some(core::iter::repeat_n(Face::B, 54).collect()),
@@ -279,7 +273,6 @@ mod tests {
             steps: u8::MAX,
             time_ms: Some(u32::MAX),
             counting: true,
-            waiting_ms: u32::MAX,
             tips: Tips::Corner,
             speed: Some(u8::MAX),
             solves: u32::MAX,

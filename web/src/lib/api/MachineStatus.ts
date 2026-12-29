@@ -4,7 +4,7 @@ import type { Problem } from "./Problem";
 import type { Ring } from "./Ring";
 import type { SafetyState } from "./SafetyState";
 
-export type MachineStatus = { link_up: boolean, top_camera_up: boolean, lower_camera_up: boolean, inputs: Inputs, safety: SafetyState, ring: Ring, motors_on: boolean, lights_on: boolean, armed_ms_left: number, square_known: boolean, 
+export type MachineStatus = { link_up: boolean, top_camera_up: boolean, lower_camera_up: boolean, inputs: Inputs, safety: SafetyState, ring: Ring, motors_on: boolean, lights_on: boolean, square_known: boolean, 
 /**
  * Why no run can start now. `None` when one can.
  */

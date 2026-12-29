@@ -1,7 +1,7 @@
 <script lang="ts">
   import plate from '../../assets/name-plate.svg';
   import { app } from '../state/app.svelte.ts';
-  import { clock, volts } from '../state/describe.ts';
+  import { volts } from '../state/describe.ts';
   import { PAGES, view } from '../state/view.svelte.ts';
   import Icon from './Icon.svelte';
   import Ring from './Ring.svelte';
@@ -25,9 +25,6 @@
       <p class="state" role="status">
         <Ring ring={app.status.ring} size={16} />
         <strong>{app.status.label}</strong>
-        {#if machine && app.armedLeft > 0 && !app.state?.run}
-          <span class="muted number armed" aria-hidden="true">armed {clock(app.armedLeft)}</span>
-        {/if}
       </p>
       {#if machine}
         <ul class="signs">
@@ -117,9 +114,6 @@
     color: var(--ink);
     font-weight: 600;
   }
-  .armed {
-    font-size: 0.92rem;
-  }
   .mock {
     min-height: 32px;
     padding: 2px 10px;
@@ -190,11 +184,6 @@
     display: none;
   }
 
-  @media (max-width: 1080px) {
-    .armed {
-      display: none;
-    }
-  }
   @media (max-width: 860px) {
     header {
       border-bottom: 0;

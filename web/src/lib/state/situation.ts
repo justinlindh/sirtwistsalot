@@ -5,18 +5,17 @@ import type { State } from '../api/State';
  * one situation is out of date in another.
  *
  * It leaves out what changes by itself while the situation stays the same, such as the stickers during
- * a run or the time left.
+ * a run.
  */
 export function situation(state: State | null): string {
   if (state === null) return '';
-  const { machine, mock, waiting, calibration } = state;
+  const { machine, mock, calibration } = state;
   return JSON.stringify([
     machine.safety,
     machine.link_up,
     machine.top_camera_up,
     machine.lower_camera_up,
     machine.inputs.loop_closed,
-    waiting !== null,
     calibration.active?.step,
     mock && [
       mock.lid_closed, mock.lever_closed, mock.heat_tripped, mock.power_on,

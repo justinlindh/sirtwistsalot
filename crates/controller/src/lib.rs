@@ -58,14 +58,13 @@ const SETTLE_AFTER_ALIGN_US: u32 = 2_000;
 /// A movement this overdue will never end.
 const OVERDUE_US: u64 = 2_000_000;
 
-/// One press always allows a run to start this long after it, and a repeat after the run. That leaves time
-/// to read and plan, also when web runs need a press each.
-const GRACE_US: u64 = 30_000_000;
+/// A press of Start or a `Go` allows jobs to begin until this long after it, or after the last of them. That is
+/// longer than the longest rest between two rounds.
+const ASKED_US: u64 = 15 * 60 * 1_000_000;
 
 const STATUS_US: u64 = 50_000;
 const BLINK_US: u64 = 250_000;
 const MAX_LIGHTS_MS: u32 = 120_000;
-const MAX_ARM_MS: u32 = 30 * 60 * 1000;
 const MAX_SETTLE_MS: u16 = 1_000;
 /// For the overshoot and the return. Enough for all the slack that the tips can have.
 const MAX_OVERSHOOT_DEG: f32 = 20.0;
@@ -140,8 +139,9 @@ pub struct Controller {
     /// When the loop opened. `None` while it's closed.
     open_since: Option<u64>,
     button: Button,
-    /// The last press of Start or the end of the last job, if web runs may follow it.
-    armed_at: Option<u64>,
+    /// When somebody last pressed Start or chose something, or when the last job after that ended. `None` since
+    /// a stop.
+    asked_at: Option<u64>,
 
     firmware: String<32>,
     reset: ResetReason,
@@ -188,7 +188,7 @@ impl Controller {
             gate: Gate::Open,
             open_since: None,
             button: Button::new(now, inputs.start_pressed),
-            armed_at: None,
+            asked_at: None,
             firmware: String::try_from(firmware).unwrap_or_default(),
             reset,
             config: None,
@@ -287,13 +287,12 @@ impl Controller {
     }
 
     pub fn outputs(&self) -> Outputs {
-        let lit = !matches!(self.ring, Ring::BlueBlink | Ring::WhiteBlink)
-            || ((self.now - self.ring_since) / BLINK_US).is_multiple_of(2);
+        let lit = self.ring != Ring::BlueBlink || ((self.now - self.ring_since) / BLINK_US).is_multiple_of(2);
         let (red, green, blue) = match self.ring {
             Ring::Dark => (false, false, false),
             Ring::Blue | Ring::BlueBlink => (false, false, true),
             Ring::Purple => (true, false, true),
-            Ring::White | Ring::WhiteBlink => (true, true, true),
+            Ring::White => (true, true, true),
             Ring::Green => (false, true, false),
             Ring::Red => (true, false, false),
         };
@@ -352,7 +351,6 @@ impl Controller {
             ring: self.ring,
             motors_on: self.motors_on,
             lights_on: self.lights_on(),
-            armed_ms_left: self.armed_ms_left(),
             square_known: self.square.known(),
         }
     }
@@ -362,7 +360,6 @@ impl Controller {
             Gate::Open => SafetyState::Open,
             Gate::Waiting { .. } => SafetyState::NoPower,
             Gate::Ready if self.job.is_some() => SafetyState::Moving,
-            Gate::Ready if self.armed_ms_left() > 0 => SafetyState::Armed,
             Gate::Ready => SafetyState::Ready,
             Gate::Stopped { reason, needs_lid, .. } => SafetyState::Stopped { reason, needs_lid },
             Gate::SwitchStuck => SafetyState::SwitchStuck,
@@ -464,7 +461,7 @@ impl Controller {
         if self.job.is_some() {
             self.link_lost |= silent >= SILENT_US;
         } else if silent >= PROGRAM_GONE_US {
-            self.armed_at = None;
+            self.asked_at = None;
             self.loaded = None;
         }
     }
@@ -473,20 +470,31 @@ impl Controller {
         self.greeted && self.now - self.heard_at < PROGRAM_GONE_US
     }
 
-    /// While the ring is white, or blinks white.
+    /// While the ring is white.
     fn is_working(&self) -> bool {
-        let announced = matches!(self.activity, Activity::AboutToMove | Activity::Reading);
-        self.gate == Gate::Ready && (self.job.is_some() || announced && self.program_runs())
+        let reading = self.activity == Activity::Reading && self.program_runs();
+        self.gate == Gate::Ready && (self.job.is_some() || reading)
     }
 
-    fn watch_button(&mut self) {
+    /// Whether somebody may ask for something to be done.
+    fn hears_requests(&self) -> bool {
         let clear = match self.gate {
             Gate::Ready => true,
             Gate::Stopped { reason: StopReason::LoopOpened, .. } => false,
             Gate::Stopped { needs_lid, .. } => !needs_lid && self.may_go_on(),
             _ => false,
         };
-        let counts = clear && self.job.is_none() && self.program_runs();
+        clear && self.job.is_none() && self.program_runs()
+    }
+
+    /// Somebody asked, which also ends a stop.
+    fn asked(&mut self) {
+        self.gate = Gate::Ready;
+        self.asked_at = Some(self.now);
+    }
+
+    fn watch_button(&mut self) {
+        let counts = self.hears_requests();
         let was_up = self.button.is_up();
         let ms = |ms: u16| u64::from(ms) * 1000;
         let times = self.config.as_ref().map_or(Times { hold_us: 1_000_000, stuck_us: 5_000_000 }, |c| {
@@ -502,8 +510,7 @@ impl Controller {
         }
         for press in presses {
             if matches!(press, Press::Tap | Press::Hold) {
-                self.gate = Gate::Ready;
-                self.armed_at = Some(self.now);
+                self.asked();
             }
             self.tell(FromPico::StartButton(press));
         }
@@ -543,7 +550,7 @@ impl Controller {
             None => {}
         }
         self.loaded = None;
-        self.armed_at = None;
+        self.asked_at = None;
         self.activity = Activity::Idle;
         self.button.ignore();
         self.gate = match reason {
@@ -622,7 +629,7 @@ impl Controller {
             Some(Job::Jog { face, .. }) => {
                 let face = *face;
                 self.job = None;
-                self.armed_at = Some(self.now);
+                self.asked_at = Some(self.now);
                 self.hold_until = self.now + HOLD_US;
                 self.tell(FromPico::JogDone { face });
                 if self.link_lost {
@@ -646,7 +653,7 @@ impl Controller {
                     let run = run.id;
                     self.job = None;
                     self.motors_on = false;
-                    self.armed_at = (!self.link_lost).then_some(self.now);
+                    self.asked_at = (!self.link_lost).then_some(self.now);
                     return self.tell(FromPico::RunFinished { run, at_us: self.now });
                 };
                 if self.link_lost {
@@ -711,7 +718,7 @@ impl Controller {
             ToPico::Hello { protocol } => {
                 // The program restarted, so nobody follows this job any more.
                 self.link_lost = self.job.is_some();
-                self.armed_at = None;
+                self.asked_at = None;
                 self.loaded = None;
                 self.activity = Activity::Idle;
                 self.greeted = protocol == PROTOCOL_VERSION;
@@ -734,6 +741,15 @@ impl Controller {
                     return Err(Refusal::BadStep);
                 }
                 self.loaded = Some(Run { id: run, speed, steps, done: 0 });
+            }
+            ToPico::Go => {
+                if self.is_busy() {
+                    return Err(Refusal::Busy);
+                }
+                if !self.hears_requests() {
+                    return Err(Refusal::NotReady);
+                }
+                self.asked();
             }
             ToPico::StartRun { run } => {
                 self.may_move()?;
@@ -777,8 +793,7 @@ impl Controller {
         }
         let ok = matches!(config.microsteps, 1 | 2 | 4 | 8 | 16 | 32)
             && (500..=2000).contains(&config.hold_ms)
-            && (3000..=10_000).contains(&config.stuck_ms)
-            && config.arm_ms <= MAX_ARM_MS;
+            && (3000..=10_000).contains(&config.stuck_ms);
         if !ok {
             return Err(Refusal::BadConfig);
         }
@@ -801,8 +816,7 @@ impl Controller {
         if self.gate != Gate::Ready || !self.may_go_on() {
             return Err(Refusal::NotReady);
         }
-        let limit = self.arm_us() + GRACE_US;
-        if self.armed_at.is_some_and(|at| self.now - at < limit) { Ok(()) } else { Err(Refusal::NotArmed) }
+        if self.asked_at.is_some_and(|at| self.now - at < ASKED_US) { Ok(()) } else { Err(Refusal::NotAsked) }
     }
 
     /// The cameras can only judge a phase that the motors have held.
@@ -826,26 +840,13 @@ impl Controller {
         }
     }
 
-    fn arm_us(&self) -> u64 {
-        self.config.as_ref().map_or(0, |c| u64::from(c.arm_ms) * 1000)
-    }
-
-    /// Web runs are allowed for this much longer. The time starts over after each job.
-    fn armed_ms_left(&self) -> u32 {
-        if self.gate != Gate::Ready {
-            return 0;
-        }
-        let used = if self.job.is_some() { 0 } else { self.now - self.armed_at.unwrap_or(0) };
-        self.armed_at.map_or(0, |_| (self.arm_us().saturating_sub(used) / 1000) as u32)
-    }
-
     // ---- Ring ----
 
     fn ring_color(&self) -> Ring {
         let asked = self.activity == Activity::WaitingForStart;
         match self.gate {
             Gate::SwitchStuck => Ring::Red,
-            // A web action can only wait here for the press that clears the stop.
+            // Whoever answers clears the stop as well.
             Gate::Stopped { needs_lid: false, reason, .. }
                 if asked && reason != StopReason::LoopOpened && self.program_runs() =>
             {
@@ -860,7 +861,6 @@ impl Controller {
             Gate::Ready => match self.activity {
                 Activity::Idle => Ring::Blue,
                 Activity::WaitingForStart => Ring::BlueBlink,
-                Activity::AboutToMove => Ring::WhiteBlink,
                 Activity::Reading => Ring::White,
                 Activity::Solved => Ring::Green,
                 Activity::Failed => Ring::Red,

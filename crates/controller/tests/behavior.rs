@@ -24,8 +24,8 @@ fn a_tap_and_a_hold_are_told_apart_at_the_hold_time() {
         let mut b = Bench::ready();
         b.press(ms);
         assert_eq!(presses(&b), expected, "{ms} ms");
-        let armed = expected.last() != Some(&Press::Stuck);
-        assert_eq!(b.safety() == SafetyState::Armed, armed, "{ms} ms");
+        let asked = expected.last() != Some(&Press::Stuck);
+        assert_eq!(b.start(FAST, four_turns()).is_ok(), asked, "{ms} ms");
     }
 }
 
@@ -92,7 +92,7 @@ fn the_ring_is_purple_only_while_letting_go_scrambles() {
 
 #[test]
 fn a_press_that_began_before_a_run_or_stopped_it_is_not_reported() {
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     // Down when the web page starts the run, and until after it.
     b.set(|x| x.start_pressed = true);
     b.ms(100);
@@ -100,7 +100,7 @@ fn a_press_that_began_before_a_run_or_stopped_it_is_not_reported() {
     b.ms(100);
     b.set(|x| x.start_pressed = false);
     b.ms(100);
-    assert_eq!(presses(&b), [Press::Tap], "only the one that armed it");
+    assert_eq!(presses(&b), [Press::Tap], "only the first one");
 
     b.start(FAST, four_turns()).unwrap();
     b.press(200);
@@ -111,55 +111,37 @@ fn a_press_that_began_before_a_run_or_stopped_it_is_not_reported() {
 }
 
 #[test]
-fn arming_ends_after_the_time_set_and_starts_over_with_each_run() {
-    let mut b = Bench::ready();
-    b.send(ToPico::Configure(Config { arm_ms: 60_000, ..config() })).unwrap();
-    b.tap();
-    b.ms(50_000);
-    assert!((9_000..=11_000).contains(&b.controller.status().armed_ms_left));
+fn a_request_lasts_through_long_rests_but_not_forever() {
+    let mut b = Bench::asked();
+    for _ in 0..3 {
+        b.run(FAST, four_turns());
+        b.ms(10 * 60_000);
+    }
     b.run(FAST, four_turns());
-    b.ms(50_000);
-    assert_eq!(b.safety(), SafetyState::Armed);
-    b.ms(11_000);
-    assert_eq!(b.safety(), SafetyState::Ready);
-    // A run asked for in the last moment still has time to read and plan.
-    b.ms(20_000);
-    b.run(FAST, four_turns());
-    b.ms(95_000);
-    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotArmed));
+    b.ms(16 * 60_000);
+    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotAsked));
 }
 
 #[test]
-fn with_no_arming_time_a_press_allows_one_run_and_its_repeats() {
-    let mut b = Bench::ready();
-    b.send(ToPico::Configure(Config { arm_ms: 0, ..config() })).unwrap();
-    b.tap();
-    assert_eq!(presses(&b), [Press::Tap]);
-    assert_eq!((b.safety(), b.controller.status().armed_ms_left), (SafetyState::Ready, 0));
-    b.ms(2000);
-    b.run(FAST, four_turns());
-    b.ms(2000);
-    b.run(FAST, four_turns());
-    b.ms(31_000);
-    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotArmed));
-}
+fn after_a_web_stop_it_goes_on_when_somebody_asks() {
+    let ask: [fn(&mut Bench); 2] = [|b| b.tap(), |b| b.send(ToPico::Go).unwrap()];
+    for ask in ask {
+        let mut b = Bench::asked();
+        b.send(ToPico::Stop).unwrap();
+        assert_eq!(b.safety(), SafetyState::Ready, "nothing was cut short");
+        assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotAsked));
 
-#[test]
-fn a_web_stop_ends_arming_and_a_press_goes_on_from_there() {
-    let mut b = Bench::armed();
-    b.send(ToPico::Stop).unwrap();
-    assert_eq!(b.safety(), SafetyState::Ready, "nothing was cut short");
-    assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotArmed));
-
-    let mut b = Bench::mid_turn();
-    b.send(ToPico::Stop).unwrap();
-    assert!(!b.motors_on());
-    assert_eq!(b.safety(), Bench::stopped(StopReason::Requested, false));
-    assert_eq!(b.ring(), Ring::Red);
-    b.send(ToPico::Activity(Activity::WaitingForStart)).unwrap();
-    assert_eq!(b.ring(), Ring::BlueBlink);
-    b.tap();
-    assert_eq!(b.safety(), SafetyState::Armed);
+        let mut b = Bench::mid_turn();
+        b.send(ToPico::Stop).unwrap();
+        assert!(!b.motors_on());
+        assert_eq!(b.safety(), Bench::stopped(StopReason::Requested, false));
+        assert_eq!(b.ring(), Ring::Red);
+        b.send(ToPico::Activity(Activity::WaitingForStart)).unwrap();
+        assert_eq!(b.ring(), Ring::BlueBlink);
+        ask(&mut b);
+        assert_eq!(b.safety(), SafetyState::Ready);
+        b.jog(Face::R, 0);
+    }
 }
 
 #[test]
@@ -170,7 +152,6 @@ fn the_ring_follows_the_table_in_the_spec() {
     for (activity, ring) in [
         (Activity::Idle, Ring::Blue),
         (Activity::WaitingForStart, Ring::BlueBlink),
-        (Activity::AboutToMove, Ring::WhiteBlink),
         (Activity::Reading, Ring::White),
         (Activity::Solved, Ring::Green),
         (Activity::Failed, Ring::Red),
@@ -228,7 +209,7 @@ fn lights_switch_themselves_off() {
 
 #[test]
 fn a_repeated_command_is_answered_but_not_done_again() {
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     b.send_as(500, ToPico::Jog { face: Face::R, microsteps: 40 }).unwrap();
     b.until("the end", |b| !b.running());
     b.send_as(500, ToPico::Jog { face: Face::R, microsteps: 40 }).unwrap();
@@ -258,7 +239,6 @@ fn bad_settings_are_refused() {
         Config { microsteps: 64, ..config() },
         Config { hold_ms: 100, ..config() },
         Config { stuck_ms: 1500, ..config() },
-        Config { arm_ms: 31 * 60_000, ..config() },
     ] {
         assert_eq!(b.send(ToPico::Configure(bad)), Err(Refusal::BadConfig));
     }
@@ -279,7 +259,7 @@ fn only_one_job_at_a_time() {
 
 #[test]
 fn a_run_reports_each_step_and_writes_flash_twice() {
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     let writes = b.writes;
     b.run(FAST, four_turns());
     b.ms(100);
@@ -319,7 +299,7 @@ fn status_comes_twenty_times_a_second_and_at_once_on_a_change() {
 
 #[test]
 fn a_motor_wired_the_other_way_round_turns_clockwise_when_told() {
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     let mut reversed = [false; 6];
     reversed[Face::L.motor()] = true;
     b.send(ToPico::Configure(Config { reversed, ..config() })).unwrap();
@@ -331,7 +311,7 @@ fn a_motor_wired_the_other_way_round_turns_clockwise_when_told() {
 
 #[test]
 fn a_change_of_microsteps_keeps_square() {
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     for microsteps in [1, 32, 2, 16, 4, 8] {
         b.send(ToPico::Configure(Config { microsteps, ..config() })).unwrap();
         b.run(FAST, four_turns());
@@ -389,7 +369,7 @@ fn overshoot_and_return_are_held_to_twenty_degrees() {
     for (overshoot_deg, return_deg, high, low) in
         [(1e9, 0.0, 20.0, 0.0), (20.0, 1e9, 20.0, 0.0), (0.0, 1e9, 0.0, -20.0), (f32::NAN, -5.0, 0.0, 0.0)]
     {
-        let mut b = Bench::armed();
+        let mut b = Bench::asked();
         b.start(Speed { overshoot_deg, return_deg, ..FAST }, vec![turn(Face::R, Amount::Cw)]).unwrap();
         let (mut highest, mut last) = (0, 0);
         let mut back = 0;

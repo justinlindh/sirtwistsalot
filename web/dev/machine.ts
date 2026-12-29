@@ -67,8 +67,8 @@ const STOPS: Record<StopReason, Problem> = {
   loop_opened: problem('loop_opened', 'The lid or lever was opened, so the motors went off.', 'Close both, then press Start to go again.'),
   power_lost: problem('power_lost', 'The motors lost power.', 'Unplug the machine and check the MOTORS fuse. Then open and close the lid.'),
   driver_fault: problem('driver_fault', 'A motor driver shut itself off.', 'Let it cool for a minute, then open and close the lid.'),
-  requested: problem('stop_requested', 'You stopped the run.', 'Press Start on the machine to go again.'),
-  start_pressed: problem('stopped', 'You stopped the machine.', 'Press Start on the machine to go on.'),
+  requested: problem('stop_requested', 'You stopped the run.', 'Press Start or choose something to go on.'),
+  start_pressed: problem('stopped', 'You stopped the machine.', 'Press Start or choose something to go on.'),
   link_lost: problem('link_lost', "The Pico stopped hearing from the program, so it stopped the run.", 'Restart the program from the System page.'),
 };
 
@@ -133,10 +133,7 @@ export class Machine {
   private cube: string | null = null;
   private reading: Reading | null = null;
   private active: Active | null = null;
-  private waiting: { action: Action; until: number; timer: ReturnType<typeof setTimeout> } | null = null;
   private stopped: { reason: StopReason; needs_lid: boolean } | null = null;
-  private armedUntil = 0;
-  private aboutToMove = false;
   private shown: 'solved' | 'failed' | null = null;
   private lightsUntil = 0;
   private startDownAt = 0;
@@ -238,7 +235,6 @@ export class Machine {
       cube: this.cube,
       orientation: this.seen,
       run: this.active?.progress ?? null,
-      waiting: this.waitingAction(),
       last_run: this.runs.find((r) => r.summary.part_of === null)?.summary ?? null,
       reading: this.reading,
       settings: this.settings,
@@ -288,7 +284,7 @@ export class Machine {
     if (this.stopped) return { stopped: this.stopped };
     if (this.motorMv < 22_000) return 'no_power';
     if (this.active) return 'moving';
-    return this.armedUntil > Date.now() ? 'armed' : 'ready';
+    return 'ready';
   }
 
   private ring(): Ring {
@@ -296,9 +292,7 @@ export class Machine {
     if (!this.loop) return 'dark';
     if (this.stopped || this.shown === 'failed' || this.has('link_frozen')) return 'red';
     if (this.holdReached) return 'purple';
-    if (this.aboutToMove) return 'white_blink';
     if (this.active) return 'white';
-    if (this.waiting) return 'blue_blink';
     if (this.shown === 'solved') return 'green';
     return this.blocked() ? 'dark' : 'blue';
   }
@@ -339,7 +333,6 @@ export class Machine {
       ring: this.ring(),
       motors_on: this.active?.progress.stage === 'turn',
       lights_on: this.lightsOn,
-      armed_ms_left: Math.max(0, this.armedUntil - Date.now()),
       square_known: true,
       blocked: this.blocked(),
       notice: this.notice,
@@ -348,7 +341,7 @@ export class Machine {
 
   private update(): void {
     const status = this.status();
-    const key = JSON.stringify({ ...status, armed_ms_left: this.armedUntil });
+    const key = JSON.stringify(status);
     if (key === this.sentStatus) return;
     this.sentStatus = key;
     this.emit({ event: 'machine', data: status });
@@ -366,42 +359,13 @@ export class Machine {
   start(action: Action): void {
     this.validate(action);
     if (this.active) throw new Refusal(409, 'running', 'A run is already going.', 'Wait for it, or press Stop.');
-    if (this.waiting) throw new Refusal(409, 'waiting', 'Another action is waiting for Start.', 'Press Start on the machine, or cancel it.');
     if (this.session) throw new Refusal(409, 'calibrating', 'A calibration step is open.', 'Finish or cancel it first.');
     const blocked = this.blocked();
     if (blocked) throw new Refusal(409, blocked.code, blocked.message, blocked.fix);
-    if (this.armedUntil > Date.now() && !this.stopped) {
-      void this.run(action, true);
-      return;
-    }
-    const wait = 30_000;
-    this.waiting = {
-      action,
-      until: Date.now() + wait,
-      timer: this.later(wait, () => {
-        this.cancelWaiting();
-        this.say('info', 'server', 'Nobody pressed Start, so the action was dropped');
-      }),
-    };
-    this.emit({ event: 'waiting', data: this.waitingAction() });
-    this.update();
-  }
-
-  private waitingAction() {
-    return this.waiting && { action: this.waiting.action, ms_left: Math.max(0, this.waiting.until - Date.now()) };
-  }
-
-  private cancelWaiting(): void {
-    if (!this.waiting) return;
-    clearTimeout(this.waiting.timer);
-    this.waiting = null;
-    this.emit({ event: 'waiting', data: null });
-    this.update();
+    void this.run(action);
   }
 
   stop(reason: StopReason = 'requested'): void {
-    this.cancelWaiting();
-    this.armedUntil = 0;
     const wasRunning = this.active !== null;
     if (reason !== 'requested' || wasRunning) {
       this.stopped = { reason, needs_lid: reason === 'power_lost' || reason === 'driver_fault' };
@@ -438,12 +402,8 @@ export class Machine {
       this.update();
       return;
     }
-    const waiting = this.waiting?.action;
-    this.cancelWaiting();
-    this.stopped = null;
-    this.armedUntil = Date.now() + Number(this.settings.values['safety.arm_minutes']) * 60_000;
-    if (held >= Number(this.settings.values['button.hold_ms'])) void this.run({ kind: 'scramble', cube: null }, false);
-    else void this.run(waiting ?? { kind: 'solve' }, waiting !== undefined);
+    const long = held >= Number(this.settings.values['button.hold_ms']);
+    void this.run(long ? { kind: 'scramble', cube: null } : { kind: 'solve' });
   }
 
   // ---- Runs ----------------------------------------------------------------------------------
@@ -546,7 +506,7 @@ export class Machine {
     });
   }
 
-  private async run(action: Action, fromWeb: boolean): Promise<void> {
+  private async run(action: Action): Promise<void> {
     const abort = new AbortController();
     const progress: RunProgress = {
       id: this.nextId++,
@@ -561,7 +521,6 @@ export class Machine {
     this.active = { progress, abort, startedAt: Date.now() };
     this.shown = null;
     this.stopped = null;
-    this.aboutToMove = fromWeb;
     this.emit({ event: 'run', data: progress });
     this.update();
     this.say('info', 'machine', `Run ${progress.id} started: ${action.kind}`);
@@ -570,9 +529,7 @@ export class Machine {
     let outcome: RunSummary['outcome'] = 'done';
     let why: Problem | null = null;
     try {
-      if (fromWeb) await this.pause(1000, abort);
-      this.aboutToMove = false;
-      this.update();
+        this.update();
       if (action.kind === 'endurance') await this.endurance(action, abort, total);
       else await this.once(action, abort, total);
       this.shown = this.mockState.cube === SOLVED && action.kind !== 'scramble' ? 'solved' : null;
@@ -587,11 +544,9 @@ export class Machine {
       if (outcome !== 'stopped') this.shown = 'failed';
       this.say('error', 'machine', e.message);
     }
-    this.aboutToMove = false;
     this.active = null;
     const summary = this.record(action, outcome, why, progress, total, started, null);
     this.emit({ event: 'run_ended', data: summary });
-    if (this.armedUntil > 0) this.armedUntil = Date.now() + Number(this.settings.values['safety.arm_minutes']) * 60_000;
     this.update();
   }
 
@@ -896,7 +851,6 @@ export class Machine {
   startCalibration(step: CalibrationStep): void {
     const blocked = this.calibration().steps.find((s) => s.step === step)?.blocked;
     if (blocked) throw new Refusal(409, blocked.code, blocked.message, blocked.fix);
-    this.cancelWaiting();
     this.sessionData = 0;
     const base: CalibrationSession = { step, prompt: '', choices: [], progress: 0, corners: null, checks: [] };
     switch (step) {
@@ -1050,8 +1004,6 @@ export class Machine {
     }
     if (wasLoop && !this.loop) {
       if (this.active) this.stop('loop_opened');
-      this.cancelWaiting();
-      this.armedUntil = 0;
       this.stopped = null;
       this.shown = null;
     } else if (this.loop && wasPowered && this.motorMv === 0) {
@@ -1068,8 +1020,6 @@ export class Machine {
 
   private open(): void {
     if (this.active) this.stop('loop_opened');
-    this.cancelWaiting();
-    this.armedUntil = 0;
     this.stopped = null;
     this.shown = null;
     this.mockState = { ...this.mockState, lid_closed: false, lever_closed: false };
@@ -1106,7 +1056,6 @@ export class Machine {
 
   private demo(then?: { after: number; action: MockAction }): void {
     this.active?.abort.abort(new RunEnd('stopped', STOPS.requested));
-    this.cancelWaiting();
     this.session = null;
     this.mockState = {
       ...this.mockState, lid_closed: true, lever_closed: true, heat_tripped: false, power_on: true, pi_on: true,

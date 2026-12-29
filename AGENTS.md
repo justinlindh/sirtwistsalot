@@ -49,7 +49,7 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 ## Rules that must hold
 
 - **Safety lives in `crates/controller`, and nowhere else.** No message may switch a rule off. Each rule has a test named after it, such as `s2_...`, that fails without the rule.
-- **The touchscreen never starts a motor.** Its choices wait for Start, armed or not, and everything works without it.
+- **Every Solve button solves.** Start, the touchscreen and the web page count the same, with no second press. Nothing moves unless somebody asked since the last stop, and the machine works without the touchscreen.
 - **The Pi never times steps.** It sends a whole run, and the Pico carries it out.
 - **Nothing above `crates/machine/src/hardware.rs` knows whether the machine is real.** If mock mode needs a special case there, the traits are wrong.
 - **The mock's true cube reaches the software only through pictures.** No shortcuts, even in tests of whole runs.

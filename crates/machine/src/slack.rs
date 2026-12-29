@@ -182,7 +182,7 @@ impl Owner {
         loop {
             let (mut found, mut carried) = (Vec::new(), None);
             for face in Face::MOTORS {
-                self.arm("Press Start on the machine to go on.").await?;
+                self.go_on().await?;
                 self.say(format!("Measuring the slack of the {} face.", problem::side(face)), Vec::new());
                 match self.slack_of(face, tips).await? {
                     Some((slack, ring)) => {
@@ -227,7 +227,7 @@ impl Owner {
     /// Sees if every face turns well with the usual values.
     pub async fn try_usual_slack(&mut self) -> Result<String, Halt> {
         for face in Face::MOTORS {
-            self.arm("Press Start on the machine to go on.").await?;
+            self.go_on().await?;
             self.say(format!("Turning the {} face there and back.", problem::side(face)), Vec::new());
             self.turn_there_and_back(face).await?;
         }

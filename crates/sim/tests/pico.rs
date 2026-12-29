@@ -25,8 +25,8 @@ struct Pi {
 }
 
 impl Pi {
-    /// A machine with a solved cube, closed and armed.
-    async fn armed() -> Self {
+    /// A machine with a solved cube, closed, and Start pressed.
+    async fn asked() -> Self {
         let mut pi = Pi::connect().await;
         pi.arm().await;
         pi
@@ -57,14 +57,8 @@ impl Pi {
 
     async fn greet(&self) {
         self.pico.send(ToPico::Hello { protocol: PROTOCOL_VERSION }).await.unwrap();
-        let config = Config {
-            tips: self.tips,
-            microsteps: 8,
-            reversed: [false; 6],
-            arm_ms: 300_000,
-            hold_ms: 1000,
-            stuck_ms: 5000,
-        };
+        let config =
+            Config { tips: self.tips, microsteps: 8, reversed: [false; 6], hold_ms: 1000, stuck_ms: 5000 };
         self.pico.send(ToPico::Configure(config)).await.unwrap();
     }
 
@@ -81,7 +75,7 @@ impl Pi {
         ms(300).await;
         assert_eq!(self.safety(), SafetyState::Ready);
         self.press(100).await;
-        assert_eq!(self.safety(), SafetyState::Armed);
+        assert_eq!(self.safety(), SafetyState::Ready);
     }
 
     async fn press(&self, time: u64) {
@@ -176,7 +170,7 @@ fn after(steps: &[Step]) -> Cube {
 
 #[tokio::test(start_paused = true)]
 async fn a_run_turns_the_cube() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     let steps = some_steps();
     pi.run(CAREFUL, &steps).await;
     assert_eq!(pi.world.lock().cube, Some(after(&steps)));
@@ -185,7 +179,7 @@ async fn a_run_turns_the_cube() {
 
 #[tokio::test(start_paused = true)]
 async fn no_picture_shows_a_turn_twice_or_not_at_all() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.start(CAREFUL, &[step(Face::R, Amount::Cw)]).await.unwrap();
     let turned = after(&[step(Face::R, Amount::Cw)]);
     let mut last = 0.0;
@@ -202,7 +196,7 @@ async fn no_picture_shows_a_turn_twice_or_not_at_all() {
 
 #[tokio::test(start_paused = true)]
 async fn square_holds_through_open_lids_and_power_cuts() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     let mut cube = Cube::solved();
     for round in 0..12 {
         let steps = some_steps();
@@ -227,7 +221,7 @@ async fn square_holds_through_open_lids_and_power_cuts() {
 
 #[tokio::test(start_paused = true)]
 async fn a_cut_turn_stays_where_it_is_until_it_is_moved_back() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.start(CAREFUL, &some_steps()).await.unwrap();
     while pi.world.lock().turning[0] < 40.0 {
         ms(1).await;
@@ -252,12 +246,12 @@ async fn a_cut_turn_stays_where_it_is_until_it_is_moved_back() {
 #[tokio::test(start_paused = true)]
 async fn too_much_acceleration_or_a_stall_loses_the_turn() {
     let wild = Speed { speed: 9000.0, accel: 290_000.0, settle_ms: 10, ..CAREFUL };
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.run(wild, &[step(Face::R, Amount::Half)]).await;
     let world = pi.world.snapshot();
     assert_eq!(world.cube, Some(Cube::solved()));
 
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.world.lock().faults.push(MockFault::StallMotor { face: Face::U });
     pi.run(CAREFUL, &[step(Face::U, Amount::Cw), step(Face::R, Amount::Cw)]).await;
     let world = pi.world.snapshot();
@@ -266,7 +260,7 @@ async fn too_much_acceleration_or_a_stall_loses_the_turn() {
 
 #[tokio::test(start_paused = true)]
 async fn a_tip_that_lost_a_quarter_turn_stands_two_steps_off() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.world.lock().slip_accel = 1000.0;
     pi.run(CAREFUL, &[step(Face::L, Amount::Cw)]).await;
     let off = pi.tip(Face::L);
@@ -275,7 +269,7 @@ async fn a_tip_that_lost_a_quarter_turn_stands_two_steps_off() {
 
 #[tokio::test(start_paused = true)]
 async fn a_layer_out_of_square_blocks_its_neighbors() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.pico.send(ToPico::Jog { face: Face::R, microsteps: 200 }).await.unwrap();
     pi.wait_for(|e| matches!(e, FromPico::JogDone { .. })).await;
     pi.pico.send(ToPico::Jog { face: Face::U, microsteps: 100 }).await.unwrap();
@@ -287,7 +281,7 @@ async fn a_layer_out_of_square_blocks_its_neighbors() {
 
 #[tokio::test(start_paused = true)]
 async fn a_blown_fuse_stops_a_turn_and_the_voltage_falls_slowly() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.start(CAREFUL, &some_steps()).await.unwrap();
     ms(100).await;
     pi.world.lock().faults.push(MockFault::MotorFuse);
@@ -302,7 +296,7 @@ async fn a_blown_fuse_stops_a_turn_and_the_voltage_falls_slowly() {
 
 #[tokio::test(start_paused = true)]
 async fn a_stuck_switch_is_noticed_and_only_the_plug_clears_it() {
-    let pi = Pi::armed().await;
+    let pi = Pi::asked().await;
     pi.world.lock().faults.push(MockFault::SwitchStuck);
     pi.lid(false);
     ms(5500).await;
@@ -321,7 +315,7 @@ async fn a_stuck_switch_is_noticed_and_only_the_plug_clears_it() {
 
 #[tokio::test(start_paused = true)]
 async fn an_open_lid_resets_a_tripped_driver() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.start(CAREFUL, &some_steps()).await.unwrap();
     ms(100).await;
     pi.world.lock().faults.push(MockFault::DriverFault);
@@ -334,7 +328,7 @@ async fn an_open_lid_resets_a_tripped_driver() {
 
 #[tokio::test(start_paused = true)]
 async fn a_frozen_link_goes_down_and_comes_back() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     let up = pi.pico.is_up();
     assert!(*up.borrow());
     pi.start(Speed { speed: 180.0, accel: 1000.0, ..CAREFUL }, &some_steps()).await.unwrap();
@@ -353,7 +347,7 @@ async fn a_frozen_link_goes_down_and_comes_back() {
 
 #[tokio::test(start_paused = true)]
 async fn speed_scales_the_machine_but_not_the_finger() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.world.lock().speed = 20.0;
     let (began, clock) = (pi.pico.now(), tokio::time::Instant::now());
     ms(1000).await;
@@ -370,7 +364,7 @@ async fn speed_scales_the_machine_but_not_the_finger() {
 
 #[tokio::test(start_paused = true)]
 async fn swapped_motor_wires_can_be_found_and_corrected() {
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     pi.world.lock().wired_backwards[Face::F.motor()] = true;
     pi.pico.send(ToPico::Jog { face: Face::F, microsteps: 100 }).await.unwrap();
     pi.wait_for(|e| matches!(e, FromPico::JogDone { .. })).await;
@@ -561,12 +555,12 @@ async fn a_finger_blocks_from_two_and_a_half_degrees() {
 #[tokio::test(start_paused = true)]
 async fn claws_need_no_overshoot_to_turn_but_leave_the_last_faces_short() {
     let steps = some_steps();
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     run_well(&mut pi, Speed { overshoot_deg: 0.0, return_deg: 0.0, ..CAREFUL }, &steps, "none").await;
     let short = pi.world.snapshot().turning[Face::B.motor()];
     assert!((short + 3.5).abs() < 0.1, "{short}");
 
-    let mut pi = Pi::armed().await;
+    let mut pi = Pi::asked().await;
     run_well(&mut pi, CAREFUL, &steps, "as much as the slack").await;
     assert_square(&pi, 0.12, 0.0);
     // The slack may be smaller than that. Then the way back takes the face along.

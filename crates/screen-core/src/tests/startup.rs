@@ -194,7 +194,8 @@ fn a_program_that_fails_again_and_again_is_said_and_does_not_flicker() {
 
 #[test]
 fn a_run_does_not_wait_for_the_startup_page() {
-    for (mode, page) in [(Mode::Waiting, P::Waiting), (Mode::Reading, P::Running)] {
+    {
+        let (mode, page) = (Mode::Reading, P::Running);
         let mut desk = Desk::alone();
         desk.greet();
         desk.wait_for(Step::Done, Step::UnderWay);

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use twist_api::{
     Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, LogLine, MockAction,
     MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading, RunDetail, RunPage, SettingDef,
-    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo, WaitingAction,
+    Settings, SettingsVersion, State, Statistics, StickerCorrection, SystemInfo,
 };
 use twist_machine::Backup;
 use twist_machine::problem::{busy, internal, problem};
@@ -95,12 +95,9 @@ fn refuse(app: &App, action: &Action, p: Problem) -> Refusal {
     Refusal::at(p, at)
 }
 
-async fn act(
-    Shared(app): Ours,
-    Body(action): Body<Action>,
-) -> Answer<(StatusCode, Json<Option<WaitingAction>>)> {
-    let waiting = app.machine.act(action.clone()).await.map_err(|p| refuse(&app, &action, p))?;
-    Ok((StatusCode::ACCEPTED, Json(waiting)))
+async fn act(Shared(app): Ours, Body(action): Body<Action>) -> Answer<StatusCode> {
+    app.machine.act(action.clone()).await.map_err(|p| refuse(&app, &action, p))?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn preview(Shared(app): Ours, Body(action): Body<Action>) -> Answer<Json<Plan>> {
