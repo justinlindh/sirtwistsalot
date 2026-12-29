@@ -34,6 +34,29 @@ fn error<T>(at: usize, message: impl Into<String>) -> Result<T, NotationError> {
 /// Reads face turns, wide turns (`Rw`, `r`), slices (`M E S`), rotations (`x y z`) and brackets with
 /// repeats. Text after `//` is a comment, up to the end of its line.
 pub fn parse(text: &str) -> Result<Parsed, NotationError> {
+    read(text).map(|moves| convert(&moves))
+}
+
+/// One turn as somebody wrote it, and what the outer sides do for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// In its short form, such as `R2`, `r'`, `M` or `y`.
+    pub name: String,
+    /// Two for a middle layer, and none for turning the whole cube.
+    pub turns: Vec<Turn>,
+    /// Which colors are on top and in front afterwards.
+    pub hold: Hold,
+}
+
+/// Reads the same as [`parse`], but keeps the turns apart as they were written.
+pub fn written(text: &str) -> Result<Vec<Written>, NotationError> {
+    let mut at = Face::ALL;
+    let one = |m: &Move| Written { name: m.name(), turns: m.carry_out(&mut at), hold: hold(&at) };
+    Ok(read(text)?.iter().map(one).collect())
+}
+
+/// All turns in order, with repeats written out.
+fn read(text: &str) -> Result<Vec<Move>, NotationError> {
     let mut reader = Reader { chars: text.chars().collect(), at: 0 };
     // The innermost open bracket is last. The first entry is the text outside all brackets.
     let mut open: Vec<Group> = vec![Group { at: 0, moves: Vec::new() }];
@@ -73,10 +96,10 @@ pub fn parse(text: &str) -> Result<Parsed, NotationError> {
             }
         }
     }
-    match open.as_slice() {
-        [all] => Ok(convert(&all.moves)),
-        [.., unclosed] => error(unclosed.at, "This bracket is never closed"),
-        [] => Ok(convert(&[])),
+    match (open.pop(), open.is_empty()) {
+        (Some(all), true) => Ok(all.moves),
+        (Some(unclosed), false) => error(unclosed.at, "This bracket is never closed"),
+        (None, _) => Ok(Vec::new()),
     }
 }
 
@@ -227,43 +250,62 @@ fn unknown(c: char) -> String {
     }
 }
 
-fn convert(moves: &[Move]) -> Parsed {
-    // Which face of the cube now sits where each face was at the start.
-    let mut at = Face::ALL;
-    let mut turns = Vec::new();
-    for Move { kind, quarters } in moves {
-        let mut turn = |face: Face, quarters: i8| {
+impl Move {
+    fn name(&self) -> String {
+        let letter = match self.kind {
+            Kind::Face(face) => face.letter(),
+            Kind::Wide(face) => face.letter().to_ascii_lowercase(),
+            Kind::Slice(Face::L) => 'M',
+            Kind::Slice(Face::D) => 'E',
+            Kind::Slice(_) => 'S',
+            Kind::Rotation(Face::R) => 'x',
+            Kind::Rotation(Face::U) => 'y',
+            Kind::Rotation(_) => 'z',
+        };
+        let how = match self.quarters.rem_euclid(4) {
+            2 => "2",
+            3 => "'",
+            _ => "",
+        };
+        format!("{letter}{how}")
+    }
+
+    /// The turns of outer sides that do the same. `at` says which side of the solved cube is where the
+    /// writer sees each side, and moves along.
+    fn carry_out(&self, at: &mut [Face; 6]) -> Vec<Turn> {
+        let turn = |face: Face, quarters: i8| {
             let amount = match quarters.rem_euclid(4) {
                 1 => Amount::Cw,
                 2 => Amount::Half,
                 3 => Amount::Ccw,
-                _ => return,
+                _ => return None,
             };
-            turns.push(Turn::new(at[face.index()], amount));
+            Some(Turn::new(at[face.index()], amount))
         };
-        let rotation = match *kind {
-            Kind::Face(face) => {
-                turn(face, *quarters);
-                continue;
-            }
-            // Turning two layers is the same as turning the whole cube and then the third layer back.
-            Kind::Wide(face) => {
-                turn(face.opposite(), *quarters);
-                face
-            }
-            Kind::Slice(face) => {
-                turn(face, -quarters);
-                turn(face.opposite(), *quarters);
-                face
-            }
-            Kind::Rotation(face) => face,
+        let quarters = self.quarters;
+        let (turns, along) = match self.kind {
+            Kind::Face(face) => ([turn(face, quarters), None], None),
+            Kind::Wide(face) => ([turn(face.opposite(), quarters), None], Some(face)),
+            Kind::Slice(face) => ([turn(face, -quarters), turn(face.opposite(), quarters)], Some(face)),
+            Kind::Rotation(face) => ([None, None], Some(face)),
         };
-        for _ in 0..quarters.rem_euclid(4) {
-            rotate(&mut at, rotation);
+        if let Some(about) = along {
+            for _ in 0..quarters.rem_euclid(4) {
+                rotate(at, about);
+            }
         }
+        turns.into_iter().flatten().collect()
     }
-    let hold = (at != Face::ALL).then_some(Hold { up: at[Face::U.index()], front: at[Face::F.index()] });
-    Parsed { turns, hold }
+}
+
+fn hold(at: &[Face; 6]) -> Hold {
+    Hold { up: at[Face::U.index()], front: at[Face::F.index()] }
+}
+
+fn convert(moves: &[Move]) -> Parsed {
+    let mut at = Face::ALL;
+    let turns = moves.iter().flat_map(|m| m.carry_out(&mut at)).collect();
+    Parsed { turns, hold: (at != Face::ALL).then(|| hold(&at)) }
 }
 
 /// Turns the whole cube a quarter clockwise, as seen from `about`.
@@ -289,7 +331,7 @@ mod tests {
     use super::*;
     use crate::{Cube, place};
 
-    fn written(text: &str) -> String {
+    fn in_a_row(text: &str) -> String {
         let turns = parse(text).unwrap_or_else(|e| panic!("{text}: {e:?}")).turns;
         turns.iter().map(Turn::to_string).collect::<Vec<_>>().join(" ")
     }
@@ -315,7 +357,7 @@ mod tests {
             ("((R U)2 F)2", "R U R U F R U R U F"),
             ("( R\n( U ) 3 )", "R U U U"),
         ] {
-            assert_eq!(written(text), turns, "{text:?}");
+            assert_eq!(in_a_row(text), turns, "{text:?}");
             assert_eq!(parse(text).unwrap().hold, None, "{text:?}");
         }
     }
@@ -340,9 +382,23 @@ mod tests {
             ("(r U)'", "U' L'", hold(Face::B, Face::U)),
         ] {
             let parsed = parse(text).unwrap();
-            assert_eq!(written(text), turns, "{text}");
+            assert_eq!(in_a_row(text), turns, "{text}");
             assert_eq!(parsed.hold, end, "{text}");
         }
+    }
+
+    #[test]
+    fn keeps_turns_apart_as_written() {
+        let tell = |text: &str| {
+            let one = |w: &Written| {
+                let turns: Vec<_> = w.turns.iter().map(Turn::to_string).collect();
+                format!("{}={}/{}{}", w.name, turns.join("+"), w.hold.up.letter(), w.hold.front.letter())
+            };
+            written(text).unwrap().iter().map(one).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(tell("y R // to the right\nRw2' (M U3)'"), "y=/UR R=B/UR r2=F2/DL U=D/DL M'=F+B'/LU");
+        assert_eq!(tell("E S2 z' x3"), "E=D'+U/UL S2=L2+R2/DL z'=/BL x'=/RB");
+        assert_eq!(written("R Q"), Err(parse("R Q").unwrap_err()));
     }
 
     #[test]
@@ -488,6 +544,12 @@ mod tests {
                 .find(|cube| cube[4] == hold.up && cube[22] == hold.front)
                 .unwrap();
             assert_eq!(held, truth, "{text:?}");
+
+            let apart = written(&text).unwrap();
+            assert_eq!(apart.iter().flat_map(|w| w.turns.clone()).collect::<Vec<_>>(), parsed.turns, "{text:?}");
+            assert_eq!(apart.last().map_or(hold, |w| w.hold), hold, "{text:?}");
+            let names: Vec<_> = apart.iter().map(|w| w.name.as_str()).collect();
+            assert_eq!(parse(&names.join(" ")).unwrap(), parsed, "{text:?}");
 
             let back = turned.turned(parsed.turns.iter().rev().map(|t| t.inverse()));
             assert!(back.is_solved(), "{text:?}");
