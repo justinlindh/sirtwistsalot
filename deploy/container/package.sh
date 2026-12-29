@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the package. Runs inside the container, with the project in /src and a folder to keep
-# between builds in /work. VERSION is the package's version. With SCREEN_BOARD=yes, the programs for the
+# between builds in /work. VERSION is the package's version, and PICO_VERSION that of the Pico's program. With SCREEN_BOARD=yes, the programs for the
 # touchscreen are in target/screen-board.
 set -euo pipefail
 
@@ -28,6 +28,10 @@ cargo build --locked --release --target "$arm" -p twist-camera --features libcam
 RUSTFLAGS="-C target-feature=+crt-static" CARGO_TARGET_DIR=/work/target-static \
     cargo build --locked --release --target "$arm" -p twist-startup
 
+# The Pico's. Its settings for the linker count only in its own folder.
+(cd firmware && CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true cargo build --locked --release)
+cp "$CARGO_TARGET_DIR/thumbv8m.main-none-eabihf/release/sirtwist-pico" /work/pico.elf
+
 # Made new each time, since a change to the solver may change them.
 rm -rf /work/tables
 cargo run --locked --release -p twist-solver --example tables -- /work/tables
@@ -37,7 +41,9 @@ mkdir -p /work/package/sirtwist
 cd /work/package/sirtwist
 cp -r "$src/deploy/debian" debian
 cp "$src/deploy/files/"* "$src/deploy/initramfs/"* "$src/deploy/on-pi.sh" "$CARGO_TARGET_DIR/$arm/release/sirtwist" \
-    "$CARGO_TARGET_DIR/$arm/release/sirtwist-camera" "/work/target-static/$arm/release/sirtwist-startup" /work/tables/solver-tables.bin .
+    "$CARGO_TARGET_DIR/$arm/release/sirtwist-camera" "/work/target-static/$arm/release/sirtwist-startup" \
+    /work/tables/solver-tables.bin /work/pico.elf .
+echo "$PICO_VERSION" > pico.version
 cp "$src/LICENSE" debian/copyright
 (cd "$src" && deploy/container/licenses.sh "$arm") > licenses.txt
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" rust-library.html

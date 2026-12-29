@@ -97,10 +97,10 @@ Which way each motor turns doesn't matter here. The guided steps on the web page
 
 Copy `target/pico/sirtwist-pico.uf2` onto the drive, as in step 1. Then do the last cutoff test of the build guide with it: with the jumper on TEST and the lid open, the ring is red after 5 s.
 
-With the base closed, the Pi flashes it over the debug wires:
+With the base closed, *Flash the Pico* on the System page does it over the debug wires, or on the Pi:
 
 ```
-openocd -f /usr/lib/sirtwist/pico.cfg -c "program sirtwist-pico.elf verify reset exit"
+openocd -f /usr/lib/sirtwist/pico.cfg -c "program /usr/lib/sirtwist/pico.elf verify reset exit"
 ```
 
 A Pico that is flashed while the motors have power can't know where the drivers stand. So it asks for the lid to be opened once.

@@ -1134,7 +1134,7 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
   - **With a network cable** that gives the machine an address, it never opens its own network, unless somebody chooses it. The Wi-Fi goes on beside it.
   - **Storage.** `/etc/NetworkManager/system-connections` leads to `network` on the data partition, for root only. The first time, the Wi-Fi from Raspberry Pi Imager is taken over. Afterwards only the data partition counts, so what was forgotten stays forgotten.
   - **Passwords** can be sent to the program but never come back out. They aren't in the log, the bug report, the backup or the history. There is one exception: the touchscreen and the System page show the one of the machine's own network. It's made to be shown, and there is no login on a trusted network anyway.
-- **Pico.** Flashed from the Pi over the debug wires with OpenOCD.
+- **Pico.** Flashed from the Pi over the debug wires with OpenOCD, with *Flash the Pico* on the System page. The package carries the program and its version, which only changes when the program does. Flashing leaves the record of the motors' square alone. Afterwards the lid has to be opened once if the motors had power, since the drivers weren't reset.
 
 ## 12. Building it
 
