@@ -192,7 +192,7 @@ fn ask_for(controls: &mut ControlList, settings: &Settings, exposure: Exposure) 
     let frame = i64::from(settings.frame_us());
     let [red, blue] = [0, 1].map(|i| WHITE[i] * settings.white_balance[i]);
     controls.set(ExposureTime(settings.time_us(exposure) as i32))?;
-    controls.set(AnalogueGain(settings.gain))?;
+    controls.set(AnalogueGain(settings.real_gain()))?;
     controls.set(FrameDurationLimits([frame, frame]))?;
     controls.set(ColourGains([red, blue]))?;
     controls.set(LensPosition(settings.focus))?;

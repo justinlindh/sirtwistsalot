@@ -21,6 +21,7 @@ test -s dist/index.html
 cd "$src"
 touch crates/server/src/web.rs # Picks up the new page.
 cargo build --locked --release --target "$arm" -p twist-server --features bluetooth --bin sirtwist
+cargo build --locked --release --target "$arm" -p twist-camera --features libcamera --bin sirtwist-camera
 
 # This one also runs in the initramfs, where there are no libraries. Its flags would rebuild everything
 # else, so it has a folder of its own.
@@ -36,7 +37,7 @@ mkdir -p /work/package/sirtwist
 cd /work/package/sirtwist
 cp -r "$src/deploy/debian" debian
 cp "$src/deploy/files/"* "$src/deploy/initramfs/"* "$src/deploy/on-pi.sh" "$CARGO_TARGET_DIR/$arm/release/sirtwist" \
-    "/work/target-static/$arm/release/sirtwist-startup" /work/tables/solver-tables.bin .
+    "$CARGO_TARGET_DIR/$arm/release/sirtwist-camera" "/work/target-static/$arm/release/sirtwist-startup" /work/tables/solver-tables.bin .
 cp "$src/LICENSE" debian/copyright
 (cd "$src" && deploy/container/licenses.sh "$arm") > licenses.txt
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" rust-library.html

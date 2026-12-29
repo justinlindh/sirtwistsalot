@@ -16,6 +16,8 @@ const FASTEST_US: u32 = 18_000;
 const BESIDES_US: u32 = 1000;
 /// How far the time of a frame may be off.
 const TIME_OFF_US: u32 = 300;
+/// The sensor can't do with less gain. Asked for less, the library quietly takes this.
+const LOWEST_GAIN: f32 = 1024.0 / 912.0;
 /// The lens has come to rest by then.
 const LENS_US: u32 = 100_000;
 
@@ -56,6 +58,11 @@ impl Settings {
         }
     }
 
+    /// The gain that the sensor can do and that comes closest.
+    pub fn real_gain(&self) -> f32 {
+        self.gain.max(LOWEST_GAIN)
+    }
+
     /// From one frame to the next, the same for both exposures. If it changed from frame to frame, the sensor's
     /// driver would cut a long exposure short while it's still going on.
     pub fn frame_us(&self) -> u32 {
@@ -67,7 +74,7 @@ impl Settings {
         let wanted = self.time_us(exposure) as f32;
         // The sensor counts in rows of 13 us.
         let time_fits = (taken.exposure_us as f32 - wanted).abs() <= 30.0 + wanted * 0.01;
-        time_fits && (taken.gain / self.gain - 1.0).abs() <= 0.03
+        time_fits && (taken.gain / self.real_gain() - 1.0).abs() <= 0.03
     }
 }
 
@@ -226,7 +233,7 @@ mod tests {
         }
 
         fn next(&mut self, s: &Settings) -> Taken {
-            self.lag.push_back((s.time_us(self.turns.take()), s.gain, s.focus));
+            self.lag.push_back((s.time_us(self.turns.take()), s.real_gain(), s.focus));
             let (exposure_us, gain, focus) = self.lag.pop_front().unwrap();
             self.now_ns += u64::from(s.frame_us()) * 1000;
             // Whole rows.
@@ -382,7 +389,7 @@ mod tests {
                     assert!(taken.sent_ns >= since + u64::from(taken.exposure_us) * 1000, "old light");
                     let off = taken.exposure_us.abs_diff(now.time_us(exposure));
                     assert!(off <= 30 + now.time_us(exposure) / 100, "{taken:?} for {exposure:?} of {now:?}");
-                    assert!((taken.gain / now.gain - 1.0).abs() < 0.04);
+                    assert!((taken.gain / now.gain.max(1.123) - 1.0).abs() < 0.04);
                     assert!(std::mem::take(&mut missing[exposure as usize]), "twice the same");
                     if missing == [false; 2] {
                         answered += 1;

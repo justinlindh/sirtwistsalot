@@ -1725,8 +1725,8 @@ impl Owner {
         let (cameras, reader, done) = (self.cameras.clone(), self.reader.clone(), self.photo_done.clone());
         let (calibration, opening) = (self.vision(), self.opening);
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
-        // How it lies is known already, so this can't change that.
         let check_cables = !self.cables.is_settled();
+        // How it lies is known already, so this can't change that.
         let known = (closed && self.loaded != Seen::Unclear).then(|| (self.loaded, self.way()));
         let (expected, confidence) = (self.expected().filter(|_| closed), self.tuning().min_confidence);
         self.helpers.spawn(async move {

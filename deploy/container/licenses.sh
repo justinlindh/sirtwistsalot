@@ -16,7 +16,8 @@ crates() {
 echo "Sir Twists-a-Lot contains the works below, each under the terms that follow it. Those in the"
 echo "touchscreen's programs have a file of their own."
 notice "Smart cubes: what they say is read after these projects" crates/smartcube/licenses/{gan,smartcube}*.txt
-{ crates -p twist-server --features bluetooth && crates -p twist-startup; } | sort -u |
+{ crates -p twist-server --features bluetooth && crates -p twist-camera --features libcamera &&
+    crates -p twist-startup; } | sort -u |
     while IFS='|' read -r crate terms; do
         read -r name number _ <<< "$crate"
         folder=$(echo "$CARGO_HOME"/registry/src/*/"$name-${number#v}")
@@ -30,6 +31,8 @@ notice "Smart cubes: what they say is read after these projects" crates/smartcub
             bluer) texts=(crates/smartcube/licenses/bluer.txt) ;;
             # These come without a text.
             ts-rs) texts=("$here/licenses/ts-rs.txt") ;;
+            drm-fourcc) texts=("$here/licenses/drm-fourcc.txt") ;;
+            libcamera | libcamera-sys) texts=("$here/licenses/libcamera.txt") ;;
             custom_debug) texts=("$rust/rust/licenses/Apache-2.0.txt") ;;
         esac
         if [ -z "${texts[0]:-}" ]; then
@@ -40,6 +43,8 @@ notice "Smart cubes: what they say is read after these projects" crates/smartcub
     done
 notice "Rust's standard library. rust-library.html beside this file lists its parts" "$rust/cargo/LICENSE-MIT"
 notice "The GNU C library, in sirtwist-startup" /usr/share/doc/libc6-dev/copyright
+notice "libcamera, which sirtwist-camera uses as a library of the system's" - <<< \
+    "Under the LGPL 2.1 or later. Its notices are in /usr/share/doc/libcamera0.8/copyright."
 notice "three.js, in the web page" web/public/licenses/three-MIT.txt
 notice "Svelte, in the web page" web/public/licenses/svelte-MIT.txt
 notice "uqr, in the web page" web/public/licenses/uqr-MIT.txt

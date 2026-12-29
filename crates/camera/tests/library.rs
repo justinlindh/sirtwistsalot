@@ -43,7 +43,7 @@ async fn both_cameras_give_what_they_are_asked_for() {
                 assert_eq!((shown_us(&shots.short), shown_us(&shots.long)), (short_us, long_us));
             }
             let (shutters, _) = cameras.shutters().read.unwrap();
-            assert!(shutters.iter().flatten().all(|s| s.gain == gain));
+            assert!(shutters.iter().flatten().all(|s| (s.gain - gain.max(1.123)).abs() < 0.001));
             assert_eq!(shutters.map(|s| s[0].focus), [Some(5.0), Some(7.0)]);
         }
     }
@@ -59,4 +59,17 @@ async fn both_cameras_give_what_they_are_asked_for() {
     drop(cameras);
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!Command::new("pgrep").args(["-f", "sirtwist-camera work"]).status().unwrap().success());
+}
+
+#[test]
+#[ignore = "run crates/camera/test.sh"]
+fn the_librarys_own_tuning_can_be_used() {
+    let original = std::fs::read_to_string("/libcamera/src/ipa/rpi/pisp/data/imx708.json").unwrap();
+    let ours = twist_camera::tuning::made_from(&original).unwrap();
+    assert!(original.contains("tdn") && original.contains("rpi.sharpen"));
+    assert!(!ours.contains("\"tdn\"") && !ours.contains("rpi.sharpen"));
+    // Everything else about this sensor stays.
+    for kept in ["rpi.black_level", "rpi.awb", "rpi.agc", "rpi.alsc", "rpi.ccm", "rpi.af", "rpi.dpc"] {
+        assert!(ours.contains(kept), "{kept}");
+    }
 }

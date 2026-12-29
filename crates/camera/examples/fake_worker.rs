@@ -91,7 +91,7 @@ fn main() -> std::io::Result<()> {
             continue;
         }
         let exposure_us = if socket.contains("stubborn") { 7000 } else { exposure_us };
-        let taken = Taken { sent_ns, exposure_us, gain: settings.gain, focus: Some(settings.focus) };
+        let taken = Taken { sent_ns, exposure_us, gain: settings.real_gain(), focus: Some(settings.focus) };
         draw(&taken, turned, &mut bytes);
         // A slow computer hands them over late.
         if socket.contains("slow") {

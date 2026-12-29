@@ -1,4 +1,4 @@
-//! Finds out from the loading photos that the two cameras' cables are swapped, and puts it right without a word.
+//! Finds out from the loading photos, or from the tips that move in the self-test, that the two cameras' cables are swapped, and puts it right without a word.
 //!
 //! Cables can only be swapped while the power is off, so once the photos have shown them to be right, that's it.
 
@@ -52,9 +52,16 @@ impl Owner {
         if cables == Cables::Right && !std::mem::replace(&mut self.calibration.cables_right, true) {
             self.save_calibration();
         }
-        if !self.cables.note(cables, self.calibration.ends_seen) {
-            return false;
+        let sure = self.cables.note(cables, self.calibration.ends_seen);
+        if sure {
+            self.exchange_cameras(cables == Cables::SwappedSince);
         }
+        sure
+    }
+
+    /// `since` is whether the calibration only fits the cameras once they are exchanged.
+    pub fn exchange_cameras(&mut self, since: bool) {
+        self.cables.settled = true;
         self.cameras.swap();
         self.note(
             LogLevel::Info,
@@ -62,8 +69,8 @@ impl Owner {
         );
         // If each camera was the one it was taken for when it was calibrated, that fits again now. Otherwise what
         // was found out about each goes with it.
-        let since = std::mem::replace(&mut self.calibration.cables_right, true);
-        if !since && cables != Cables::SwappedSince {
+        let since = std::mem::replace(&mut self.calibration.cables_right, true) || since;
+        if !since {
             self.calibration.vision = self.calibration.vision.exchanged();
             self.calibration.focus.reverse();
             self.apply_cameras();
@@ -76,7 +83,6 @@ impl Owner {
         if let Seen::Cube(way) = loaded {
             self.seen_loaded(way.exchanged());
         }
-        true
     }
 
     /// Notes that a picture has shown both end tips at once.

@@ -136,6 +136,17 @@ impl Bench {
     }
 }
 
+/// Nobody has opened anything since the cables were swapped.
+#[tokio::test(start_paused = true)]
+async fn swapped_camera_cables_look_like_dead_motors_and_are_put_right() {
+    let b = Bench::switched_on(Tips::Claw, |w| w.cables_swapped = true).await;
+    b.over().await;
+    ms(500).await;
+    assert_eq!(b.told().1, None, "nobody is told");
+    assert!(b.store.memory().calibration.as_ref().unwrap().cables_right);
+    b.assert_square(&b.world.snapshot());
+}
+
 const NOT_SEEN: &str = "The machine hasn't seen how the cube was put in.";
 const NO_CUBE: &str = "The machine sees no cube inside.";
 
