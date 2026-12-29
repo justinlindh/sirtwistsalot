@@ -66,9 +66,9 @@ psk="$4"
 }
 END
     printf '#!/bin/sh\n[ "$1" != bound ] || { ip addr flush dev $interface; ip addr add $ip/$mask dev $interface;
-        ip route add default via $router; echo "$ip $router $dns" > %s/address; }\n' "$run" > "$run/bound"
-    chmod +x "$run/bound"
-    inside busybox udhcpc -f -i "$radio" -s "$run/bound" -t 30 -T 2 > /dev/null 2>&1 &
+        ip route add default via $router; echo "$ip $router $dns" > %s/address; }\n' "$run" > "/tmp/$space"
+    chmod +x "/tmp/$space" # Not in /run, where nothing may be executed.
+    ip netns exec "$space" busybox udhcpc -f -i "$radio" -s "/tmp/$space" -t 30 -T 2 > /dev/null 2>&1 &
     echo $! > "$run/dhcp.pid"
     ;;
 in-phone) inside "${@:3}" ;;
