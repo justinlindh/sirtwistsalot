@@ -82,3 +82,5 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.twist-sim]
 opt-level = 3
+[profile.dev.package.twist-camera]
+opt-level = 3

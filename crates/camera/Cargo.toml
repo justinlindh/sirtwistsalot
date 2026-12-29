@@ -5,8 +5,35 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# The worker itself. Needs libcamera and libclang to build.
+libcamera = ["dep:clap", "dep:libcamera", "dep:tracing-subscriber"]
+
+[[bin]]
+name = "sirtwist-camera"
+path = "src/bin/sirtwist-camera/main.rs"
+required-features = ["libcamera"]
+
 [lints]
 workspace = true
 
 [dependencies]
+twist-api.workspace = true
 twist-machine.workspace = true
+twist-vision.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+clap = { workspace = true, optional = true }
+jpeg-encoder.workspace = true
+libcamera = { version = "0.8", optional = true }
+rustix = { workspace = true, features = ["mm", "stdio", "time"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
+
+[dev-dependencies]
+rand.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
