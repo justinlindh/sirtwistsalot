@@ -25,6 +25,8 @@
   const session = $derived(all?.sessions.find((s) => s.id === all?.session));
   // Without any practice there is nothing to choose.
   const practice = $derived(part === 'practice' && (all?.practice.length ?? 0) > 0);
+  /** With 2 before 10. */
+  const cases = $derived((all?.practice ?? []).toSorted((a, b) => a.case.localeCompare(b.case, 'en', { numeric: true })));
   const practiced = $derived(practice ? all?.practice.find((p) => p.case === picked) : undefined);
 
   // Loads again after every change. A slow old answer is dropped.
@@ -164,7 +166,7 @@
       <table class="cases">
         <thead><tr><th scope="col">Case</th><th scope="col">Solves</th><th scope="col">Best</th><th scope="col">Average of 5</th><th scope="col" class="wide">Average of 12</th></tr></thead>
         <tbody>
-          {#each all.practice as p (p.case)}
+          {#each cases as p (p.case)}
             <tr>
               <td><button class="button plain" onclick={() => show(p.case)}>{p.case}</button></td>
               <td class="number">{p.solves}</td>

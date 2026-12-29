@@ -1,7 +1,7 @@
 //! The timer for solving a cube by hand. It runs here from the lifted finger to the next touch, so no wire
 //! delays it. Afterwards the Pi keeps the time.
 use heapless::Vec;
-use twist_screen::{ByHand, FromScreen, Race, Splits, View, Yours};
+use twist_screen::{ByHand, Case, FromScreen, Race, Splits, View, Yours};
 
 use crate::look::{Look, ScreenTimer, SplitRow};
 use crate::{Request, can_start, words};
@@ -32,8 +32,6 @@ enum Against {
     Average,
     Best,
 }
-
-type Case = heapless::String<12>;
 
 /// The last solve, while its page shows it.
 struct Solve {

@@ -24,6 +24,7 @@ pub const RECENT: usize = 8;
 pub const SPLITS: usize = 8;
 
 pub type Name = String<32>;
+pub type Case = String<18>;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)] // There is no heap on the screen's side to box a view on.
@@ -92,7 +93,7 @@ pub struct ByHand {
     /// What the machine took for the same scramble, if this was a race.
     pub machine_ms: Option<u32>,
     /// Such as `PLL T`. Practice doesn't count for the best and the averages.
-    pub case: Option<String<12>>,
+    pub case: Option<Case>,
 }
 
 /// Where the time of a solve went.
