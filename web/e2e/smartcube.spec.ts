@@ -39,7 +39,7 @@ test('a smart cube shows up by itself and follows each turn', async ({ page, sta
 });
 
 test('its clock starts and stops by itself, and shows where the time went', async ({ page, standIn }) => {
-  const clock = { id: CUBE.id, phase: 'ready' as const, ms: 0, unsure_ms: 0, time: null, splits: [] };
+  const clock = { id: CUBE.id, phase: 'ready' as const, ms: 0, unsure_ms: 0, time: null, splits: [], turns: 0 };
   standIn.machine.setSmartCubes({ connected: [CUBE] });
   const panel = page.getByRole('region', { name: 'Smart cube' });
   await expect(page.getByTestId('smart-clock')).toHaveCount(0);
@@ -50,9 +50,12 @@ test('its clock starts and stops by itself, and shows where the time went', asyn
   await expect.poll(async () => Number(await time.textContent())).toBeGreaterThan(0.2);
   const splits = [['Cross', 2100, 0], ['F2L', 8400, 3000], ['OLL', 3100, 900], ['PLL', 2900, 800]] as const;
   const id = standIn.times.add({ ms: 16_500, source: 'smart_cube' });
-  standIn.machine.setSmartClocks([{ ...clock, phase: 'stopped', ms: 16_500, time: id, splits: splits.map(([name, ms, look_ms]) => ({ name, ms, look_ms })) }]);
+  standIn.machine.setSmartClocks([{ ...clock, phase: 'stopped', ms: 16_500, time: id, turns: 58, splits: splits.map(([name, ms, look_ms]) => ({ name, ms, look_ms })) }]);
   await expect(time).toHaveText('16.50');
   await expect(panel).toContainText('F2L');
+  await panel.getByRole('button', { name: 'Watch yourself' }).click();
+  await expect(page.getByText('Repeat: Your solve')).toBeVisible();
+  await page.keyboard.press('Escape');
   // The page of times has room for the bars.
   await open(page, 'Times');
   await expect(page.getByTestId('smart-clock').getByText('Looking Turning')).toBeVisible();
@@ -99,7 +102,7 @@ test('the small cube never covers the large one or any words, however wide the p
   test.setTimeout(120_000);
   // With all that can stand beside it.
   const splits = ['Cross', 'F2L', 'OLL', 'PLL'].map((name) => ({ name, ms: 12_340, look_ms: 0 }));
-  const clock = { id: CUBE.id, phase: 'stopped' as const, ms: 62_340, unsure_ms: 0, time: 1, splits };
+  const clock = { id: CUBE.id, phase: 'stopped' as const, ms: 62_340, unsure_ms: 0, time: 1, splits, turns: 58 };
   standIn.machine.setSmartCubes({ connected: [{ ...CUBE, model: 'GAN i Carry 4', battery: 9 }] });
   standIn.machine.setSmartClocks([clock]);
   await expect(page.getByTestId('smart-cube')).toHaveAttribute('data-drawing', 'false');

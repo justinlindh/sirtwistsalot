@@ -19,6 +19,7 @@ use twist_api::{
 };
 use twist_machine::problem::{internal, problem};
 use twist_machine::{Armed, Early, LONGEST_RUN, Machine};
+use twist_smartcube::Address;
 
 use crate::hands::Given;
 use crate::store::SqliteStore;
@@ -172,6 +173,12 @@ impl Races {
         });
     }
 
+    /// For whoever knows when the clock of a smart cube starts and stops.
+    pub fn cubes_clock(&self) -> impl Fn(Address, PersonClock) + Send + Sync + 'static {
+        let races = self.clone();
+        move |_, clock| races.clock(TimeSource::SmartCube, clock)
+    }
+
     /// Passes on when the clock of a speed mat starts and stops, for as long as the program runs.
     pub fn listen_to_mats(&self, mut mats: watch::Receiver<Vec<Mat>>) {
         let races = self.clone();
@@ -195,7 +202,7 @@ impl Races {
 
 /// The jacks whose mats run, and how long ago each clock started. The display is older than its frame by the time
 /// that takes on the wire.
-fn running(mats: &[Mat]) -> Vec<(u8, Duration)> {
+pub(crate) fn running(mats: &[Mat]) -> Vec<(u8, Duration)> {
     let ago = |m: &Mat| Duration::from_millis(m.ms.into()) + twist_mats::frame::on_the_wire(m.thousandths);
     mats.iter().filter(|m| m.phase == MatPhase::Running).map(|m| (m.jack, ago(m))).collect()
 }
@@ -247,7 +254,7 @@ struct Table {
     number: u64,
 }
 
-fn same(a: &Action, b: &Action) -> bool {
+pub(crate) fn same(a: &Action, b: &Action) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
 

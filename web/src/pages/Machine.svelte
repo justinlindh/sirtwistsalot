@@ -7,11 +7,14 @@
   import { FACES, writeTurn } from '../lib/cube/cube.ts';
   import { pretty, spoken } from '../lib/cube/notation.ts';
   import { app } from '../lib/state/app.svelte.ts';
+  import { isSecret } from '../lib/state/duel.ts';
   import { writtenDone } from '../lib/state/race.ts';
   import { isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, verdict } from '../lib/state/describe.ts';
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
+  import DuelPanel from '../lib/ui/DuelPanel.svelte';
+  import DuelView from '../lib/ui/DuelView.svelte';
   import PuppetView from '../lib/ui/PuppetView.svelte';
   import RacePanel from '../lib/ui/RacePanel.svelte';
   import SmartCube from '../lib/ui/SmartCube.svelte';
@@ -21,13 +24,15 @@
 
   let { state: machine }: { state: State } = $props();
 
-  type Panel = 'scramble' | 'pattern' | 'turns' | 'race' | null;
+  type Panel = 'scramble' | 'pattern' | 'turns' | 'race' | 'duel' | null;
   let panel = $state<Panel>(null);
   const racing = $derived(machine.race.now !== null && machine.race.now.phase !== 'done');
   // A race that begins elsewhere shows here, unless something else is open.
   $effect(() => {
     if (racing) untrack(() => (panel ??= 'race'));
   });
+  /** Somebody may want the machine for something else between two rounds. */
+  const dueling = $derived(machine.duel !== null && (isSecret(machine.duel) || machine.run === null));
   let scramble = $state.raw<Plan | null>(null);
   let picking = $state(false);
   let patterns = $state.raw<Pattern[]>([]);
@@ -90,6 +95,9 @@
 {#if run?.action.kind === 'puppet'}
   <h1 class="sr">Machine</h1>
   <PuppetView {run} hand={machine.smart_cubes.connected.find((c) => !c.in_machine)} />
+{:else if machine.duel && dueling}
+  <h1 class="sr">Machine</h1>
+  <DuelView duel={machine.duel} run={machine.run} />
 {:else}
 <div class="machine">
   <h1 class="sr">Machine</h1>
@@ -141,11 +149,12 @@
         <button class="button" onclick={() => open('pattern')}>Pattern</button>
         <button class="button" onclick={() => open('turns')}>Turn faces</button>
         <button class="button" onclick={() => open('race')}>Race it</button>
+        <button class="button" onclick={() => open('duel')}>Duel</button>
       </div>
     {:else}
       <div class="panel">
         <div class="row head">
-          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces', race: 'Race the machine' }[panel]}</h2>
+          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces', race: 'Race the machine', duel: 'Duel' }[panel]}</h2>
           <button class="button small" onclick={() => (panel = null)}>Back</button>
         </div>
         {#if panel === 'scramble'}
@@ -173,6 +182,8 @@
           </ul>
         {:else if panel === 'race'}
           <RacePanel race={machine.race} />
+        {:else if panel === 'duel'}
+          <DuelPanel />
         {:else}
           <div class="faces">
             {#each FACES as face (face)}

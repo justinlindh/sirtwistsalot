@@ -147,7 +147,7 @@ impl SqliteStore {
         let db = self.db();
         let read = || {
             let sql = format!(
-                "SELECT {} FROM times WHERE deleted = 0 AND practiced IS NULL AND penalty IS NULL
+                "SELECT {} FROM times WHERE deleted = 0 AND player IS NULL AND practiced IS NULL AND penalty IS NULL
                  AND scramble IS NOT NULL AND turns <> '[]' ORDER BY ms, id LIMIT {BEST}",
                 super::times::TIME
             );
@@ -213,7 +213,7 @@ mod tests {
         let plan: String = store
             .db()
             .query_row(
-                "EXPLAIN QUERY PLAN SELECT id FROM times WHERE deleted = 0 AND practiced IS NULL AND penalty IS NULL
+                "EXPLAIN QUERY PLAN SELECT id FROM times WHERE deleted = 0 AND player IS NULL AND practiced IS NULL AND penalty IS NULL
                  AND scramble IS NOT NULL AND turns <> '[]' ORDER BY ms, id LIMIT 10",
                 [],
                 |r| r.get(3),

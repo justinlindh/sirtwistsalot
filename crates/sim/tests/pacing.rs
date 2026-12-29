@@ -42,6 +42,15 @@ struct Bench {
 
 const CLAW_SPEEDS: [&str; 4] = ["First run", "Careful", "Fast", "Full"];
 
+/// Until the machine has seen how the cube lies, however long the pictures take.
+async fn ready(machine: &Machine) {
+    let began = Instant::now();
+    while let Some(why) = machine.snapshot().machine.blocked {
+        assert!(began.elapsed() < Duration::from_secs(30), "not ready: {why:?}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
 impl Bench {
     /// Set up, with a scrambled cube inside and everything closed.
     async fn new(tips: Tips, profile: &str, seed: u64) -> Self {
@@ -84,7 +93,7 @@ impl Bench {
             let mut w = world.lock();
             (w.lid_closed, w.lever_closed) = (true, true);
         }
-        sleep(Duration::from_millis(2000)).await;
+        ready(&machine).await;
         let motion = Arc::new(Mutex::new(Motion::default()));
         tokio::spawn(watch(world.clone(), motion.clone()));
         Bench { world, machine, motion }
@@ -176,6 +185,7 @@ fn repeat(scramble: &str, turns: &str, ms: Option<u32>, pace: RepeatPace) -> Act
         turns: Some(turns.into()),
         turns_by: None,
         total_ms: ms,
+        done_ms: None,
         pace,
     }
 }
@@ -256,6 +266,95 @@ async fn looks_at_new_tips_fit_between_the_turns() {
     let clock = run.times.clock.unwrap();
     assert!(clock.limited && clock.ms > 2_550, "{clock:?}");
     assert_eq!(b.cube(), after("", &turns));
+}
+
+/// A solve as a smart cube tells it: quick turns in a row, and pauses to look.
+fn with_pauses(rng: &mut StdRng, count: usize) -> (String, Vec<u32>) {
+    let (mut turns, mut done, mut last) = (Vec::new(), Vec::new(), ' ');
+    while turns.len() < count {
+        let face = *['R', 'U', 'F', 'D', 'L', 'B'].choose(rng).unwrap();
+        // Two opposite faces right after each other would be a middle turn.
+        if "RL UD FB".split(' ').any(|pair| pair.contains(face) && pair.contains(last)) {
+            continue;
+        }
+        last = face;
+        turns.push(format!("{face}{}", ["", "'", "2"].choose(rng).unwrap()));
+        let looks = rng.random_bool(0.12);
+        let pause = if looks { rng.random_range(700..2200) } else { rng.random_range(110..260) };
+        done.push(done.last().map_or(0, |before| before + pause));
+    }
+    (turns.join(" "), done)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_solve_is_repeated_with_the_persons_own_pauses() {
+    for (tips, profile, seed) in [
+        (Tips::Claw, "Full", 521),
+        (Tips::Claw, "Fast", 522),
+        (Tips::Claw, "Careful", 523),
+        (Tips::Corner, "Standard tips", 524),
+    ] {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let b = Bench::new(tips, profile, seed).await;
+        for (pace, by) in [(RepeatPace::Real, 1.0), (RepeatPace::Quarter, 4.0), (RepeatPace::Double, 0.5)] {
+            let scramble = some_turns(&mut rng, 20, 0.0);
+            let (turns, done) = with_pauses(&mut rng, 55);
+            let ms = *done.last().unwrap();
+            let action = Action::Repeat {
+                name: "Your solve".into(),
+                scramble: scramble.clone(),
+                turns: Some(turns.clone()),
+                turns_by: None,
+                total_ms: Some(ms),
+                done_ms: Some(done.clone()),
+                pace,
+            };
+            let mut events = b.machine.subscribe().1;
+            let ends = tokio::spawn(async move {
+                let (mut began, mut ends) = (None, Vec::new());
+                loop {
+                    match events.recv().await.unwrap() {
+                        Event::Run(run) if run.stage == Stage::Turn && !run.preparing => {
+                            began = Some(Instant::now());
+                        }
+                        Event::StepDone { .. } if began.is_some() => ends.push(Instant::now()),
+                        Event::RunEnded(run) if run.part_of.is_none() => return ends,
+                        _ => {}
+                    }
+                }
+            });
+            let run = b.run(action).await;
+            assert_eq!(run.outcome, Outcome::Done, "{:?}", run.problem);
+            let clock = run.times.clock.unwrap();
+            let ends = ends.await.unwrap();
+            assert_eq!(ends.len(), done.len());
+            // Measured backwards from a turn that was in time, since the first one can't be done before it begins.
+            let wanted = |n: usize| Duration::from_millis(u64::from(done[n])).mul_f32(by);
+            let first = (0..ends.len()).map(|n| ends[n] - wanted(n)).min().unwrap();
+            let mut late: Vec<u128> =
+                (0..ends.len()).map(|n| (ends[n] - wanted(n) - first).as_millis()).collect();
+            late.sort_unstable();
+            println!(
+                "    {pace:?}: a solve of {:.1} s took {:.1} s. A turn was {} ms late in the middle, {} ms for 95 \
+                 of 100",
+                ms as f32 * by / 1000.0,
+                clock.ms as f32 / 1000.0,
+                late[late.len() / 2],
+                late[late.len() * 95 / 100],
+            );
+            let quickest = match profile {
+                "Full" => 0.5,
+                "Fast" => 1.0,
+                "Careful" => 4.0,
+                _ => f32::INFINITY,
+            };
+            if by >= quickest {
+                assert!(!clock.limited && clock.ms.abs_diff((ms as f32 * by) as u32) <= 50, "{clock:?}");
+                assert!(late[late.len() * 95 / 100] < 100);
+            }
+            assert_eq!(clock.limited, clock.ms > clock.wanted_ms.unwrap() + 50);
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

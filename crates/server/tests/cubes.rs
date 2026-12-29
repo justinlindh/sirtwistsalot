@@ -10,8 +10,8 @@ use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::{Instant, sleep, timeout};
 use twist_api::{
-    Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, PracticeSet, RaceLevel,
-    RacePhase, RaceStart, SmartClockPhase, Stage, TimeSource, Tips,
+    Action, DuelPhase, DuelStart, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act,
+    PracticeSet, RaceLevel, RacePhase, RaceStart, RepeatPace, SmartClockPhase, Stage, TimeSource, Tips,
 };
 use twist_cube::{Cube, notation};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
@@ -22,13 +22,15 @@ use twist_machine::{Machine, Parts, wall_clock};
 use twist_practice::stages::Goal;
 use twist_protocol::FromPico;
 use twist_server::cubes::{Cubes, NoRadio};
+use twist_server::duel::Duels;
+use twist_server::hands::ClockId;
 use twist_server::mock;
 use twist_server::puppet;
 use twist_server::race::Races;
 use twist_server::receivers::Receivers;
 use twist_server::solves::Clocks;
 use twist_server::store::SqliteStore;
-use twist_server::{Panel, hands, solves};
+use twist_server::{Panel, hands, play, solves};
 use twist_smartcube::Address;
 use twist_smartcube::events::{Event, What};
 use twist_smartcube::keeper::Why;
@@ -39,6 +41,15 @@ use twist_types::{Amount, Face, Turn};
 
 const I3: Address = Address([0xC0, 0, 0, 0, 0, 1]);
 const CARRY: Address = Address([0xC0, 0, 0, 0, 0, 2]);
+
+/// Until the machine has seen how the cube lies, however long the pictures take.
+async fn ready(machine: &Machine) {
+    let began = Instant::now();
+    while let Some(why) = machine.snapshot().machine.blocked {
+        assert!(began.elapsed() < Duration::from_secs(30), "not ready: {why:?}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
 
 struct Bench {
     panel: Arc<dyn Panel>,
@@ -143,7 +154,7 @@ impl Bench {
         sleep(Duration::from_millis(1500)).await;
         self.act(MockAction::Lever { closed: true }).await;
         self.act(MockAction::Lid { closed: true }).await;
-        sleep(Duration::from_millis(1500)).await;
+        ready(&self.machine).await;
     }
 
     async fn solve(&self) {
@@ -235,7 +246,7 @@ async fn a_solve_of_what_the_machine_has_mixed_is_kept_with_its_turns() {
     let folder = tempfile::tempdir().unwrap();
     let b = Bench::new(folder.path());
     hands::follow(b.machine.clone(), b.store.clone());
-    solves::follow(&b.cubes, b.store.clone(), Races::start(b.machine.clone(), b.store.clone()));
+    solves::follow(&b.cubes, b.store.clone(), |_, _| {});
     let mut events = b.cubes.events();
     // Mixing and solving it by hand is nobody's time.
     b.turn(MockModel::GanI3, "R U2 F'").await;
@@ -273,8 +284,7 @@ impl Bench {
     /// Somebody has this cube in the hand, mixed by the machine, and its clock is ready.
     async fn mixed(&self, model: MockModel, action: Action) -> Clocks {
         hands::follow(self.machine.clone(), self.store.clone());
-        let races = Races::start(self.machine.clone(), self.store.clone());
-        let (clocks, _) = solves::follow(&self.cubes, self.store.clone(), races);
+        let (clocks, _) = solves::follow(&self.cubes, self.store.clone(), |_, _| {});
         let mut events = self.cubes.events();
         self.turn(model, "R R'").await;
         until(&mut events, is).await;
@@ -426,7 +436,31 @@ async fn a_whole_solve_comes_in_four_parts() {
     let names: Vec<_> = clock.splits.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Cross", "F2L", "OLL", "PLL"]);
     assert_eq!(clock.splits.iter().map(|s| s.ms).sum::<u32>(), clock.ms);
-    assert_eq!(b.store.newest_times(1).unwrap()[0].splits, clock.splits);
+    let time = &b.store.newest_times(1).unwrap()[0];
+    assert_eq!((&time.splits, clock.turns), (&clock.splits, 44));
+
+    // Back in the machine, it's repeated with the same pauses.
+    b.smart(model, Act::PutIn).await;
+    b.close_up().await;
+    let again = play::again(time, RepeatPace::Quarter).unwrap();
+    let mut runs = b.machine.subscribe().1;
+    b.machine.act(again).await.unwrap();
+    let end = async {
+        loop {
+            match runs.recv().await.unwrap() {
+                Page::RunEnded(run) if run.part_of.is_none() => return run,
+                _ => {}
+            }
+        }
+    };
+    let run = timeout(Duration::from_secs(120), end).await.unwrap();
+    assert_eq!(run.outcome, twist_api::Outcome::Done, "{:?}", run.problem);
+    let took = run.times.clock.unwrap();
+    println!("{} ms, repeated in {} ms", time.ms, took.ms);
+    assert!(took.ms.abs_diff(4 * time.ms) <= 50);
+    // The mock tells how the cube is a moment later.
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(b.real(model), Cube::solved().to_string());
 }
 
 /// The turns of a scramble backwards.
@@ -441,7 +475,7 @@ async fn the_first_turn_of_a_smart_cube_starts_a_race_and_solving_it_ends_that()
     let b = Bench::new(folder.path());
     hands::follow(b.machine.clone(), b.store.clone());
     let races = Races::start(b.machine.clone(), b.store.clone());
-    solves::follow(&b.cubes, b.store.clone(), races.clone());
+    solves::follow(&b.cubes, b.store.clone(), races.cubes_clock());
     let phase = |p: RacePhase| {
         let races = races.clone();
         async move {
@@ -489,6 +523,63 @@ async fn the_first_turn_of_a_smart_cube_starts_a_race_and_solving_it_ends_that()
     assert_eq!(result.won, Some(false));
     let [time] = &b.store.newest_times(9).unwrap()[..] else { panic!("one time") };
     assert_eq!((time.source, time.ms, time.machine_ms), (TimeSource::SmartCube, result.ms, Some(60_000)));
+}
+
+/// Both solve at the same time, one with a smart cube more than the other.
+#[tokio::test(start_paused = true)]
+async fn two_smart_cubes_in_a_duel_keep_their_times_apart() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::with(folder.path(), 10, PLANNER.clone());
+    hands::follow(b.machine.clone(), b.store.clone());
+    let mats = tokio::sync::watch::channel(Vec::new()).1;
+    let duels = Duels::start(b.machine.clone(), b.store.clone(), b.cubes.clone(), mats);
+    let to_duel = duels.clone();
+    let tell = move |address, clock| to_duel.clock(ClockId::Cube(address), clock);
+    solves::follow(&b.cubes, b.store.clone(), tell);
+    let mut events = b.cubes.events();
+    for model in [MockModel::GanI3, MockModel::GanICarry4] {
+        b.turn(model, "R R'").await;
+        sleep(Duration::from_secs(6)).await;
+        // The second one has to be chosen while the first is connected.
+        if model == MockModel::GanICarry4 {
+            assert!(b.cubes.take(CARRY).await);
+        }
+        until(&mut events, is).await;
+    }
+    sleep(Duration::from_secs(2)).await;
+    let until_phase = async |phase: DuelPhase| {
+        while duels.now().is_none_or(|d| d.phase != Some(phase)) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    b.smart(MockModel::GanI3, Act::PutIn).await;
+    b.close_up().await;
+    duels.begin(DuelStart::default()).await.unwrap();
+    until_phase(DuelPhase::Swap).await;
+    b.act(MockAction::Lid { closed: false }).await;
+    b.act(MockAction::Lever { closed: false }).await;
+    b.smart(MockModel::GanICarry4, Act::PutIn).await;
+    b.close_up().await;
+    duels.swapped().await.unwrap();
+    until_phase(DuelPhase::Ready).await;
+    b.act(MockAction::Lid { closed: false }).await;
+    b.act(MockAction::Lever { closed: false }).await;
+    b.act(MockAction::TakeCube).await;
+    sleep(Duration::from_secs(3)).await;
+    let scramble = b.store.in_hand(i64::MAX).unwrap().given.scramble.unwrap();
+    let turns = back(&scramble);
+    b.turn(MockModel::GanI3, &turns[..5].join(" ")).await;
+    sleep(Duration::from_millis(700)).await;
+    b.turn(MockModel::GanICarry4, &turns.join(" ")).await;
+    sleep(Duration::from_secs(5)).await;
+    b.turn(MockModel::GanI3, &turns[5..].join(" ")).await;
+    until_phase(DuelPhase::Done).await;
+    let duel = duels.now().unwrap();
+    let ms = duel.sides.each_ref().map(|s| s.ms.unwrap());
+    println!("{ms:?}");
+    assert_eq!((duel.winner, duel.sides[1].wins), (Some(1), 1));
+    assert!(ms[0] > 5_700 && ms[1] < 5_000);
+    assert_eq!(b.store.times(9).unwrap().solves, 0);
 }
 
 #[tokio::test(start_paused = true)]
@@ -685,7 +776,7 @@ async fn a_motor_begins_almost_at_once_after_the_packet() {
     sleep(Duration::from_millis(1500)).await;
     mock.panel.act(MockAction::Lever { closed: true }).await.unwrap();
     mock.panel.act(MockAction::Lid { closed: true }).await.unwrap();
-    sleep(Duration::from_millis(1500)).await;
+    ready(&machine).await;
     let mut pico = mock.link.events();
     puppet::start(&machine, &cubes).await.unwrap();
     while machine.snapshot().run.is_none_or(|r| r.stage != Stage::Turn) {
