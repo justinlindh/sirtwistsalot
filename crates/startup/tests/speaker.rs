@@ -1,10 +1,11 @@
 //! Against a pretend serial port, on a clock that the tests move.
 
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -119,9 +120,14 @@ fn the_port_may_come_late_and_go_away() {
     assert_eq!(desk.heard(), [program("")], "the first word doesn't wait for its turn");
 
     let (old, new) = (desk.path("port"), Desk::new());
+    let mut near = File::options().write(true).open(&desk.near).unwrap();
     fs::remove_file(old).unwrap();
     desk.far = new.far;
     desk.near = new.near;
+    // A program that another test is just starting may hold a copy of the port for a moment.
+    while near.write(b" ").is_ok() {
+        sleep(Duration::from_millis(1));
+    }
     desk.pass(&mut speaker, 2000);
     desk.plug_in();
     desk.pass(&mut speaker, 1100);
