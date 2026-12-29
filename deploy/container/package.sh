@@ -20,7 +20,7 @@ test -s dist/index.html
 
 cd "$src"
 touch crates/server/src/web.rs # Picks up the new page.
-cargo build --locked --release --target "$arm" --bin sirtwist
+cargo build --locked --release --target "$arm" -p twist-server --features bluetooth --bin sirtwist
 
 # This one also runs in the initramfs, where there are no libraries. Its flags would rebuild everything
 # else, so it has a folder of its own.

@@ -68,11 +68,14 @@ no in_box bash /test/on-pi.sh rollback
 in_box systemd-analyze verify sirtwist.service
 no in_box sh -c 'journalctl --boot | grep "ordering cycle"'
 in_box systemctl is-enabled sirtwist
-in_box id sirtwist
+in_box id sirtwist | grep bluetooth
+# Only a build with Bluetooth needs this library.
+# shellcheck disable=SC2016
+in_box dpkg-query --show --showformat='${Depends}\n' sirtwist | grep libdbus
 in_box ls -l /var/lib/sirtwist
 in_box sirtwist-card status | grep 'Not protected' # A container has no memory card.
 in_box grep -qx 'dtparam=uart0=on' /boot/firmware/config.txt
-in_box grep -qx 'dtoverlay=uart4-pi5' /boot/firmware/config.txt
+for port in 2 3 4; do in_box grep -qx "dtoverlay=uart$port-pi5" /boot/firmware/config.txt; done
 no in_box grep -q serial0 /boot/firmware/cmdline.txt
 
 step "The web page, on port 80 and by name"

@@ -877,7 +877,7 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
 - **Address.** `http://sirtwist.local`, on port 80.
 - **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures and copies of the settings. The mock and the real machine keep separate databases and pictures there. The solver tables belong to the program, in `/usr/lib/sirtwist`.
 - **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Updates leave the file alone.
-- **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, switches on the one on pins 32 and 33 for the touchscreen, and lets the Pi find both cameras.
+- **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, switches on the ones for the touchscreen on pins 32 and 33 and for two speed mats on pins 29 and 21, and lets the Pi find both cameras.
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
 - **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back. What is to be installed is noted first, so an update that a power cut interrupts is finished at the next start.

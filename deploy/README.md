@@ -25,7 +25,7 @@ Then open <http://sirtwist.local>. With another hostname, the address is that na
 
 The script restarts the Pi as often as it needs to, and ends when the machine runs again. The first time that takes several restarts, since it also prepares the card. If the power goes in between, nothing breaks. Run the command again.
 
-It also switches on the serial ports for the Pico, on pins 8 and 10, and for the touchscreen, on pins 32 and 33, keeps the login console off them, and lets the Pi find both cameras.
+It also switches on the serial ports for the Pico, on pins 8 and 10, for the touchscreen, on pins 32 and 33, and for two speed mats, on pins 29 and 21. It keeps the login console off them, and lets the Pi find both cameras.
 
 The same command updates it. Settings, history and `/etc/sirtwist.conf` stay. If the power is cut during an update, the Pi finishes it at the next start.
 

@@ -3,3 +3,5 @@ u sirtwist - "Sir Twists-a-Lot" /var/lib/sirtwist
 m sirtwist dialout
 m sirtwist video
 m sirtwist gpio
+# Smart cubes
+m sirtwist bluetooth

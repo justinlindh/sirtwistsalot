@@ -33,7 +33,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 
 DevicePolicy=closed
-# Serial ports to the Pico and the touchscreen
+# Serial ports to the Pico, the touchscreen and the speed mats
 DeviceAllow=char-ttyAMA rw
 # Cameras, and the memory that their pictures go to
 DeviceAllow=char-video4linux rw
