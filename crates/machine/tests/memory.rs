@@ -108,9 +108,12 @@ async fn it_waits_for_cameras_that_are_still_starting() {
     }
 }
 
+/// What is different when the power comes back, and in words.
+type Change = (&'static str, fn(&Rig));
+
 #[tokio::test(start_paused = true)]
 async fn any_other_cube_has_to_be_shown() {
-    let cases: [(&str, fn(&Rig)); 4] = [
+    let cases: [Change; 4] = [
         ("another cube", |rig| rig.put_cube_as(scrambled("R U2 F"), some_way())),
         ("the same cube lying another way", |rig| {
             let usual = rig.truth().in_hand().unwrap();

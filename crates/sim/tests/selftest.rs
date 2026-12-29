@@ -486,9 +486,12 @@ async fn a_program_that_restarts_alone_goes_on_with_the_cube() {
     }
 }
 
+/// What somebody does while the power is off, and in words.
+type Swap = (&'static str, fn(&mut World));
+
 #[tokio::test(start_paused = true)]
 async fn a_cube_swapped_while_the_power_was_off_has_to_be_shown() {
-    let swaps: [(&str, fn(&mut World)); 3] = [
+    let swaps: [Swap; 3] = [
         ("a solved one", |w| w.cube = Some(Cube::solved())),
         ("the same one, lying another way", |w| {
             let way = |w: &World| Orientation::new(w.up, w.front).unwrap();
