@@ -146,6 +146,11 @@ impl Mat {
     /// it's sure that it stands.
     pub fn hear(&mut self, at: Duration, frame: Frame) -> Option<Time> {
         self.pass(at);
+        // A mat keeps to one of them. But without one of its zeros, a frame in thousandths looks like a whole
+        // one in hundredths.
+        if self.now.is_some_and(|now| now.frame.thousandths && !frame.thousandths) {
+            return None;
+        }
         let odd = self.odd.take();
         let now = match (self.now, odd) {
             (None, _) => Now::new(at, frame),

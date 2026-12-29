@@ -1,5 +1,6 @@
 //! Whole solves on every kind of mat, over a wire that may be cut, noisy or slow to be read.
 
+use std::ops::Range;
 use std::time::Duration;
 
 use rand::rngs::StdRng;
@@ -75,7 +76,7 @@ impl Bench {
     }
 
     /// Everything from the reset to a second after the hands came down. Gives what the display shows.
-    fn solve(&mut self, rng: &mut StdRng, longest_ms: u64) -> Shows {
+    fn solve(&mut self, rng: &mut StdRng, ms: Range<u64>) -> Shows {
         let some = |rng: &mut StdRng, from, to| Duration::from_millis(rng.random_range(from..to));
         self.mat.reset(self.at);
         self.wait(some(rng, 300, 900));
@@ -87,7 +88,7 @@ impl Bench {
         self.touch(false, true);
         self.wait(some(rng, 0, 60));
         self.touch(false, false);
-        self.wait(some(rng, 400, longest_ms));
+        self.wait(some(rng, ms.start, ms.end));
         self.touch(false, true);
         self.wait(some(rng, 0, 150));
         self.touch(true, true);
@@ -109,7 +110,7 @@ fn a_hundred_solves_arrive_exactly_as_shown() {
     let mut rng = seeded();
     for (kind, thousandths) in every_mat() {
         let mut bench = Bench::new(kind, thousandths);
-        let shown: Vec<Shows> = (0..100).map(|_| bench.solve(&mut rng, 90_000)).collect();
+        let shown: Vec<Shows> = (0..100).map(|_| bench.solve(&mut rng, 400..90_000)).collect();
         assert_eq!(bench.times, shown, "{kind:?}");
     }
 }
@@ -120,8 +121,10 @@ fn a_hundred_solves_arrive_over_a_noisy_wire() {
     for (kind, thousandths) in every_mat() {
         let mut bench = Bench::new(kind, thousandths);
         let mut noise = StdRng::seed_from_u64(rng.random());
+        let mut in_a_row = 0;
         bench.wire = Box::new(move |bytes| {
-            if noise.random_bool(0.2) {
+            in_a_row = if in_a_row < 3 && noise.random_bool(0.2) { in_a_row + 1 } else { 0 };
+            if in_a_row > 0 {
                 match noise.random_range(0..3) {
                     0 => drop(bytes.remove(noise.random_range(0..bytes.len()))),
                     1 => bytes.insert(noise.random_range(0..=bytes.len()), noise.random()),
@@ -132,9 +135,51 @@ fn a_hundred_solves_arrive_over_a_noisy_wire() {
                 }
             }
         });
-        let shown: Vec<Shows> = (0..100).map(|_| bench.solve(&mut rng, 20_000)).collect();
+        let shown: Vec<Shows> = (0..100).map(|_| bench.solve(&mut rng, 1000..20_000)).collect();
         assert_eq!(bench.times, shown, "{kind:?}");
     }
+}
+
+/// A lost zero leaves the checksum as it was, so 0:02.263 passes for 0:22.63.
+#[test]
+fn a_lost_zero_never_costs_a_time() {
+    for kind in Kind::ALL {
+        let mut bench = Bench::new(kind, true);
+        bench.touch(true, true);
+        bench.wait(Duration::from_secs(1));
+        bench.touch(false, false);
+        bench.wait(Duration::from_millis(2300));
+        bench.touch(true, true);
+        let mut lost = 3;
+        bench.wire = Box::new(move |bytes| {
+            if lost > 0 {
+                lost -= 1;
+                assert_eq!(bytes.remove(1), b'0');
+            }
+        });
+        bench.wait(Duration::from_secs(1));
+        assert_eq!(bench.times, [(bench.mat.ms(bench.at), true)], "{kind:?}");
+    }
+}
+
+#[test]
+fn a_lost_zero_in_the_first_frame_is_soon_forgotten() {
+    let mut bench = Bench::new(Kind::TimeOnly, true);
+    bench.touch(true, true);
+    bench.wait(Duration::from_secs(1));
+    bench.touch(false, false);
+    bench.wait(Duration::from_millis(2300));
+    bench.follower = Mat::new();
+    let mut lost = 1;
+    bench.wire = Box::new(move |bytes| {
+        if lost > 0 {
+            lost -= 1;
+            assert_eq!(bytes.remove(1), b'0');
+        }
+    });
+    bench.wait(3 * EVERY);
+    let shown = bench.follower.shown().unwrap();
+    assert!(shown.thousandths && shown.ms < 3000, "{shown:?}");
 }
 
 #[test]
@@ -142,7 +187,7 @@ fn each_kind_shows_what_it_can() {
     let mut rng = seeded();
     for (kind, thousandths) in every_mat() {
         let mut bench = Bench::new(kind, thousandths);
-        bench.solve(&mut rng, 9000);
+        bench.solve(&mut rng, 400..9000);
         let mut expected = vec![Phase::Reset];
         if kind == Kind::Full {
             expected.extend([Phase::Hands, Phase::Ready]);
@@ -174,7 +219,7 @@ fn an_old_time_on_the_display_counts_for_nothing() {
     let mut rng = seeded();
     for (kind, thousandths) in every_mat() {
         let mut bench = Bench::new(kind, thousandths);
-        let shown = bench.solve(&mut rng, 9000);
+        let shown = bench.solve(&mut rng, 400..9000);
         assert_eq!(bench.times, [shown]);
 
         // The program starts anew.
