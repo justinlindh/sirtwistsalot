@@ -90,7 +90,9 @@ typedef struct {
     uint16_t *picture;
     int32_t size;
     uint32_t ground;
+    float scale;
     uint8_t shown[54];
+    int16_t behind[6];
     bool drawn;
 } CubeView;
 void cube_view_make(CubeView *v, lv_obj_t *parent, int32_t x, int32_t y, int32_t size);

@@ -399,6 +399,8 @@ typedef struct ScreenLook {
   // Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
   uint8_t cube[54];
   bool has_cube;
+  // By how many degrees each side still has to turn clockwise, until the cube looks like that. In the same order.
+  int16_t behind[6];
   uint8_t steps_done;
   uint8_t steps;
   bool has_time;

@@ -384,6 +384,8 @@ pub struct Look {
     /// Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
     pub cube: [u8; 54],
     pub has_cube: bool,
+    /// By how many degrees each side still has to turn clockwise, until the cube looks like that. In the same order.
+    pub behind: [i16; 6],
     pub steps_done: u8,
     pub steps: u8,
     pub has_time: bool,
@@ -544,6 +546,7 @@ impl Look {
         under: [0; 65],
         cube: [0; 54],
         has_cube: false,
+        behind: [0; 6],
         steps_done: 0,
         steps: 0,
         has_time: false,

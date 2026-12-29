@@ -228,6 +228,29 @@ test('solve runs, and can be stopped', async () => {
   await picture('after-the-run');
 });
 
+/** Where each sticker comes from if the front turns clockwise. */
+const F = [0, 1, 2, 3, 4, 5, 44, 41, 38, 6, 10, 11, 7, 13, 14, 8, 16, 17, 24, 21, 18, 25, 22, 19, 26, 23, 20, 15, 12, 9, 30, 31, 32, 33, 34, 35, 36, 37, 27, 39, 40, 28, 42, 43, 29, 45, 46, 47, 48, 49, 50, 51, 52, 53];
+
+test('a side of the cube turns while the machine turns it', async () => {
+  await open({ mode: 'Turning', ring: 'white', title: 'Turning', detail: 'Solve', steps: 19, steps_done: 7 }, { clock: true });
+  const pass = async (ms) => {
+    await desk.settle();
+    await desk.page.clock.runFor(ms);
+  };
+  await pass(1000);
+  // From here on the time of the page stands, unless it's told to go on.
+  await desk.page.clock.pauseAt(Date.now() + 2500);
+  desk.show({});
+  await picture('running-still');
+  desk.show({ cube: F.map((from) => MIXED[from]), steps_done: 8 });
+  await desk.settle();
+  await desk.page.clock.runFor(80);
+  await picture('running-a-side-turns');
+  assert.ok(await changes(() => pass(200)));
+  await picture('running-turned');
+  assert.equal(await changes(() => pass(200)), false, 'then it stands still');
+});
+
 test('scramble works at a small size', async () => {
   await open({}, { width: 390 });
   await desk.tap(...HOME.scramble);

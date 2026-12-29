@@ -195,6 +195,8 @@ static lv_obj_t *running_make(void) {
     running.time = label(root, RUN_X, 0, 0, WIDE_84, INK, "");
     running.under = label(root, RUN_X, 0, RUN_LEFT, TEXT_21, MUTED, "");
     cube_view_make(&running.cube, root, UI_WIDTH - RUN_X - RUN_CUBE - 16, 2, RUN_CUBE);
+    /* Its sides turn. */
+    running.cube.scale = 0.93f;
     running.track = box(root, RUN_X, 338, RUN_W, 8);
     paint(running.track, PRESSED, 4);
     lv_obj_set_style_clip_corner(running.track, true, 0);

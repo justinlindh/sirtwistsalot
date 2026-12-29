@@ -25,6 +25,7 @@ mod practice;
 mod race;
 mod startup;
 mod timer;
+mod twist;
 mod update;
 mod words;
 
@@ -204,6 +205,7 @@ pub struct Core {
     gadgets: gadgets::Watch,
     /// As the machine last knew it, however long ago.
     cube: [u8; 54],
+    twister: twist::Twister,
     /// The last touch or run.
     awake: u64,
     /// When a page last came up by itself.
@@ -263,6 +265,7 @@ impl Core {
             health: None,
             gadgets: gadgets::Watch::new(),
             cube: SOLVED,
+            twister: twist::Twister::new(),
             awake: 0,
             moved: None,
             updates: Updates::new(),
@@ -709,6 +712,11 @@ impl Core {
             look.has_cube = true;
             look.cube = self.cube;
         }
+        if look.page == ScreenPage::Running
+            && let Some(pose) = self.twister.pose(now)
+        {
+            (look.cube, look.behind) = (pose.cube, pose.behind);
+        }
         if let Some(practice) = &self.practice
             && matches!(look.page, ScreenPage::Practice | ScreenPage::Pick | ScreenPage::Part)
         {
@@ -851,6 +859,7 @@ impl Core {
     fn forget(&mut self) {
         self.link = Link::Greeting;
         self.seen = None;
+        self.twister.forget();
         self.clear_lists();
         self.address.clear();
         self.request = None;
@@ -1047,8 +1056,12 @@ impl Core {
         if failed {
             self.open = ScreenPage::Home;
         }
-        if let Some(cube) = look::cube_of(&view) {
-            self.cube = cube;
+        match look::cube_of(&view) {
+            Some(cube) => {
+                self.twister.stands(now, &cube);
+                self.cube = cube;
+            }
+            None => self.twister.forget(),
         }
         self.seen = Some(Seen { view, at: now, floor });
     }

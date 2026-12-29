@@ -127,7 +127,7 @@ static void fill(uint16_t *picture, int size, const Spot *points, int n, uint16_
 }
 
 typedef struct {
-    float sin_turn, cos_turn, sin_tilt, cos_tilt, size;
+    float sin_turn, cos_turn, sin_tilt, cos_tilt, size, zoom;
 } View;
 
 static Vec turned(const View *v, Vec p) {
@@ -136,48 +136,108 @@ static Vec turned(const View *v, Vec p) {
 }
 
 static Spot seen(const View *v, Vec p) {
-    float scale = v->size * ZOOM / (EYE - p.z);
+    float scale = v->zoom / (EYE - p.z);
     return (Spot){v->size * 0.5f + p.x * scale, v->size * MIDDLE_Y - p.y * scale};
 }
 
-void cube_draw(uint16_t *picture, int size, const CubeColors *colors, float turn, float tilt) {
-    /* Which way each face looks, and where its columns and its rows go. */
-    static const struct {
-        Vec out, columns, rows;
-    } FACES[6] = {
-        {{0, 1, 0}, {1, 0, 0}, {0, 0, 1}},  {{1, 0, 0}, {0, 0, -1}, {0, -1, 0}},
-        {{0, 0, 1}, {1, 0, 0}, {0, -1, 0}}, {{0, -1, 0}, {1, 0, 0}, {0, 0, -1}},
-        {{-1, 0, 0}, {0, 0, 1}, {0, -1, 0}}, {{0, 0, -1}, {-1, 0, 0}, {0, -1, 0}},
-    };
+/* Which way each face looks, and where its columns and its rows go. */
+static const struct {
+    Vec out, columns, rows;
+} FACES[6] = {
+    {{0, 1, 0}, {1, 0, 0}, {0, 0, 1}},   {{1, 0, 0}, {0, 0, -1}, {0, -1, 0}},  {{0, 0, 1}, {1, 0, 0}, {0, -1, 0}},
+    {{0, -1, 0}, {1, 0, 0}, {0, 0, -1}}, {{-1, 0, 0}, {0, 0, 1}, {0, -1, 0}}, {{0, 0, -1}, {-1, 0, 0}, {0, -1, 0}},
+};
+static const Spot CORNERS[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+
+static float dot(Vec a, Vec b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+/* Around `axis`, which has a length of 1, counterclockwise for whoever looks against it. */
+static Vec around(Vec p, Vec axis, float sine, float cosine) {
+    Vec across = {axis.y * p.z - axis.z * p.y, axis.z * p.x - axis.x * p.z, axis.x * p.y - axis.y * p.x};
+    Vec still = {axis.x * dot(axis, p), axis.y * dot(axis, p), axis.z * dot(axis, p)};
+    return along(along(still, along(p, still, -1), cosine), across, sine);
+}
+
+/* A slice of the cube, from `low` to `high` along `axis`, turned around that. The whole cube is one from -1 to 1. */
+typedef struct {
+    const View *view;
+    Vec axis;
+    float low, high, sine, cosine;
+} Slice;
+
+static Vec placed(const Slice *s, Vec p) { return turned(s->view, around(p, s->axis, s->sine, s->cosine)); }
+
+static void draw_slice(uint16_t *picture, int size, const CubeColors *colors, const Slice *s) {
     /* From above, a little from the left. */
     static const Vec LIGHT = {-0.36f, 0.62f, 0.70f};
     /* A round corner, as parts of what it takes off. */
     static const Spot BEND[CORNER_POINTS] = {{1, 0}, {0.29f, 0.29f}, {0, 1}};
-    static const Spot CORNERS[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
 
-    paint(picture, picture + size * size, to_565(colors->ground, 1));
-    View view = {sinf(turn), cosf(turn), sinf(tilt), cosf(tilt), (float)size};
     for (int f = 0; f < 6; f++) {
-        Vec out = turned(&view, FACES[f].out);
-        if (out.z * EYE <= 1) continue;
-        Vec columns = turned(&view, FACES[f].columns), rows = turned(&view, FACES[f].rows);
-        float shine = out.x * LIGHT.x + out.y * LIGHT.y + out.z * LIGHT.z;
-        float light = 0.70f + 0.34f * (shine > 0 ? shine : 0);
+        Vec out = FACES[f].out, columns = FACES[f].columns, rows = FACES[f].rows;
+        float facing = dot(out, s->axis);
+        /* Faces across the axis lie at one of the slice's ends. Of the others only a strip belongs to it. */
+        float end = facing > 0.5f ? s->high : facing < -0.5f ? -s->low : 1;
+        Vec middle = along((Vec){0, 0, 0}, out, end);
+        float by_column = 1, by_row = 1;
+        if (end == 1 && fabsf(facing) < 0.5f) {
+            middle = along(middle, s->axis, (s->low + s->high) / 2);
+            float half = (s->high - s->low) / 2;
+            if (fabsf(dot(columns, s->axis)) > 0.5f) by_column = half;
+            else by_row = half;
+        }
+        Vec looks = placed(s, out), at = placed(s, middle);
+        if (looks.z * EYE - dot(looks, at) <= 0) continue;
 
         Spot points[MOST_POINTS];
-        for (int i = 0; i < 4; i++) points[i] = seen(&view, along(along(out, columns, CORNERS[i].x), rows, CORNERS[i].y));
+        for (int i = 0; i < 4; i++) {
+            Vec corner = along(along(middle, columns, CORNERS[i].x * by_column), rows, CORNERS[i].y * by_row);
+            points[i] = seen(s->view, placed(s, corner));
+        }
         fill(picture, size, points, 4, to_565(colors->body, 1));
-        for (int s = 0; s < 9; s++) {
-            Vec middle = along(along(out, columns, (float)(s % 3 - 1) * 2 / 3), rows, (float)(s / 3 - 1) * 2 / 3);
+        /* Inside there are no stickers. */
+        if (end < 1) continue;
+        float shine = dot(looks, LIGHT);
+        float light = 0.70f + 0.34f * (shine > 0 ? shine : 0);
+        for (int n = 0; n < 9; n++) {
+            Vec spot = along(along(out, columns, (float)(n % 3 - 1) * 2 / 3), rows, (float)(n / 3 - 1) * 2 / 3);
+            float where = dot(spot, s->axis);
+            if (where < s->low - 0.01f || where > s->high + 0.01f) continue;
             for (int i = 0; i < MOST_POINTS; i++) {
                 Spot corner = CORNERS[i / CORNER_POINTS];
                 /* Every second corner is gone round the other way, so that the points follow each other. */
-                int at = i % CORNER_POINTS;
-                Spot bend = BEND[i / CORNER_POINTS % 2 ? at : CORNER_POINTS - 1 - at];
-                points[i] = seen(&view, along(along(middle, columns, corner.x * (STICKER - bend.x * ROUND)), rows,
-                                       corner.y * (STICKER - bend.y * ROUND)));
+                int k = i % CORNER_POINTS;
+                Spot bend = BEND[i / CORNER_POINTS % 2 ? k : CORNER_POINTS - 1 - k];
+                Vec point = along(along(spot, columns, corner.x * (STICKER - bend.x * ROUND)), rows,
+                                  corner.y * (STICKER - bend.y * ROUND));
+                points[i] = seen(s->view, placed(s, point));
             }
-            fill(picture, size, points, MOST_POINTS, to_565(colors->stickers[f * 9 + s], light));
+            fill(picture, size, points, MOST_POINTS, to_565(colors->stickers[f * 9 + n], light));
         }
+    }
+}
+
+void cube_draw(uint16_t *picture, int size, const CubeColors *colors, float turn, float tilt, const int16_t behind[6]) {
+    paint(picture, picture + size * size, to_565(colors->ground, 1));
+    View view = {sinf(turn), cosf(turn), sinf(tilt), cosf(tilt), (float)size, (float)size * ZOOM * colors->scale};
+    int face = 0;
+    while (behind && face < 6 && behind[face] == 0) face++;
+    if (!behind || face == 6) {
+        Slice whole = {&view, FACES[0].out, -1, 1, 0, 1};
+        draw_slice(picture, size, colors, &whole);
+        return;
+    }
+    /* Three slices along the axis. What is farther from the eye comes first. */
+    Vec axis = FACES[face % 3].out;
+    float eye = turned(&view, axis).z * EYE;
+    static const int8_t ORDERS[3][3] = {{-1, 0, 1}, {1, 0, -1}, {-1, 1, 0}};
+    const int8_t *order = ORDERS[eye > 1.0f / 3 ? 0 : eye < -1.0f / 3 ? 1 : 2];
+    for (int i = 0; i < 3; i++) {
+        int k = order[i];
+        /* Around the other end of the axis it goes the other way. */
+        float degrees = k > 0 ? behind[face % 3] : k < 0 ? -behind[face % 3 + 3] : 0;
+        float angle = degrees * 0.017453293f;
+        Slice slice = {&view, axis, (float)(2 * k - 1) / 3, (float)(2 * k + 1) / 3, sinf(angle), cosf(angle)};
+        draw_slice(picture, size, colors, &slice);
     }
 }
