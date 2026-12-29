@@ -54,7 +54,7 @@ pub fn default_config() -> CameraConfig {
 
 /// Mock cameras looking at the mock machine.
 ///
-/// They are always in focus and color-balanced, so those two settings change nothing.
+/// They are always in focus, so that setting changes nothing.
 #[derive(Clone)]
 pub struct MockCameras(Arc<Shared>);
 
@@ -236,7 +236,8 @@ pub fn draw(world: &World, config: &CameraConfig, seed: u64) -> ReadingFrames {
 pub fn draw_cube(world: &World, make: &Make, config: &CameraConfig, seed: u64) -> ReadingFrames {
     let micros = [config.short_us as f32, config.long_us as f32];
     let take = |id: CameraId| {
-        let light = Linear::draw(world, make, id, WIDTH, HEIGHT);
+        let mut light = Linear::draw(world, make, id, WIDTH, HEIGHT);
+        light.balance(config.white_balance);
         let seed = seed.wrapping_mul(4).wrapping_add(2 * id as u64);
         let [short, long] = light.develop(micros, config.gain, seed);
         Shots { short, long }
@@ -290,6 +291,12 @@ impl Linear {
             }
         });
         Linear { width, height, light }
+    }
+
+    fn balance(&mut self, [red, blue]: [f32; 2]) {
+        if [red, blue] != [1.0; 2] {
+            self.light.iter_mut().for_each(|c| (c[0], c[2]) = (c[0] * red, c[2] * blue));
+        }
     }
 
     /// One picture for each exposure time.

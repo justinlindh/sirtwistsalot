@@ -914,7 +914,7 @@ fn sample_pictures() {
         save("loading", &shoot(&open(kind, Some(cube)), 1));
         save("empty", &shoot(&open(kind, None), 1));
         for (id, name) in CAMERAS.into_iter().zip(["top", "lower"]) {
-            let jpeg = draw_preview(&closed(kind, cube), id, 1).unwrap();
+            let jpeg = draw_preview(&closed(kind, cube), id, false, 1).unwrap();
             std::fs::write(folder.join(format!("{kind:?}-preview-{name}.jpg")), jpeg).unwrap();
         }
     }
