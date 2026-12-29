@@ -1,0 +1,16 @@
+%YAML 1.1
+---
+"Virtual top":
+  supported_formats:
+  - width: 1152
+    height: 648
+    frame_rates: [ 4, 60 ]
+  test_pattern: "lines"
+  model: "Made-up camera"
+"Virtual lower":
+  supported_formats:
+  - width: 1152
+    height: 648
+    frame_rates: [ 4, 60 ]
+  test_pattern: "bars"
+  model: "Made-up camera"

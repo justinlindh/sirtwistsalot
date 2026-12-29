@@ -90,6 +90,10 @@ A cube may be put in any way round. The cameras watch it go in and see which col
 | `top` | Rear left post, looking down | Up, Left, Back |
 | `lower` | Front right column, looking up | Down, Right, Front |
 
+Seen from both cameras, the machine looks the same but for half a turn around an edge of the cube. So the lower camera hangs upside down, and its picture is turned the right way up. Neither is mirrored.
+
+**Which camera is which** depends on the socket of the Pi that its cable is in, and either way is fine. Swapped cameras would show a cube that looks fine but lies another way, so the loading photos are asked: the lid carries the upper motor, so while it's open only the lower camera sees an end tip. Three photos that show it the other way round, and none that shows it right, exchange the cameras for good. What the calibration knows about each one goes with it, unless the cables were swapped after the calibration. It goes to the log, and nobody is asked.
+
 Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
 
 There are two sets of tips. Claws hold robot caps, and corner tips hold the center pieces of an ordinary cube. Whoever uses the machine reads their names by the cube they're for: claws are called **Robot tips**, and corner tips **Standard tips**. The code, the API and this document call them claw and corner. They can be printed in most colors (section 4.7). They hide different places and turn at different speeds, so the software looks which are fitted (section 4.7).
@@ -614,6 +618,7 @@ For seeing what the machine sees.
 - An unfolded cube beside them with the detected stickers. Clicking a sticker highlights its region in the picture, and lists its measured color, the distance to each reference color, and how sure the reading is.
 - *Read now* does a reading without moving anything.
 - Click a sticker to correct it. A corrected reading can be used for the next run.
+- **A bench,** at `/bench`, for whoever sets up the cameras or collects pictures for the vision. It works before anything is calibrated. It shows both live pictures with exposure, gain, focus and sharpness, lines where the faces should be, and what the vision makes of them. One tap saves a set: both exposures of both cameras, without and with the lights, as PNG files, with everything about how they were taken. The sets are in the folder `test-pictures` with the other data, and can be downloaded.
 
 ### 6.6 Cube
 
@@ -647,7 +652,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 | 2. Directions | Turns each motor slowly, asks which way it went, and stores a flip if needed |
 | 3. Square | With a cube inside, brings each motor to square from both sides. Then turns each face slowly by a quarter and back, and measures the overshoot from when the face starts to move, and the return that leaves the tip square in the end. If the cameras can't measure that, offers the usual values |
 | 4. Cameras | Sets focus, and lets the user drag the corners of each face over the picture |
-| 5. Colors | With a solved cube loaded any way round, stores the six reference colors and each region's brightness |
+| 5. Colors | With a solved cube loaded any way round, finds the white balance from its white stickers, and stores the six reference colors and each region's brightness |
 | 6. Speed | Raises speed in small steps, checking square after each, and stops at the first miss. Suggests a profile with a margin |
 
 - Until steps 1 to 3 are done, the machine turns nothing except in these steps. That also holds after the calibration was lost.
@@ -770,10 +775,16 @@ pub trait MotionLink: Send + Sync {
 }
 
 pub trait CameraSource: Send + Sync {
-    /// Short and long exposures from both cameras, lights already on.
-    async fn read(&self, exposures: Exposures) -> Result<ReadingFrames, CameraError>;
-    fn preview(&self, camera: CameraId) -> watch::Receiver<JpegFrame>;
+    /// Short and long exposures from both cameras, lights already on. No row of them saw light from before the
+    /// call or from after its end.
+    async fn read(&self) -> Result<ReadingFrames, CameraError>;
+    fn preview(&self, camera: CameraId) -> watch::Receiver<Option<Arc<[u8]>>>;
     async fn configure(&self, config: CameraConfig) -> Result<(), CameraError>;
+    fn is_up(&self, camera: CameraId) -> watch::Receiver<bool>;
+    /// The pictures have shown that the cables are swapped.
+    fn swap(&self);
+    /// How the latest pictures were taken, for people.
+    fn shutters(&self) -> Shutters;
 }
 
 pub trait ScreenPort: Send + Sync {
@@ -1101,7 +1112,10 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
 - **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Real speed mats and smart cubes work with either (section 9). Updates leave the file alone. It also switches off the updates of the library (section 8.6).
 - **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, switches on the ones for the touchscreen on pins 32 and 33 and for two speed mats on pins 29 and 21, and lets the Pi find both cameras.
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
-- **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
+- **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So each has a worker, `sirtwist-camera`, that hands over frames through shared memory. Only the worker needs the camera library, so whatever goes wrong with a camera or the library ends there. A worker that crashes, or whose camera sends nothing for a second, is started again without stopping the rest.
+  - **Always running,** with a short and a long exposure by turns and the same time from frame to frame. A reading waits for the next two that began after the question, which takes about 0.1 s.
+  - **What a frame shows** is known only by what came with it: the exposure and gain that the sensor wrote into it, where the lens was, and when its first row was sent. Settings count some frames after they were asked for, so nothing is counted. Each row's light is from before it is sent, and the last row is sent 17 ms after the first.
+  - **Nothing is left to the camera:** exposure, gain, white balance and focus are set by hand. The image processor's settings come from the library's own for this sensor, without whatever makes a picture depend on what is in it or on the one before: noise reduction over time, adaptive contrast, adaptive shading and sharpening. The brightness curve is that of sRGB.
 - **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back. What is to be installed is noted first, so an update that a power cut interrupts is finished at the next start.
 - **Bluetooth.** For smart cubes, the program is built with `--features bluetooth` and talks to BlueZ over the system's message bus. Its user belongs to the group `bluetooth`. The package sees to it that the radio is on before BlueZ starts. The program never switches it on itself, and works the same without one. What BlueZ remembers of a cube is gone after a restart, and nothing needs it.
 - **Power cuts** are normal. The rocker switch in the back wall cuts everything at once, the touchscreen included, and nobody shuts the Pi down first.

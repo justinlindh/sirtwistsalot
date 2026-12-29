@@ -1,7 +1,7 @@
 PICO := thumbv8m.main-none-eabihf
 PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller -p twist-screen -p twist-screen-core
 
-.PHONY: check rust pico web card types demo deb deb-test screen screen-test screen-header screen-board screen-board-test
+.PHONY: check rust pico web card types demo deb deb-test camera-test screen screen-test screen-header screen-board screen-board-test
 
 # The whole program with no hardware, on http://127.0.0.1:8080
 demo:
@@ -31,6 +31,10 @@ card:
 # Regenerates the TypeScript types.
 types:
 	cargo test -p twist-api -p twist-types --features twist-types/ts
+
+# Tries the camera workers with the Pi's own camera library and made-up cameras. Needs Podman or Docker.
+camera-test:
+	crates/camera/test.sh
 
 # The touchscreen for the browser, into web/public/screen. Needs Podman or Docker.
 screen:

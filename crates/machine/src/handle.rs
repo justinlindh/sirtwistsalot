@@ -19,9 +19,10 @@ use twist_types::{Inputs, Ring, Tips};
 use twist_vision::ReadingFrames;
 
 use crate::actions;
+use crate::bench::PhotoSet;
 use crate::brains::{Planner, Reader};
 use crate::calibration::CalibrationData;
-use crate::hardware::{CameraSource, MotionLink};
+use crate::hardware::{CameraSource, MotionLink, Shutters};
 use crate::orientation::Orientation;
 use crate::problem;
 use crate::puppet::Hand;
@@ -90,6 +91,8 @@ pub(crate) enum Command {
     Follow(Hand, Reply<()>),
     Stop(oneshot::Sender<()>),
     Read(Reply<Reading>),
+    /// Pictures for people, also without the lights.
+    PhotoSet(bool, Reply<PhotoSet>),
     Correct(Vec<StickerCorrection>, Reply<Reading>),
     Lights(Duration, Reply<()>),
     Settings(Settings, Reply<Settings>),
@@ -429,6 +432,16 @@ impl Machine {
     /// Reads the cube without moving anything.
     pub async fn read(&self) -> Result<Reading, Problem> {
         self.ask(Command::Read).await
+    }
+
+    /// Pictures with the lights on, whatever is calibrated so far, and also without them if `dark`.
+    pub async fn photo_set(&self, dark: bool) -> Result<PhotoSet, Problem> {
+        self.ask(|reply| Command::PhotoSet(dark, reply)).await
+    }
+
+    /// How the cameras take their pictures.
+    pub fn shutters(&self) -> Shutters {
+        self.cameras.shutters()
     }
 
     pub async fn correct(&self, stickers: Vec<StickerCorrection>) -> Result<Reading, Problem> {

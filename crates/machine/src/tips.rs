@@ -141,6 +141,7 @@ impl Owner {
 
     /// Goes by a picture from a run or a guided step, which must not go on with the wrong tips.
     pub async fn check_tips(&mut self, angles: &Angles, kinds: [Option<Tips>; 6]) -> Result<(), Halt> {
+        self.note_ends([Face::U, Face::D].iter().all(|f| kinds[f.motor()].is_some()));
         // They are plainly there, but don't show how they stand.
         let there = |i: &usize| kinds[*i].is_some() && angles.tips[*i].is_none();
         if (0..6).filter(there).count() >= UNREADABLE {

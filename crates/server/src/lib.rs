@@ -2,6 +2,7 @@
 
 mod answer;
 mod api;
+mod bench;
 mod clock;
 pub mod cubes;
 pub mod duel;

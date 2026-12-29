@@ -1,8 +1,9 @@
 //! Joins the real Pico, cameras, touchscreen, speed mats and radio to the server.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use twist_camera::{RealCameras, Setup};
 use twist_machine::hardware::{CameraSource, MotionLink, ScreenPort};
 use twist_smartcube::radio::Radio;
 use twist_wifi::nm::NetworkManager;
@@ -14,8 +15,9 @@ pub fn link() -> anyhow::Result<Arc<dyn MotionLink>> {
     anyhow::bail!("this build can't talk to a real Pico yet. Use --motion mock, or --mock for both halves")
 }
 
-pub fn cameras() -> anyhow::Result<Arc<dyn CameraSource>> {
-    anyhow::bail!("this build has no real cameras yet. Use --cameras mock, or --mock for both halves")
+/// They may be missing, which is no reason not to start. `data` is where they keep what they remember.
+pub fn cameras(data: &Path) -> Arc<dyn CameraSource> {
+    Arc::new(RealCameras::start(Setup::here(data)))
 }
 
 /// It may be missing, which is no reason not to start.

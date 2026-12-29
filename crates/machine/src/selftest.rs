@@ -13,7 +13,7 @@ use tokio::time::Instant;
 use twist_api::{CameraId, Problem};
 use twist_protocol::{LogLevel, ToPico};
 use twist_types::{Face, SafetyState, Tips};
-use twist_vision::Glow;
+use twist_vision::{Glow, partner};
 
 use crate::owner::{Halt, Owner};
 use crate::problem;
@@ -190,24 +190,37 @@ fn cut_short() -> Problem {
     problem::problem("cut_short", "The motor controller ended the test.", "")
 }
 
-/// Where the tip of this motor stands while others are off square.
-fn rest(looks: &[Look], face: Face) -> Option<f32> {
-    let others = looks.iter().filter(|l| l.face != face);
-    let mut seen: Vec<f32> = others.filter_map(|l| l.tips[face.motor()]).collect();
+/// Where the tip at a place stands while other motors than that of `moved` are off square.
+fn rest(looks: &[Look], moved: Face, place: Face) -> Option<f32> {
+    let others = looks.iter().filter(|l| l.face != moved);
+    let mut seen: Vec<f32> = others.filter_map(|l| l.tips[place.motor()]).collect();
     seen.sort_by(f32::total_cmp);
     seen.get(seen.len() / 2).copied()
 }
 
 /// Whether the tip went where its motor did. It's compared with itself, so it may stand crooked.
 fn judge(looks: &[Look], face: Face) -> Verdict {
+    judge_at(looks, face, face)
+}
+
+/// Whether the tips move where swapped cameras would show them, and not where they should.
+fn cables_are_swapped(looks: &[Look]) -> bool {
+    let there = |face: Face| judge_at(looks, face, partner(face)) == Verdict::Follows;
+    let here = |face: Face| judge(looks, face) == Verdict::Follows;
+    let count = |of: &dyn Fn(Face) -> bool| Face::MOTORS.into_iter().filter(|f| of(*f)).count();
+    count(&there) >= 4 && count(&here) == 0
+}
+
+/// The same for the tip that is seen at another place, while the motor of `moved` turns.
+fn judge_at(looks: &[Look], moved: Face, place: Face) -> Verdict {
     let at = |clockwise: bool| {
-        let own = looks.iter().find(|l| l.face == face && l.clockwise == clockwise);
-        own.and_then(|l| l.tips[face.motor()])
+        let own = looks.iter().find(|l| l.face == moved && l.clockwise == clockwise);
+        own.and_then(|l| l.tips[place.motor()])
     };
     let went = match (at(true), at(false)) {
         (Some(there), Some(back)) => Some((there - back) / 2.0),
-        (Some(there), None) => rest(looks, face).map(|r| there - r),
-        (None, Some(back)) => rest(looks, face).map(|r| r - back),
+        (Some(there), None) => rest(looks, moved, place).map(|r| there - r),
+        (None, Some(back)) => rest(looks, moved, place).map(|r| r - back),
         (None, None) => None,
     };
     match went {
@@ -351,6 +364,9 @@ impl Owner {
     }
 
     fn judge_motors(&mut self, looks: &[Look], took: Duration) {
+        if cables_are_swapped(looks) {
+            return self.exchange_cameras(false);
+        }
         let which = |verdict| Face::MOTORS.into_iter().filter(|f| judge(looks, *f) == verdict).collect();
         let (still, backwards): (Vec<Face>, Vec<Face>) = (which(Verdict::Still), which(Verdict::Backwards));
         let unseen: Vec<Face> = which(Verdict::Unseen);
@@ -359,7 +375,7 @@ impl Owner {
             tracing::warn!("Self-test: the {} tip can't be seen.", problem::side(face));
         }
         for face in Face::MOTORS {
-            if let Some(off) = rest(looks, face).filter(|r| r.abs() > TIP_LIMIT) {
+            if let Some(off) = rest(looks, face, face).filter(|r| r.abs() > TIP_LIMIT) {
                 let side = problem::side(face);
                 tracing::info!(
                     "Self-test: the {side} tip stands {off:.1}° from square. The next run corrects it."
@@ -410,6 +426,13 @@ mod tests {
         let mut crooked = looks.clone();
         crooked.iter_mut().for_each(|l| l.tips[Face::R.motor()] = l.tips[Face::R.motor()].map(|t| t - 6.0));
         assert_eq!(judge(&crooked, Face::R), Verdict::Follows);
+
+        // Each tip moves where the other camera should see it.
+        let swapped = |l: &Look| Look { tips: Face::MOTORS.map(|f| l.tips[partner(f).motor()]), ..*l };
+        assert!(cables_are_swapped(&looks.iter().map(swapped).collect::<Vec<_>>()));
+        assert!(!cables_are_swapped(&looks));
+        let dead: Vec<Look> = Face::MOTORS.into_iter().map(|f| look(f, true, 0.2)).collect();
+        assert!(!cables_are_swapped(&dead));
 
         // A second look outweighs an odd first one.
         let mut twice = with(look(Face::U, true, 1.0)).to_vec();

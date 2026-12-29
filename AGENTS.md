@@ -12,6 +12,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `make rust`, `make pico`, `make web`, `make card` | Each part of it alone |
 | `make types` | Regenerates the TypeScript types. Run it after changing `crates/api` or `crates/types` |
 | `cargo test -p twist-cube` | The tests of one crate |
+| `make camera-test` | Tries the camera workers in a container, with the Pi's camera library and made-up cameras |
 | `make demo` | Builds the page and starts the whole program with no hardware |
 | `make deb`, `make deb-test` | Builds the package for the Pi in a container, and tries it out there |
 | `make screen`, `make screen-test` | Builds the touchscreen for the browser in a container, and drives it through every page |
@@ -42,7 +43,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/machine` | Runs, settings, calibration, hardware traits | |
 | `crates/sim` | Mock Pico, mock cameras, mock Wi-Fi, scenarios | |
 | `crates/wifi` | The Wi-Fi: when to join, go back, or open its own network | The real one goes through NetworkManager |
-| `crates/camera` | The real cameras, through libcamera | Left out of builds without it |
+| `crates/camera` | The real cameras, through libcamera | Only its worker program needs libcamera, with `--features libcamera`. See its README |
 | `crates/smartcube` | Smart cubes: packets, lost turns, connections | Pure, but for `bluez.rs`. That needs libdbus and is left out of the server without `--features bluetooth` |
 | `crates/api` | Every type the web page sees | |
 | `crates/server` | HTTP, WebSocket, storage, the `sirtwist` program | |
@@ -78,6 +79,7 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 - Only the machine's own Pi may touch real network settings. `real::radio` asks for a `PiControl` to make sure of that. Try changes in `deploy/test-wifi.sh`, never on your own computer.
 - Raspberry Pi OS turns connections whose file name begins with `netplan-` back into files of netplan. The program's own never have such names.
 - The FAULT input also reads as a fault whenever the loop is open.
+- A frame's exposure is known only by its own metadata. Never by counting frames since a setting was changed.
 - In the mock's `World`, a tip stands at `turning + tip_error`. Don't put the same angle in both.
 - `vision::read` takes the centers as known, so a cube loaded half a turn round looks possible. Only `check_loading` can catch it, and it needs the long exposures.
 - The Pico forgets its settings when it restarts. It sends `HelloAck` unasked, and refuses most commands until it gets `Hello` and `Configure` again.

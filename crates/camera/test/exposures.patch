@@ -1,0 +1,110 @@
+diff --git a/src/libcamera/pipeline/virtual/config_parser.cpp b/src/libcamera/pipeline/virtual/config_parser.cpp
+index e868170..58ea3b5 100644
+--- a/src/libcamera/pipeline/virtual/config_parser.cpp
++++ b/src/libcamera/pipeline/virtual/config_parser.cpp
+@@ -70,6 +70,11 @@ ConfigParser::parseConfigFile(File &file, PipelineHandler *pipe)
+ 		};
+ 		controls[&controls::draft::FaceDetectMode] = ControlInfo(supportedFaceDetectModes);
+ 
++		controls[&controls::ExposureTime] = ControlInfo(1, 1000000);
++		controls[&controls::AnalogueGain] = ControlInfo(1.0f, 16.0f);
++		controls[&controls::ColourGains] = ControlInfo(0.0f, 32.0f);
++		controls[&controls::LensPosition] = ControlInfo(0.0f, 32.0f);
++
+ 		data->controlInfo_ = ControlInfoMap(std::move(controls), controls::controls);
+ 		configurations.push_back(std::move(data));
+ 	}
+diff --git a/src/libcamera/pipeline/virtual/virtual.cpp b/src/libcamera/pipeline/virtual/virtual.cpp
+index f50cb49..6f62fab 100644
+--- a/src/libcamera/pipeline/virtual/virtual.cpp
++++ b/src/libcamera/pipeline/virtual/virtual.cpp
+@@ -12,6 +12,7 @@
+ #include <chrono>
+ #include <errno.h>
+ #include <map>
++#include <string.h>
+ #include <memory>
+ #include <ostream>
+ #include <set>
+@@ -34,6 +35,7 @@
+ #include "libcamera/internal/camera.h"
+ #include "libcamera/internal/dma_buf_allocator.h"
+ #include "libcamera/internal/formats.h"
++#include "libcamera/internal/mapped_framebuffer.h"
+ #include "libcamera/internal/framebuffer.h"
+ #include "libcamera/internal/pipeline_handler.h"
+ #include "libcamera/internal/request.h"
+@@ -164,6 +166,14 @@ void VirtualCameraData::processRequest(Request *request,
+ 					    stream->configuration(), buffer))
+ 					fmd.status = FrameMetadata::Status::FrameError;
+ 
++				/* The first rows show the exposure, in units of 200 us. */
++				if (auto us = request->metadata().get(controls::ExposureTime)) {
++					MappedFrameBuffer mapped(buffer, MappedFrameBuffer::MapFlag::Write);
++					std::span<uint8_t> first = mapped.planes()[0];
++					memset(first.data(), std::min(*us / 200, 255),
++					       std::min<size_t>(first.size(), streamConfig.stream.configuration().stride * 8));
++				}
++
+ 				bufferCompleted.emit(buffer);
+ 				break;
+ 			}
+@@ -382,6 +392,7 @@ int PipelineHandlerVirtual::start(Camera *camera, const ControlList *controls)
+ 		data->processControls(*controls);
+ 
+ 	data->targetTimestamp_ = 0;
++	data->shots_.clear();
+ 
+ 	for (auto &s : data->streamConfigs_)
+ 		s.seq = 0;
+@@ -428,6 +439,22 @@ int PipelineHandlerVirtual::queueRequestDevice(Camera *camera, Request *request)
+ 	request->_d()->metadata().set(controls::FrameDuration,
+ 				      data->targetFrameDuration_);
+ 
++	const ControlList &asked = request->controls();
++	VirtualCameraData::Shot shot;
++	if (!data->shots_.empty())
++		shot = data->shots_.back();
++	shot.exposure = asked.get(controls::ExposureTime).value_or(shot.exposure);
++	shot.gain = asked.get(controls::AnalogueGain).value_or(shot.gain);
++	shot.lens = asked.get(controls::LensPosition).value_or(shot.lens);
++	data->shots_.push_back(shot);
++	if (data->shots_.size() > VirtualCameraData::kLag + 1)
++		data->shots_.pop_front();
++	const VirtualCameraData::Shot &now = data->shots_.front();
++	request->_d()->metadata().set(controls::ExposureTime, now.exposure);
++	request->_d()->metadata().set(controls::AnalogueGain, now.gain);
++	request->_d()->metadata().set(controls::DigitalGain, 1.0f);
++	request->_d()->metadata().set(controls::LensPosition, now.lens);
++
+ 	data->invokeMethod(&VirtualCameraData::processRequest,
+ 			   ConnectionTypeQueued, request,
+ 			   data->targetTimestamp_);
+diff --git a/src/libcamera/pipeline/virtual/virtual.h b/src/libcamera/pipeline/virtual/virtual.h
+index e4a3fd0..207d3ac 100644
+--- a/src/libcamera/pipeline/virtual/virtual.h
++++ b/src/libcamera/pipeline/virtual/virtual.h
+@@ -9,6 +9,7 @@
+ 
+ #include <string>
+ #include <variant>
++#include <deque>
+ #include <vector>
+ 
+ #include <libcamera/base/object.h>
+@@ -72,6 +73,15 @@ public:
+ 
+ 	int64_t targetFrameDuration_;
+ 	uint64_t targetTimestamp_;
++
++	/* As on a real sensor, settings count some frames after their request. */
++	struct Shot {
++		int32_t exposure = 0;
++		float gain = 0;
++		float lens = 0;
++	};
++	static constexpr size_t kLag = 3;
++	std::deque<Shot> shots_;
+ };
+ 
+ } /* namespace libcamera */

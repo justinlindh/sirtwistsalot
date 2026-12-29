@@ -12,6 +12,7 @@ license = "MIT"
 [workspace.dependencies]
 twist-types = { path = "crates/types" }
 twist-api = { path = "crates/api" }
+twist-camera = { path = "crates/camera" }
 twist-cube = { path = "crates/cube" }
 twist-solver = { path = "crates/solver" }
 twist-practice = { path = "crates/practice" }
@@ -81,4 +82,6 @@ opt-level = 3
 [profile.dev.package.twist-vision]
 opt-level = 3
 [profile.dev.package.twist-sim]
+opt-level = 3
+[profile.dev.package.twist-camera]
 opt-level = 3

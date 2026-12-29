@@ -5,7 +5,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 deb=$(realpath "$1")
-podman build --quiet --tag localhost/sirtwist-test "$here/test"
+podman build --quiet --tag localhost/sirtwist-test --build-context build="$here/container" "$here/test"
 
 folder=$(mktemp -d)
 box=
@@ -156,6 +156,20 @@ in_box journalctl --unit sirtwist --no-pager --lines 30 | grep 'Error:' | tail -
 in_box systemctl show --property NRestarts,SubState sirtwist
 in_box sed -i 's/=real$/=mock/' /etc/sirtwist.conf
 in_box systemctl restart sirtwist
+
+step "Real cameras that are missing hold nothing up, and the page says so"
+in_box sed -i 's/^CAMERAS=.*/CAMERAS=real/' /etc/sirtwist.conf
+in_box systemctl restart sirtwist
+sleep 5
+test "$(api http://localhost/api/state)" = 200
+in_box curl --silent http://localhost/api/state | grep '"top_camera_up":false,"lower_camera_up":false'
+in_box systemctl is-active sirtwist
+in_box ls /var/lib/sirtwist/motion-mock-cameras-real/camera-tuning.json
+in_box sed -i 's/^CAMERAS=.*/CAMERAS=mock/' /etc/sirtwist.conf
+in_box systemctl restart sirtwist
+# The emulator only takes the program itself, so the one for the cameras is started by hand.
+camera() { in_box qemu-aarch64 -L / /usr/lib/sirtwist/sirtwist-camera "$@"; }
+camera list | grep 'libcamera v0.* 0 cameras'
 
 step "A missing touchscreen holds nothing up"
 in_box sed -i 's/^SCREEN=.*/SCREEN=real/' /etc/sirtwist.conf

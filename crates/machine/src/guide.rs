@@ -1,6 +1,7 @@
 //! The guided calibration steps. Each one is a conversation: a prompt, something the user does or
 //! chooses, and a check that the machine makes by itself.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -16,11 +17,13 @@ use twist_vision::{Picture, ReadingFrames, Unreadable};
 
 use crate::brains::Seen;
 use crate::calibration::{name, quad_is_sound};
+use crate::orientation::Orientation;
 use crate::owner::{Halt, Owner, POWER_OFF_MV, POWER_ON_MV};
 use crate::problem::{self, problem, side};
 use crate::settings::{MEASURED_STANDARD, Pace, accel_share};
 use crate::square::{Verdict, judge};
 use crate::tips::MOST_CHANGES;
+use crate::white;
 
 /// The choice that a press of Start makes as well.
 pub(crate) const GO: &str = "go";
@@ -29,6 +32,10 @@ const PATIENCE: Duration = Duration::from_secs(600);
 /// Lens positions to try, in dioptres.
 const FOCUS: std::ops::RangeInclusive<u32> = 3..=14;
 const MEASURED: &str = "Measured";
+/// Tries at the white balance.
+const BALANCED_WITHIN: u32 = 3;
+
+type Learned = (twist_vision::Calibration, Option<(Orientation, Cube)>);
 
 type Guided = Result<String, Halt>;
 
@@ -388,7 +395,7 @@ impl Owner {
             let config = crate::hardware::CameraConfig { focus: [focus; 2], ..self.camera_config() };
             let cameras = self.cameras.clone();
             self.during(async move { cameras.configure(config).await }).await??;
-            let frames: std::sync::Arc<ReadingFrames> = self.photograph().await?;
+            let frames: Arc<ReadingFrames> = self.photograph().await?;
             let sharp =
                 self.think(move || [sharpness(&frames.top.long), sharpness(&frames.lower.long)]).await?;
             for (best, sharp) in best.iter_mut().zip(sharp) {
@@ -435,6 +442,8 @@ impl Owner {
             }
         }
         self.calibration.vision.faces = faces;
+        // If the cables turn out to be swapped after this, they were so already.
+        self.calibration.cables_right &= self.cables.is_settled();
         let [top, lower] = self.calibration.focus;
         Ok(format!(
             "Focus at {:.0} cm for the top camera and {:.0} cm for the lower one.",
@@ -444,6 +453,58 @@ impl Owner {
     }
 
     // 5. Colors
+
+    /// The colors in these pictures of a solved cube, and the cube itself if it can be read with them.
+    async fn learn_from(&mut self, frames: &Arc<ReadingFrames>) -> Result<Result<Learned, Unreadable>, Halt> {
+        let (reader, frames, vision) = (self.reader.clone(), frames.clone(), self.vision());
+        let confidence = self.tuning().min_confidence;
+        self.think(move || {
+            let learned = reader.learn_colors(&frames, &vision)?;
+            let mut watch = reader.watch();
+            watch.add(&frames, &learned);
+            let Seen::Cube(way) = watch.result() else { return Ok((learned, None)) };
+            let cube = reader.read(&frames, &learned, &way, confidence).cube?;
+            Ok((learned, Some((way, cube))))
+        })
+        .await
+    }
+
+    /// The same from new pictures with another white balance.
+    async fn learn_with(&mut self, balance: [f32; 2]) -> Result<Result<Learned, Unreadable>, Halt> {
+        self.calibration.white_balance = balance;
+        let (cameras, config) = (self.cameras.clone(), self.camera_config());
+        self.during(async move { cameras.configure(config).await }).await??;
+        let frames = self.photograph().await?;
+        self.learn_from(&frames).await
+    }
+
+    /// Learns the colors, and finds the white balance on the way.
+    async fn learn_balanced(
+        &mut self,
+        frames: &Arc<ReadingFrames>,
+    ) -> Result<Result<Learned, Unreadable>, Halt> {
+        let mut found = self.learn_from(frames).await?;
+        // In a light that is far from white, the first try may fail.
+        if matches!(found, Err(Unreadable::Unsure | Unreadable::Impossible(_)))
+            && let Some(balance) = white::guess(self.calibration.white_balance, frames)
+        {
+            found = self.learn_with(balance).await?;
+        }
+        // The white stickers say how to make it better.
+        for _ in 0..BALANCED_WITHIN {
+            let before = self.calibration.white_balance;
+            let Ok((learned, _)) = &found else { break };
+            let Some(balance) = white::better(before, learned.references[Face::U.index()]) else { break };
+            let next = self.learn_with(balance).await?;
+            if next.is_err() {
+                self.calibration.white_balance = before;
+                self.apply_cameras();
+                break;
+            }
+            found = next;
+        }
+        Ok(found)
+    }
 
     async fn guide_colors(&mut self) -> Guided {
         let prompt = "Put in a solved cube, any way round. Push the lever in and close the lid.";
@@ -455,15 +516,13 @@ impl Owner {
             Err(Halt::OtherTips(tips)) => self.change_tips(tips),
             result => drop(result?),
         }
-        let (reader, vision, confidence) = (self.reader.clone(), self.vision(), self.tuning().min_confidence);
-        let learned = self.think(move || {
-            let learned = reader.learn_colors(&frames, &vision)?;
-            let mut watch = reader.watch();
-            watch.add(&frames, &learned);
-            let Seen::Cube(way) = watch.result() else { return Ok((learned, None)) };
-            let cube = reader.read(&frames, &learned, &way, confidence).cube?;
-            Ok::<_, Unreadable>((learned, Some((way, cube))))
-        });
+        let before = self.calibration.white_balance;
+        let learned = self.learn_balanced(&frames).await;
+        if !matches!(learned, Ok(Ok(_))) {
+            // What was learned earlier belongs to that one.
+            self.calibration.white_balance = before;
+            self.apply_cameras();
+        }
         let unsolved = || {
             failed(
                 "not_solved",
@@ -471,7 +530,7 @@ impl Owner {
                 "Put in a solved cube and start again.",
             )
         };
-        let (learned, seen) = learned.await?.map_err(|why| match why {
+        let (learned, seen) = learned?.map_err(|why| match why {
             Unreadable::TooDark => Halt::Failed(problem::unreadable(why, 1)),
             _ => unsolved(),
         })?;

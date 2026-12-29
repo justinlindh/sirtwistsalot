@@ -24,11 +24,12 @@ use crate::famous::Typed;
 use crate::hands::ClockId;
 use crate::pictures::{Kind, from_files, jpeg};
 use crate::race::PersonClock;
+use crate::report::download;
 use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
 use crate::store::times::{BELIEVABLE_MS, NewTime};
 use crate::system::Order;
-use crate::{App, live, origin, play, practice, puppet, report, screen, web, wifi};
+use crate::{App, bench, live, origin, play, practice, puppet, report, screen, web, wifi};
 
 type Ours = Shared<Arc<App>>;
 
@@ -47,6 +48,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/reading/stickers", put(correct))
         .route("/patterns", get(patterns))
         .merge(practice::routes())
+        .merge(bench::routes())
         .route("/cameras/{camera}/stream", get(live::stream))
         .route("/cameras/{camera}/last/{kind}", get(last_picture))
         .route("/lights", post(lights))
@@ -108,6 +110,7 @@ pub fn router(app: Arc<App>) -> Router {
     }
     Router::new()
         .nest("/api", api)
+        .route("/bench", get(bench::page))
         .fallback(web::page)
         .method_not_allowed_fallback(wrong_method)
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
@@ -564,15 +567,6 @@ async fn system(Shared(app): Ours) -> Answer<Json<SystemInfo>> {
 
 async fn log(Shared(app): Ours) -> Json<Vec<LogLine>> {
     Json(app.logs.recent())
-}
-
-fn download(name: &str, kind: &'static str, bytes: Vec<u8>) -> Response {
-    let headers = [
-        (header::CONTENT_TYPE, kind.to_string()),
-        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
-        (header::CACHE_CONTROL, "no-store".into()),
-    ];
-    (headers, bytes).into_response()
 }
 
 fn failed(e: impl std::fmt::Display) -> Refusal {

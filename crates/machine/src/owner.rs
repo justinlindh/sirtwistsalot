@@ -21,10 +21,12 @@ use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, ResetReason, Status, ToPico};
 use twist_solver::Options;
 use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason, Tips};
-use twist_vision::{ReadingFrames, Recognized, Scene};
+use twist_vision::{Cables, ReadingFrames, Recognized, Scene};
 
 use crate::actions::{self, Aim, Prepared};
+use crate::bench::PhotoSet;
 use crate::brains::{Planner, Reader, Seen, Watch};
+use crate::cables::Watcher;
 use crate::calibration::CalibrationData;
 use crate::guide::GO;
 use crate::handle::{Clock, Command, Life, Machine, Parts, Reply, Shared, Snapshot, blank_status, lock};
@@ -183,6 +185,7 @@ enum Job {
         ask: bool,
     },
     Read(Reply<Reading>),
+    PhotoSet(bool, Reply<PhotoSet>),
     Calibrate(CalibrationStep),
     /// Get everything ready for a run that begins later.
     Arm(Prepared, Reply<Armed>),
@@ -204,6 +207,7 @@ struct Photo {
     watch: Box<dyn Watch>,
     seen: Result<Seen, CameraError>,
     light: Option<Light>,
+    cables: Cables,
     /// The remembered cube, if that was looked for, and whether this is it.
     compared: Option<(Expected, Option<Recognized>)>,
     /// The cube, if this photo was only taken to remember it.
@@ -316,6 +320,7 @@ pub(crate) struct Owner {
     pub jammed: bool,
     pub next_photo: Instant,
     pub movement: Movement,
+    pub cables: Watcher,
     /// Set while the loop is open, for as long as the lights may stay on.
     pub loading_until: Option<Instant>,
     pub lights_until: Option<Instant>,
@@ -527,6 +532,7 @@ impl Machine {
             jammed: false,
             next_photo: Instant::now(),
             movement: Movement::default(),
+            cables: Watcher::default(),
             loading_until: None,
             lights_until: None,
             lit_for_run: false,
@@ -624,6 +630,10 @@ impl Owner {
             Job::Run { prepared, ask } => self.run(prepared, ask).await,
             Job::Read(reply) => {
                 let result = self.read_only().await;
+                let _ = reply.send(result);
+            }
+            Job::PhotoSet(dark, reply) => {
+                let result = self.photo_set(dark).await;
                 let _ = reply.send(result);
             }
             Job::Calibrate(step) => {
@@ -951,6 +961,18 @@ impl Owner {
                 match refusal {
                     Some(p) => drop(reply.send(Err(p))),
                     None => self.job = Some(Job::Read(reply)),
+                }
+            }
+            Command::PhotoSet(dark, reply) => {
+                let missing = self.missing_camera().map(problem::camera_missing);
+                let refusal = if self.is_occupied() {
+                    Some(self.occupied())
+                } else {
+                    (!self.is_link_up()).then(problem::link_down).or(missing)
+                };
+                match refusal {
+                    Some(p) => drop(reply.send(Err(p))),
+                    None => self.job = Some(Job::PhotoSet(dark, reply)),
                 }
             }
             Command::Correct(stickers, reply) => {
@@ -1715,6 +1737,7 @@ impl Owner {
         let (cameras, reader, done) = (self.cameras.clone(), self.reader.clone(), self.photo_done.clone());
         let (calibration, opening) = (self.vision(), self.opening);
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
+        let check_cables = !self.cables.is_settled();
         // How it lies is known already, so this can't change that.
         let known = (closed && self.loaded != Seen::Unclear).then(|| (self.loaded, self.way()));
         let (expected, confidence) = (self.expected().filter(|_| closed), self.tuning().min_confidence);
@@ -1736,6 +1759,10 @@ impl Owner {
                         // What the rest of the picture means depends on the tips.
                         let kinds = reader.kinds(&frames, &calibration);
                         let calibration = with_tips_of(calibration, &kinds);
+                        let cables = match check_cables {
+                            true => reader.cables(&kinds, &frames, &calibration, !closed),
+                            false => Cables::Unknown,
+                        };
                         if known.is_none() {
                             watch.add(&frames, &calibration);
                         }
@@ -1749,7 +1776,7 @@ impl Owner {
                         });
                         let seen = Ok(known.map_or_else(|| watch.result(), |(seen, _)| seen));
                         let scene = Some(Scene::of(&frames));
-                        Photo { opening, watch, seen, kinds, light, compared, read, scene }
+                        Photo { opening, watch, seen, kinds, light, cables, compared, read, scene }
                     };
                     tokio::task::spawn_blocking(look).await.ok()
                 }
@@ -1761,6 +1788,7 @@ impl Owner {
                         seen: Err(e),
                         kinds,
                         light: None,
+                        cables: Cables::Unknown,
                         compared: None,
                         read: None,
                         scene: None,
@@ -1774,6 +1802,7 @@ impl Owner {
                 seen: Ok(Seen::Unclear),
                 kinds: [None; 6],
                 light: None,
+                cables: Cables::Unknown,
                 compared: None,
                 read: None,
                 scene: None,
@@ -1825,6 +1854,10 @@ impl Owner {
             return;
         }
         self.photo_running = false;
+        if self.note_cables(photo.cables) {
+            self.finish_watching();
+            return self.publish_machine();
+        }
         let stayed = photo.watch.stayed();
         self.crooked = photo.watch.is_crooked();
         self.watch = Some(photo.watch);

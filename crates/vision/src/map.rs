@@ -3,7 +3,7 @@
 use twist_cube::Face;
 
 use crate::design::{self, CUBE_HALF};
-use crate::{Calibration, Picture};
+use crate::{Calibration, Picture, Quad};
 
 type V3 = [f32; 3];
 
@@ -171,6 +171,15 @@ impl Projection {
         camera
     }
 
+    /// The design's camera itself, for a whole 16:9 picture.
+    fn designed(top: bool) -> Self {
+        let position = design::TOP_CAMERA.map(|c| if top { c } else { -c });
+        let forward = unit(position.map(|c| -c));
+        let right = unit(cross(forward, [0.0, 1.0, 0.0]));
+        let focal = [design::FOCAL, design::FOCAL * 16.0 / 9.0];
+        Projection { position, right, down: cross(forward, right), forward, focal }
+    }
+
     /// Turned and shifted a little: three angles, three distances in centimeters, and the focal length.
     fn moved(&self, by: [f32; 7]) -> Self {
         let turn = [by[0], by[1], by[2]];
@@ -230,6 +239,14 @@ impl Projection {
     }
 }
 
+/// Where the design's cameras see the corners of each face, in the order U R F D L B.
+pub fn designed_faces() -> [Quad; 6] {
+    Face::ALL.map(|face| {
+        let (axes, camera) = (Axes::of(face), Projection::designed(seen_from_top(face)));
+        CORNERS.map(|[u, v]| camera.at(axes.place(u, v, 0.0)))
+    })
+}
+
 /// Solves equations by elimination. The last column is the right side.
 pub fn solve<const N: usize, const WIDE: usize>(mut m: [[f64; WIDE]; N]) -> Option<[f64; N]> {
     for col in 0..N {
@@ -274,26 +291,7 @@ pub mod tests {
     }
 
     pub fn design() -> [Projection; 2] {
-        [false, true].map(|top| {
-            let faces = [[[0.5; 2]; 4]; 6];
-            let any = Calibration {
-                faces,
-                references: [[1.0; 3]; 6],
-                brightness: vec![],
-                hidden: vec![],
-                exposure_ratio: 8.0,
-                tips: Default::default(),
-            };
-            let aspect = 16.0 / 9.0;
-            let mut camera = Projection::new(&any, top, &picture());
-            let position = design::TOP_CAMERA.map(|c| if top { c } else { -c });
-            camera.position = position;
-            camera.forward = unit(position.map(|c| -c));
-            camera.right = unit(cross(camera.forward, [0.0, 1.0, 0.0]));
-            camera.down = cross(camera.forward, camera.right);
-            camera.focal = [design::FOCAL, design::FOCAL * aspect];
-            camera
-        })
+        [false, true].map(Projection::designed)
     }
 
     #[test]

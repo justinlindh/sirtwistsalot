@@ -21,6 +21,7 @@ workspace = true
 
 [dependencies]
 twist-api.workspace = true
+twist-camera.workspace = true
 twist-cube.workspace = true
 twist-famous.workspace = true
 twist-machine.workspace = true
@@ -44,6 +45,7 @@ futures-util.workspace = true
 heapless.workspace = true
 jpeg-decoder.workspace = true
 jpeg-encoder.workspace = true
+png.workspace = true
 rand.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
 rusqlite.workspace = true

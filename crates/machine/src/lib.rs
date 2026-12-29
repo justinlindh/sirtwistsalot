@@ -1,7 +1,9 @@
 //! Runs, settings and calibration, on top of the hardware traits.
 
 mod actions;
+pub mod bench;
 pub mod brains;
+mod cables;
 pub mod calibration;
 pub mod drift;
 #[cfg(feature = "fakes")]
@@ -24,6 +26,7 @@ mod slack;
 mod square;
 pub mod store;
 mod tips;
+mod white;
 mod writer;
 
 pub use handle::{Backup, Clock, Health, Machine, Parts, Snapshot, wall_clock};

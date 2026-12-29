@@ -2,11 +2,23 @@
 
 use std::io::{Cursor, Write};
 
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
 use twist_api::LogLine;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::{App, logs};
+
+/// An answer that the browser saves under this name.
+pub fn download(name: &str, kind: &'static str, bytes: Vec<u8>) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, kind.to_string()),
+        (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        (header::CACHE_CONTROL, "no-store".into()),
+    ];
+    (headers, bytes).into_response()
+}
 
 const RUNS: u32 = 20;
 const RUNS_WITH_PICTURES: usize = 3;

@@ -99,7 +99,7 @@ Speed mats and smart cubes need nothing. On the Pi, real ones work from the star
 A file from an earlier version may have no `SCREEN` line. Add it to use the real touchscreen with a mock. With real motors and cameras, the real one is always used. It may be missing.
 
 > [!NOTE]
-> This version has no program for the Pico and no support for the real cameras. With `real`, it only writes that to the log, and there is no web page until you change it back to `mock`.
+> This version has no program for the Pico. With `MOTION=real`, it only writes that to the log, and there is no web page until you change it back to `mock`. Real cameras work with mock motors: see [the first evening with the cameras](../crates/camera/README.md).
 
 `FAMOUS_UPDATES=off` in the same file stops the machine from fetching new famous solves. Nothing else is fetched by the program itself.
 
