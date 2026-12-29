@@ -2,9 +2,10 @@
 # Shrinks the root partition once, to make room for the data partition.
 #
 # sirtwist-card leaves a file on the boot partition that asks for this. Its first sector holds the
-# job, and the rest is room to work in. The shrinking happens in a snapshot, so the card stays as it
-# was until the result has been checked. Then the snapshot is merged back, which goes on where it
-# was after a power cut. Every step may be cut off and begun again.
+# job. After it comes a list of places on the root partition itself that nothing uses, as room to work
+# in. The shrinking happens in a snapshot there, so the file system stays as it was until the result has
+# been checked. Then the snapshot is merged back, which goes on where it was after a power cut. Every
+# step may be cut off and begun again.
 if [ "$1" = prereqs ]; then exit 0; fi
 
 . /scripts/functions
@@ -57,28 +58,56 @@ note() {
         dd of=$file bs=512 count=1 conv=notrunc,fsync 2> /dev/null
 }
 give_up() {
+    # Whatever is still open would keep the root from being mounted.
+    dmsetup remove --noudevsync sirtwist 2> /dev/null
+    dmsetup remove --noudevsync sirtwist-space 2> /dev/null
     say "$*. The card stays as it was"
     tail -n 5 $log | sed 's/^/sirtwist: /' > /dev/kmsg
     note failed "$tries" "$*"
     leave
 }
 map=/dev/mapper/sirtwist
+space=/dev/mapper/sirtwist-space
+places=/run/sirtwist-places
 sectors=$(blockdev --getsz "$root")
 open_map() {
     modprobe -q dm-snapshot
-    # Busybox's own losetup can't do both at once.
-    room=$(losetup -f) && losetup -o 1048576 "$room" $file >> $log 2>&1 || return 1
-    [ "$1" = snapshot-merge ] || dd if=/dev/zero of="$room" bs=1M count=1 conv=fsync 2> /dev/null
-    dmsetup create sirtwist --noudevsync --table "0 $sectors $1 $root $room P 8" >> $log 2>&1 || return 1
+    tail -c +513 $file > $places.all
+    [ "$(tail -n 1 $places.all)" = end ] || return 1
+    sed '$d' $places.all > $places
+    awk -v root="$root" '{ print at + 0, $2, "linear", root, $1; at += $2 }' $places |
+        dmsetup create sirtwist-space --noudevsync >> $log 2>&1 || return 1
+    dmsetup mknodes >> $log 2>&1
+    [ "$1" = snapshot-merge ] || dd if=/dev/zero of=$space bs=1M count=1 conv=fsync 2> /dev/null
+    dmsetup create sirtwist --noudevsync --table "0 $sectors $1 $root $space P 8" >> $log 2>&1 || return 1
     dmsetup mknodes >> $log 2>&1
 }
 close_map() {
     settle $map
     dmsetup remove --noudevsync --retry sirtwist >> $log 2>&1
-    settle "$room"
-    losetup -d "$room" >> $log 2>&1
-    settle $file
+    settle $space
+    dmsetup remove --noudevsync --retry sirtwist-space >> $log 2>&1
     settle "$root"
+}
+# Whether the snapshot leaves its own places alone. The merge would write over them otherwise. The snapshot
+# lists its changes in blocks of 256 pairs, each followed by the changes themselves: where a change belongs,
+# and where it is. The last pair is followed by zeros.
+is_apart() {
+    blockdev --flushbufs $space
+    area=0 pairs=0
+    while :; do
+        dd if=$space bs=4096 skip=$((1 + area * 257)) count=1 2> /dev/null | od -An -v -tu8 -w16 > /run/sirtwist-pairs
+        found=$(awk 'NR == FNR { first[NR] = $1 / 8; last[NR] = ($1 + $2) / 8 - 1; n = NR; next }
+            $2 == 0 { exit }
+            { for (i = 1; i <= n; i++) if ($1 >= first[i] && $1 <= last[i]) { print -1; bad = 1; exit }; pairs++ }
+            END { if (!bad) print pairs + 0 }' $places /run/sirtwist-pairs)
+        [ "$found" -ge 0 ] || return 1
+        pairs=$((pairs + found)) area=$((area + 1))
+        [ "$found" = 256 ] || break
+    done
+    # The kernel's own count, so that nothing was overlooked: all sectors in use, and those of the lists
+    set -- $(dmsetup status sirtwist | cut -d' ' -f4,5 | tr / ' ')
+    [ $((pairs * 8 + $3)) = "$1" ]
 }
 
 if [ "$step" = shrink ]; then
@@ -99,8 +128,10 @@ if [ "$step" = shrink ]; then
     used=$(dmsetup status sirtwist | cut -d' ' -f4)
     case $used in
     */*) echo "sirtwist: Changed sectors: $used" > /dev/kmsg ;;
-    *) failed="there wasn't enough room on the boot partition" ;;
+    *) failed="there wasn't enough room to work in" ;;
     esac
+    settle $map
+    [ -n "$failed" ] || is_apart || failed="the room to work in didn't stay where it was"
     close_map
     [ -z "$failed" ] || give_up "$failed"
     note merge 0

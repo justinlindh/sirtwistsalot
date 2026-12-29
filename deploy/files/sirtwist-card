@@ -10,6 +10,7 @@ report=/run/sirtwist-storage     # For the program
 lower=/run/sirtwist-card/root    # The root partition, when it's protected
 firmware=/boot/firmware
 room=$firmware/sirtwist-room.img
+space=/sirtwist-room             # On the root partition: blocks to work in while it's made smaller
 data=/data
 networks=/etc/NetworkManager/system-connections
 
@@ -49,7 +50,7 @@ format() {
 
 # Checks everything, and leaves a job for the initramfs. The card itself isn't changed here.
 setup() {
-    local root disk start size sectors used data_size copy_size=32768 data_start copy_start free
+    local root disk start size sectors used data_size copy_size=32768 data_start copy_start need
     if [ -e $state/protected ] || is_ours; then
         say "The card was set up already."
         return 0
@@ -58,6 +59,7 @@ setup() {
         say "The last try failed: $(head -c 511 "$room" | cut -d' ' -f9-)"
         rm "$room"
     fi
+    rm -rf $space
     root=$(findmnt --noheadings --output SOURCE /)
     disk=/dev/$(lsblk --noheadings --output PKNAME "$root")
     [ "$root" = "$(partition 2)" ] || die "The root isn't the second partition, so this isn't a card that I know."
@@ -65,6 +67,7 @@ setup() {
     [ "$(sfdisk --dump "$disk" | grep -c 'start=')" = 2 ] || die "The card has other partitions than the two that I expect."
     [ "$(findmnt --noheadings --output FSTYPE /)" = ext4 ] || die "The root isn't an ext4 file system."
     [ "$(findmnt --noheadings --output SOURCE $firmware)" = "$(partition 1)" ] || die "The boot partition isn't mounted."
+    [ "$(stat --file-system --format %S /)" = 4096 ] || die "The root has blocks of an unusual size."
     [ "$(blockdev --getss "$disk")" = 512 ] || die "The card has sectors of an unusual size."
     if grep -qw resize $firmware/cmdline.txt /proc/cmdline; then
         die "The Pi's first start isn't finished. Restart it, then try again."
@@ -80,20 +83,78 @@ setup() {
     [ $data_size -le 16777216 ] || data_size=16777216
     data_start=$((copy_start - data_size))
     size=$((data_start - start))
+    free_swap
     # Everything on the root, and 2 GiB for updates.
     used=$(($(df --output=used --block-size=512 / | tail -n 1) + 4194304))
     [ $size -ge $used ] || die "The card is too small. It takes at least 8 GB, or 16 GB if much was added."
+    # What lies beyond the new end moves, and 256 MiB are for lists of the file system that change with it.
+    need=$(($(used_beyond "$root" $((size / 8))) / 256 + 256))
+    if ! reserve $((size / 8)) $need > /run/sirtwist-space; then
+        rm -rf $space
+        die "There isn't enough free room on the card. It takes $need MB in one part of it."
+    fi
 
-    free=$(df --output=avail --block-size=1M $firmware | tail -n 1)
-    free=$((free - 48))
-    [ $free -le 256 ] || free=256
-    [ $free -ge 96 ] || die "The boot partition is too full to work safely."
-    dd if=/dev/zero of="$room.part" bs=1M count=$free conv=fsync status=none || die "The boot partition can't be written."
+    # The list first, since the first sector says that it's there.
+    { head -c 512 /dev/zero && cat /run/sirtwist-space && echo end; } > "$room.part" && sync "$room.part" ||
+        die "The boot partition can't be written."
     printf '%-511s\n' "sirtwist-room shrink 0 $size $data_start $data_size $copy_start $copy_size" |
         dd of="$room.part" bs=512 count=1 conv=notrunc,fsync status=none
     mv "$room.part" "$room"
     sync
     say "Ready to make room for a data partition of $((data_size / 2097152)) GiB at the next start."
+}
+
+# The system's swap file can be as large as the memory, and would have to move. A protected root has no use
+# for it, so the system swaps to compressed memory alone from now on.
+free_swap() {
+    mkdir -p /etc/rpi/swap.conf.d
+    printf '[Main]\nMechanism=zram\n' > /etc/rpi/swap.conf.d/90-sirtwist.conf
+    [ -e /var/swap ] || return 0
+    # The compressed memory writes to it as well, through a loop device.
+    systemctl stop dev-zram0.swap systemd-zram-setup@zram0.service rpi-setup-loop@var-swap.service 2> /dev/null
+    swapoff /var/swap 2> /dev/null
+    rm -f /var/swap
+}
+
+# How many blocks of 4 KiB are in use on the file system $1, from block $2 on.
+used_beyond() {
+    sync -f /
+    dumpe2fs "$1" 2> /dev/null | awk -v cut="$2" '
+        /^Block count:/ { used = $3 - cut }
+        /^  Free blocks: / {
+            gsub(/,/, "")
+            for (i = 3; i <= NF; i++) {
+                split($i, ends, "-")
+                first = ends[1] + 0
+                last = ends[2] == "" ? first : ends[2] + 0
+                if (first < cut) first = cut
+                if (last >= first) used -= last - first + 1
+            }
+        }
+        END { print used }'
+}
+
+# Takes $2 MiB of free blocks of the root, all of them before block $1. They are in files, so that nothing else
+# takes them. Prints where they are, as first sector and number of sectors, counted from the partition's start.
+reserve() {
+    local cut=$1 need=$2 got=0 number=0 file places
+    mkdir -m 700 $space || return 1
+    while [ $got -lt "$need" ]; do
+        number=$((number + 1))
+        file=$space/$number
+        # As long as the ones beyond stay, the next ones are elsewhere.
+        fallocate --length 64MiB $file 2> /dev/null && sync $file || break
+        places=$(filefrag -b4096 -e $file | awk '/^ *[0-9]+:/ { gsub(/[.:,]/, " "); print $4, $6 }')
+        if [ -n "$places" ] && awk -v cut="$cut" '$1 + $2 > cut { exit 1 }' <<< "$places"; then
+            awk '{ print $1 * 8, $2 * 8 }' <<< "$places"
+            got=$((got + 64))
+        else
+            mv $file $file.beyond
+        fi
+    done
+    rm -f $space/*.beyond
+    sync -f /
+    [ $got -ge "$need" ]
 }
 
 # Fills the new partition, and switches the protection on from the next start.
@@ -110,7 +171,7 @@ adopt() {
     mkdir -p $state
     touch $state/protected
     sync -f $state
-    rm -rf /var/lib/sirtwist-packages "$room"
+    rm -rf /var/lib/sirtwist-packages $space "$room"
 }
 
 # ── Every start ──────────────────────────────────────────────────────────────────────────────────
@@ -128,6 +189,7 @@ prepare() {
     if is_protected; then root=protected; elif [ -e $state/protected ]; then root=open; fi
     device=$(partition 3)
     if [ $root = plain ] && ! is_ours; then
+        [[ $(head -c 511 "$room" 2> /dev/null) != "sirtwist-room failed"* ]] || rm -rf $space
         printf 'root=plain\ndata=kept\n' > $report
         return
     fi
