@@ -60,7 +60,7 @@
   <div class="two">
     <label>Time<input type="text" class="number" inputmode="decimal" placeholder="21.70" maxlength="12" aria-invalid={mistyped} aria-describedby="{id}-said" bind:value={time} /></label>
     <label>Solved by<input type="text" placeholder="You" maxlength="80" bind:value={player} /></label>
-    <label>Turns worked out by<input type="text" placeholder="If it's somebody else's work" maxlength="80" bind:value={by} /></label>
+    <label>Turns worked out by<input type="text" placeholder="If not you" maxlength="80" bind:value={by} /></label>
   </div>
   <p id="{id}-said" class={{ good: ready }} role="status">
     {#if !readable}

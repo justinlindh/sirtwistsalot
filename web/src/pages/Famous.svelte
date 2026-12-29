@@ -93,6 +93,14 @@
     }
   });
 
+  /** On a wide screen each list scrolls by itself, and shows what is chosen in it. */
+  const showing = (_: unknown) => (box: HTMLElement) => {
+    const on = box.querySelector<HTMLElement>('[aria-current], [aria-pressed="true"]');
+    if (!on || narrow.current) return;
+    const [top, height] = [on.getBoundingClientRect().top - box.getBoundingClientRect().top, on.offsetHeight];
+    if (top < 0 || top + height > box.clientHeight) box.scrollTop += top - (box.clientHeight - height) / 2;
+  };
+
   let deleted = $state.raw<SolveSummary[]>([]);
   let timer: ReturnType<typeof setTimeout> | undefined;
   async function remove(solve: SolveSummary) {
@@ -142,7 +150,7 @@
               {#each shelf.groups as g (g.name)}<option value={g.name}>{g.name} ({g.count})</option>{/each}
             </select>
           {:else}
-            <ul class="groups" aria-label={named}>
+            <ul class="groups" aria-label={named} {@attach showing([way, shelf.group])}>
               {#each shelf.groups as g (g.name)}
                 <li>
                   <button aria-pressed={g.name === shelf.group} onclick={() => pick(shelfOf(all, way, g.name).solves[0])}>
@@ -154,7 +162,7 @@
             </ul>
           {/if}
         {/if}
-        <div class="list" bind:this={list}>
+        <div class="list" bind:this={list} {@attach showing([way, chosen?.id])}>
           {#if shelf.solves.length > 0}
             <ul aria-label="Solves">
               {#each shelf.solves as s (s.id)}
@@ -164,7 +172,7 @@
                     <span class="what">
                       <span class="name">{s.source === 'smart_cube' ? 'Your best with a smart cube' : about(s)}</span>
                       <span class="muted small-text">
-                        {[...marks(s, true), ...(s.turns === null && !s.average ? ['Turns not here yet'] : [])].join(', ')}
+                        {[...marks(s, true), ...(s.turns === null && !s.average ? ['Turns not here yet'] : [])].join(' · ')}
                       </span>
                     </span>
                     <span class="muted number year">{#if s.is_new}{@render dot()}{/if}{s.date?.slice(0, 4) ?? ''}</span>
@@ -268,7 +276,7 @@
     cursor: pointer;
   }
   .list a {
-    grid-template-columns: 5.2em minmax(0, 1fr) auto;
+    grid-template-columns: 4.4em minmax(0, 1fr) auto;
     gap: 10px;
   }
   .list a:hover,
