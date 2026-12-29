@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { view } from '../state/view.svelte.ts';
+
   interface Props {
     text: string;
     onundo: () => void;
@@ -6,7 +8,7 @@
   let { text, onundo }: Props = $props();
 </script>
 
-<div class="undo" role="status">
+<div class={['undo', { mock: view.mockOpen }]} role="status">
   <span>{text}</span>
   <button class="button" onclick={onundo}>Undo</button>
 </div>
@@ -43,9 +45,16 @@
   .button:hover {
     color: var(--ink);
   }
+  /* Above the mock panel. */
+  .mock {
+    bottom: calc(min(52dvh, 520px) + 16px);
+  }
   @media (max-width: 860px) {
     .undo {
       bottom: calc(84px + env(safe-area-inset-bottom));
+    }
+    .mock {
+      bottom: calc(50dvh + 77px + env(safe-area-inset-bottom));
     }
   }
 </style>

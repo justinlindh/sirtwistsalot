@@ -49,6 +49,14 @@ test('deletes without asking, and takes it all back with one tap', async ({ page
   expect(standIn.times.overview(50)).toEqual(before);
 });
 
+test('the mock panel leaves Undo in reach', async ({ page, standIn }) => {
+  await page.getByRole('button', { name: 'MOCK' }).click();
+  await open(page, 'Times');
+  await page.getByRole('button', { name: /^Delete time 41,/ }).click();
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => standIn.times.overview(0).solves).toBe(41);
+});
+
 test('offers to undo for ten seconds', async ({ page }) => {
   await page.clock.install();
   await open(page, 'Times');
