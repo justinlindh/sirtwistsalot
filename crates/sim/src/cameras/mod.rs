@@ -329,8 +329,8 @@ fn quad(face: Face) -> Quad {
 /// The corners come from the cameras' positions. The colors and the light are learned from pictures of
 /// a solved cube, as on the real machine. Each is worked out once and then kept.
 pub fn calibration(tips: Tips) -> Calibration {
-    static KNOWN: [OnceLock<Calibration>; 2] = [const { OnceLock::new() }; 2];
-    KNOWN[usize::from(tips == Tips::Corner)]
+    static KNOWN: [OnceLock<Calibration>; Tips::ALL.len()] = [const { OnceLock::new() }; Tips::ALL.len()];
+    KNOWN[tips as usize]
         .get_or_init(|| {
             let config = default_config();
             let corners = Calibration {

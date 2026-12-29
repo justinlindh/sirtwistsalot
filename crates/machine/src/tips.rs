@@ -44,20 +44,33 @@ pub(crate) enum Fitted {
     /// Too few can be seen.
     Unsure,
     All(Tips),
-    /// This one is of another kind than most.
-    Odd(Face, Tips),
+    Odd(OddTip),
+}
+
+/// One tip is of another kind than most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OddTip {
+    pub face: Face,
+    pub kind: Tips,
+    pub others: Tips,
+}
+
+impl OddTip {
+    pub fn problem(self) -> Problem {
+        problem::odd_tip(self.face, self.kind, self.others)
+    }
 }
 
 impl Fitted {
     pub fn new(kinds: &[Option<Tips>; 6]) -> Self {
-        let count = |tips| kinds.iter().filter(|k| **k == Some(tips)).count();
-        let (claws, corners) = (count(Tips::Claw), count(Tips::Corner));
-        let (most, few) =
-            if claws >= corners { (Tips::Claw, Tips::Corner) } else { (Tips::Corner, Tips::Claw) };
-        let odd = Face::MOTORS.into_iter().find(|f| kinds[f.motor()] == Some(few));
-        match odd {
-            _ if claws + corners < ENOUGH => Fitted::Unsure,
-            Some(face) => Fitted::Odd(face, few),
+        let count = |tips: &Tips| kinds.iter().filter(|k| **k == Some(*tips)).count();
+        let most = Tips::ALL.into_iter().max_by_key(count).unwrap_or_default();
+        if kinds.iter().flatten().count() < ENOUGH {
+            return Fitted::Unsure;
+        }
+        let odd = |face: Face| kinds[face.motor()].filter(|kind| *kind != most).map(|kind| (face, kind));
+        match Face::MOTORS.into_iter().find_map(odd) {
+            Some((face, kind)) => Fitted::Odd(OddTip { face, kind, others: most }),
             None => Fitted::All(most),
         }
     }
@@ -70,7 +83,7 @@ pub(crate) struct TipsSeen {
     pub sure: bool,
     /// A picture has been asked for them, whatever came of it.
     pub looked: bool,
-    pub odd: Option<(Face, Tips)>,
+    pub odd: Option<OddTip>,
     /// What had been learned about the tips before they came into doubt.
     pub before: Option<TipSets>,
 }
@@ -107,10 +120,10 @@ impl Owner {
                 self.calibration.tips = Some(tips);
                 self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
             }
-            Fitted::Odd(face, tips) => {
+            Fitted::Odd(odd) => {
                 // While the machine is open, somebody may be in the middle of a swap.
                 let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
-                self.seen_tips.odd = closed.then_some((face, tips));
+                self.seen_tips.odd = closed.then_some(odd);
                 self.seen_tips.sure = false;
             }
         }
@@ -137,9 +150,9 @@ impl Owner {
                 Ok(())
             }
             Fitted::All(tips) => Err(Halt::OtherTips(tips)),
-            Fitted::Odd(face, tips) => {
-                self.seen_tips.odd = Some((face, tips));
-                Err(Halt::Failed(problem::odd_tip(face, tips)))
+            Fitted::Odd(odd) => {
+                self.seen_tips.odd = Some(odd);
+                Err(Halt::Failed(odd.problem()))
             }
         }
     }
@@ -307,6 +320,9 @@ mod tests {
         assert_eq!(Fitted::new(&[None, corner, None, corner, None, corner]), Fitted::Unsure);
         let mut kinds = [corner; 6];
         kinds[Face::L.motor()] = claw;
-        assert_eq!(Fitted::new(&kinds), Fitted::Odd(Face::L, Tips::Claw));
+        assert_eq!(
+            Fitted::new(&kinds),
+            Fitted::Odd(OddTip { face: Face::L, kind: Tips::Claw, others: Tips::Corner })
+        );
     }
 }

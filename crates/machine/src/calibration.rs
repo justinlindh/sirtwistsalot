@@ -252,7 +252,7 @@ impl CalibrationData {
     /// are set up, the machine finds the square of a second set by itself.
     pub fn may_run(&self, tips: Tips) -> bool {
         let square = |tips| self.is_done(CalibrationStep::Square, tips);
-        let any = self.can_see() && [Tips::Claw, Tips::Corner].into_iter().any(square);
+        let any = self.can_see() && Tips::ALL.into_iter().any(square);
         STEPS[..2].iter().all(|s| self.is_done(*s, tips)) && (square(tips) || any)
     }
 

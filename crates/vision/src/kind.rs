@@ -73,10 +73,10 @@ pub fn kinds(frames: &ReadingFrames, calibration: &Calibration) -> [Option<Tips>
             .filter_map(|lift| look(*lift).outlines().map(|o| (o, *lift)))
             .min_by(|(a, _), (b, _)| a.left.total_cmp(&b.left))
             .and_then(|(outlines, lift)| match outlines {
-                Outlines { left, .. } if left > MOST_LEFT => None,
-                Outlines { wide, .. } if wide > CLEAR_BY => Some(Tips::Corner),
-                Outlines { wide, .. } if wide < -CLEAR_BY && look(lift).is_near_square() => Some(Tips::Claw),
-                _ => None,
+                Outlines { left, lead, .. } if left > MOST_LEFT || lead < CLEAR_BY => None,
+                // Turned a little, a wider kind looks as narrow as this one.
+                Outlines { best, .. } if best != widest() && !look(lift).is_near_square() => None,
+                Outlines { best, .. } => Some(best),
             })
     })
 }
@@ -143,10 +143,22 @@ pub fn unmeasurable(frames: &ReadingFrames, calibration: &Calibration) -> bool {
     middle(lights).is_some_and(|l| l < BLACK) || middle(patterns).is_some_and(|p| p > SEEN_THROUGH)
 }
 
+/// Half the distance between the outlines of a square tip.
+fn width(tips: Tips) -> f32 {
+    let shape = design::tip(tips);
+    (shape.half - shape.radius) * SQRT_2 + shape.radius
+}
+
+fn widest() -> Tips {
+    Tips::ALL.into_iter().max_by(|a, b| width(*a).total_cmp(&width(*b))).unwrap_or_default()
+}
+
 struct Outlines {
-    /// How much better a corner tip explains the picture than a claw, as a logarithm.
-    wide: f32,
-    /// The share of what changes there that the better one leaves unexplained.
+    /// The kind whose width explains the picture best.
+    best: Tips,
+    /// How much better than the next one, as a logarithm.
+    lead: f32,
+    /// The share of what changes there that it leaves unexplained.
     left: f32,
 }
 
@@ -192,19 +204,17 @@ impl Look<'_> {
         }
         let at = |away: f32| ((away - FROM) / (TO - FROM) * OUTSIDE as f32).round() as usize;
         let miss = |tips: Tips| {
-            let shape = design::tip(tips);
-            let width = (shape.half - shape.radius) * SQRT_2 + shape.radius;
+            let width = width(tips);
             (-5..=5)
                 .map(|n| n as f32 / 5.0 * SHIFT)
                 .map(|shift| sides[0][at(width - shift)] + sides[1][at(width + shift)])
                 .fold(f32::INFINITY, f32::min)
         };
-        let (claw, corner) = (miss(Tips::Claw), miss(Tips::Corner));
+        let mut misses = Tips::ALL.map(|tips| (miss(tips), tips));
+        misses.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        let [(least, best), (next, _), ..] = misses;
         let all = sides[0][0] + sides[1][0];
-        Some(Outlines {
-            wide: ((claw + NOISE) / (corner + NOISE)).ln(),
-            left: claw.min(corner) / (all + NOISE),
-        })
+        Some(Outlines { best, lead: ((next + NOISE) / (least + NOISE)).ln(), left: least / (all + NOISE) })
     }
 
     /// Whether the edge that points at the camera is near the middle.

@@ -745,7 +745,8 @@ async fn an_update_waits_while_the_machine_is_in_use() {
     let mut s = m.plug_in();
     let run = m.solve(async {
         s.hello().await;
-        assert!(!begins(&s.collect(2000).await));
+        // Well within the run.
+        assert!(!begins(&s.collect(1200).await));
     });
     assert_eq!(run.await.outcome, Outcome::Done);
     let mut flash = Flash::default();

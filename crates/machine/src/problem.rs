@@ -156,12 +156,8 @@ pub fn same_caps(up: &str, front: &str) -> Problem {
     )
 }
 
-/// One motor has a tip of this kind, and the others don't.
-pub fn odd_tip(face: Face, odd: Tips) -> Problem {
-    let others = match odd {
-        Tips::Claw => Tips::Corner,
-        Tips::Corner => Tips::Claw,
-    };
+/// One motor has a tip of another kind than the others.
+pub fn odd_tip(face: Face, odd: Tips, others: Tips) -> Problem {
     let (odd, others) = (tips_name(odd), tips_name(others));
     problem(
         "odd_tip",

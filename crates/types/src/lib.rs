@@ -171,6 +171,10 @@ pub enum Tips {
     Corner,
 }
 
+impl Tips {
+    pub const ALL: [Tips; 2] = [Tips::Claw, Tips::Corner];
+}
+
 /// What the Pico senses. Voltages are at the motors, in millivolts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

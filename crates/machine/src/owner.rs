@@ -979,8 +979,8 @@ impl Owner {
         if self.jammed {
             return Some(problem::look_inside());
         }
-        if let Some((face, odd)) = self.seen_tips.odd {
-            return Some(problem::odd_tip(face, odd));
+        if let Some(odd) = self.seen_tips.odd {
+            return Some(odd.problem());
         }
         if !self.calibration.can_see() {
             return None;
