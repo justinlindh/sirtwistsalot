@@ -35,6 +35,15 @@ test('opens a time, and shows whatever is known of it', async ({ page, standIn }
   await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(0);
 });
 
+test('says quietly if a time is only nearly known', async ({ page, standIn }) => {
+  standIn.times.add({ ms: 20_334, source: 'smart_cube', unsure_ms: 168 });
+  await open(page, 'Times');
+  await page.getByRole('button', { name: '~20.3', exact: true }).click();
+  await expect(page.getByText('this may be off by up to 0.2 s')).toBeVisible();
+  // Two quarter turns of one side are one turn of a person.
+  await expect(page.getByText('6 turns, 0.3 per second')).toBeVisible();
+});
+
 test('deletes without asking, and takes it all back with one tap', async ({ page, standIn }) => {
   await open(page, 'Times');
   const before = standIn.times.overview(50);

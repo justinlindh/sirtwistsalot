@@ -53,6 +53,8 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
     races.mark_unchanged();
     let mut mats = app.mats.clone();
     mats.mark_unchanged();
+    let mut clocks = app.clocks.clone();
+    clocks.mark_unchanged();
     // Before the state, so that nothing falls in between. Hearing something twice does no harm.
     let (_, mut cubes) = app.cubes.subscribe();
     let mut famous = app.famous.changed();
@@ -82,6 +84,7 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
                 }
                 Err(RecvError::Closed) => return,
             },
+            now = clocks.changed() => Event::SmartClocks(now),
             Ok(()) = mats.changed() => Event::Mats(mats.borrow_and_update().clone()),
             event = cubes.recv() => match event {
                 Ok(event) => event,

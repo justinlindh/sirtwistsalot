@@ -1,7 +1,8 @@
 //! Smart cubes together with the machine: the whole mock, with real packets and real pictures.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -9,18 +10,20 @@ use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::{Instant, sleep, timeout};
 use twist_api::{
-    Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, RaceLevel, RacePhase,
-    RaceStart, Stage, TimeSource, Tips,
+    Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, PracticeSet, RaceLevel,
+    RacePhase, RaceStart, SmartClockPhase, Stage, TimeSource, Tips,
 };
 use twist_cube::{Cube, notation};
-use twist_machine::brains::RealReader;
+use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::calibration::{PROVEN, STEPS};
 use twist_machine::fakes::{FakePlanner, MemoryStore};
 use twist_machine::{Machine, Parts, wall_clock};
+use twist_practice::stages::Goal;
 use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::mock;
 use twist_server::race::Races;
 use twist_server::receivers::Receivers;
+use twist_server::solves::Clocks;
 use twist_server::store::SqliteStore;
 use twist_server::{Panel, hands, solves};
 use twist_smartcube::Address;
@@ -39,7 +42,40 @@ struct Bench {
     machine: Machine,
     cubes: Cubes,
     store: Arc<SqliteStore>,
+    /// While it's on, no packet of a smart cube arrives.
+    deaf: Arc<AtomicBool>,
 }
+
+/// The mock's radio, which can be made deaf.
+struct Ears {
+    radio: Arc<dyn Radio>,
+    deaf: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl Radio for Ears {
+    async fn look(&self, found: mpsc::Sender<Found>) -> RadioError {
+        self.radio.look(found).await
+    }
+
+    async fn connect(&self, cube: &Found) -> Result<Link, RadioError> {
+        let mut link = self.radio.connect(cube).await?;
+        let (pass_on, packets) = mpsc::channel(256);
+        let mut heard = std::mem::replace(&mut link.packets, packets);
+        let deaf = self.deaf.clone();
+        tokio::spawn(async move {
+            while let Some(packet) = heard.recv().await {
+                if !deaf.load(Ordering::SeqCst) && pass_on.send(packet).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Ok(link)
+    }
+}
+
+static PLANNER: LazyLock<Arc<dyn Planner>> =
+    LazyLock::new(|| Arc::new(RealPlanner::load(Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap()));
 
 /// A time of day that goes with the simulated time.
 fn simulated(from: i64) -> impl Fn() -> i64 {
@@ -47,7 +83,7 @@ fn simulated(from: i64) -> impl Fn() -> i64 {
     move || from + start.elapsed().as_millis() as i64
 }
 
-fn machine(mock: &mock::Mock, rest_s: u32) -> Machine {
+fn machine(mock: &mock::Mock, rest_s: u32, planner: Arc<dyn Planner>) -> Machine {
     let store = MemoryStore::calibrated();
     {
         let mut memory = store.memory();
@@ -62,7 +98,7 @@ fn machine(mock: &mock::Mock, rest_s: u32) -> Machine {
     Machine::start(Parts {
         link: mock.link.clone(),
         cameras: mock.cameras.clone(),
-        planner: Arc::new(FakePlanner),
+        planner,
         reader: Arc::new(RealReader),
         store: Arc::new(store),
         clock: Arc::new(simulated(wall_clock()())),
@@ -72,18 +108,20 @@ fn machine(mock: &mock::Mock, rest_s: u32) -> Machine {
 
 impl Bench {
     fn new(folder: &Path) -> Self {
-        Bench::resting(folder, 10)
+        Bench::with(folder, 10, Arc::new(FakePlanner))
     }
 
-    /// With this rest during endurance runs, in seconds.
-    fn resting(folder: &Path, rest_s: u32) -> Self {
+    /// With this rest during endurance runs, in seconds. The fake planner knows only a few turns.
+    fn with(folder: &Path, rest_s: u32, planner: Arc<dyn Planner>) -> Self {
         let mock = mock::start(1.0).unwrap();
-        let machine = machine(&mock, rest_s);
+        let machine = machine(&mock, rest_s, planner);
+        let deaf = Arc::new(AtomicBool::new(false));
+        let radio = Arc::new(Ears { radio: mock.radio.clone(), deaf: deaf.clone() });
         let store = Arc::new(SqliteStore::open(folder, "test").unwrap());
         // The real radio beside it is missing, as on a computer without one.
-        let radios = Receivers::new(Vec::new(), Some(Arc::new(NoRadio))).radios(Some(mock.radio.clone()));
+        let radios = Receivers::new(Vec::new(), Some(Arc::new(NoRadio))).radios(Some(radio));
         let cubes = Cubes::start(radios, machine.clone(), store.clone());
-        Bench { panel: mock.panel, machine, cubes, store }
+        Bench { panel: mock.panel, machine, cubes, store, deaf }
     }
 
     async fn act(&self, action: MockAction) {
@@ -228,6 +266,166 @@ async fn a_solve_of_what_the_machine_has_mixed_is_kept_with_its_turns() {
     assert!((2000..5000).contains(&time.ms), "{}", time.ms);
 }
 
+impl Bench {
+    /// Somebody has this cube in the hand, mixed by the machine, and its clock is ready.
+    async fn mixed(&self, model: MockModel, action: Action) -> Clocks {
+        hands::follow(self.machine.clone(), self.store.clone());
+        let races = Races::start(self.machine.clone(), self.store.clone());
+        let (clocks, _) = solves::follow(&self.cubes, self.store.clone(), races);
+        let mut events = self.cubes.events();
+        self.turn(model, "R R'").await;
+        until(&mut events, is).await;
+        sleep(Duration::from_secs(2)).await;
+        self.smart(model, Act::PutIn).await;
+        self.close_up().await;
+        self.run(action).await;
+        sleep(Duration::from_secs(1)).await;
+        assert_eq!(phase(&clocks), None);
+        self.act(MockAction::Lid { closed: false }).await;
+        self.act(MockAction::Lever { closed: false }).await;
+        self.act(MockAction::TakeCube).await;
+        sleep(Duration::from_secs(5)).await;
+        assert_eq!(phase(&clocks), Some(SmartClockPhase::Ready));
+        clocks
+    }
+
+    /// Turns by hand one after the other, with this pause in ms after each, which can't be
+    /// shorter than 160. Packets of those with a number in
+    /// `lost` don't arrive. Says how long it took from the first turn to the last.
+    async fn solve_by_hand(&self, model: MockModel, turns: &[&str], pause: u64, lost: &[usize]) -> u32 {
+        let (mut began, mut last) = (None, Instant::now());
+        for (i, turn) in turns.iter().enumerate() {
+            self.deaf.store(lost.contains(&i), Ordering::SeqCst);
+            last = Instant::now();
+            began.get_or_insert(last);
+            self.turn(model, turn).await;
+            // The packet takes a moment.
+            sleep(Duration::from_millis(40)).await;
+            self.deaf.store(false, Ordering::SeqCst);
+            sleep(Duration::from_millis(pause)).await;
+        }
+        sleep(Duration::from_secs(2)).await;
+        (last - began.unwrap()).as_millis() as u32
+    }
+}
+
+fn phase(clocks: &Clocks) -> Option<SmartClockPhase> {
+    clocks.now().first().map(|c| c.phase)
+}
+
+async fn solve_with_losses(model: MockModel, lost: &[usize]) {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::new(folder.path());
+    let clocks = b.mixed(model, Action::SetScramble { text: "R U2 F' L D B".into() }).await;
+    let turns = ["B'", "D'", "L'", "F", "U2", "R'"];
+    let truth = b.solve_by_hand(model, &turns, 260, lost).await;
+    let [time] = &b.store.newest_times(9).unwrap()[..] else { panic!("no time") };
+    println!("{model:?} {lost:?}: {} ms of {truth}, unsure {}", time.ms, time.unsure_ms);
+    assert!(time.ms.abs_diff(truth) <= time.unsure_ms + 10);
+    assert!(time.unsure_ms <= 700 && (time.unsure_ms > 0 || !lost.contains(&5)));
+    assert_eq!(time.turns.len(), 7);
+    let [clock] = &clocks.now()[..] else { panic!("one clock") };
+    assert_eq!((clock.phase, clock.ms), (SmartClockPhase::Stopped, time.ms));
+    assert_eq!((clock.unsure_ms, clock.time), (time.unsure_ms, Some(time.id)));
+}
+
+#[test]
+fn a_solve_is_timed_even_if_its_first_or_last_turn_gets_lost() {
+    for model in [MockModel::GanI3, MockModel::GanICarry4] {
+        for lost in [&[][..], &[0], &[0, 1], &[3], &[5], &[0, 5]] {
+            // Each with a runtime of its own, so that nothing of the one before goes on.
+            let runtime =
+                tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build();
+            runtime.unwrap().block_on(solve_with_losses(model, lost));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slip_on_taking_it_out_starts_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::new(folder.path());
+    let model = MockModel::GanI3;
+    let clocks = b.mixed(model, Action::SetScramble { text: "R U2 F' L D B".into() }).await;
+    b.solve_by_hand(model, &["U", "U'"], 100, &[]).await;
+    assert_eq!(phase(&clocks), Some(SmartClockPhase::Ready));
+    sleep(Duration::from_secs(9)).await;
+    let truth = b.solve_by_hand(model, &["B'", "D'", "L'", "F", "U2", "R'"], 260, &[]).await;
+    let time = &b.store.newest_times(9).unwrap()[0];
+    assert!(time.ms.abs_diff(truth) <= 10 && time.turns.len() == 7);
+    assert!(time.look_ms.unwrap() > 15_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_solve_goes_on_after_the_connection_was_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::new(folder.path());
+    let model = MockModel::GanICarry4;
+    let clocks = b.mixed(model, Action::SetScramble { text: "R U2 F' L D B".into() }).await;
+    let began = Instant::now();
+    b.turn(model, "B' D'").await;
+    sleep(Duration::from_millis(500)).await;
+    b.smart(model, Act::CutOff).await;
+    b.turn(model, "L'").await;
+    sleep(Duration::from_secs(8)).await;
+    assert_eq!(phase(&clocks), Some(SmartClockPhase::Running));
+    b.turn(model, "F U2 R'").await;
+    sleep(Duration::from_secs(2)).await;
+    // The last turn is two turns after the last words.
+    let truth = (began.elapsed() - Duration::from_millis(2000 - 360)).as_millis() as u32;
+    let time = &b.store.newest_times(9).unwrap()[0];
+    println!("{} ms of {truth}, unsure {}", time.ms, time.unsure_ms);
+    assert!(time.ms.abs_diff(truth) <= time.unsure_ms && time.unsure_ms > 0);
+    assert_eq!((time.turns.len(), time.splits.len()), (0, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_case_is_timed_until_it_is_done_and_says_how_long_somebody_looked() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::with(folder.path(), 10, PLANNER.clone());
+    let model = MockModel::GanI3;
+    let practice = |set, id: &str| Action::Practice {
+        set,
+        cases: vec![id.into()],
+        color: Some(Face::D),
+        handover: None,
+    };
+    let clocks = b.mixed(model, practice(PracticeSet::Oll, "27")).await;
+    // From any of the four sides, one of these does it.
+    let cube: Cube = b.real(model).parse().unwrap();
+    let ways = ["", "y", "y2", "y'"].map(|way| {
+        let text = format!("{way} R U R' U R U2 R'");
+        notation::parse(&text).unwrap().turns
+    });
+    let way = ways.iter().find(|w| Goal::Oll.is_reached(&cube.turned(w.iter().copied()))).unwrap();
+    let turns: Vec<String> = way.iter().map(ToString::to_string).collect();
+    let turns: Vec<&str> = turns.iter().map(String::as_str).collect();
+    let truth = b.solve_by_hand(model, &turns, 160, &[]).await;
+    assert_eq!(phase(&clocks), Some(SmartClockPhase::Stopped));
+    let cases = b.store.times_of_case("OLL 27", 9).unwrap();
+    let time = b.store.time(cases[0].id).unwrap().unwrap();
+    assert!(time.ms.abs_diff(truth) <= 10, "{} ms of {truth}", time.ms);
+    assert!((5000..5400).contains(&time.look_ms.unwrap()), "{:?}", time.look_ms);
+    assert_eq!(time.splits, []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_whole_solve_comes_in_four_parts() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::with(folder.path(), 10, PLANNER.clone());
+    let model = MockModel::GanI3;
+    let solve = "F2 D' R2 D U R U R' L' U' L U2 B U B' U L U L' U' L U L' \
+                 F R U R' U' F' U2 R U R' U' R' F R2 U' R' U' R U R' F'";
+    let scramble = back(solve).join(" ");
+    let clocks = b.mixed(model, Action::SetScramble { text: scramble }).await;
+    b.solve_by_hand(model, &solve.split_whitespace().collect::<Vec<_>>(), 160, &[]).await;
+    let [clock] = &clocks.now()[..] else { panic!("one clock") };
+    let names: Vec<_> = clock.splits.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Cross", "F2L", "OLL", "PLL"]);
+    assert_eq!(clock.splits.iter().map(|s| s.ms).sum::<u32>(), clock.ms);
+    assert_eq!(b.store.newest_times(1).unwrap()[0].splits, clock.splits);
+}
+
 /// The turns of a scramble backwards.
 fn back(scramble: &str) -> Vec<String> {
     let turns = notation::parse(scramble).unwrap().turns;
@@ -363,7 +561,7 @@ async fn cubes_are_chosen_forgotten_and_set_right_by_hand() {
 #[tokio::test(start_paused = true)]
 async fn a_cube_inside_is_kept_through_the_rests_of_an_endurance_run() {
     let folder = tempfile::tempdir().unwrap();
-    let b = Bench::resting(folder.path(), 400);
+    let b = Bench::with(folder.path(), 400, Arc::new(FakePlanner));
     let mut events = b.cubes.events();
     b.turn(MockModel::GanICarry4, "R R'").await;
     until(&mut events, is).await;
@@ -465,7 +663,7 @@ async fn a_turn_becomes_an_event_almost_at_once() {
     let mock = mock::start(1.0).unwrap();
     let store = Arc::new(SqliteStore::open(folder.path(), "test").unwrap());
     let (radio, mut given) = Wire::new(I3);
-    let cubes = Cubes::start(vec![radio], machine(&mock, 10), store);
+    let cubes = Cubes::start(vec![radio], machine(&mock, 10, Arc::new(FakePlanner)), store);
     let (mut events, mut pages) = (cubes.events(), cubes.subscribe().1);
     let packets = timeout(Duration::from_secs(20), given.recv()).await.unwrap().unwrap();
     until(&mut events, is).await;
@@ -499,7 +697,7 @@ async fn a_real_cube_never_waits_for_a_mock_one() {
     let own = Address([0xAB, 1, 2, 3, 4, 5]);
     let (real, mut given) = Wire::new(own);
     let radios = Receivers::new(Vec::new(), Some(real)).radios(Some(mock.radio.clone()));
-    let cubes = Cubes::start(radios, machine(&mock, 10), store);
+    let cubes = Cubes::start(radios, machine(&mock, 10, Arc::new(FakePlanner)), store);
     let turn = || MockAction::SmartCube { model: MockModel::GanI3, act: Act::Turn { text: "R".into() } };
     let begun = Instant::now();
     let _packets = loop {
@@ -523,7 +721,7 @@ async fn without_a_radio_there_is_nothing_to_see() {
     let folder = tempfile::tempdir().unwrap();
     let mock = mock::start(1.0).unwrap();
     let store = Arc::new(SqliteStore::open(folder.path(), "test").unwrap());
-    let cubes = Cubes::start(vec![Arc::new(NoRadio)], machine(&mock, 10), store);
+    let cubes = Cubes::start(vec![Arc::new(NoRadio)], machine(&mock, 10, Arc::new(FakePlanner)), store);
     sleep(Duration::from_secs(20)).await;
     assert_eq!(cubes.describe(), twist_api::SmartCubes::default());
     cubes.close().await;

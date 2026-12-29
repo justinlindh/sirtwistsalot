@@ -31,6 +31,8 @@ struct Air {
     reports: Vec<Report>,
     asked: usize,
     hung_up: bool,
+    /// When each turn was really made.
+    made: Vec<u64>,
 }
 
 impl Air {
@@ -46,6 +48,7 @@ impl Air {
             reports: vec![],
             asked: 0,
             hung_up: false,
+            made: vec![],
         };
         air.pass(200);
         air.loss = loss;
@@ -59,6 +62,7 @@ impl Air {
     }
 
     fn turn(&mut self, turn: Turn) {
+        self.made.push(self.now);
         let packet = self.cube.turn(turn, 1_000_000 + self.now);
         self.drop_or_send(packet);
     }
@@ -131,7 +135,7 @@ fn a_thousand_turns_without_a_gap() {
         air.pass(3000);
         let turned = air.turned();
         assert_eq!(turned.iter().map(|t| t.turn).collect::<Vec<_>>(), turns);
-        assert!(turned.iter().all(|t| !t.guessed));
+        assert!(turned.iter().all(|t| t.unsure == 0));
         // The cube's clock is kept to the millisecond.
         for (pair, times) in turned.windows(2).zip(times.windows(2)) {
             assert_eq!(pair[1].clock - pair[0].clock, times[1] - times[0]);
@@ -198,7 +202,10 @@ fn a_lost_turn_that_nothing_follows_is_found_by_asking() {
         air.loss = 0;
         air.pass(3000);
         let turned = air.turned();
-        assert_eq!(turned.iter().map(|t| (t.turn, t.guessed)).collect::<Vec<_>>(), [(r, false), (u, true)]);
+        assert_eq!(
+            turned.iter().map(|t| (t.turn, t.unsure > 0)).collect::<Vec<_>>(),
+            [(r, false), (u, true)]
+        );
         // The next one counts on from there.
         air.turn(r);
         air.pass(3000);
@@ -263,4 +270,77 @@ fn how_it_is_held_and_the_battery_come_through() {
     air.cube.battery = 9;
     air.pass(5 * 60_000);
     assert_eq!(air.reports.last(), Some(&Report::Battery(9)));
+}
+
+/// How far the time of each turn is off, and how far it may be, measured from a turn whose time is exact.
+fn errors(air: &Air, from: usize) -> Vec<(u64, u64)> {
+    let turned = air.turned();
+    assert_eq!((turned.len(), turned[from].unsure), (air.made.len(), 0));
+    let since = |at: u64, zero: u64| at as i64 - zero as i64;
+    let error = |(turn, made): (&Turned, &u64)| {
+        let off = since(turn.clock, turned[from].clock) - since(*made, air.made[from]);
+        (off.unsigned_abs(), u64::from(turn.unsure))
+    };
+    turned.iter().zip(&air.made).map(error).collect()
+}
+
+/// The machine mixes the cube, a person looks at it for a while and then solves it. Some packet is lost.
+#[test]
+fn a_lost_first_or_last_turn_gets_nearly_the_right_time() {
+    for generation in Generation::ALL {
+        for n in 0..80 {
+            let mut air = Air::new(generation, Cube::solved(), n, 0);
+            for _ in 0..3 {
+                let turn = random_turn(&mut air.rng);
+                air.turn(turn);
+                air.pass(80);
+            }
+            air.session.watch(true, air.now);
+            let look = air.rng.random_range(3_000..20_000);
+            air.pass(look);
+            let lost = 3 + usize::from(n % 2) * 11;
+            for i in 3..15 {
+                air.loss = if i == lost { 100 } else { 0 };
+                let turn = random_turn(&mut air.rng);
+                air.turn(turn);
+                air.loss = 0;
+                let pause = air.rng.random_range(80..400);
+                air.pass(if i == 14 { 800 } else { pause });
+            }
+            for (i, (off, may)) in errors(&air, 7).into_iter().enumerate() {
+                assert!(off <= may && may <= 450, "{generation:?}, turn {i}: off by {off} ms of {may}");
+                assert!(may == 0 || i == lost);
+            }
+            assert_eq!(air.last_cube(), air.cube.believed);
+        }
+    }
+}
+
+#[test]
+fn a_time_is_never_further_off_than_it_says() {
+    for generation in Generation::ALL {
+        for n in 0..60 {
+            let mut air = Air::new(generation, Cube::solved(), n, 0);
+            let mut last = random_turn(&mut air.rng);
+            air.turn(last);
+            air.pass(300);
+            air.loss = 20;
+            air.session.watch(n % 2 == 0, air.now);
+            for _ in 0..60 {
+                // Lost turns that undo each other never show.
+                let other_way = |t: &Turn| t.face.index() % 3 != last.face.index() % 3;
+                last = std::iter::repeat_with(|| random_turn(&mut air.rng)).find(other_way).unwrap();
+                air.turn(last);
+                let pause = air.rng.random_range(40..900);
+                air.pass(pause);
+            }
+            air.loss = 0;
+            air.pass(5000);
+            // Giving up is allowed when all the repeats get lost.
+            if air.reports.iter().filter(|r| matches!(r, Report::Is(_))).count() == 1 {
+                let errors = errors(&air, 0);
+                assert!(errors.iter().all(|(off, may)| off <= may), "{generation:?}: {errors:?}");
+            }
+        }
+    }
 }

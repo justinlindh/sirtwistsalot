@@ -35,6 +35,8 @@ export function reduce(state: State | null, event: Event): State | null {
       return { ...state, mats: event.data };
     case 'smart_cubes':
       return { ...state, smart_cubes: event.data };
+    case 'smart_clocks':
+      return { ...state, smart_clocks: event.data };
     case 'smart_turn': {
       const { id, cube } = event.data;
       const connected = state.smart_cubes.connected.map((c) => (c.id === id ? { ...c, cube } : c));

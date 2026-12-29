@@ -70,7 +70,7 @@ impl Bench {
                 })
                 .await;
             last = Some(turned.cube);
-            guessed += usize::from(turned.guessed);
+            guessed += usize::from(turned.unsure > 0);
         }
         (last.unwrap(), guessed)
     }

@@ -1,5 +1,6 @@
 //! Times of cubes solved by hand. Whatever measures one hands it in through [`SqliteStore::add_time`].
 
+use std::ops::{Deref, DerefMut};
 use std::sync::MutexGuard;
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -13,7 +14,7 @@ use twist_machine::store::{Result, StoreError};
 use super::averages::{averages, counted, now_and_best, to_ms};
 use super::sessions::{chosen, sessions};
 use super::{SqliteStore, failed, from_json, to_json};
-use crate::hands::Hands;
+use crate::hands::{Given, Hands};
 
 const MOST_SPLITS: usize = 8;
 /// How many of the latest times may be the same solve, measured by something else.
@@ -29,6 +30,10 @@ pub struct NewTime {
     /// When it ended, by this computer's clock.
     pub at: i64,
     pub ms: u32,
+    /// See [`Time::unsure_ms`].
+    pub unsure_ms: u32,
+    /// See [`Time::look_ms`].
+    pub look_ms: Option<u32>,
     /// For a source that repeats a time until it gets an answer. The same number and time as the last one
     /// from this source are the same solve.
     pub number: Option<u32>,
@@ -46,6 +51,8 @@ impl NewTime {
             source,
             at,
             ms,
+            unsure_ms: 0,
+            look_ms: None,
             number: None,
             scramble: None,
             splits: Vec::new(),
@@ -96,8 +103,8 @@ fn word<T: DeserializeOwned>(text: String) -> rusqlite::Result<T> {
     from_json(&format!("\"{text}\""))
 }
 
-pub(super) const TIME: &str =
-    "id, at, ms, session, source, scramble, practiced, splits, turns, penalty, player, machine_ms";
+pub(super) const TIME: &str = "id, at, ms, session, source, scramble, practiced, splits, turns, penalty, player, machine_ms, \
+     unsure_ms, look_ms";
 
 pub(super) fn time(row: &Row) -> rusqlite::Result<Time> {
     let penalty: Option<String> = row.get(9)?;
@@ -114,6 +121,8 @@ pub(super) fn time(row: &Row) -> rusqlite::Result<Time> {
         penalty: penalty.map(word).transpose()?,
         player: row.get(10)?,
         machine_ms: row.get(11)?,
+        unsure_ms: row.get(12)?,
+        look_ms: row.get(13)?,
     })
 }
 
@@ -192,7 +201,7 @@ fn best(times: &[u32]) -> Option<u32> {
     times.iter().min().and_then(|t| to_ms(*t))
 }
 
-const SUMMARY: &str = "SELECT id, at, ms, source, penalty FROM times WHERE deleted = 0";
+const SUMMARY: &str = "SELECT id, at, ms, source, penalty, unsure_ms FROM times WHERE deleted = 0";
 
 fn summary(row: &Row) -> rusqlite::Result<TimeSummary> {
     let penalty: Option<String> = row.get(4)?;
@@ -202,7 +211,47 @@ fn summary(row: &Row) -> rusqlite::Result<TimeSummary> {
         ms: row.get(2)?,
         source: word(row.get(3)?)?,
         penalty: penalty.map(word).transpose()?,
+        unsure_ms: row.get(5)?,
     })
+}
+
+/// What somebody may be solving right now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InHand {
+    pub given: Given,
+    /// When they could take it out, in Unix milliseconds.
+    pub since: Option<i64>,
+}
+
+/// Tells [`SqliteStore::hands_changed`] of any change once it's dropped.
+pub struct HandsGuard<'a> {
+    hands: MutexGuard<'a, Hands>,
+    /// Somebody may have changed something.
+    changed: bool,
+    told: &'a watch::Sender<()>,
+}
+
+impl Deref for HandsGuard<'_> {
+    type Target = Hands;
+
+    fn deref(&self) -> &Hands {
+        &self.hands
+    }
+}
+
+impl DerefMut for HandsGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Hands {
+        self.changed = true;
+        &mut self.hands
+    }
+}
+
+impl Drop for HandsGuard<'_> {
+    fn drop(&mut self) {
+        if self.changed {
+            self.told.send_replace(());
+        }
+    }
 }
 
 impl SqliteStore {
@@ -268,8 +317,14 @@ impl SqliteStore {
         read().map_err(failed)
     }
 
-    pub fn hands(&self) -> MutexGuard<'_, Hands> {
-        self.hands.lock().unwrap_or_else(|e| e.into_inner())
+    pub fn hands(&self) -> HandsGuard<'_> {
+        let hands = self.hands.lock().unwrap_or_else(|e| e.into_inner());
+        HandsGuard { hands, changed: false, told: &self.hands_changed }
+    }
+
+    /// Hears whenever something else may be in somebody's hands.
+    pub fn hands_changed(&self) -> watch::Receiver<()> {
+        self.hands_changed.subscribe()
     }
 
     /// The one way in for every time. It's on disk when this returns.
@@ -291,6 +346,8 @@ impl SqliteStore {
             id: 0,
             at: new.at,
             ms: new.ms,
+            unsure_ms: new.unsure_ms,
+            look_ms: None,
             session: 0,
             source: new.source,
             scramble: new.scramble.clone(),
@@ -302,7 +359,8 @@ impl SqliteStore {
             machine_ms: None,
         });
         if rank(new.source) > rank(whole.source) {
-            (whole.source, whole.at, whole.ms) = (new.source, new.at, new.ms);
+            (whole.source, whole.at) = (new.source, new.at);
+            (whole.ms, whole.unsure_ms) = (new.ms, new.unsure_ms);
         }
         if !new.splits.is_empty() {
             whole.splits = new.splits.iter().take(MOST_SPLITS).cloned().collect();
@@ -311,6 +369,7 @@ impl SqliteStore {
             whole.turns = new.turns.clone();
         }
         whole.machine_ms = whole.machine_ms.or(new.machine_ms);
+        whole.look_ms = whole.look_ms.or(new.look_ms);
         if is_new {
             let given = hands.given(new.began_at(), |id| is_deleted(&change, id)).filter(|_| !typed);
             if let Some(given) = given {
@@ -326,8 +385,9 @@ impl SqliteStore {
             let source = source_text(whole.source);
             let id = if is_new {
                 change.execute(
-                    "INSERT INTO times (session, at, ms, source, scramble, practiced, splits, turns, machine_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    "INSERT INTO times (session, at, ms, source, scramble, practiced, splits, turns, machine_ms,
+                                        unsure_ms, look_ms)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         whole.session,
                         whole.at,
@@ -337,15 +397,28 @@ impl SqliteStore {
                         whole.case,
                         splits,
                         turns,
-                        whole.machine_ms
+                        whole.machine_ms,
+                        whole.unsure_ms,
+                        whole.look_ms
                     ],
                 )?;
                 change.last_insert_rowid()
             } else {
                 change.execute(
-                    "UPDATE times SET at = ?2, ms = ?3, source = ?4, splits = ?5, turns = ?6, machine_ms = ?7
+                    "UPDATE times SET at = ?2, ms = ?3, source = ?4, splits = ?5, turns = ?6, machine_ms = ?7,
+                                      unsure_ms = ?8, look_ms = ?9
                      WHERE id = ?1",
-                    params![whole.id, whole.at, whole.ms, source, splits, turns, whole.machine_ms],
+                    params![
+                        whole.id,
+                        whole.at,
+                        whole.ms,
+                        source,
+                        splits,
+                        turns,
+                        whole.machine_ms,
+                        whole.unsure_ms,
+                        whole.look_ms
+                    ],
                 )?;
                 whole.id
             };
@@ -367,11 +440,11 @@ impl SqliteStore {
     }
 
     /// Of the cube that came from the machine, if a solve that began then could be about it.
-    pub fn scramble_in_hand(&self, began_at: i64) -> Result<Option<String>> {
+    pub fn in_hand(&self, began_at: i64) -> Option<InHand> {
         let db = self.db();
         let hands = self.hands();
-        let is_deleted = |id| is_deleted(&db, id);
-        Ok(hands.given(began_at, is_deleted).and_then(|given| given.scramble.clone()))
+        let given = hands.given(began_at, |id| is_deleted(&db, id))?.clone();
+        Some(InHand { given, since: hands.since() })
     }
 
     /// Everything about one time, unless it was deleted.
@@ -514,7 +587,7 @@ mod tests {
         let scramble = Some("R U2 F'".to_string());
         store
             .hands()
-            .made(Given { scramble: scramble.clone(), case: Some("PLL T".into()), machine_ms: None }, None);
+            .made(Given { scramble: scramble.clone(), case: Some("PLL T".into()), ..Given::default() }, None);
         store.hands().opened(70_000);
         let first = store.add_time(&NewTime::new(Mat, 100_000, 20_000)).unwrap();
         assert_eq!((&first.scramble, first.case.as_deref()), (&scramble, Some("PLL T")));
@@ -691,6 +764,21 @@ mod tests {
         // The same time once more is another solve.
         by_hand(&open(), 5, 26_000, 3);
         assert_eq!(open().times(50).unwrap().solves, 6);
+    }
+
+    #[test]
+    fn a_mats_time_is_sure_whatever_the_cube_has_lost() {
+        let (_folder, store) = store();
+        let cube = NewTime { unsure_ms: 200, look_ms: Some(900), ..NewTime::new(SmartCube, 100_000, 20_000) };
+        let time = store.add_time(&cube).unwrap();
+        assert_eq!((time.unsure_ms, time.look_ms), (200, Some(900)));
+        assert_eq!(store.times(1).unwrap().times[0].unsure_ms, 200);
+        let time = store.add_time(&NewTime::new(Mat, 100_300, 20_400)).unwrap();
+        assert_eq!((time.ms, time.unsure_ms, time.look_ms), (20_400, 0, Some(900)));
+        // The other way round, the mat's still counts.
+        store.add_time(&NewTime::new(Mat, 200_300, 20_400)).unwrap();
+        let time = store.add_time(&NewTime { at: 200_000, ..cube }).unwrap();
+        assert_eq!((time.ms, time.unsure_ms, time.look_ms), (20_400, 0, Some(900)));
     }
 
     #[test]

@@ -325,7 +325,7 @@ mod tests {
             for turn in quarters(turn) {
                 self.clock += 100;
                 self.believed.turn(turn);
-                let turned = Turned { turn, clock: self.clock, guessed: false, cube: self.believed };
+                let turned = Turned { turn, clock: self.clock, unsure: 0, cube: self.believed };
                 out.extend(what(self.follower.hear(&Report::Turned(turned), 0)));
             }
             out

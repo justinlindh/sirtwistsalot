@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import type { SmartClock as Clock } from '../api/SmartClock';
   import type { SmartCube } from '../api/SmartCube';
   import { after, ahead, type Rotation } from '../cube3d/held.ts';
   import { applyTurns, readTurn } from '../cube/cube.ts';
@@ -7,8 +8,9 @@
   import { app } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
   import CubeView from './CubeView.svelte';
+  import SmartClock from './SmartClock.svelte';
 
-  let { cube }: { cube: SmartCube } = $props();
+  let { cube, clock }: { cube: SmartCube; clock?: Clock | undefined } = $props();
 
   /** The hand has already done the turn when it arrives, so the picture hurries after it. */
   const QUICK_MS = 110;
@@ -59,6 +61,7 @@
     <CubeView {player} bare rotation={way} name="smart-cube" label="The smart cube, live" onready={(f) => { draw = f; f(); }} />
   </div>
   <div class="about">
+    {#if clock}<SmartClock {clock} />{/if}
     <h2>{cube.in_machine ? 'In the machine' : 'In your hand'}</h2>
     <p class="muted small-text">{cube.model}{#if cube.battery !== null}, <span class="number charge">battery {cube.battery} %</span>{/if}</p>
     {#if lowShown}<p class="small-text" role="status">Its battery is nearly empty.</p>{/if}

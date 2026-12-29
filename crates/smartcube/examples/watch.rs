@@ -140,9 +140,9 @@ impl Watch {
     fn turned(&mut self, turned: Turned, heard: Instant) {
         self.seen.turns += 1;
         let since = self.last.map(|l| format!("{:>6} ms", turned.clock - l.clock)).unwrap_or_default();
-        let note = if turned.guessed {
+        let note = if turned.unsure > 0 {
             self.seen.guessed += 1;
-            "  mended, time guessed".into()
+            format!("  mended, time within {} ms", turned.unsure)
         } else {
             let offset = (heard - self.began).as_millis() as i64 - turned.clock as i64;
             let quickest = *self.quickest.insert(self.quickest.map_or(offset, |q| q.min(offset)));

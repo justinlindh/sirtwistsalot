@@ -45,7 +45,7 @@ export class Times {
         name, ms: Math.round(more.ms * part), look_ms: Math.round(more.ms * part * look),
       })) : [],
       turns: cube ? ['B2', 'D', 'L', "F2", "U'", 'R'].map((turn, i) => ({ turn, ms: i * 300 })) : [],
-      penalty: null, player: null, machine_ms: null, ...more, deleted: false,
+      unsure_ms: 0, look_ms: null, penalty: null, player: null, machine_ms: null, ...more, deleted: false,
     });
     this.changed();
     return id;
