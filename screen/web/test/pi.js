@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-export const PROTOCOL = 10;
+export const PROTOCOL = 11;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -31,7 +31,7 @@ export const READY = {
   mode: 'Ready', ring: 'blue', title: 'Ready', detail: 'Tap Start on the machine, or choose here.',
   cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, tips: 'claw',
   best_ms: null, mock: false, starting: false,
-  clock: null, race: null, word: '', aside: '',
+  clock: null, word: '', aside: '', can_skip: false,
 };
 
 export const HEALTH = {
@@ -39,14 +39,14 @@ export const HEALTH = {
   lower_camera: true, runs: 128, turns: 2345, free_mb: 45_800, version: '0.1.0',
 };
 
-const row = (more) => ({ id: 0, name: '', note: '', ms: null, near: 'Exact', picture: null, mark: 'Plain', tag: null, ...more });
+const row = (more) => ({ id: 0, name: '', note: '', ms: null, near: 'Exact', picture: null, mark: 'Plain', tag: null, plays: false, ...more });
 export const named = (names) => names.map((name) => row({ name }));
 /** Nine stickers, by the numbers of their colors. */
 const picture = (stickers) => stickers.reduceRight((all, color) => all * 8 + color, 0);
 const ROWS = 4;
-const solved = ([ms, name, note, tag = null, mark = 'Plain']) => row({ ms, name, note, tag, mark });
+const solved = ([ms, name, note, tag = null, mark = 'Plain']) => row({ ms, name, note, tag, mark, plays: ms < 5000 });
 export const SOLVES = [
-  [4110, 'Nightshift Nelly', '2026', null, 'New'], [4460, 'Pip Squeakley', '2025', { FirstUnder: 5 }], [5020, 'Archibald Wigglesworth-Spoon', '2024', 'NoTurns'],
+  [4110, 'Nightshift Nelly', '2026', null, 'New'], [4460, 'Pip Squeakley', '2025', { FirstUnder: 5 }], [5020, 'Archibald Wigglesworth-Spoon', '2024'],
   [6540, 'Tymon Kolasiński-Nguyễn', '2021', 'OneHanded'], [7880, 'Captain Fumblethumbs', '2019', 'Average'], [9860, 'Dizzy Pretzel', '2012', { FirstUnder: 10 }],
 ].map(solved);
 export const SOLVE = {
@@ -178,7 +178,7 @@ export class Desk {
       }, this.slow);
     } else {
       this.asked.push(message);
-      const wants = ['NewSession', 'ClearCases', 'PickAny'].includes(message) || ['Choose', 'SetPractice', 'PickCase', 'LookBy', 'PickGroup', 'PickSolve', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
+      const wants = ['NewSession', 'ClearCases', 'PickAny'].includes(message) || ['Choose', 'SetPractice', 'PickCase', 'LookBy', 'PickGroup', 'PickSolve', 'SetRace', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }
@@ -252,8 +252,15 @@ export class Desk {
   /** Somebody goes against a solve, or has done so in `ms`. */
   showBeat(ms = null, note = '') {
     const result = ms === null ? null : { ms, won: ms < SOLVE.ms, even_ms: null };
-    const now = { against: { Solve: SOLVE.who }, two_cubes: false, phase: result ? 'Done' : 'Ready', rival_ms: SOLVE.ms, limited: false, note, result };
+    const now = { against: { Solve: SOLVE.who }, two_cubes: false, phase: result ? 'Done' : 'Ready', rival_ms: SOLVE.ms, limited: false, clock_ms: null, note, result };
     this.say({ Contest: { ...this.contest, now } });
+  }
+  /** Races, with what is different in the one that is on. */
+  showRace(change, now) {
+    this.contest = { ...this.contest, ...change };
+    const heat = { against: { Machine: this.contest.level }, two_cubes: this.contest.two_cubes, phase: 'Ready', rival_ms: 23_200, limited: false, clock_ms: null, note: '', result: null };
+    if (now !== undefined) this.contest.now = now && { ...heat, ...now };
+    this.say({ Contest: this.contest });
   }
   /** Which mats are there, and a cube as `[name, battery, where it is]`. */
   connect(mats, cube = null) {

@@ -39,6 +39,7 @@ pub fn contest(rival_ms: u32, result: Option<u32>) -> Contest {
         phase: if result.is_some() { Phase::Done } else { Phase::Ready },
         rival_ms,
         limited: false,
+        clock_ms: None,
         note: heapless::String::new(),
         result: result.map(|ms| HeatResult { ms, won: Some(ms < rival_ms), even_ms: None }),
     };
@@ -233,4 +234,21 @@ fn a_solve_is_beaten_with_the_timer_and_tried_again() {
     assert_eq!(desk.heard(), [FromScreen::Choose(Choice::Again)]);
     desk.runs(Mode::Done);
     assert_eq!(desk.page(), P::Beat);
+}
+
+#[test]
+fn where_the_results_are_from_stands_beside_the_list_until_the_next_tap() {
+    let mut desk = Desk::at_famous();
+    let rows = vec![Row { plays: true, ..row("Nightshift Nelly") }, row("Pip Squeakley")];
+    desk.send_table(List::Solves, 7, 1, rows, Some(0));
+    assert_eq!(desk.rows(List::Solves).iter().map(|r| r.plays).collect::<StdVec<_>>(), [true, false]);
+    desk.tap(A::Notice);
+    assert!(desk.look().telling && desk.heard().is_empty());
+    desk.tap_entry(A::FamousSolve, 7, 1);
+    assert!(!desk.look().telling);
+    desk.heard();
+    desk.tap(A::Notice);
+    desk.tap(A::GoHome);
+    desk.go(&[A::GoPlay, A::OpenFamous]);
+    assert!(!desk.look().telling);
 }

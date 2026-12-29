@@ -81,7 +81,7 @@ void logo(lv_obj_t *parent, int32_t x, int32_t y, bool large);
 void paint(lv_obj_t *obj, lv_color_t color, int32_t radius);
 
 /* Drawn with lines, in the text color of what they are in. */
-typedef enum { ICON_HOME, ICON_PRACTICE, ICON_TIMER, ICON_PLAY, ICON_SETTINGS, ICON_CUBE, ICON_MAT, ICON_BACK } Icon;
+typedef enum { ICON_HOME, ICON_PRACTICE, ICON_TIMER, ICON_PLAY, ICON_SETTINGS, ICON_CUBE, ICON_MAT, ICON_BACK, ICON_SHOWS } Icon;
 lv_obj_t *icon(lv_obj_t *parent, int32_t x, int32_t y, int32_t size, Icon which);
 
 /* The cube in three dimensions, as it stands. */
@@ -90,7 +90,9 @@ typedef struct {
     uint16_t *picture;
     int32_t size;
     uint32_t ground;
+    float scale;
     uint8_t shown[54];
+    int16_t behind[6];
     bool drawn;
 } CubeView;
 void cube_view_make(CubeView *v, lv_obj_t *parent, int32_t x, int32_t y, int32_t size);

@@ -1,7 +1,7 @@
 //! The timer for solving a cube by hand. It runs here from the lifted finger to the next touch, so no wire
 //! delays it. Afterwards the Pi keeps the time.
 use heapless::Vec;
-use twist_screen::{Against, ByHand, Case, Contest, FromScreen, Near, Race, Splits, View, Yours};
+use twist_screen::{Against, ByHand, Case, Contest, FromScreen, Near, Splits, Yours};
 
 use crate::look::{Look, ScreenTimer, SplitRow};
 use crate::{Request, words};
@@ -28,8 +28,6 @@ enum Hand {
 struct Solve {
     ms: u32,
     near: Near,
-    /// The machine's time for the same scramble, in a race.
-    machine: Option<u32>,
     is_best: bool,
     /// If it was practice.
     case: Option<Case>,
@@ -46,7 +44,7 @@ impl Solve {
         self.case.clone_from(&kept.case);
         // Practice has nothing to do with whole solves.
         if self.case.is_some() {
-            (self.is_best, self.machine) = (false, None);
+            self.is_best = false;
         }
     }
 }
@@ -72,13 +70,6 @@ fn newest(yours: Option<&Yours>) -> Option<&ByHand> {
     yours?.newest.as_ref()
 }
 
-fn opponent(view: Option<&View>) -> Option<u32> {
-    match view?.race {
-        Some(Race::Yours { machine_ms }) => Some(machine_ms),
-        _ => None,
-    }
-}
-
 fn beats(ms: u32, yours: Option<&Yours>) -> bool {
     yours.and_then(|y| y.best_ms).is_some_and(|best| ms < best)
 }
@@ -95,6 +86,14 @@ impl Timer {
 
     pub fn is_solving(&self) -> bool {
         matches!(self.hand, Hand::Solving(_))
+    }
+
+    /// How long somebody has been solving.
+    pub fn time(&self, now: u64) -> Option<u64> {
+        match self.hand {
+            Hand::Solving(since) => Some(now.saturating_sub(since)),
+            _ => None,
+        }
     }
 
     pub fn rest(&mut self, now: u64) {
@@ -128,7 +127,7 @@ impl Timer {
     }
 
     /// Ends a solve. False if there is none.
-    pub fn stop(&mut self, now: u64, view: Option<&View>, yours: Option<&Yours>) -> bool {
+    pub fn stop(&mut self, now: u64, yours: Option<&Yours>) -> bool {
         let Hand::Solving(since) = self.hand else { return false };
         self.hand = Hand::Away;
         let ms = u32::try_from(now.saturating_sub(since)).unwrap_or(u32::MAX);
@@ -136,7 +135,6 @@ impl Timer {
         self.solve = Some(Solve {
             ms,
             near: Near::Exact,
-            machine: opponent(view.filter(|_| counts)),
             is_best: counts && beats(ms, yours),
             case: None,
             after: newest(yours).map_or(0, |s| s.id),
@@ -184,7 +182,7 @@ impl Timer {
 
     /// Learns what the Pi calls the last solve. True if there is a new one that something else has measured,
     /// such as a mat. Then the page shows that one. `before` is what the Pi had said until now.
-    pub fn on_yours(&mut self, yours: &Yours, before: Option<&Yours>, view: Option<&View>) -> bool {
+    pub fn on_yours(&mut self, yours: &Yours, before: Option<&Yours>) -> bool {
         let new = newest(Some(yours));
         let id = new.map_or(0, |n| n.id);
         let known = self.known.filter(|(session, _)| *session == yours.session).map(|(_, id)| id);
@@ -207,21 +205,13 @@ impl Timer {
             return false;
         }
         let is_best = beats(new.ms, before);
-        let mut solve = Solve {
-            ms: new.ms,
-            near: new.near,
-            machine: new.machine_ms.or(opponent(view)),
-            is_best,
-            case: None,
-            after: 0,
-            id: None,
-        };
+        let mut solve = Solve { ms: new.ms, near: new.near, is_best, case: None, after: 0, id: None };
         solve.learn(new);
         self.solve = Some(solve);
         true
     }
 
-    pub fn look(&self, now: u64, view: Option<&View>, splits: Option<&Splits>, look: &mut Look) {
+    pub fn look(&self, now: u64, splits: Option<&Splits>, look: &mut Look) {
         let (state, ms) = match (self.hand, &self.solve) {
             (Hand::Resting(since), _) if now.saturating_sub(since) >= ARM_MS => (ScreenTimer::Armed, 0),
             (Hand::Resting(_), _) => (ScreenTimer::Resting, 0),
@@ -235,21 +225,14 @@ impl Timer {
             if state == ScreenTimer::Solved {
                 words::copy(&mut look.timer_digits, &words::nearly(solve.ms, solve.near));
             }
-            if let Some(ms) = solve.machine {
-                // Rounded like everywhere else.
-                words::copy(&mut look.timer_machine, &words::digits(u64::from(ms) + 5));
-            }
             if let Some(case) = &solve.case {
                 words::join(&mut look.timer_words, &["Practice: ", case]);
             } else {
-                words::verdict(&mut look.timer_words, solve.ms, solve.machine, solve.is_best);
+                words::verdict(&mut look.timer_words, solve.ms, solve.is_best);
             }
             if let Some(splits) = splits.filter(|s| Some(s.id) == solve.id) {
                 bars(splits, look);
             }
-        } else if let Some(machine_ms) = opponent(view) {
-            words::copy(&mut look.timer_machine, &words::digits(u64::from(machine_ms) + 5));
-            words::copy(&mut look.timer_words, "Your turn! Take the cube out. It has the same scramble.");
         }
     }
 }

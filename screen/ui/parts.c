@@ -182,6 +182,7 @@ static const Drawing DRAWINGS[] = {
     [ICON_CUBE] = {.line = CUBE_LINE},
     [ICON_MAT] = {.line = MAT_LINE},
     [ICON_BACK] = {.line = BACK_LINE},
+    [ICON_SHOWS] = {.line = PLAY_LINE},
 };
 
 static void draw_icon(lv_event_t *event) {
@@ -233,6 +234,7 @@ lv_obj_t *icon(lv_obj_t *parent, int32_t x, int32_t y, int32_t size, Icon which)
 void cube_view_make(CubeView *v, lv_obj_t *parent, int32_t x, int32_t y, int32_t size) {
     v->size = size;
     v->ground = GROUND_RGB;
+    v->scale = 1;
     v->canvas = lv_canvas_create(parent);
     lv_obj_set_pos(v->canvas, x, y);
 }
@@ -240,7 +242,7 @@ void cube_view_make(CubeView *v, lv_obj_t *parent, int32_t x, int32_t y, int32_t
 void cube_view_fill(CubeView *v, const ScreenLook *look) {
     uint8_t cube[54];
     for (int i = 0; i < 54; i++) cube[i] = look->has_cube ? look->cube[i] : 6;
-    if (v->drawn && memcmp(cube, v->shown, sizeof cube) == 0) return;
+    if (v->drawn && memcmp(cube, v->shown, sizeof cube) == 0 && memcmp(look->behind, v->behind, sizeof v->behind) == 0) return;
     if (!v->picture) {
         /* It stays. Without enough memory the rest of the page still shows. */
         v->picture = ui_picture((size_t)(v->size * v->size) * sizeof *v->picture);
@@ -248,10 +250,11 @@ void cube_view_fill(CubeView *v, const ScreenLook *look) {
         lv_canvas_set_buffer(v->canvas, v->picture, v->size, v->size, LV_COLOR_FORMAT_RGB565);
     }
     memcpy(v->shown, cube, sizeof cube);
+    memcpy(v->behind, look->behind, sizeof v->behind);
     v->drawn = true;
-    CubeColors colors = {.ground = v->ground, .body = 0x0b0a09};
+    CubeColors colors = {.ground = v->ground, .body = 0x0b0a09, .scale = v->scale};
     for (int i = 0; i < 54; i++) colors.stickers[i] = STICKERS[cube[i]];
-    cube_draw(v->picture, v->size, &colors, TURN, TILT);
+    cube_draw(v->picture, v->size, &colors, TURN, TILT, v->behind);
     lv_obj_invalidate(v->canvas);
 }
 

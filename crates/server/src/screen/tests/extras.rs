@@ -1,4 +1,4 @@
-//! Races, times by hand, and what the screen hears of the machine's health.
+//! Times by hand, and what the screen hears of the machine's health.
 
 use twist_api::TimeSource;
 
@@ -32,130 +32,6 @@ impl Screen {
     }
 }
 
-fn cube(m: &Mocked) -> String {
-    m.panel.state().borrow().cube.clone().unwrap()
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_race_scrambles_solves_and_scrambles_the_same_way_again() {
-    // Two turns, since a random scramble of this planner has three. One like the cube inside would be over at once.
-    let m = Mocked::used("R U2").await;
-    let mut s = m.screen().await;
-    let before = m.machine.snapshot().last_run.unwrap().id;
-    assert_eq!(s.ask(FromScreen::Choose(Choice::Race)).await, None);
-    let mut details = Vec::new();
-    let mut modes = BTreeSet::new();
-    let yours = loop {
-        let view = s.view(|_| true).await;
-        s.send(FromScreen::Heartbeat).await;
-        match view.race {
-            Some(Race::Machine) => {
-                modes.insert(format!("{:?}", view.mode));
-                let detail = view.detail.to_string();
-                if details.last() != Some(&detail) {
-                    details.push(detail);
-                }
-            }
-            Some(Race::Yours { machine_ms }) => break (machine_ms, view),
-            None => {}
-        }
-    };
-    let expected = ["Race: the scramble", "Race: the machine's turn", "Race: the same scramble for you"];
-    assert_eq!(details, expected);
-    assert!(!modes.contains("Done") && !modes.contains("Ready"), "it looks like one thing: {modes:?}");
-    assert_eq!(yours.1.mode, Mode::Done);
-
-    m.machine.flush().await;
-    let run = |id| m.store.run(before + id).unwrap().unwrap();
-    let [first, solve, again] = [1, 2, 3].map(run);
-    assert_eq!(solve.summary.times.total_ms, Some(yours.0));
-    assert_eq!((&first.goal, &solve.start), (&solve.start, &again.goal));
-    assert_eq!(solve.goal, Some(Cube::solved().to_string()));
-    assert!(!m.is_solved().await);
-
-    // The person takes the cube out, solves it, and the time is compared with the machine's.
-    m.lid(false).await;
-    s.mode(Mode::Blocked).await;
-    let time = FromScreen::ByHand { number: 1, ms: 24_310, ago_ms: 0 };
-    assert_eq!(s.ask(time.clone()).await, None);
-    let kept = s.yours(|y| y.solves == 1).await.newest.unwrap();
-    assert_eq!((kept.ms, kept.machine_ms), (24_310, Some(yours.0)));
-    assert_eq!(s.view(|_| true).await.race, None);
-    // A repeat is the same time, and one that was deleted may be tried again.
-    assert_eq!(s.ask(time).await, None);
-    assert_eq!(s.yours(|_| true).await.solves, 1);
-    assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: false }).await, None);
-    assert_eq!(s.yours(|y| y.solves == 0).await.newest, None);
-    assert_eq!(s.view(|v| v.race.is_some()).await.race, Some(Race::Yours { machine_ms: yours.0 }));
-    assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: true }).await, None);
-    s.view(|v| v.race.is_none()).await;
-    assert_eq!(s.yours(|y| y.solves == 1).await.newest, Some(kept));
-}
-
-#[tokio::test(start_paused = true)]
-async fn stop_ends_a_race_for_good() {
-    let m = Mocked::used("R U2 F'").await;
-    for round in ["Race: the scramble", "Race: the machine's turn"] {
-        let mut s = m.screen().await;
-        s.ask(FromScreen::Choose(Choice::Race)).await;
-        s.view(|v| v.detail == round && v.steps_done == 1).await;
-        s.send(FromScreen::Stop).await;
-        s.view(|v| v.race.is_none()).await;
-        let last = m.machine.snapshot().last_run.unwrap().id;
-        s.collect(10_000).await;
-        let now = m.machine.snapshot();
-        assert_eq!((now.last_run.unwrap().id, now.run.is_none()), (last, true));
-        assert_eq!(cube(&m).len(), 54);
-        // Makes it ready again.
-        m.lid(false).await;
-        m.lid(true).await;
-        m.until(|now| now.machine.blocked.is_none()).await;
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn stop_between_two_runs_of_a_race_ends_it_as_well() {
-    let m = Mocked::used("R U2 F'").await;
-    let mut s = m.screen().await;
-    let mut events = m.machine.subscribe().1;
-    s.ask(FromScreen::Choose(Choice::Race)).await;
-    let mut run = None;
-    while run.is_none() {
-        if let Event::RunEnded(ended) = events.recv().await.unwrap() {
-            run = Some(ended.id);
-        }
-    }
-    s.send(FromScreen::Stop).await;
-    s.collect(10_000).await;
-    let now = m.machine.snapshot();
-    assert!(now.run.is_none() && now.last_run.as_ref().unwrap().id <= run.unwrap() + 1, "{now:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn another_run_ends_a_race() {
-    let m = Mocked::used("R U2 F'").await;
-    let mut s = m.screen().await;
-    s.ask(FromScreen::Choose(Choice::Race)).await;
-    s.view(|v| matches!(v.race, Some(Race::Yours { .. }))).await;
-    m.solve(async {}).await;
-    assert_eq!(s.view(|v| v.mode == Mode::Done && v.race.is_none()).await.title, "Solved");
-    // Without a race the time stands alone.
-    s.ask(FromScreen::ByHand { number: 1, ms: 30_000, ago_ms: 0 }).await;
-    assert_eq!(s.yours(|y| y.solves == 1).await.newest.unwrap().machine_ms, None);
-    // And a second race works like the first.
-    s.ask(FromScreen::Choose(Choice::Race)).await;
-    s.view(|v| matches!(v.race, Some(Race::Yours { .. }))).await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_race_that_cannot_start_is_refused() {
-    let b = Bench::ready("R").await;
-    b.rig.open();
-    let mut s = b.screen().await;
-    assert!(s.ask(FromScreen::Choose(Choice::Race)).await.unwrap().message.starts_with("The lid"));
-    assert_eq!(s.view(|_| true).await.race, None);
-}
-
 #[tokio::test(start_paused = true)]
 async fn times_by_hand_come_again_and_impossible_ones_are_refused() {
     let b = Bench::ready("R").await;
@@ -181,24 +57,6 @@ async fn times_by_hand_come_again_and_impossible_ones_are_refused() {
 /// A time that something else has measured, a minute from now.
 fn from_mat(store: &SqliteStore, machine: &Machine, ms: u32) -> twist_api::Time {
     store.add_time(&NewTime::new(TimeSource::Mat, machine.now() + 60_000, ms)).unwrap()
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_mat_can_end_a_race_and_the_web_page_can_open_it_again() {
-    let m = Mocked::used("R U2 F'").await;
-    crate::hands::follow(m.machine.clone(), m.store.clone());
-    let mut s = m.screen().await;
-    s.ask(FromScreen::Choose(Choice::Race)).await;
-    let view = s.view(|v| matches!(v.race, Some(Race::Yours { .. }))).await;
-    let Some(Race::Yours { machine_ms }) = view.race else { unreachable!() };
-    s.collect(1000).await;
-    m.lid(false).await;
-    let time = from_mat(&m.store, &m.machine, 20_000);
-    assert_eq!(time.machine_ms, Some(machine_ms));
-    s.view(|v| v.race.is_none()).await;
-    assert_eq!(s.yours(|y| y.solves == 1).await.newest.unwrap().machine_ms, Some(machine_ms));
-    m.store.keep_time(time.id, false).unwrap();
-    s.view(|v| v.race == view.race).await;
 }
 
 #[tokio::test(start_paused = true)]

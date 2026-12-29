@@ -27,7 +27,7 @@ static struct {
     lv_obj_t *empty;
     lv_obj_t *solve, *who, *place, *time, *turns, *sign, *by, *watch, *later, *beat, *slow;
     CubeView cube;
-    lv_obj_t *adding, *code;
+    lv_obj_t *notice, *adding, *code;
     uint8_t shown[sizeof((ScreenLook *)0)->address];
 } famous;
 
@@ -92,6 +92,7 @@ static lv_obj_t *solve_make(lv_obj_t *parent, int32_t w) {
     words(first, 0, 0, 0, WIDE_24, "");
     /* Pushes the rest to the right. */
     lv_obj_set_flex_grow(box(first, 0, 0, 0, 1), 1);
+    icon(first, 0, 0, 16, ICON_SHOWS);
     dot(first);
     words(first, 0, 0, 0, TEXT_SMALL, "");
     lv_label_set_long_mode(words(lines, 0, 0, INNER(w), TEXT_SMALL, ""), LV_LABEL_LONG_MODE_DOTS);
@@ -102,21 +103,25 @@ static lv_obj_t *solve_make(lv_obj_t *parent, int32_t w) {
 static void solve_fill(lv_obj_t *obj, const ScreenRow *row, uint16_t index, const ScreenLook *look) {
     lv_obj_t *lines = lv_obj_get_child(obj, 0), *first = lv_obj_get_child(lines, 0);
     lv_obj_t *name = lv_obj_get_child(lines, 1), *tag = lv_obj_get_child(lines, 2);
-    bool adds = index == look->solves.count, tagged = row && row->tag[0];
-    bool chosen = adds ? look->adding : !look->adding && index == look->solves.chosen;
-    set_act(obj, adds ? SCREEN_ACT_ADD_SOLVE : SCREEN_ACT_FAMOUS_SOLVE);
+    /* The one after the last solve leads to something else. */
+    bool extra = index >= look->solves.count, adds = extra && look->way == 4, tagged = row && row->tag[0];
+    bool beside = look->adding || look->telling, chosen = extra ? beside : !beside && index == look->solves.chosen;
+    set_act(obj, adds ? SCREEN_ACT_ADD_SOLVE : extra ? SCREEN_ACT_NOTICE : SCREEN_ACT_FAMOUS_SOLVE);
     set_entry(obj, look->solves.revision, index);
-    set_shown(first, !adds);
+    set_shown(first, !extra);
     set_text(lv_obj_get_child(first, 0), row ? str(row->time) : "");
-    set_shown(lv_obj_get_child(first, 2), row && row->is_new);
-    lv_obj_t *year = lv_obj_get_child(first, 3);
+    set_shown(lv_obj_get_child(first, 2), row && row->plays);
+    set_color(lv_obj_get_child(first, 2), chosen ? BASE : ACCENT);
+    set_shown(lv_obj_get_child(first, 3), row && row->is_new);
+    lv_obj_t *year = lv_obj_get_child(first, 4);
     set_text(year, row ? str(row->note) : "");
     set_quiet(year, chosen);
     /* Beside a long time there is no room for it. The chosen solve shows it as well. */
     lv_obj_set_hidden(year, false);
     lv_obj_update_layout(first);
     lv_obj_set_hidden(year, lv_obj_get_x2(year) > lv_obj_get_width(first));
-    cut_after(name, adds ? "+ Add one" : row ? str(row->name) : "", lv_obj_get_width(lines), tagged ? 1 : 2);
+    cut_after(name, adds ? "+ Add one" : extra ? "Where the results are from" : row ? str(row->name) : "", lv_obj_get_width(lines),
+              extra ? 3 : tagged ? 1 : 2);
     set_text(tag, row ? str(row->tag) : "");
     set_shown(tag, tagged);
     set_color(tag, row && row->is_first ? (chosen ? ACCENT_DARK : ACCENT) : chosen ? BASE : MUTED);
@@ -156,7 +161,6 @@ lv_obj_t *famous_make(void) {
     shelf_make(&groups, root, 0, SHELF_Y, NARROW, SHELF_H);
     shelf_make(&narrow, root, NARROW + GAP, SHELF_Y, NARROW, SHELF_H);
     shelf_make(&wide, root, 0, SHELF_Y, WIDE, SHELF_H);
-    narrow.tail = label(narrow.area, 0, 0, NARROW, TEXT_SMALL, MUTED, "");
     wide.tail = label(wide.area, 0, 0, WIDE, TEXT_SMALL, MUTED, "");
 
     famous.solve = box(root, SOLVE_X, SHELF_Y, SOLVE_W, SHELF_H);
@@ -186,6 +190,8 @@ lv_obj_t *famous_make(void) {
     lv_obj_center(text);
     famous.empty = label(root, SOLVE_X, SHELF_Y, SOLVE_W, TEXT_21, MUTED,
                          "Nothing of your own yet. A solve with a smart cube comes here by itself.");
+
+    famous.notice = label(root, SOLVE_X, SHELF_Y, SOLVE_W, TEXT_21, INK, "");
 
     famous.adding = box(root, SOLVE_X, SHELF_Y, SOLVE_W, SHELF_H);
     lv_obj_t *how = column(famous.adding, 0, 0, SOLVE_W, 6);
@@ -222,7 +228,7 @@ void famous_fill(const ScreenLook *look, bool lit) {
     set_shown(narrow.area, grouped);
     set_shown(wide.area, !grouped);
     wide.extra = yours;
-    set_text(narrow.tail, str(look->notice));
+    narrow.extra = look->solves.count > 0;
     set_text(wide.tail, yours ? "" : str(look->notice));
     if (grouped) {
         shelf_fill(&groups, look->groups, look);
@@ -231,11 +237,14 @@ void famous_fill(const ScreenLook *look, bool lit) {
         shelf_fill(&wide, look->solves, look);
     }
 
-    set_shown(famous.solve, look->has_solve && !look->adding);
-    set_shown(famous.empty, !look->has_solve && !look->adding && yours && look->solves.is_known);
+    bool beside = look->adding || look->telling;
+    set_shown(famous.solve, look->has_solve && !beside);
+    set_shown(famous.empty, !look->has_solve && !beside && yours && look->solves.is_known);
     set_shown(famous.adding, look->adding);
+    set_shown(famous.notice, look->telling);
+    set_text(famous.notice, str(look->notice));
     if (look->adding) code_fill(look);
-    if (!look->has_solve || look->adding) return;
+    if (!look->has_solve || beside) return;
     fit_text(famous.who, str(look->solve_who), SOLVE_W, 34, ARRAY(WHO));
     cut_after(famous.place, str(look->solve_place), SOLVE_W, 2);
     lv_obj_update_layout(famous.place);

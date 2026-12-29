@@ -3,3 +3,6 @@ CONFIG_SCREEN_EMULATED=y
 # CONFIG_SPIRAM is not set
 CONFIG_CACHE_L2_CACHE_128KB=y
 CONFIG_CACHE_L2_CACHE_LINE_64B=y
+# A busy computer may leave the emulator without time for longer than the 300 ms that this one allows, even if
+# the program waits for an interrupt. The watchdog for tasks stays.
+# CONFIG_ESP_INT_WDT is not set

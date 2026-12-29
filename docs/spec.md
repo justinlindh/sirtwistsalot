@@ -1173,6 +1173,7 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 | | Famous solves | The library of section 8.6, by Records, Players, Competitions, Years and Yours. **Watch it**, **Beat it** and **Slow motion** for the chosen solve, and **Surprise me** |
 | | After a solve was shown | **Beat it**, **Again**, **Machine's way** and **All solves** |
 | | Beat it | The timer, with the person's time beside the one to beat |
+| | Race the machine | The levels with their times, one cube or two, and both times side by side (section 13.7) |
 | | Patterns | Each with its front, to pick |
 
 These have no place, and cover everything:
@@ -1187,7 +1188,8 @@ These have no place, and cover everything:
 - **A tap shows its page at once,** also if the Pi is slow. What isn't here yet stays blank until it comes.
 - **Home speaks of health** only if something is wrong: one line, and *See why* in the place of the button for Settings. There, one line says what is worst. Below it are the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, and version. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them.
 - **One strip along the bottom** holds every short message: a refusal, or what has connected (section 13.10). It goes by itself after 4 to 8 s, or with a tap, and covers nothing. None comes up during a run or a running clock. At its right are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
-- Running comes up by itself, whatever page is open. Afterwards comes Home, or the page that the cube is for: the timer, Practice, Solve part of it, or one of the two after a famous solve. Home also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- On Running the cube turns its sides. The Pi only sends how it stands, and `screen-core` finds the turn by comparing. If it's more than two turns at once, the cube jumps.
+- Running comes up by itself, whatever page is open. Afterwards comes Home, or the page that the cube is for: the timer, Practice, Solve part of it, one of the two after a famous solve, or the race. Home also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
 - An open lid or lever leaves the pages up that a cube comes out for. A fault brings up Home instead of them, and only the timer stays even then.
 - For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
 - Buttons are just under 12 mm on each side, or more.
@@ -1208,7 +1210,7 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
 - `Yours` holds the person's newest time, the averages and the session, `Splits` where the newest of them went, `Practice` what there is to practice and the cube that was left to a person, `Again` what was used last, `Famous` the chosen solve of the library, `Shown` what the last run has shown, `Contest` the race that is on, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
 - `Gadgets` says which mats and smart cubes there are, and why a cube has gone. The Pi sends it on a change and every 5 s. It says nothing about notices: the screen decides on those.
-- `Choose`, `SetSpeed`, `SetSession`, `NewSession`, `Keep`, `SetPractice`, `PickCase`, `ClearCases`, `LookBy`, `PickGroup`, `PickSolve` and `PickAny` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `Choose`, `SetSpeed`, `SetSession`, `NewSession`, `Keep`, `SetPractice`, `PickCase`, `ClearCases`, `LookBy`, `PickGroup`, `PickSolve`, `PickAny` and `SetRace` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
 - `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time, and it says how long ago the solve ended.
 - `SetSpeed` is refused while anything is going on.
 - The Pi drops what comes faster than a person can tap or scroll, without an answer. It never drops `Stop`.
@@ -1274,14 +1276,20 @@ It works like the timers of speedcubers:
 - **A smart cube** runs the clock by itself (section 14.7). With its first turn the large clock comes up, whatever page is open, and with its last one the time stands there. A touch puts the clock away, and the time is kept all the same. A cube that is put down half solved holds the screen for 15 minutes at most.
 - **A time that is only nearly known** shows as `~18.4`, here and in the lists.
 - **Bars** beside the time show where it went, grey for looking and orange for turning, if a smart cube has told.
-- After practice the page names the case. Only in a race does the machine's time stand beside the person's.
+- After practice the page names the case.
 - **Delete** in *Your times* takes one tap and asks nothing. The time keeps its place there with **Undo**, until the page closes or a new time comes.
 - The Pi keeps the times apart from the machine's runs (section 8.4).
 
-**Race the machine** on Play gives both the same scramble with one tap. The machine goes first: it scrambles the cube at random, solves it, and scrambles it the same way again. Then it is the person's turn, and the result is there as soon as they are done. If the person went first, the solved cube would have to go back into the machine, and somebody would have to tap again.
+**Race the machine** has a page of its own on Play. Section 4.11 says how a race goes.
 
-- These are three ordinary runs, under the same rules as any other. **Stop**, an open lid or a failure in any of them ends the race.
-- The race waits until there is a time for it, from the timer, a mat or a smart cube. Any other run ends it. If its time is deleted, it waits again.
+- **Each level has its time in view,** and is chosen with a tap, like one cube or two. The Pi remembers both, also over a restart. They count from the next race on.
+- **With one cube** the machine goes first. The page says what it aims at, and **Skip, my turn** ends its part.
+- **With two cubes** the page asks for the other one. Letting go of the large area starts both. The machine turns beside the clock, and its running page doesn't come up.
+- **While the clock runs,** the person's time is large, and the machine is a bar below it. It's the same with a mat, a smart cube or the web page as the clock. If the machine isn't in it, that stands there instead of the bar.
+- **Afterwards** the page says by how much, what Even is from now on, and who won the last ten. The next race can begin at once, even while the machine still finishes its cube. Until it has, **STOP** is there.
+- **A finger that rests too early** is told what is missing, such as "Tap Race first."
+- A race that was started on the web page brings this page up when it's the person's turn.
+- `Clock` tells the Pi the moment that the finger lifts, and the moment that it stops. The time itself comes with `ByHand` as always, so a lost `Clock` loses no time.
 
 ### 13.8 Practice, and again
 
@@ -1302,7 +1310,8 @@ It works like the timers of speedcubers:
 - **Surprise me** picks one with turns and plays it. While nothing can turn, or no solve has turns, it picks one to look at.
 - **Beat it** gives the person the same scramble. The timer, a mat or a smart cube measures it, and *Same again* brings the scramble back.
 - **Adding one** is done on a phone. *Add one* shows the way there as a QR code.
-- The notice of the World Cube Association is the last row of every list with its results.
+- **A play sign** marks the solves that have turns.
+- The notice of the World Cube Association stands in full at the end of Records. The narrow lists end with *Where the results are from*, and a tap shows it beside them.
 
 ### 13.10 What connects
 

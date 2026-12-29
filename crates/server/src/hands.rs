@@ -109,13 +109,7 @@ impl Hands {
         self.given.is_some() && self.opened_at.is_none()
     }
 
-    /// The number of the time that the present race ended with.
-    pub fn race_ended_by(&self) -> Option<i64> {
-        self.given.as_ref()?.machine_ms?;
-        self.used_by
-    }
-
-    /// The same for a race whose scramble has been shown already.
+    /// Like `raced`, for a race whose scramble has been shown already.
     pub fn raced_on(&mut self, machine_ms: u32, scramble: Option<String>) {
         self.raced(machine_ms);
         match &mut self.given {

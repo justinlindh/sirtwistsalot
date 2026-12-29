@@ -2952,6 +2952,7 @@ dependencies = [
  "heapless",
  "rand 0.9.5",
  "serde_json",
+ "twist-cube",
  "twist-protocol",
  "twist-screen",
  "twist-types",

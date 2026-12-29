@@ -1,6 +1,6 @@
 set(ui "$ENV{SCREEN_SOURCE}/screen/ui")
 idf_component_register(
-    SRCS "${ui}/ui.c" "${ui}/pages.c" "${ui}/parts.c" "${ui}/frame.c" "${ui}/shelf.c" "${ui}/home.c" "${ui}/practice.c" "${ui}/timer.c" "${ui}/play.c" "${ui}/famous.c" "${ui}/idle.c" "${ui}/cube.c" "${CMAKE_CURRENT_BINARY_DIR}/assets.c"
+    SRCS "${ui}/ui.c" "${ui}/pages.c" "${ui}/parts.c" "${ui}/frame.c" "${ui}/shelf.c" "${ui}/home.c" "${ui}/practice.c" "${ui}/timer.c" "${ui}/play.c" "${ui}/famous.c" "${ui}/race.c" "${ui}/idle.c" "${ui}/cube.c" "${CMAKE_CURRENT_BINARY_DIR}/assets.c"
     INCLUDE_DIRS "${ui}"
     REQUIRES core lvgl)
 

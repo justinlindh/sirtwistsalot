@@ -33,6 +33,8 @@ pub enum ScreenPage {
     Shown,
     /// A person against a solve of the library.
     Beat,
+    /// A person against the machine.
+    Race,
     /// Comes up by itself after a while without a touch or a run.
     Idle,
 }
@@ -56,7 +58,7 @@ impl ScreenPage {
             P::Home | P::Settings | P::Part => ScreenPlace::Home,
             P::Practice | P::Pick => ScreenPlace::Practice,
             P::Timer | P::Times => ScreenPlace::Timer,
-            P::Play | P::Patterns | P::Famous | P::Shown | P::Beat => ScreenPlace::Play,
+            P::Play | P::Patterns | P::Famous | P::Shown | P::Beat | P::Race => ScreenPlace::Play,
             P::Startup | P::Silent | P::Mismatch | P::Running | P::Idle => ScreenPlace::Nowhere,
         }
     }
@@ -81,6 +83,7 @@ pub enum ScreenAct {
     OpenTimes,
     OpenPatterns,
     OpenFamous,
+    OpenRace,
     Solve,
     Scramble,
     /// An entry of the patterns.
@@ -93,6 +96,12 @@ pub enum ScreenAct {
     /// A finger has come down where it starts the timer once it lifts.
     Rest,
     Race,
+    /// How fast the machine goes in a race, by its place on the page.
+    Level,
+    /// One cube or two.
+    Cubes,
+    OtherCube,
+    Skip,
     /// An entry of the times.
     Delete,
     /// Takes back the last deletion.
@@ -120,6 +129,8 @@ pub enum ScreenAct {
     FamousSolve,
     /// Says how to add one.
     AddSolve,
+    /// Shows where the results are from, in place of the chosen solve.
+    Notice,
     Surprise,
     Watch,
     Slow,
@@ -139,6 +150,16 @@ pub enum ScreenWord {
     Refusal,
     Mat,
     SmartCube,
+}
+
+/// What the main button of a race does.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenRace {
+    Race,
+    Again,
+    NewScramble,
+    OtherCube,
 }
 
 #[repr(u8)]
@@ -283,6 +304,8 @@ pub struct RowLook {
     /// What sets a solve apart. `is_first` if that is a record of its own.
     pub tag: [u8; 17],
     pub is_first: bool,
+    /// The machine can show it turn for turn.
+    pub plays: bool,
 }
 
 impl RowLook {
@@ -298,6 +321,7 @@ impl RowLook {
         is_new: false,
         tag: [0; 17],
         is_first: false,
+        plays: false,
     };
 }
 
@@ -360,6 +384,8 @@ pub struct Look {
     /// Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
     pub cube: [u8; 54],
     pub has_cube: bool,
+    /// By how many degrees each side still has to turn clockwise, until the cube looks like that. In the same order.
+    pub behind: [i16; 6],
     pub steps_done: u8,
     pub steps: u8,
     pub has_time: bool,
@@ -393,8 +419,30 @@ pub struct Look {
     pub start_text: [u8; 97],
     pub timer: ScreenTimer,
     pub timer_digits: [u8; 18],
+    /// How far the machine is by now in a race, in thousandths, and what stands above that.
+    pub has_bar: bool,
+    pub bar: u16,
+    pub bar_words: [u8; 97],
+    /// The time of each level, and the chosen one by its place on the page.
+    pub levels: [[u8; 17]; 4],
+    pub level: u8,
+    pub two_cubes: bool,
+    pub race: ScreenRace,
+    pub race_words: [u8; 97],
+    pub race_hint: [u8; 49],
+    /// The next race can begin, even while the machine still finishes its cube.
+    pub can_race: bool,
+    /// The machine turns beside this page.
+    pub turns_beside: bool,
+    /// The last races, oldest first.
+    pub races: u8,
+    pub won: [bool; 10],
+    pub won_text: [u8; 33],
+    pub can_skip: bool,
     /// A smart cube runs the clock, or will with its first turn.
     pub stops_by_itself: bool,
+    /// Something else does, such as a mat.
+    pub runs_elsewhere: bool,
     pub cube_is_ready: bool,
     /// In a race, the machine's time.
     pub timer_machine: [u8; 17],
@@ -427,6 +475,8 @@ pub struct Look {
     pub can_surprise: bool,
     /// How to add a solve stands where the chosen one would.
     pub adding: bool,
+    /// The same for where the results are from.
+    pub telling: bool,
     /// The chosen solve, or the one that was just shown.
     pub has_solve: bool,
     pub solve_who: [u8; 41],
@@ -496,6 +546,7 @@ impl Look {
         under: [0; 65],
         cube: [0; 54],
         has_cube: false,
+        behind: [0; 6],
         steps_done: 0,
         steps: 0,
         has_time: false,
@@ -522,7 +573,23 @@ impl Look {
         start_text: [0; 97],
         timer: ScreenTimer::Ready,
         timer_digits: [0; 18],
+        has_bar: false,
+        bar: 0,
+        bar_words: [0; 97],
+        levels: [[0; 17]; 4],
+        level: 0,
+        two_cubes: false,
+        race: ScreenRace::Race,
+        race_words: [0; 97],
+        race_hint: [0; 49],
+        can_race: false,
+        turns_beside: false,
+        races: 0,
+        won: [false; 10],
+        won_text: [0; 33],
+        can_skip: false,
         stops_by_itself: false,
+        runs_elsewhere: false,
         cube_is_ready: false,
         timer_machine: [0; 17],
         rival: [0; 41],
@@ -543,6 +610,7 @@ impl Look {
         way: 0,
         can_surprise: false,
         adding: false,
+        telling: false,
         has_solve: false,
         solve_who: [0; 41],
         solve_place: [0; 65],
@@ -596,6 +664,7 @@ impl Look {
         self.has_time = time_ms.is_some();
         words::copy(&mut self.big_word, &view.word);
         words::copy(&mut self.under, &view.aside);
+        self.can_skip = view.can_skip;
         words::copy(&mut self.time, &words::time(time_ms));
         words::copy(&mut self.best, &words::time(view.best_ms));
         self.has_best = view.best_ms.is_some();

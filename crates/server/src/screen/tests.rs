@@ -21,8 +21,8 @@ use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, Snapshot, wall_clock};
 use twist_protocol::frame::{Decoder, checksum, encode};
 use twist_screen::{
-    Again, Choice, Clock, Controller, FromScreen, Gadgets, Health, List, Mode, PROTOCOL_VERSION, Pick, Race,
-    Refused, Row, Table, ToScreen, View, Yours,
+    Again, Choice, Clock, Contest, Controller, FromScreen, Gadgets, Health, List, Mode, PROTOCOL_VERSION,
+    Pick, Refused, Row, Table, ToScreen, View, Yours,
 };
 
 use super::About;
@@ -41,6 +41,7 @@ use crate::system::Vitals;
 mod extras;
 mod famous;
 mod practice;
+mod race;
 mod startup;
 
 async fn wait(ms: u64) {
@@ -197,6 +198,8 @@ impl Mocked {
     }
 
     async fn with(planner: Arc<dyn Planner>, text: &str) -> Mocked {
+        // Goes with the time of the test, which is quicker than the one on the wall.
+        let (noon, began) = (wall_clock()(), Instant::now());
         let (folder, store) = open_store();
         let mock = mock::start(1.0).unwrap();
         set_up_mock(&*store, &mock, Half::Mock, Half::Mock).unwrap();
@@ -206,7 +209,7 @@ impl Mocked {
             planner,
             reader: Arc::new(RealReader),
             store: store.clone(),
-            clock: wall_clock(),
+            clock: Arc::new(move || noon + began.elapsed().as_millis() as i64),
         });
         let m = Mocked { panel: mock.panel, common: Common::new(folder, store, machine.unwrap()) };
         m.lid(false).await;
@@ -385,6 +388,14 @@ impl Screen {
 
     async fn choose(&mut self, choice: Choice) -> Option<Refused> {
         self.ask(FromScreen::Choose(choice)).await
+    }
+
+    async fn contest(&mut self, fits: impl Fn(&Contest) -> bool) -> Contest {
+        self.find(|m| match m {
+            ToScreen::Contest(contest) if fits(&contest) => Some(contest),
+            _ => None,
+        })
+        .await
     }
 
     /// The next table of this list that fits, with all of its rows.

@@ -5,10 +5,11 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
-use twist_api::{Action, Event, PracticeSet, SolveStage};
+use twist_api::{Action, Event, PracticeSet, Race, SolveStage};
 use twist_machine::Machine;
 use twist_screen::{Again, AgainPage};
 
+use super::contest::{RaceChoice, api_level, level_name};
 use super::text::sentences;
 use crate::store::SqliteStore;
 
@@ -54,7 +55,12 @@ impl Used {
         }
     }
 
-    pub fn to_screen(&self, pattern: impl Fn(&str) -> Option<String>) -> Option<Again> {
+    pub fn to_screen(
+        &self,
+        pattern: impl Fn(&str) -> Option<String>,
+        races: &Race,
+        choice: RaceChoice,
+    ) -> Option<Again> {
         let (name, note, page) = match self {
             Used::Practice { set } => {
                 let title = format!("{} practice", twist_practice::title(*set, None));
@@ -63,7 +69,20 @@ impl Used {
             Used::Part { stage } => (up_to(*stage), "The rest is yours", AgainPage::Part),
             Used::Pattern { id } => (pattern(id)?, "Pattern", AgainPage::Home),
             Used::Timer => ("Timer".into(), "The next scramble", AgainPage::Timer),
-            Used::Race => ("Race the machine".into(), "The same scramble", AgainPage::Timer),
+            Used::Race => {
+                let level = api_level(choice.level);
+                let ms = races.levels.iter().find(|l| l.level == level)?.ms;
+                let (s, tenth) = (ms / 1000, ms % 1000 / 100);
+                let time = match s {
+                    ..60 => format!("{s}.{tenth}\u{a0}s"),
+                    _ => format!("{}:{:02}", s / 60, s % 60),
+                };
+                return Some(Again {
+                    name: sentences("Race the machine"),
+                    note: sentences(&format!("{}, {time}", level_name(level))),
+                    page: AgainPage::Race,
+                });
+            }
             Used::Play { who, slow, .. } => {
                 (who.clone(), if *slow { "Slow motion" } else { "Watch it" }, AgainPage::Shown)
             }

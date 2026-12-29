@@ -225,7 +225,7 @@ fn tag(solve: &SolveSummary) -> Option<Tag> {
         Some(under) => Some(Tag::FirstUnder(u8::try_from(under).unwrap_or(u8::MAX))),
         None if solve.average => Some(Tag::Average),
         None if solve.one_handed => Some(Tag::OneHanded),
-        None => solve.turns.is_none().then_some(Tag::NoTurns),
+        None => None,
     }
 }
 
@@ -241,6 +241,7 @@ fn row(solve: &SolveSummary, way: Way) -> Row {
         ms: Some(solve.ms),
         mark: if solve.is_new { Mark::New } else { Mark::Plain },
         tag: tag(solve),
+        plays: solve.turns.is_some(),
         ..Row::default()
     }
 }
@@ -470,10 +471,13 @@ mod tests {
         let now = read(library(), &page, None);
         let row = |n: usize| &now.solves.rows[n].1;
         assert_eq!(
-            (row(0).name.as_str(), row(0).note.as_str(), row(0).tag),
-            ("Finals 2020", "2020", Some(Tag::NoTurns))
+            (row(0).name.as_str(), row(0).note.as_str(), row(0).plays),
+            ("Finals 2020", "2020", false)
         );
-        assert_eq!((row(1).mark, row(1).tag, now.solves.chosen), (Mark::New, None, Some(1)));
+        assert_eq!(
+            (row(1).mark, row(1).tag, row(1).plays, now.solves.chosen),
+            (Mark::New, None, true, Some(1))
+        );
         let group = &now.groups.rows[0].1;
         assert_eq!((group.name.as_str(), group.note.as_str(), group.mark), ("Ada", "2 solves", Mark::New));
         assert_eq!(now.groups.rows[1].1.note, "1 solve");
