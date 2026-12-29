@@ -228,7 +228,8 @@ static void running_fill(const ScreenLook *look, bool lit) {
     lv_obj_update_layout(running.title);
     int32_t y = lv_obj_get_y2(running.title);
     lv_obj_set_y(running.stage, y);
-    lv_obj_set_y(running.time, y + 34);
+    lv_obj_update_layout(running.stage);
+    lv_obj_set_y(running.time, LV_MAX(y + 34, lv_obj_get_y2(running.stage) + 6));
     lv_obj_update_layout(running.time);
     set_text(running.under, str(look->under));
     /* Right above the bar, if the word is tall. */

@@ -624,6 +624,8 @@ for (const small of [18, 20, 22]) {
     await check('famous-add-one');
     desk.show({ mode: 'Turning', title: 'Turning', detail: 'Solve up to three pairs', steps: 19, steps_done: 7, time_ms: 2310, mock: true });
     await check('running');
+    desk.show({ title: 'Great Northern Biscuit Championship, 2024', detail: 'Archibald Wigglesworth-Spoon', aside: 'Turns by Slow-Mo Sven' });
+    await check('running-a-solve');
     assert.deepEqual(tight, []);
   });
 }
