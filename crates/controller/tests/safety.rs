@@ -369,7 +369,7 @@ fn s2_every_stop_turns_the_motors_off_at_once() {
 fn s2_a_stop_forgets_the_run_until_somebody_asks_again() {
     for (name, change, ..) in stops() {
         let mut b = Bench::mid_turn();
-        b.send(ToPico::LoadRun { run: 2, speed: FAST, steps: four_turns().into_iter().collect() }).unwrap();
+        b.load(FAST, four_turns(), &[]).unwrap();
         b.set(change);
         b.ms(20);
         // Everything is well again right away.
@@ -377,11 +377,11 @@ fn s2_a_stop_forgets_the_run_until_somebody_asks_again() {
         nothing_moves(&mut b, 3000);
         b.cycle_lid();
         nothing_moves(&mut b, 3000);
-        assert_eq!(b.send(ToPico::StartRun { run: 2 }), Err(Refusal::NotAsked), "{name}");
+        assert_eq!(b.send(ToPico::StartRun { run: 1, late_ms: 0 }), Err(Refusal::NotAsked), "{name}");
         b.tap();
         b.jog(Face::R, 0);
         b.send(ToPico::ConfirmSquare).unwrap();
-        assert_eq!(b.send(ToPico::StartRun { run: 2 }), Err(Refusal::NoSuchRun), "{name}");
+        assert_eq!(b.send(ToPico::StartRun { run: 1, late_ms: 0 }), Err(Refusal::NoSuchRun), "{name}");
     }
 }
 
@@ -452,13 +452,13 @@ fn s2_start_pressed_during_a_turn_stops_it_before_it_is_let_go() {
 fn s2_start_stops_a_run_that_is_still_reading() {
     let mut b = Bench::ready();
     b.send(ToPico::Go).unwrap();
-    b.send(ToPico::LoadRun { run: 1, speed: FAST, steps: four_turns().into_iter().collect() }).unwrap();
+    b.load(FAST, four_turns(), &[]).unwrap();
     b.send(ToPico::Activity(Activity::Reading)).unwrap();
     b.set(|i| i.start_pressed = true);
     b.ms(16);
     assert_eq!(b.safety(), Bench::stopped(StopReason::StartPressed, false));
     // The run that was on its way comes too late.
-    assert_eq!(b.send(ToPico::StartRun { run: 1 }), Err(Refusal::NotReady));
+    assert_eq!(b.send(ToPico::StartRun { run: 1, late_ms: 0 }), Err(Refusal::NotReady));
     b.set(|i| i.start_pressed = false);
     nothing_moves(&mut b, 1000);
 }
@@ -748,6 +748,113 @@ fn s8_motors_go_off_after_two_seconds_without_movement() {
     assert!((1_999_000..=2_001_000).contains(&(b.off_at - done)));
 }
 
+/// Waits until the first of four turns is done, with the next one due 10 s after the first.
+fn in_a_long_pause() -> Bench {
+    let mut b = Bench::asked();
+    b.start_at(FAST, four_turns(), &[0, 10_000, 20_000, 30_000]).unwrap();
+    b.until("the first turn", |b| b.count(|e| matches!(e, FromPico::StepDone { .. })) == 1);
+    b.ms(100);
+    b
+}
+
+#[test]
+fn s8_motors_go_off_in_a_long_pause_of_a_run() {
+    let mut b = in_a_long_pause();
+    let writes = b.writes;
+    assert!(!b.motors_on() && b.running());
+    assert_eq!(b.ring(), Ring::White);
+    b.until("the end", |b| !b.running());
+    assert_eq!(b.count(|e| matches!(e, FromPico::StepDone { .. })), 4);
+    b.ms(20);
+    assert_eq!(b.writes, writes + 1, "only the end of the run is worth a write");
+    assert!(b.is_square() && b.square_known());
+}
+
+#[test]
+fn s8_motors_hold_for_two_seconds_at_most_between_two_steps() {
+    for (pause, holds) in [(1_900, true), (2_200, false)] {
+        let mut b = Bench::asked();
+        b.start_at(FAST, four_turns(), &[0, pause, 2 * pause, 3 * pause]).unwrap();
+        b.ms(1000);
+        assert_eq!(b.motors_on(), holds, "{pause}");
+        b.until("the end", |b| !b.running());
+        assert!(b.is_square());
+    }
+}
+
+#[test]
+fn s1_motors_go_on_after_a_pause_only_if_all_is_well() {
+    let mut b = in_a_long_pause();
+    // Not low enough for a stop, but too low for the motors to go on.
+    b.set(|i| i.motor_mv = 21_000);
+    let movements = b.movements;
+    b.until("the next step", |b| !b.running());
+    assert_eq!(b.movements, movements);
+    assert_eq!(b.safety(), Bench::stopped(StopReason::PowerLost, true));
+}
+
+#[test]
+fn s2_a_stop_in_a_pause_ends_the_run_at_once() {
+    for (name, change, reason, needs_lid) in stops() {
+        let mut b = in_a_long_pause();
+        b.set(change);
+        assert_eq!(b.safety(), Bench::stopped(reason, needs_lid), "{name}");
+        b.ms(10);
+        assert_eq!(run_stopped(&b), Some((1, reason)), "{name}");
+        b.set(|i| *i = Inputs { loop_closed: true, motor_mv: 24_000, fault: false, start_pressed: false });
+        nothing_moves(&mut b, 30_000);
+        assert!(b.square_known(), "{name}: nothing was moving");
+    }
+    let mut b = in_a_long_pause();
+    b.set(|i| i.start_pressed = true);
+    b.ms(16);
+    assert_eq!(b.safety(), Bench::stopped(StopReason::StartPressed, false));
+    nothing_moves(&mut b, 30_000);
+}
+
+#[test]
+fn s2_a_run_that_waits_to_be_started_is_forgotten_with_a_stop() {
+    let mut b = Bench::ready();
+    b.send(ToPico::Go).unwrap();
+    b.load(FAST, four_turns(), &[]).unwrap();
+    b.ms(600_000);
+    b.cycle_lid();
+    assert_eq!(b.send(ToPico::StartRun { run: 1, late_ms: 0 }), Err(Refusal::NotAsked));
+    b.send(ToPico::Go).unwrap();
+    assert_eq!(b.send(ToPico::StartRun { run: 1, late_ms: 0 }), Err(Refusal::NoSuchRun));
+    nothing_moves(&mut b, 1000);
+
+    // Nobody has opened anything, but too long ago somebody asked.
+    b.load(FAST, four_turns(), &[]).unwrap();
+    b.ms(901_000);
+    assert_eq!(b.send(ToPico::StartRun { run: 1, late_ms: 0 }), Err(Refusal::NotAsked));
+}
+
+#[test]
+fn s6_only_a_stop_during_a_turn_is_a_slip_and_ending_a_run_early_is_none() {
+    let mut b = Bench::mid_turn();
+    b.send(ToPico::EndRun { run: 1 }).unwrap();
+    assert!(b.motors_on(), "the turn under way goes on");
+    b.until("the end", |b| !b.running());
+    assert_eq!(b.count(|e| matches!(e, FromPico::StepDone { .. })), 1);
+    assert_eq!(b.count(|e| matches!(e, FromPico::RunFinished { .. })), 1);
+    assert!(b.is_square() && b.square_known() && !b.motors_on());
+    // It wasn't a stop, so what was asked for can go on.
+    b.run(FAST, four_turns());
+
+    let mut b = in_a_long_pause();
+    b.send(ToPico::EndRun { run: 1 }).unwrap();
+    assert!(!b.running() && b.square_known());
+    nothing_moves(&mut b, 30_000);
+    assert_eq!(b.send(ToPico::EndRun { run: 1 }), Err(Refusal::NoSuchRun));
+
+    let mut b = Bench::asked();
+    b.start(FAST, four_turns()).unwrap();
+    b.send(ToPico::EndRun { run: 1 }).unwrap();
+    b.until("the end", |b| !b.running());
+    assert_eq!(b.count(|e| matches!(e, FromPico::StepDone { .. })), 0);
+}
+
 #[test]
 fn s9_speed_is_held_to_the_limit_of_the_tips() {
     let wild = Speed { speed: 1e9, accel: 1e12, settle_ms: 0, overshoot_deg: 0.0, return_deg: 0.0 };
@@ -793,6 +900,16 @@ fn s10_a_silent_pi_stops_the_run_after_the_turn_in_progress() {
     assert_eq!(b.start(slow, four_turns()), Err(Refusal::NotReady));
     b.tap();
     b.run(FAST, four_turns());
+}
+
+#[test]
+fn s10_a_silent_pi_ends_a_pause_at_once() {
+    let mut b = in_a_long_pause();
+    b.heartbeat = false;
+    b.ms(700);
+    b.heartbeat = true;
+    assert_eq!(b.safety(), Bench::stopped(StopReason::LinkLost, false));
+    nothing_moves(&mut b, 30_000);
 }
 
 #[test]

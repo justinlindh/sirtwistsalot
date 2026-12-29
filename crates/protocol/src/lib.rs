@@ -8,10 +8,13 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 pub mod frame;
 
 /// Raised on any change to these messages. A mismatch refuses everything but flashing.
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// Longest run the Pico accepts.
 pub const MAX_STEPS: usize = 64;
+
+/// No step begins later than this after its run began.
+pub const LATEST_START_MS: u32 = 15 * 60 * 1000;
 
 /// Speed of a run. The Pico holds these to its own limits for the fitted tips.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -51,11 +54,23 @@ pub enum ToPico {
         run: u32,
         speed: Speed,
         steps: Vec<Step, MAX_STEPS>,
+        /// When each step begins, from the moment the first one can. A step that isn't done by then holds up the
+        /// next one. Empty if each follows the one before at once.
+        starts_ms: Vec<u32, MAX_STEPS>,
     },
     /// Somebody chose something to do on the touchscreen or the web page. Counts like a press of Start.
     Go,
     /// Refused unless somebody pressed Start or chose something since the last stop.
+    ///
+    /// `late_ms` is how long ago it should have begun, such as when a person's clock started. The times of its
+    /// steps count from then, so pauses get shorter until it has caught up.
     StartRun {
+        run: u32,
+        late_ms: u16,
+    },
+    /// Leaves out the steps of the present run that haven't begun. It ends like any finished run as soon as the
+    /// motors stand still, so this isn't a stop.
+    EndRun {
         run: u32,
     },
     Stop,
@@ -120,6 +135,8 @@ pub enum Refusal {
     BadStep,
     BadConfig,
     ProtocolMismatch,
+    /// Times for some steps but not for others, out of order, or later than [`LATEST_START_MS`].
+    BadStarts,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

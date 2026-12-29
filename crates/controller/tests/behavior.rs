@@ -3,7 +3,7 @@
 mod bench;
 
 use bench::*;
-use twist_protocol::{Config, FromPico, Refusal, ResetReason, Speed, ToPico};
+use twist_protocol::{Config, FromPico, LATEST_START_MS, Refusal, ResetReason, Speed, ToPico};
 use twist_types::{Activity, Amount, Face, Press, Ring, SafetyState, StopReason, Tips};
 
 fn presses(b: &Bench) -> Vec<Press> {
@@ -254,7 +254,7 @@ fn only_one_job_at_a_time() {
     assert_eq!(b.start(FAST, four_turns()), Err(Refusal::Busy));
     b.until("the end", |b| !b.running());
     // The second run was loaded meanwhile.
-    b.send(ToPico::StartRun { run: 1 }).unwrap();
+    b.send(ToPico::StartRun { run: 1, late_ms: 0 }).unwrap();
 }
 
 #[test]
@@ -386,4 +386,37 @@ fn overshoot_and_return_are_held_to_twenty_degrees() {
         assert!((highest - 1600 - units(high)).abs() <= 4, "{overshoot_deg}: up to {highest}");
         assert!((back - 1600 - units(low)).abs() <= 4, "{return_deg}: back to {back}");
     }
+}
+
+#[test]
+fn times_of_steps_must_make_sense() {
+    let mut b = Bench::asked();
+    for bad in [&[0][..], &[0, 1, 2], &[0, 1, 2, 3, 4], &[0, 2, 1, 3], &[0, 1, 2, LATEST_START_MS + 1]] {
+        assert_eq!(b.load(FAST, four_turns(), bad), Err(Refusal::BadStarts), "{bad:?}");
+    }
+    b.load(FAST, four_turns(), &[0, 0, 5, LATEST_START_MS]).unwrap();
+}
+
+#[test]
+fn a_run_that_is_late_catches_up_in_its_pauses() {
+    let ends = |late_ms, starts: &[u32]| {
+        let mut b = Bench::asked();
+        // Nothing can be later than the clock has been running.
+        b.ms(70_000);
+        b.load(FAST, four_turns(), starts).unwrap();
+        let asked = b.now;
+        b.send(ToPico::StartRun { run: 1, late_ms }).unwrap();
+        b.until("the end", |b| !b.running());
+        assert!(b.is_square() && b.square_known());
+        (b.now - asked) / 1000
+    };
+    let slow = [0, 1000, 2000, 6000];
+    let usual = ends(0, &slow);
+    for late in [150, 700, 1500] {
+        let end = ends(late, &slow);
+        assert!((usual - end).abs_diff(u64::from(late)) <= 3, "{late}: {usual}, then {end}");
+    }
+    // Without any pause there is nothing to catch up with, and the turns stay as they are.
+    assert_eq!(ends(u16::MAX, &[]), ends(0, &[]));
+    assert!(ends(u16::MAX, &slow).abs_diff(ends(0, &[])) <= 1);
 }
