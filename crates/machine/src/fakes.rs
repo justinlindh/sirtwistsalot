@@ -20,6 +20,7 @@ use twist_vision::{Calibration, Glow, Picture, ReadingFrames, Shots, Sticker, Un
 use crate::brains::{Angles, Planner, Reader, Seen, Watch};
 use crate::calibration::{CalibrationData, PROVEN, STEPS, Slack};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
+use crate::memory::KnownCube;
 use crate::orientation::Orientation;
 use crate::settings::{Pace, estimate};
 use crate::store::{Result as Stored, Saved, Store};
@@ -696,6 +697,17 @@ impl Reader for FakeReader {
         Angles { tips: angles_at(bytes, TIPS), faces: angles_at(bytes, FACES) }
     }
 
+    fn recognize(
+        &self,
+        frames: &ReadingFrames,
+        calibration: &Calibration,
+        way: &Orientation,
+        cube: &Cube,
+        min_confidence: f32,
+    ) -> Option<bool> {
+        self.read(frames, calibration, way, min_confidence).cube.ok().map(|seen| seen == *cube)
+    }
+
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {
         self.angles(frames, calibration).tips
     }
@@ -828,6 +840,7 @@ pub struct Memory {
     pub runs: Vec<RunDetail>,
     pub readings: Vec<(Option<i64>, Reading)>,
     pub pictures: Vec<(i64, i64)>,
+    pub cube: Option<KnownCube>,
 }
 
 impl MemoryStore {
@@ -875,6 +888,7 @@ impl Store for MemoryStore {
             settings: m.settings.last().cloned(),
             calibration: m.calibration.clone(),
             last_run: m.runs.last().map(|r| r.summary.clone()),
+            cube: m.cube.clone(),
             next_run: m.begun.iter().max().map_or(1, |n| n + 1),
             next_reading: m.readings.iter().map(|(_, r)| r.id).max().map_or(1, |n| n + 1),
         })
@@ -891,6 +905,11 @@ impl Store for MemoryStore {
 
     fn save_calibration(&self, calibration: &CalibrationData, _: i64) -> Stored<()> {
         self.memory().calibration = Some(calibration.clone());
+        Ok(())
+    }
+
+    fn save_cube(&self, cube: Option<&KnownCube>) -> Stored<()> {
+        self.memory().cube = cube.cloned();
         Ok(())
     }
 

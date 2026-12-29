@@ -1,14 +1,16 @@
-//! The self-test after a power-up, on the whole mock machine: the real controller, and pictures alone.
+//! What happens by itself after a power-up, on the whole mock machine: the real controller, and pictures alone.
 
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use tokio::sync::broadcast::Receiver;
 use tokio::time::{Instant, sleep};
-use twist_api::{Action, CameraId, MachineStatus, MockAction, MockFault, Outcome, Ring, SafetyState};
-use twist_cube::{Cube, Face};
+use twist_api::{Action, CameraId, Event, MachineStatus, MockAction, MockFault, Outcome, Ring, SafetyState};
+use twist_cube::{Amount, Cube, Face, Turn};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::fakes::MemoryStore;
+use twist_machine::orientation::Orientation;
 use twist_machine::{Machine, Parts};
 use twist_sim::cameras::{self, MockCameras};
 use twist_sim::machine::MockMachine;
@@ -381,4 +383,140 @@ async fn an_interrupted_run_is_not_followed_by_a_self_test() {
         assert!(!b.motors_on());
     }
     assert!(!b.pico.status().unwrap().square_known);
+}
+
+// The cube that is still inside when the power comes on.
+
+impl Bench {
+    /// Loads this cube some other way than usual and lets a run scramble it.
+    async fn used(tips: Tips, cube: Cube) -> Self {
+        let b = Bench::switched_on(tips, |w| {
+            close(w, false);
+            w.cube = Some(cube);
+            (w.up, w.front) = (Face::L, Face::D);
+        })
+        .await;
+        ms(2500).await;
+        close(&mut b.world.lock(), true);
+        ms(1000).await;
+        assert_eq!(b.told(), (None, None));
+        assert_eq!(b.run(Action::Scramble { cube: None }).await, Outcome::Done);
+        b
+    }
+
+    async fn run(&self, action: Action) -> Outcome {
+        let mut events = self.machine.subscribe().1;
+        self.machine.act(action).await.unwrap();
+        Bench::ended(&mut events).await
+    }
+
+    async fn ended(events: &mut Receiver<Event>) -> Outcome {
+        loop {
+            if let Event::RunEnded(run) = events.recv().await.unwrap() {
+                return run.outcome;
+            }
+        }
+    }
+
+    /// The button of the mock panel, with something done to the machine in between.
+    async fn off_and_on(&self, meanwhile: impl FnOnce(&mut World)) {
+        let hands = MockMachine::start(self.world.clone(), self.pico.clone());
+        hands.act(MockAction::Power { on: false }).unwrap();
+        ms(1000).await;
+        meanwhile(&mut self.world.lock());
+        hands.act(MockAction::Drain).unwrap();
+        hands.act(MockAction::Power { on: true }).unwrap();
+        while !self.status().link_up || self.pico.status().is_none() {
+            ms(1).await;
+        }
+    }
+
+    fn is_solved(&self) -> bool {
+        self.world.lock().cube.unwrap().is_solved()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn switched_off_and_on_with_a_cube_inside_it_solves() {
+    for tips in [Tips::Claw, Tips::Corner] {
+        // At once, in the middle of the self-test, and when everything is done.
+        for wait in [60, 1500, 5000] {
+            let b = Bench::used(tips, Cube::solved()).await;
+            assert!(!b.is_solved());
+            b.off_and_on(|_| {}).await;
+            ms(wait).await;
+            if wait == 5000 {
+                assert_eq!(b.told(), (None, None));
+            }
+            assert_eq!(b.run(Action::Solve).await, Outcome::Done, "{tips:?} after {wait} ms");
+            assert!(b.is_solved());
+            b.machine.flush().await;
+            // Neither the self-test nor the power has left anything to put right.
+            let memory = b.store.memory();
+            let log = &memory.runs.last().unwrap().log;
+            assert!(log.iter().all(|l| l.level == "info"), "{log:?}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_solves_too_while_the_machine_still_looks() {
+    let b = Bench::used(Tips::Claw, Cube::solved()).await;
+    b.off_and_on(|_| {}).await;
+    let mut events = b.machine.subscribe().1;
+    // The Pico only counts a press that begins with everything in place.
+    ms(120).await;
+    b.world.lock().start_pressed = true;
+    ms(80).await;
+    b.world.lock().start_pressed = false;
+    assert_eq!(Bench::ended(&mut events).await, Outcome::Done);
+    assert!(b.is_solved());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_that_restarts_alone_goes_on_with_the_cube() {
+    for tips in [Tips::Claw, Tips::Corner] {
+        let mut b = Bench::used(tips, Cube::solved()).await;
+        b.machine.flush().await;
+        b.machine = Bench::program(&b.world, &b.pico, &b.store);
+        ms(1000).await;
+        assert_eq!(b.told(), (None, None));
+        assert_eq!(b.run(Action::Solve).await, Outcome::Done);
+        assert!(b.is_solved());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cube_swapped_while_the_power_was_off_has_to_be_shown() {
+    let swaps: [(&str, fn(&mut World)); 3] = [
+        ("a solved one", |w| w.cube = Some(Cube::solved())),
+        ("the same one, lying another way", |w| {
+            let way = |w: &World| Orientation::new(w.up, w.front).unwrap();
+            let usual = way(w).unload(&w.cube.unwrap());
+            (w.up, w.front) = (Face::U, Face::R);
+            w.cube = Some(way(w).load(&usual));
+        }),
+        ("the same one, with one face turned", |w| {
+            w.cube = Some(w.cube.unwrap().turned([Turn::new(Face::F, Amount::Cw)]));
+        }),
+    ];
+    for tips in [Tips::Claw, Tips::Corner] {
+        for (what, swap) in swaps {
+            let b = Bench::used(tips, Cube::solved()).await;
+            b.off_and_on(swap).await;
+            ms(100).await;
+            // While it still looks, the refusal comes later.
+            if let Err(p) = b.machine.act(Action::Solve).await {
+                assert_eq!(p.code, "loading_not_seen");
+            }
+            let before = b.world.lock().cube;
+            ms(5000).await;
+            assert_eq!(b.told(), (Some(NOT_SEEN.into()), None), "{tips:?}, {what}");
+            assert_eq!(b.world.lock().cube, before);
+        }
+        let b = Bench::used(tips, Cube::solved()).await;
+        b.off_and_on(|w| w.cube = None).await;
+        ms(5000).await;
+        assert_eq!(b.told(), (Some(NO_CUBE.into()), None));
+    }
 }

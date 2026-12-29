@@ -56,6 +56,16 @@ pub trait Reader: Send + Sync {
     ) -> Reading;
     fn watch(&self) -> Box<dyn Watch>;
     fn angles(&self, frames: &ReadingFrames, calibration: &Calibration) -> Angles;
+    /// Whether this is that cube, relative to the machine and lying this way. The centers are hidden, so every
+    /// other sticker has to agree. `None` if the pictures aren't clear.
+    fn recognize(
+        &self,
+        frames: &ReadingFrames,
+        calibration: &Calibration,
+        way: &Orientation,
+        cube: &Cube,
+        min_confidence: f32,
+    ) -> Option<bool>;
     /// The tips alone, which is quicker.
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6];
     /// How much light there is for the top and the lower camera.
@@ -142,6 +152,18 @@ impl Reader for RealReader {
             tips: twist_vision::tip_errors(frames, calibration),
             faces: twist_vision::face_errors(frames, calibration),
         }
+    }
+
+    fn recognize(
+        &self,
+        frames: &ReadingFrames,
+        calibration: &Calibration,
+        way: &Orientation,
+        cube: &Cube,
+        min_confidence: f32,
+    ) -> Option<bool> {
+        let twist_api::Orientation { up, front } = way.to_api();
+        twist_vision::recognize(frames, calibration, up, front, cube, min_confidence)
     }
 
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {

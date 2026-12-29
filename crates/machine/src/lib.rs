@@ -10,6 +10,7 @@ mod guide;
 mod handle;
 pub mod hardware;
 mod heal;
+pub mod memory;
 pub mod orientation;
 mod owner;
 pub mod problem;

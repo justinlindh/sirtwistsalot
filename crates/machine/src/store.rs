@@ -4,6 +4,7 @@ use twist_api::{Reading, RunDetail, RunSummary, Settings};
 use twist_vision::ReadingFrames;
 
 use crate::calibration::CalibrationData;
+use crate::memory::KnownCube;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -16,6 +17,8 @@ pub struct Saved {
     pub settings: Option<Settings>,
     pub calibration: Option<CalibrationData>,
     pub last_run: Option<RunSummary>,
+    /// The cube that was inside when the machine was last closed.
+    pub cube: Option<KnownCube>,
     /// Numbers that haven't been used yet.
     pub next_run: i64,
     pub next_reading: i64,
@@ -27,6 +30,7 @@ pub trait Store: Send + Sync {
     fn save_settings(&self, settings: &Settings, at: i64, changed: &[String]) -> Result<()>;
     fn settings_version(&self, version: i64) -> Result<Option<Settings>>;
     fn save_calibration(&self, calibration: &CalibrationData, at: i64) -> Result<()>;
+    fn save_cube(&self, cube: Option<&KnownCube>) -> Result<()>;
     /// Notes that a run has begun, so that a power cut leaves a trace.
     fn begin_run(&self, run: &RunDetail) -> Result<()>;
     fn finish_run(&self, run: &RunDetail) -> Result<()>;

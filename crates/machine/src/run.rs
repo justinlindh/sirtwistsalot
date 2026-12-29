@@ -714,6 +714,7 @@ impl Owner {
         self.shared.publish(Event::Reading(reading.clone()));
         if let Ok(cube) = seen.cube {
             self.self_test.sees_well();
+            self.remember(cube);
             self.set_cube(Some(cube));
         }
         let stored = reading.clone();

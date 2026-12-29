@@ -27,6 +27,7 @@ use crate::calibration::CalibrationData;
 use crate::guide::GO;
 use crate::handle::{Clock, Command, Machine, Parts, Reply, Shared, Snapshot, lock};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
+use crate::memory::{Expected, Memory};
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
 use crate::selftest::{Light, SelfTest};
@@ -148,6 +149,8 @@ struct Photo {
     watch: Box<dyn Watch>,
     seen: Result<Seen, CameraError>,
     light: Option<Light>,
+    /// The remembered cube, if that was looked for, and whether this is it.
+    compared: Option<(Expected, Option<bool>)>,
 }
 
 /// Steps that the Pico is performing.
@@ -208,7 +211,8 @@ pub(crate) struct Owner {
     pressed: Option<(Prepared, bool)>,
 
     /// What the photos of the present loading show.
-    loaded: Seen,
+    pub loaded: Seen,
+    pub memory: Memory,
     /// Away while a photo is being looked at.
     watch: Option<Box<dyn Watch>>,
     opening: u64,
@@ -350,6 +354,7 @@ impl Machine {
             closed: false,
             pressed: None,
             loaded: Seen::Unclear,
+            memory: Memory::new(saved.cube),
             watch,
             opening: 0,
             photo_running: false,
@@ -967,7 +972,9 @@ impl Owner {
 
     /// The lid is closed, but the last photo isn't ready yet.
     fn is_looking(&self) -> bool {
-        self.photo_running && self.status.is_some_and(|s| s.inputs.loop_closed)
+        let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
+        let waiting = !self.looked_again && self.memory.may_be_recognized() && self.expected().is_some();
+        closed && self.calibration.can_see() && (self.photo_running || waiting)
     }
 
     /// Other tips were chosen in the settings, and the machine hasn't been opened and closed since.
@@ -1001,7 +1008,7 @@ impl Owner {
 
     /// Tells everybody which way round the cube is. What was known about a cube that lay otherwise
     /// no longer means anything.
-    fn show_way(&mut self, way: Option<Orientation>) {
+    pub fn show_way(&mut self, way: Option<Orientation>) {
         if self.shown != way {
             self.shown = way;
             self.reading = None;
@@ -1123,9 +1130,10 @@ impl Owner {
             self.self_test.note_start(false);
             self.suspects = None;
             self.pressed = None;
-            // Nobody knows if the lid was opened in the meantime.
+            // Nobody knows if the lid was opened in the meantime. Only a cube that is remembered can still be
+            // recognized.
             self.start_watching();
-            self.looked_again = true;
+            self.looked_again = self.memory.is_empty();
             self.loading_until = None;
             if self.watch_stops {
                 self.stop_job(Halt::Stopped(problem::stopped(StopReason::LinkLost)));
@@ -1231,12 +1239,14 @@ impl Owner {
             self.start_watching();
             self.jammed = false;
             self.self_test.forget_motors();
+            self.forget_soon();
             self.reading_fresh = false;
             self.corrected = None;
             self.loading_until = Some(Instant::now() + LOADING_LIGHTS);
             self.next_photo = Instant::now();
             self.set_lights();
         } else if closed && !was_closed {
+            self.erase_if_due(true);
             self.loading_until = None;
             if self.must_swap() {
                 self.calibration.fitted = Some(self.tips());
@@ -1339,6 +1349,7 @@ impl Owner {
         if self.lit_for_run && left.is_some_and(|left| left < LIGHTS_FOR_RUN / 2) {
             self.set_lights();
         }
+        self.erase_if_due(false);
         if self.self_test.dark_is_late() {
             self.set_lights();
         }
@@ -1393,6 +1404,8 @@ impl Owner {
 
         let (cameras, reader, done) = (self.cameras.clone(), self.reader.clone(), self.photo_done.clone());
         let (calibration, opening) = (self.vision(), self.opening);
+        let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
+        let (expected, confidence) = (self.expected().filter(|_| closed), self.tuning().min_confidence);
         self.helpers.spawn(async move {
             let dark = match compare {
                 true => cameras.read().await.ok().map(|frames| (reader.glow(&frames), Instant::now())),
@@ -1410,15 +1423,24 @@ impl Owner {
                     let look = move || {
                         watch.add(&frames, &calibration);
                         let light = Some(Light { dark, lit: reader.glow(&frames) });
+                        let compared = expected.map(|e| {
+                            (e, reader.recognize(&frames, &calibration, &e.way, &e.cube, confidence))
+                        });
                         let seen = Ok(watch.result());
-                        Photo { opening, watch, seen, light }
+                        Photo { opening, watch, seen, light, compared }
                     };
                     tokio::task::spawn_blocking(look).await.ok()
                 }
-                Err(e) => Some(Photo { opening, watch, seen: Err(e), light: None }),
+                Err(e) => Some(Photo { opening, watch, seen: Err(e), light: None, compared: None }),
             };
             // A crash while looking says nothing about the cube.
-            let nothing = || Photo { opening, watch: reader.watch(), seen: Ok(Seen::Unclear), light: None };
+            let nothing = || Photo {
+                opening,
+                watch: reader.watch(),
+                seen: Ok(Seen::Unclear),
+                light: None,
+                compared: None,
+            };
             let _ = done.send(photo.unwrap_or_else(nothing));
         });
         true
@@ -1450,7 +1472,11 @@ impl Owner {
                 match seen {
                     Seen::Empty => self.show_way(None),
                     Seen::Cube(_) | Seen::SameCaps => self.show_way(Some(self.way())),
-                    Seen::Unclear => {}
+                    Seen::Unclear => {
+                        if let Some((expected, same)) = photo.compared {
+                            self.looked_again = !self.compared(expected, same);
+                        }
+                    }
                 }
             }
             Err(e) => tracing::warn!("no loading photo: {e}"),

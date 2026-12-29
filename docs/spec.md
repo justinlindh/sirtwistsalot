@@ -217,6 +217,17 @@ When the machine starts, it checks by itself what it can. Nobody has to do anyth
 - **It never keeps the machine from running.** What it says about a motor is a notice. A run that comes out as planned, an opened lid or a guided step takes it back. Dead lights and a blank camera are named instead of a cube that can't be seen, and until a photo shows that they work again.
 - **What fixes itself is only logged,** such as a tip that has crept on its shaft. The next run corrects it.
 
+### 4.6 A cube that is still inside
+
+Whoever switches the machine on with a cube inside and the lid closed can start at once. Nobody has to open anything to show the cube again.
+
+- **What is remembered:** the last cube that was read while it was known how it lay, and that way. It's one small record, stored like the calibration, and written only when it changes.
+- **What counts is a look.** When the power comes on or the program starts, with the lid closed all the time, the first picture has to show the very same cube, lying the same way. All 42 stickers in view must have the right color, each by itself and all of them together. Any other cube, or the same one lying another way, has at least 2 that differ. An unclear picture gets a second look.
+- **If it doesn't fit,** the user is asked to open the machine, as after any loading that wasn't seen.
+- **Whoever asks meanwhile** doesn't have to ask again. The run starts as soon as the cube is known, or is refused then. This also covers the first 5 s of a program whose cameras are still starting.
+- **When it's forgotten:** as soon as the loop opens. The stored record goes when the loop closes again, or after 2 s, since the loop may also seem to open while the power goes. A jam deletes it as well, so that switching off and on is no way around looking inside.
+- **What it can't see** is a cube whose edges and corners all lie where they did, around a core that is turned. That takes slice turns by hand while the machine is off. A run then ends with the centers in the wrong places. Opening the lid once shows the cube anew.
+
 ## 5. Safety
 
 ### 5.1 Rules the Pico enforces
@@ -655,7 +666,7 @@ Letters mean two things here. A **color** is named by its usual face, so white i
 
 If the state is impossible or a confidence is below `vision.min_confidence`, take new pictures once. If that fails too, don't move. Show the doubtful stickers and let the user correct them.
 
-The tips cover the centers during a run, so a reading can't tell which way round the cube is. A wrong orientation could still look possible. Only the loading photos show it, so no run starts without them.
+The tips cover the centers during a run, so a reading can't tell which way round the cube is. A wrong orientation could still look possible. Only the loading photos show it, so no run starts without them, unless the cube is the one that was inside before (section 4.6).
 
 Tips are checked with the same pictures: the way brightness changes around each tip's edge gives how far it is from square. Tips have play, so the faces are measured on their own, from the dark borders or gaps between the pieces. A reading allows for faces up to 5° and tips up to 10° off square.
 

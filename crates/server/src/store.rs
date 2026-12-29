@@ -13,6 +13,7 @@ use twist_api::{
     Statistics,
 };
 use twist_machine::calibration::CalibrationData;
+use twist_machine::memory::KnownCube;
 use twist_machine::store::{Result, Saved, Store, StoreError};
 use twist_vision::ReadingFrames;
 
@@ -341,6 +342,8 @@ impl Store for SqliteStore {
             };
             let settings = text("SELECT body FROM settings ORDER BY version DESC LIMIT 1")?;
             let calibration = text("SELECT body FROM calibration")?;
+            // Without it somebody opens the lid once, so damage is no reason to fail.
+            let cube = text("SELECT value FROM meta WHERE key = 'cube'")?;
             let last_run = db
                 .query_row(
                     &format!(
@@ -354,6 +357,7 @@ impl Store for SqliteStore {
                 settings: settings.map(|s| from_json(&s)).transpose()?,
                 calibration: calibration.map(|s| from_json(&s)).transpose()?,
                 last_run,
+                cube: cube.and_then(|c| serde_json::from_str(&c).ok()),
                 next_run: next("runs")?,
                 next_reading: next("readings")?,
             })
@@ -389,6 +393,16 @@ impl Store for SqliteStore {
             )
             .map(drop)
             .map_err(failed)
+    }
+
+    fn save_cube(&self, cube: Option<&KnownCube>) -> Result<()> {
+        let db = self.db();
+        match cube {
+            Some(cube) => db.execute("INSERT OR REPLACE INTO meta VALUES ('cube', ?1)", [to_json(cube)?]),
+            None => db.execute("DELETE FROM meta WHERE key = 'cube'", []),
+        }
+        .map(drop)
+        .map_err(failed)
     }
 
     fn begin_run(&self, run: &RunDetail) -> Result<()> {
@@ -483,6 +497,7 @@ impl Store for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use twist_api::Face;
 
     #[test]
     fn averages_leave_out_the_best_and_the_worst() {
@@ -497,6 +512,20 @@ mod tests {
         drop(SqliteStore::open(folder.path(), "mock motors and mock cameras").unwrap());
         let e = SqliteStore::open(folder.path(), "real motors and real cameras").err().unwrap();
         assert!(e.to_string().contains("--data"));
+    }
+
+    #[test]
+    fn the_cube_is_kept_and_forgotten() {
+        let folder = tempfile::tempdir().unwrap();
+        let cube = KnownCube { cube: "U".into(), up: Face::D, front: Face::R, same_caps: false };
+        let open = || SqliteStore::open(folder.path(), "test").unwrap();
+        assert_eq!(open().load().unwrap().cube, None);
+        open().save_cube(Some(&cube)).unwrap();
+        assert_eq!(open().load().unwrap().cube, Some(cube));
+        open().db().execute("UPDATE meta SET value = '{' WHERE key = 'cube'", []).unwrap();
+        assert_eq!(open().load().unwrap().cube, None);
+        open().save_cube(None).unwrap();
+        assert_eq!(open().load().unwrap().cube, None);
     }
 
     #[test]
