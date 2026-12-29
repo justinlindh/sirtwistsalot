@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio::time::Instant;
-use twist_api::{Problem, RunSummary, Stage};
+use twist_api::{Event, Problem, Puppet, RunSummary, Stage};
 use twist_cube::{Cube, Step, Turn};
 use twist_protocol::{LogLevel, ToPico};
 use twist_types::{Activity, Amount, Face, Tips};
@@ -171,6 +171,11 @@ impl Chase {
 
     pub fn inside(&self) -> Option<Cube> {
         self.inside
+    }
+
+    /// How many turns are left, without those that move already. `None` while the solver looks for the way.
+    pub fn left(&self) -> Option<u32> {
+        (!self.is_lost()).then_some(self.todo.len() as u32)
     }
 
     pub fn hand(&self) -> Cube {
@@ -521,6 +526,24 @@ impl Owner {
         if let Some((id, from, to)) = find {
             self.find_way(id, from, to, actions::options(&self.tuning(), &pace));
         }
+        self.show_puppet();
+    }
+
+    /// Lets everybody see how far the machine has got.
+    pub fn show_puppet(&mut self) {
+        let way = self.way();
+        let Some((left, inside)) = self.chase.as_ref().and_then(|c| Some((c.left(), c.inside()?))) else {
+            return;
+        };
+        let moving: u32 = self.motion.as_ref().map_or(0, |m| {
+            m.steps.iter().skip(m.done_us.len()).map(|step| step.turns().count() as u32).sum()
+        });
+        let now = Puppet { cube: way.unload(&inside).to_string(), behind: left.map(|left| left + moving) };
+        let Some(progress) = self.progress.as_mut().filter(|p| p.puppet.as_ref() != Some(&now)) else {
+            return;
+        };
+        progress.puppet = Some(now);
+        self.shared.publish(Event::Run(progress.clone()));
     }
 }
 

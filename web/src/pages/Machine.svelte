@@ -12,6 +12,7 @@
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
+  import PuppetView from '../lib/ui/PuppetView.svelte';
   import RacePanel from '../lib/ui/RacePanel.svelte';
   import SmartCube from '../lib/ui/SmartCube.svelte';
   import SpeedPicker from '../lib/ui/SpeedPicker.svelte';
@@ -33,9 +34,7 @@
   let dismissed = $state<number | null>(null);
 
   const run = $derived(machine.run);
-  /** The machine follows the cube in the hand, so there are no turns to look forward to. */
-  const puppet = $derived(run?.action.kind === 'puppet');
-  const hand = $derived(machine.smart_cubes.connected.some((c) => !c.in_machine));
+  const smart = $derived(machine.smart_cubes.connected[0]);
   const turnsBy = $derived(run?.action.kind === 'repeat' ? run.action.turns_by : null);
   const last = $derived(machine.last_run);
   const steps = $derived(run?.plan?.steps ?? []);
@@ -88,6 +87,10 @@
   </div>
 {/snippet}
 
+{#if run?.action.kind === 'puppet'}
+  <h1 class="sr">Machine</h1>
+  <PuppetView {run} hand={machine.smart_cubes.connected.find((c) => !c.in_machine)} />
+{:else}
 <div class="machine">
   <h1 class="sr">Machine</h1>
 
@@ -95,10 +98,8 @@
     <div class={['first', { open: panel !== null && !run }]}>
       {#if run}
         <div class="now">
-          <p class="big">{#if puppet && run.stage === 'turn'}Puppet{:else if run.countdown}<span class="number">{run.countdown}</span>{:else}{STAGES[run.stage]}{/if}{#if run.stage === 'turn' && !puppet}{' '}<span class="number">{run.steps_done} of {steps.length}</span>{/if}</p>
-          {#if puppet && run.stage === 'turn'}
-            <p>Turn the cube in your hand. This ends by itself after half a minute without a turn.</p>
-          {:else if run.plan?.timing && run.stage === 'turn'}
+          <p class="big">{#if run.countdown}<span class="number">{run.countdown}</span>{:else}{STAGES[run.stage]}{/if}{#if run.stage === 'turn'}{' '}<span class="number">{run.steps_done} of {steps.length}</span>{/if}</p>
+          {#if run.plan?.timing && run.stage === 'turn'}
             <p class="clock number">{seconds(app.turnTime)}{#if run.plan.timing.limited}{' '}<span class="muted">of {seconds(run.plan.timing.total_ms)}, as fast as it goes</span>{/if}</p>
             {#if written.length > 0}
               <p>{written[done]?.text ? pretty(written[done].text) : ''} <span class="muted">Motors: {(steps[run.steps_done] ?? []).map(pretty).join(' and ')}</span></p>
@@ -107,7 +108,7 @@
             <p class="muted">{runTitle(run)}{run.preparing ? ', the scramble first' : ''}, <span class="number">{seconds(app.runTime)}</span></p>
           {/if}
           {#if turnsBy}<p class="muted">Turns by <strong>{turnsBy}</strong></p>{/if}
-          {#if !puppet}<progress max={Math.max(1, steps.length)} value={run.steps_done} aria-label="Turns done"></progress>{/if}
+          <progress max={Math.max(1, steps.length)} value={run.steps_done} aria-label="Turns done"></progress>
         </div>
       {:else}
         <button class="solve" disabled={!app.canStart} aria-describedby="why" onclick={() => app.run({ kind: 'solve' })}>Solve</button>
@@ -140,7 +141,6 @@
         <button class="button" onclick={() => open('pattern')}>Pattern</button>
         <button class="button" onclick={() => open('turns')}>Turn faces</button>
         <button class="button" onclick={() => open('race')}>Race it</button>
-        {#if hand}<button class="button" disabled={!app.canStart} onclick={() => app.act(client.puppet)}>Puppet</button>{/if}
       </div>
     {:else}
       <div class="panel">
@@ -199,12 +199,11 @@
     {/if}
   </section>
 
-  <div class="show">
+  <div class={['show', { with: smart }]}>
     <section class="stage" aria-label="Cube">
       <LiveCube />
     </section>
-    {#if machine.smart_cubes.connected[0]}
-      {const smart = $derived(machine.smart_cubes.connected[0])}
+    {#if smart}
       <div class="smart">{#key smart.id}<SmartCube cube={smart} clock={machine.smart_clocks.find((c) => c.id === smart.id)} />{/key}</div>
     {/if}
 
@@ -212,8 +211,6 @@
       {#if run}
         {#if written.length > 0}
           <TurnList steps={written.map((t) => [t.text])} {done} active={run.stage === 'turn'} />
-        {:else if puppet}
-          <p><span class="number">{run.steps_done}</span> {run.steps_done === 1 ? 'turn' : 'turns'} so far</p>
         {:else if steps.length > 0}
           <TurnList {steps} done={run.steps_done} active={run.stage === 'turn'} />
         {:else}
@@ -242,6 +239,7 @@
     <CameraPicture camera="lower" />
   </section>
 </div>
+{/if}
 
 
 <style>
@@ -266,16 +264,27 @@
   }
   .show {
     grid-area: show;
-    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
   }
   .stage {
     height: clamp(380px, 64dvh, 720px);
   }
-  /* In a corner that the large cube leaves free, so that nothing moves when it comes and goes. */
+  /* Beside the large cube, which makes room for it. */
+  .with {
+    grid-template-columns: 160px minmax(0, 1fr);
+    grid-template-areas: 'smart stage' 'strip strip';
+    column-gap: 16px;
+  }
+  .with .stage {
+    grid-area: stage;
+  }
+  .with .strip {
+    grid-area: strip;
+  }
   .smart {
-    position: absolute;
-    top: 0;
-    left: 0;
+    grid-area: smart;
   }
   .strip {
     display: grid;
@@ -480,9 +489,12 @@
       height: min(92vw, 460px);
       margin-top: 12px;
     }
+    .with {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'smart' 'stage' 'strip';
+    }
     .smart {
-      position: static;
-      margin-top: 8px;
+      margin-top: 16px;
     }
   }
 </style>

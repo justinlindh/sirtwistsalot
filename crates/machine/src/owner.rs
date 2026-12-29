@@ -1469,6 +1469,7 @@ impl Owner {
                 self.shared.publish(Event::StepDone { run: progress.id, step: count, cube });
             }
         }
+        self.show_puppet();
     }
 
     fn on_status(&mut self, new: Status) {

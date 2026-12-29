@@ -507,12 +507,12 @@ The page for daily use.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - **Race it** has the levels with their times, one cube or two, and a clock to start and stop with a tap.
-- **Puppet** is there while a smart cube is in somebody's hand. It takes one tap (section 4.12).
+- **Puppet** stands beside the small cube while that is in somebody's hand. It takes one tap (section 4.12). From then on the page shows two cubes of the same size and nothing else, both with white up and green in front: the one in the hand, and the one in the machine. A small check mark says that they are alike. If the machine is behind for more than a moment, the number of turns stands there instead. On a phone one is below the other, and both are in view.
 - A repeated solve shows its turns as they were written, which motors turn, and who worked the turns out. Its cube is held as the person held it, and turns as a whole where they turned it.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
 - While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it.
-- While a smart cube is connected, a small cube follows each of its turns, and how it's held if it has a gyroscope. Below it stand its name, its battery, and whether it's in the hand or in the machine. Without a smart cube, the page says nothing about them.
+- While a smart cube is connected, a small cube beside the large one, or above it on a phone, follows each of its turns, and how it's held if it has a gyroscope. Below it stand its name, its battery, and whether it's in the hand or in the machine. Without a smart cube, the page says nothing about them.
 
 ### 6.3 Times
 
