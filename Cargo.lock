@@ -2313,6 +2313,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "twist-famous"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "twist-cube",
+]
+
+[[package]]
 name = "twist-machine"
 version = "0.1.0"
 dependencies = [

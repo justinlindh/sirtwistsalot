@@ -546,7 +546,11 @@ mod tests {
             assert_eq!(held, truth, "{text:?}");
 
             let apart = written(&text).unwrap();
-            assert_eq!(apart.iter().flat_map(|w| w.turns.clone()).collect::<Vec<_>>(), parsed.turns, "{text:?}");
+            assert_eq!(
+                apart.iter().flat_map(|w| w.turns.clone()).collect::<Vec<_>>(),
+                parsed.turns,
+                "{text:?}"
+            );
             assert_eq!(apart.last().map_or(hold, |w| w.hold), hold, "{text:?}");
             let names: Vec<_> = apart.iter().map(|w| w.name.as_str()).collect();
             assert_eq!(parse(&names.join(" ")).unwrap(), parsed, "{text:?}");
