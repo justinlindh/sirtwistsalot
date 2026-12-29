@@ -1,20 +1,27 @@
 //! Finds the quickest turns from one cube to another.
 
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use twist_cube::{Amount, Cube, Face, Step, Turn};
 
+mod part;
 mod search;
 mod state;
 mod tables;
 
+use part::PartTables;
 use search::Costs;
-use state::State;
+use state::{State, Symmetry};
 use tables::Tables;
+
+pub use part::Stage;
 
 pub struct Solver {
     tables: Tables,
+    /// For stopping on the way. Made in the background, since nothing needs them right at the start.
+    parts: Arc<OnceLock<PartTables>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +56,13 @@ impl Solver {
     ///
     /// Reading takes a moment. Creating them can take a minute on a small computer.
     pub fn load(dir: &Path) -> std::io::Result<Self> {
-        Ok(Solver { tables: Tables::load(dir)? })
+        let solver = Solver { tables: Tables::load(dir)?, parts: Arc::default() };
+        let parts = solver.parts.clone();
+        // Without a thread to spare, whoever needs them first makes them.
+        let _ = std::thread::Builder::new().name("part tables".into()).spawn(move || {
+            parts.get_or_init(PartTables::build);
+        });
+        Ok(solver)
     }
 
     pub fn plan(&self, start: &Cube, goal: &Cube, options: &Options) -> Result<Plan, SolveError> {
@@ -64,6 +77,36 @@ impl Solver {
         let turns = search::solve(&self.tables, &apart, costs(options), began, options.budget);
         Ok(plan_turns(turns, options))
     }
+
+    /// The quickest way found to a cube that is solved up to `stage` and no further, with the cross on this
+    /// side. `None` if more than that is done already.
+    pub fn plan_up_to(
+        &self,
+        start: &Cube,
+        cross: Face,
+        stage: Stage,
+        options: &Options,
+    ) -> Result<Option<Plan>, SolveError> {
+        let began = Instant::now();
+        let start = State::from_pieces(&start.pieces().map_err(SolveError::Start)?);
+        let hold = Symmetry::with_down(cross);
+        let start = hold.apply(&start);
+        let turns = match part::stage(&start) {
+            Some(done) if done > stage => return Ok(None),
+            Some(done) if done == stage => Vec::new(),
+            _ => {
+                let parts = self.parts.get_or_init(PartTables::build);
+                part::solve(&self.tables, parts, &start, stage, costs(options), began, options.budget)
+            }
+        };
+        Ok(Some(plan_turns(turns.into_iter().map(|turn| hold.undo_turn(turn)), options)))
+    }
+}
+
+/// How far a cube is solved with the cross on this side. `None` if the cross isn't done.
+pub fn stage(cube: &Cube, cross: Face) -> Option<Stage> {
+    let state = State::from_pieces(&cube.pieces().ok()?);
+    part::stage(&Symmetry::with_down(cross).apply(&state))
 }
 
 /// The steps for a list of turns, and how long they take.

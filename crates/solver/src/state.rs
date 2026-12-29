@@ -279,6 +279,31 @@ impl Symmetry {
         [0, 1, 2].map(|n| Symmetry::new([0, 1, 2].map(|i| ((i + n) % 3, 1))))
     }
 
+    /// Quarter turns of the whole cube about its upright axis.
+    pub fn all_round() -> [Symmetry; 4] {
+        [
+            [(0, 1), (1, 1), (2, 1)],
+            [(2, 1), (1, 1), (0, -1)],
+            [(0, -1), (1, 1), (2, -1)],
+            [(2, -1), (1, 1), (0, 1)],
+        ]
+        .map(Symmetry::new)
+    }
+
+    /// The new name of each corner and each edge slot.
+    pub fn names(&self) -> (&[u8; 24], &[u8; 24]) {
+        (&self.corners, &self.edges)
+    }
+
+    /// The one that brings `face` to the bottom.
+    pub fn with_down(face: Face) -> Symmetry {
+        let normal = place(9 * face.index() + 4).normal;
+        let axis = normal.iter().position(|v| *v != 0).unwrap_or(1);
+        // Going round the axes in the same order keeps left and right apart, whichever two are turned over.
+        let axes = [(axis + 2) % 3, axis, (axis + 1) % 3];
+        Symmetry::new([(axes[0], -normal[axis]), (axes[1], -normal[axis]), (axes[2], 1)])
+    }
+
     /// The same state, seen after the cube is held this way.
     pub fn apply(&self, state: &State) -> State {
         State { corners: self.apply_corners(&state.corners), edges: self.apply_edges(&state.edges) }
@@ -377,6 +402,19 @@ mod tests {
                     let original = TURNS.iter().position(|t| *t == hold.undo_turn(*seen)).unwrap();
                     assert!(held == hold.apply(&state.turn(original)));
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn any_face_can_be_brought_down() {
+        for face in Face::ALL {
+            let hold = Symmetry::with_down(face);
+            for (turn, seen) in TURNS.iter().enumerate() {
+                let original = hold.undo_turn(*seen);
+                assert_eq!(seen.face == Face::D, original.face == face);
+                let state = State::SOLVED.turn(TURNS.iter().position(|t| *t == original).unwrap());
+                assert!(hold.apply(&state) == State::SOLVED.turn(turn));
             }
         }
     }
