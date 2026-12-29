@@ -262,7 +262,9 @@ def trial(kernel, gigabytes, use, swap, cuts):
         # Often again while it goes on where it was
         moments = [random.randrange(1, writes[0] + 1) for _ in range(random.choice([1, 1, 2, 3, 5]))]
         state, done, lost, log = make_room(kernel, image, moments, number)
-        assert state.startswith("done"), f"{name}, cut after {moments}: {state}\n{log[-1500:]}"
+        # The power may have gone right after the partitions were made, before that was noted. The rest goes by
+        # the partitions as well.
+        assert state.startswith(("done", "partitions")), f"{name}, cut after {moments}: {state}\n{log[-1500:]}"
         try:
             check(image, before, kernel)
         except AssertionError:

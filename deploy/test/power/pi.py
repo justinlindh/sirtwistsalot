@@ -93,13 +93,15 @@ class Pi:
         words = re.sub(r"console=(serial0|tty1)\S*", "", words)
         kind = "qcow2" if self.card.suffix == ".qcow2" else "raw"
         self.serial.unlink(missing_ok=True)
-        # With writethrough, whatever the card has confirmed survives the emulator's end.
+        # Whatever the card has confirmed survives the emulator's end. The kernel sees to that for a plain image.
+        # The other kind has lists that the emulator would keep to itself.
+        cache = "unsafe" if kind == "raw" else "writethrough"
         command = [
             "qemu-system-aarch64", "-M", "raspi3b", "-kernel", self.folder / "kernel8.img",
             "-initrd", self.folder / "initramfs8", "-dtb", self.folder / DTB,
             "-append", QUIRKS + self.less + words, "-display", "none", "-monitor", "none",
             "-no-reboot", "-serial", f"file:{self.serial}",
-            "-drive", f"file={self.card},if=sd,format={kind},cache=writethrough,file.locking=off",
+            "-drive", f"file={self.card},if=sd,format={kind},cache={cache},file.locking=off",
             "-netdev", f"user,id=n,hostfwd=tcp:127.0.0.1:{self.port}-:22,"
                        f"hostfwd=tcp:127.0.0.1:{self.port + 1}-:80",
             "-device", "usb-net,netdev=n",
