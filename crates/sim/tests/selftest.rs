@@ -321,6 +321,31 @@ async fn it_happens_once_per_power_up() {
     assert_eq!(b.told().1, None);
 }
 
+/// The self-test had no chance, so the first run finds out.
+#[tokio::test(start_paused = true)]
+async fn a_motor_that_stalls_behind_an_open_lid_is_named_by_the_first_run() {
+    let b = Bench::switched_on(Tips::Claw, |w| {
+        close(w, false);
+        w.faults.push(MockFault::StallMotor { face: Face::R });
+    })
+    .await;
+    ms(2500).await;
+    close(&mut b.world.lock(), true);
+    ms(1000).await;
+    let mut events = b.machine.subscribe().1;
+    b.machine.act(Action::Turns { text: "U R F2 R2 D' R U2 L".into() }).await.unwrap();
+    let run = loop {
+        if let twist_api::Event::RunEnded(run) = events.recv().await.unwrap() {
+            break run;
+        }
+    };
+    assert_eq!(run.outcome, Outcome::Failed);
+    assert_eq!(run.problem.unwrap().message, "The right motor doesn't turn its tip.");
+    // Turning slower wouldn't help.
+    let data = b.machine.backup().await.unwrap().calibration;
+    assert!(data.set(Tips::Claw).easing.is_none());
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_interrupted_run_is_not_followed_by_a_self_test() {
     let b = Bench::switched_on(Tips::Claw, |w| close(w, false)).await;

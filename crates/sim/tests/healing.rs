@@ -344,7 +344,7 @@ async fn a_motor_that_turns_nothing_ends_the_run_and_says_so() {
     let p = run.problem.unwrap();
     println!("{} {}", p.message, p.fix.unwrap_or_default());
     assert_ne!(run.outcome, Outcome::Done);
-    assert!(["motor_slips", "wrong_result", "jam"].contains(&&*p.code), "{}", p.code);
+    assert!(["motor_still", "motor_slips", "wrong_result", "jam"].contains(&&*p.code), "{}", p.code);
 }
 
 macro_rules! soaks {

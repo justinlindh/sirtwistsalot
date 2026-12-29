@@ -32,6 +32,9 @@ const TURNS_TO_PROVE: u32 = 6;
 const FIRST_STEPS: usize = 3;
 /// Steps between two looks while a tip may be loose. A face turns at most twice in so many.
 const FEW_STEPS: usize = 4;
+/// A motor that has lost this many turns in at least two tries, and none of another motor's, doesn't turn at
+/// all.
+const IDLE: usize = 4;
 /// How often one face, and all of them together, may be put right in one run. After that something is broken.
 const MOST_REPAIRS: u32 = 4;
 const MOST_IN_ALL: u32 = 10;
@@ -320,6 +323,8 @@ impl Owner {
         let proven = self.calibration.set(self.tips()).good_runs >= PROVEN;
         // Wrong results, and how often the speed was halved.
         let (mut wrong, mut halved) = (0, 0);
+        // A motor whose turns were all missing from the last wrong results, and how many that were.
+        let mut idle: Option<(Face, usize)> = None;
         for attempt in 1.. {
             if let Some(p) = &mut self.progress {
                 (p.attempt, p.plan, p.steps_done) = (attempt, None, 0);
@@ -375,7 +380,9 @@ impl Owner {
             if matches!(&turned, Err(Halt::Failed(p)) if p.code == "jam") {
                 rec.missed.push(pace.speed);
             }
-            match turned? {
+            let turned = turned?;
+            let done = if turned.is_some() { looks.min(steps.len()) } else { steps.len() };
+            match turned {
                 Some(Snag::Tip(face)) => {
                     let cause = self.put_right(rec, face).await?;
                     if cause == Cause::Slipped {
@@ -436,6 +443,16 @@ impl Owner {
             rec.missed.push(pace.speed);
             halved += 1;
             wrong += 1;
+            let missed = self.cube.and_then(|cube| idle_motor(&start, &steps[..done], &cube));
+            idle = missed.map(|(face, turns)| match idle {
+                Some((before, more)) if before == face => (face, turns + more),
+                _ => (face, turns),
+            });
+            if let Some((face, _)) = idle.filter(|(_, turns)| wrong > 1 && *turns >= IDLE) {
+                // It isn't the speed, then.
+                rec.missed.clear();
+                return Err(Halt::Failed(problem::motors_still(&[face])));
+            }
             if wrong > tuning.retries {
                 break;
             }
@@ -737,6 +754,14 @@ impl Owner {
             Halt::Cancelled => problem::stopped_by_user(),
         })
     }
+}
+
+/// The motor that did none of its turns, if that alone explains the cube, and how many it had.
+fn idle_motor(start: &Cube, steps: &[Step], seen: &Cube) -> Option<(Face, usize)> {
+    let turns = || steps.iter().flat_map(|step| step.turns());
+    let idle = |face: &Face| start.turned(turns().filter(|turn| turn.face != *face)) == *seen;
+    let face = Face::MOTORS.into_iter().find(idle)?;
+    Some((face, turns().filter(|turn| turn.face == face).count()))
 }
 
 fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {
