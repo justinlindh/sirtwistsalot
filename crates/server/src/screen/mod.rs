@@ -94,12 +94,17 @@ async fn look_after(
     told: watch::Sender<Option<ScreenInfo>>,
 ) {
     let requests = link::requests(machine.clone(), store.clone(), &about);
-    let mut memory = Memory::new(&machine, ending, &requests);
+    let mut memory = Memory::new(&machine, ending.clone(), &requests);
+    let mut restarts = machine.restarts();
     loop {
         let wire = match wire.take() {
             Some(wire) => wire,
             None => port.open().await,
         };
+        if std::mem::replace(&mut restarts, machine.restarts()) != machine.restarts() {
+            requests.forget();
+            memory = Memory::new(&machine, ending.clone(), &requests);
+        }
         Link::new(&machine, &store, &about, &told, &requests, &mut memory).talk(wire).await;
         told.send_replace(None);
         sleep(PAUSE).await;

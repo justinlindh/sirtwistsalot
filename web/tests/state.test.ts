@@ -92,6 +92,11 @@ describe('words', () => {
     expect(status(running(fresh()), 'lost')).toEqual({ label: 'Not connected', ring: null });
     expect(status(running(fresh()), 'live').label).toBe('Turning');
   });
+  it('tell a mock machine without power from a Pico that is silent', () => {
+    const s = fresh();
+    const label = (code: string) => status({ ...s, machine: { ...s.machine, link_up: false, blocked: { code, message: '', fix: null } } }, 'live').label;
+    expect(['switched_off', 'shut_down', 'starting', 'link_down'].map(label)).toEqual(['Off', 'Off', 'Starting', 'Pico not answering']);
+  });
   it('sum up a run', () => {
     expect(verdict(ended(1).data)).toBe('Solved in 6.79\u00a0s, 20 turns');
     expect(verdict(ended(1, { outcome: 'stopped' }).data)).toBe('Solve: stopped');

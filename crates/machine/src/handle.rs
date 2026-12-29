@@ -1,18 +1,21 @@
 //! What the rest of the program sees of the machine: a handle that sends commands to the one
 //! task that owns it, and a picture of its state that is always complete.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use twist_api::{
-    Action, Calibration, CalibrationInput, CalibrationStep, CameraId, Event, MachineStatus, Pattern, Plan,
-    Problem, Reading, RunProgress, RunSummary, SettingDef, Settings, StickerCorrection,
+    Action, Calibration, CalibrationInput, CalibrationStep, CameraId, Event, MachineStatus, Outcome, Pattern,
+    Plan, Problem, Reading, RunProgress, RunSummary, SafetyState, SettingDef, Settings, StickerCorrection,
 };
 use twist_protocol::ToPico;
+use twist_types::{Inputs, Ring, Tips};
 use twist_vision::ReadingFrames;
 
 use crate::actions;
@@ -109,6 +112,16 @@ pub(crate) struct Shared {
     pub tuning: Mutex<Tuning>,
     /// What waits to be begun.
     pub armed: watch::Sender<Option<Armed>>,
+    /// Why the machine's part of the program isn't running.
+    halted: Mutex<Option<Problem>>,
+    /// How often it began anew.
+    restarts: AtomicU32,
+}
+
+/// The machine's own task, while it runs.
+pub(crate) struct Life {
+    pub commands: mpsc::Sender<Command>,
+    pub task: JoinHandle<()>,
 }
 
 struct Inner {
@@ -132,7 +145,45 @@ impl Shared {
             frames: Mutex::default(),
             tuning: Mutex::new(tuning),
             armed: watch::Sender::new(None),
+            halted: Mutex::default(),
+            restarts: AtomicU32::new(0),
         }
+    }
+
+    /// Nothing is known any more, and nothing goes on.
+    fn go_blank(&self, why: Problem, now: i64) {
+        *lock(&self.halted) = Some(why.clone());
+        let Snapshot { machine, run, run_ms, .. } = self.snapshot();
+        self.armed.send_if_modified(|armed| armed.take().is_some());
+        *lock(&self.frames) = None;
+        if let Some(run) = run {
+            self.publish(Event::RunEnded(RunSummary {
+                id: run.id,
+                started_at: now - i64::from(run_ms.unwrap_or(0)),
+                action: run.action,
+                outcome: Outcome::Failed,
+                turns: 0,
+                times: run.times,
+                profile: String::new(),
+                problem: Some(problem::interrupted()),
+                part_of: None,
+            }));
+        }
+        self.publish(Event::Orientation(None));
+        self.publish(Event::Cube(None));
+        self.publish(Event::Machine(MachineStatus { blocked: Some(why), ..blank_status(machine.tips) }));
+    }
+
+    /// Everything as it is after a start.
+    pub fn begin_anew(&self, new: Snapshot, tuning: Tuning) {
+        *lock(&self.halted) = None;
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+        *lock(&self.health) = Health::default();
+        *lock(&self.tuning) = tuning;
+        lock(&self.inner).snapshot.last_run = new.last_run;
+        self.publish(Event::Settings(new.settings));
+        self.publish(Event::Calibration(new.calibration));
+        self.publish(Event::Machine(new.machine));
     }
 
     /// Updates the snapshot and tells everybody, as one step. Whoever subscribes sees each
@@ -204,13 +255,33 @@ impl Inner {
     }
 }
 
+/// Before the Pico has said anything.
+pub(crate) fn blank_status(tips: Tips) -> MachineStatus {
+    MachineStatus {
+        link_up: false,
+        top_camera_up: false,
+        lower_camera_up: false,
+        inputs: Inputs::default(),
+        safety: SafetyState::Open,
+        ring: Ring::Dark,
+        motors_on: false,
+        lights_on: false,
+        square_known: false,
+        tips,
+        blocked: Some(problem::starting()),
+        notice: None,
+    }
+}
+
 #[derive(Clone)]
 pub struct Machine {
-    pub(crate) commands: mpsc::Sender<Command>,
+    /// `None` while its part of the program doesn't run.
+    pub(crate) life: Arc<Mutex<Option<Life>>>,
     pub(crate) shared: Arc<Shared>,
     pub(crate) link: Arc<dyn MotionLink>,
     pub(crate) cameras: Arc<dyn CameraSource>,
     pub(crate) planner: Arc<dyn Planner>,
+    pub(crate) reader: Arc<dyn Reader>,
     pub(crate) store: Arc<dyn Store>,
     pub(crate) writer: Writer,
     pub(crate) picture_writer: Writer,
@@ -228,14 +299,47 @@ impl Machine {
         (inner.snapshot(), inner.events.subscribe())
     }
 
+    /// How often the machine began anew. What somebody remembers of it from before means nothing any more.
+    pub fn restarts(&self) -> u32 {
+        self.shared.restarts.load(Ordering::Relaxed)
+    }
+
     pub fn health(&self) -> Health {
         lock(&self.shared.health).clone()
     }
 
+    /// Hands a command to the machine's own task.
+    async fn tell(&self, command: Command) -> Result<(), Problem> {
+        let commands = lock(&self.life).as_ref().map(|life| life.commands.clone());
+        let sent = match commands {
+            Some(commands) => commands.send(command).await.is_ok(),
+            None => false,
+        };
+        if sent { Ok(()) } else { Err(self.gone()) }
+    }
+
+    /// Why nobody answers.
+    fn gone(&self) -> Problem {
+        lock(&self.shared.halted).clone().unwrap_or_else(problem::internal)
+    }
+
     async fn ask<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T, Problem> {
         let (reply, answer) = oneshot::channel();
-        self.commands.send(command(reply)).await.map_err(|_| problem::internal())?;
-        answer.await.map_err(|_| problem::internal())?
+        self.tell(command(reply)).await?;
+        answer.await.map_err(|_| self.gone())?
+    }
+
+    /// Ends the machine's part of the program here and now, as when the power goes: nothing that it was doing is
+    /// finished, tidied up or stored. The handle stays good, and until [`begin_anew`](Self::begin_anew) it answers
+    /// everything with `why`.
+    pub async fn halt(&self, why: Problem) {
+        let life = lock(&self.life).take();
+        if let Some(life) = life {
+            life.task.abort();
+            // Not before the last of it is gone, or it might still say something.
+            let _ = life.task.await;
+        }
+        self.shared.go_blank(why, self.now());
     }
 
     /// Which way round the cube is, or the usual way while that's unknown.
@@ -278,7 +382,7 @@ impl Machine {
 
     /// Ends the turning of the present run after the turn under way, or lets it hurry.
     pub async fn end_early(&self, early: Early) {
-        let _ = self.commands.send(Command::EndEarly(early)).await;
+        let _ = self.tell(Command::EndEarly(early)).await;
     }
 
     /// About how long a scrambled cube takes as fast as the machine goes, from the first turn to the end of the
@@ -315,7 +419,7 @@ impl Machine {
     /// Goes to the Pico at once, without waiting for the machine's own task.
     pub async fn stop(&self) {
         let (done, stopped) = oneshot::channel();
-        let (sent, _) = tokio::join!(self.link.send(ToPico::Stop), self.commands.send(Command::Stop(done)));
+        let (sent, _) = tokio::join!(self.link.send(ToPico::Stop), self.tell(Command::Stop(done)));
         if let Err(e) = sent {
             tracing::warn!("Stop wasn't confirmed: {e}");
         }
@@ -385,8 +489,8 @@ impl Machine {
 
     pub async fn backup(&self) -> Result<Backup, Problem> {
         let (reply, answer) = oneshot::channel();
-        self.commands.send(Command::Backup(reply)).await.map_err(|_| problem::internal())?;
-        answer.await.map_err(|_| problem::internal())
+        self.tell(Command::Backup(reply)).await?;
+        answer.await.map_err(|_| self.gone())
     }
 
     pub async fn restore(&self, backup: Backup) -> Result<Settings, Problem> {

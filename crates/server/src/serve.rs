@@ -270,6 +270,8 @@ async fn run(
         Some(h) => (h.announcing(control), h.hand_over(machine.clone(), store.clone(), about)),
         None => (control, watch::channel(None).1),
     };
+    // A real half goes on, whatever the mock's switch does.
+    let pi_of_mock = mock.as_ref().filter(|_| motion == Half::Mock).map(|m| m.pi.clone());
     let app = App {
         screen,
         races,
@@ -299,6 +301,10 @@ async fn run(
         receivers,
     };
     tracing::info!("Open http://{} in a browser.", listener.local_addr()?);
+    if let Some(pi) = pi_of_mock {
+        let store = app.store.clone();
+        tokio::spawn(mock::live_by(pi, machine.clone(), store, app.races.clone(), app.duels.clone()));
+    }
     let watched = machine.clone();
     systemd::ready(move || {
         let machine = watched.clone();
@@ -311,18 +317,23 @@ async fn run(
     }
     // Open pages would keep a patient shutdown waiting forever, so only the machine gets time.
     let tidy = async {
-        if machine.snapshot().run.is_some() {
-            machine.stop().await;
-            while machine.snapshot().run.is_some() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        }
-        tokio::join!(machine.flush(), cubes.close());
+        tokio::join!(end_tidily(&machine), cubes.close());
         // If the page asked for this, the answer to it may still be on its way.
         tokio::time::sleep(Duration::from_millis(300)).await;
     };
     let _ = tokio::time::timeout(Duration::from_secs(5), tidy).await;
     Ok(())
+}
+
+/// Stops the machine, and waits until everything about it is on disk.
+pub(crate) async fn end_tidily(machine: &Machine) {
+    if machine.snapshot().run.is_some() {
+        machine.stop().await;
+        while machine.snapshot().run.is_some() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    machine.flush().await;
 }
 
 async fn asked_to_end() {

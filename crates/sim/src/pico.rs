@@ -25,10 +25,13 @@ use crate::world::{SharedWorld, World};
 const FIRMWARE: &str = concat!("mock ", env!("CARGO_PKG_VERSION"));
 
 const SUPPLY_V: f64 = 24.1;
-/// The capacitors charge fast through the motor switch. After it opens the motors drain them fast, or else
-/// they take their time.
+/// The motor supply's capacitors charge fast through the motor switch, and motors that are on drain them fast.
+/// These are time constants: how long the voltage takes to come within 37% of where it's going.
 const CHARGE_S: f64 = 0.02;
 const DISCHARGE_ON_S: f64 = 0.05;
+/// The same with the motors off, which is the capacitance times whatever resistance lies across it. It's a guess
+/// until somebody measures the real supply. It decides how long the power has to be off until the drivers have
+/// surely forgotten their phase, which is about 1.6 times this. Before that, only opening the lid resets them.
 const DISCHARGE_OFF_S: f64 = 10.0;
 /// A driver forgets its phase below this.
 const DRIVER_RESET_V: f64 = 6.0;

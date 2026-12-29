@@ -181,6 +181,13 @@ pub struct Requests {
     library: Arc<watch::Sender<Library>>,
 }
 
+impl Requests {
+    /// The machine began anew, and nobody remembers where the library was open. What is stored stays.
+    pub fn forget(&self) {
+        self.library.send_replace(Library::default());
+    }
+}
+
 /// Does something with the store without holding up anything else.
 async fn on_disk<T: Send + 'static>(
     work: impl FnOnce() -> twist_machine::store::Result<T> + Send + 'static,
