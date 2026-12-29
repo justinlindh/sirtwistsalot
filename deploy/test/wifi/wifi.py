@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, "/deploy/test/power")
-from pi import FAST, WORK, Pi, layer_over  # noqa: E402
+from pi import FAST, WORK, Pi, run  # noqa: E402
 from power import PROTECTED, prepare, say  # noqa: E402
 
 OWN = "Sir Twists-a-Lot"
@@ -44,7 +44,8 @@ class Machine:
 
     def __init__(self):
         folder = Path(tempfile.mkdtemp(dir=WORK))
-        self.pi = Pi(layer_over(PROTECTED, folder / "card.qcow2"), folder, NEEDED)
+        run("cp", "--sparse=always", PROTECTED, folder / "card.img")
+        self.pi = Pi(folder / "card.img", folder, NEEDED)
         self.air = {}
 
     def start(self):

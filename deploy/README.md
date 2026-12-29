@@ -44,7 +44,7 @@ Just switch the machine off, at any moment. Nothing writes to the system on the 
 
 If partition 3 is damaged, the Pi repairs it. If that fails, it makes the partition anew, puts the settings, calibration and networks back, and says so on the web page.
 
-The installation makes partitions 3 and 4 by taking a quarter of the card from partition 2, but at most 8 GB. It needs a card that Raspberry Pi Imager has written, of 8 GB or more. On any other card it changes nothing and says why. The machine then works, but has to be shut down on the System page before it's switched off. `sudo sirtwist-card status` on the Pi tells which it is.
+The installation makes partitions 3 and 4 by taking a quarter of the card from partition 2, but at most 8 GB. It needs a card that Raspberry Pi Imager has written, of 8 GB or more. On any other card it changes nothing and says why. It also removes the system's swap file, which would only wear out the card. From then on the Pi swaps to compressed memory. The machine then works, but has to be shut down on the System page before it's switched off. `sudo sirtwist-card status` on the Pi tells which it is.
 
 ## Another Wi-Fi
 
@@ -119,5 +119,7 @@ Run `sudo sirtwist-card open`, then `sudo apt purge sirtwist`. The Pi is an ordi
 | `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, switching Bluetooth on, where names lead in the machine's own Wi-Fi, and `sirtwist-card`, which looks after the memory card |
 | `initramfs/` | What runs before the system starts: making room for the data partition, once, and protecting the root |
 | `test.sh`, `test/` | Trying the package in a container |
+| `test/card.sh` | What `sirtwist-card` can do without a card. Part of `make check` |
+| `test-room.sh`, `test/room/` | Making room for partitions 3 and 4 on cards of many sizes, with power cuts, in a virtual PC |
 | `test-wifi.sh`, `test/wifi/` | Changing the Wi-Fi on the real Raspberry Pi OS, in an emulated Pi with simulated radios |
 | `test-power.sh`, `test/power/` | Power cuts on the real Raspberry Pi OS, in an emulated Pi |

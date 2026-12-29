@@ -9,7 +9,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | Command | Does |
 |---|---|
 | `make check` | Everything that must pass before a merge |
-| `make rust`, `make pico`, `make web` | Each part of it alone |
+| `make rust`, `make pico`, `make web`, `make card` | Each part of it alone |
 | `make types` | Regenerates the TypeScript types. Run it after changing `crates/api` or `crates/types` |
 | `cargo test -p twist-cube` | The tests of one crate |
 | `make demo` | Builds the page and starts the whole program with no hardware |
@@ -19,6 +19,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `make screen-header` | Writes the C header of `crates/screen-core` anew |
 | `deploy/test-power.sh` | Takes the power away from the real Raspberry Pi OS in an emulator. Run it after changing how the card or the data is written. Takes hours |
 | `cargo run -p twist-smartcube --example watch` | Shows what a real smart cube says. Uses this computer's Bluetooth |
+| `deploy/test-room.sh` | Makes room for the data partition on cards of many sizes, and takes the power away meanwhile. Needs KVM. Run it after changing how that is done |
 | `deploy/test-wifi.sh` | Takes the real Raspberry Pi OS from one simulated Wi-Fi to another in an emulator. Run it after changing `crates/wifi/src/nm.rs` or where the networks are stored. Takes an hour or two |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 

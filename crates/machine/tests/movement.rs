@@ -137,3 +137,20 @@ async fn a_cube_that_was_seen_too_late_has_to_be_shown() {
     wait(300).await;
     assert_eq!(b.blocked().as_deref(), Some("layers_crooked"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn slow_pictures_in_the_dark_do_not_pile_up() {
+    let b = Bench::open(MemoryStore::calibrated()).await;
+    wait(150_000).await;
+    b.rig.truth().picture_ms = 10_000;
+    b.rig.truth().light_log.clear();
+    wait(100_000).await;
+    let taken = b.rig.truth().light_log.len();
+    assert!((9..=11).contains(&taken), "{taken} pictures in 100 s, of 10 s each");
+    // Afterwards it goes on looking, and notices if something moves.
+    b.rig.truth().picture_ms = 100;
+    wait(15_000).await;
+    b.rig.truth().scene = 200;
+    wait(1500).await;
+    assert!(lit_for(&b).await > 110_000);
+}

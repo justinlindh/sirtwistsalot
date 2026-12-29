@@ -88,7 +88,7 @@ impl Owner {
         }
         let Some(opened) = self.movement.opened else { return };
         let due = self.movement.next_look.is_some_and(|at| now >= at) && now < opened + LONGEST;
-        if due && !self.is_occupied() && self.missing_camera().is_none() {
+        if due && !self.scene_running && !self.is_occupied() && self.missing_camera().is_none() {
             self.movement.next_look = Some(now + LOOK_IN_THE_DARK_EVERY);
             self.take_scene();
         }

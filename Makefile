@@ -1,7 +1,7 @@
 PICO := thumbv8m.main-none-eabihf
 PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller -p twist-screen -p twist-screen-core
 
-.PHONY: check rust pico web types demo deb deb-test screen screen-test screen-header screen-board screen-board-test
+.PHONY: check rust pico web card types demo deb deb-test screen screen-test screen-header screen-board screen-board-test
 
 # The whole program with no hardware, on http://127.0.0.1:8080
 demo:
@@ -10,7 +10,7 @@ demo:
 	cargo run --release --bin sirtwist -- serve --mock
 
 # Everything that must pass before a merge.
-check: rust pico web
+check: rust pico web card
 
 rust:
 	cargo fmt --all --check
@@ -23,6 +23,10 @@ pico:
 
 web:
 	@if [ -f web/package.json ]; then cd web && npm run check && npm test; fi
+
+# The script that looks after the Pi's memory card, as far as that goes without one.
+card:
+	deploy/test/card.sh
 
 # Regenerates the TypeScript types.
 types:
