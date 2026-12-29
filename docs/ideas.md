@@ -60,6 +60,17 @@ All of these need one job first: the Pi talks to the cube by Bluetooth, with no 
 | 26 | Cube of the day, without streaks or reminders | S |
 | 27 | Turning to a beat | M |
 
+## For competitions
+
+| # | Idea | Size |
+|---|---|---|
+| 29 | Scramble checker: somebody scrambles a cube by hand and puts it in, and the cameras say right or wrong within a second or so. If it's wrong, the screen shows where. Nothing grips the cube, so any brand works and nothing can break | M |
+| 30 | A checker of its own: only cameras, lights and a screen, with no motors | L |
+| 31 | Scramble a whole round: cube after cube from a list of official scrambles, each one checked | M |
+
+- The scrambles come from a list or a code on the sheet, since typing them would bring back the mistakes. They're never shown where a competitor could see them.
+- Whether official competitions may use such a machine is a question for the WCA's Regulations Committee, before anything gets built for them.
+
 ## Other programs
 
 | # | Idea | Size |
