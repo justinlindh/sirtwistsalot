@@ -120,6 +120,15 @@ pub fn not_seen() -> Problem {
     )
 }
 
+/// Layers between two positions hide the caps.
+pub fn layers_crooked() -> Problem {
+    problem(
+        "layers_crooked",
+        "The layers of the cube stand crooked, so the machine can't see how it lies.",
+        "Open the lid and the lever, straighten the layers of the cube, then close them.",
+    )
+}
+
 pub fn looking() -> Problem {
     problem("still_looking", "The cameras are still looking at the cube.", "Wait a second.")
 }

@@ -5,6 +5,7 @@ mod common;
 use common::{Bench, scrambled, wait};
 use twist_api::{Action, Outcome, Tips};
 use twist_cube::Cube;
+use twist_machine::brains::Seen;
 use twist_machine::fakes::MemoryStore;
 use twist_protocol::ToPico;
 
@@ -96,4 +97,43 @@ async fn after_twenty_minutes_the_lights_stay_off() {
     b.rig.open();
     wait(100).await;
     assert!(lit_for(&b).await > 110_000);
+}
+
+/// The lid was opened in the middle of a turn, and closed again.
+#[tokio::test(start_paused = true)]
+async fn a_cube_that_nobody_took_out_lies_as_before_however_crooked_it_is() {
+    for (what, taken_out, blocked) in
+        [("left alone", false, None), ("taken out", true, Some("layers_crooked"))]
+    {
+        let b = Bench::ready(scrambled("R")).await;
+        assert_eq!(b.blocked(), None);
+        b.rig.truth().layers_in_the_way = true;
+        b.rig.open();
+        wait(2000).await;
+        if taken_out {
+            let cube = b.rig.truth().loading;
+            b.rig.truth().loading = Seen::Empty;
+            wait(1000).await;
+            b.rig.truth().loading = cube;
+            wait(2000).await;
+        }
+        b.rig.close();
+        wait(300).await;
+        assert_eq!(b.blocked().as_deref(), blocked, "{what}");
+    }
+}
+
+/// By then somebody may have swapped it.
+#[tokio::test(start_paused = true)]
+async fn a_cube_that_was_seen_too_late_has_to_be_shown() {
+    let b = Bench::ready(scrambled("R")).await;
+    let cube = std::mem::replace(&mut b.rig.truth().loading, Seen::Unclear);
+    b.rig.open();
+    wait(2500).await;
+    b.rig.truth().loading = cube;
+    b.rig.truth().layers_in_the_way = true;
+    wait(1000).await;
+    b.rig.close();
+    wait(300).await;
+    assert_eq!(b.blocked().as_deref(), Some("layers_crooked"));
 }

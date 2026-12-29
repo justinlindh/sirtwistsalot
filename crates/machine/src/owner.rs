@@ -52,6 +52,8 @@ const LONGEST_SILENCE: Duration = Duration::from_millis(300);
 /// Renewed while a run goes on, so they go out soon if this program doesn't end it properly.
 const LIGHTS_FOR_RUN: Duration = Duration::from_secs(10);
 const LOADING_PHOTOS: Duration = Duration::from_millis(400);
+/// Nobody can open the lid and the lever, take the cube out and put one back in this time.
+const NOBODY_SO_FAST: Duration = Duration::from_millis(1500);
 const LIGHTS_FOR_PHOTO: Duration = Duration::from_secs(2);
 /// The lights need this long to be steady.
 pub(crate) const LIGHT_RISE: Duration = Duration::from_millis(20);
@@ -187,6 +189,14 @@ enum Job {
     Begin(Box<Waiting>, Instant),
 }
 
+/// A cube that lay inside when the machine was opened, and that was known to lie this way.
+struct Before {
+    seen: Seen,
+    opened: Instant,
+    /// A photo has shown it in time.
+    there: bool,
+}
+
 /// A loading photo that has been looked at.
 struct Photo {
     /// The opening of the lid that it belongs to.
@@ -286,6 +296,10 @@ pub(crate) struct Owner {
     /// What the photos of the present loading show.
     pub loaded: Seen,
     pub memory: Memory,
+    /// How the cube lay when the machine was opened.
+    before: Option<Before>,
+    /// Layers between two positions hide how it lies.
+    crooked: bool,
     /// Away while a photo is being looked at.
     watch: Option<Box<dyn Watch>>,
     opening: u64,
@@ -467,6 +481,8 @@ impl Machine {
             pressed: None,
             loaded: Seen::Unclear,
             memory: Memory::new(saved.cube),
+            before: None,
+            crooked: false,
             watch,
             opening: 0,
             photo_running: false,
@@ -1208,6 +1224,7 @@ impl Owner {
             Seen::Cube(_) | Seen::SameCaps => None,
             Seen::Empty => Some(problem::empty(self.tips())),
             Seen::Unclear if self.is_looking() => Some(problem::looking()),
+            Seen::Unclear if self.crooked => Some(problem::layers_crooked()),
             Seen::Unclear => Some(self.self_test.light().unwrap_or_else(problem::not_seen)),
         }
     }
@@ -1481,7 +1498,10 @@ impl Owner {
             self.somebody_is_there();
         }
         if !closed && (was_closed || old.is_none()) {
+            let known = matches!(self.loaded, Seen::Cube(_) | Seen::SameCaps) && !self.jammed;
+            let before = Before { seen: self.loaded, opened: Instant::now(), there: false };
             self.start_watching();
+            self.before = known.then_some(before);
             self.jammed = false;
             self.self_test.forget_motors();
             self.forget_soon();
@@ -1613,6 +1633,7 @@ impl Owner {
         self.disarm();
         self.doubt_tips();
         self.loaded = Seen::Unclear;
+        (self.before, self.crooked) = (None, false);
         self.opening += 1;
         self.watch = Some(self.reader.watch());
         self.photo_running = false;
@@ -1723,6 +1744,20 @@ impl Owner {
         true
     }
 
+    /// Goes by how the cube lay before the machine was opened, if the photos don't show that by themselves but do
+    /// show that it stayed where it was. Its layers may stand anywhere.
+    fn or_as_before(&mut self, seen: Seen, stayed: bool) -> Seen {
+        let Some(before) = &mut self.before else { return seen };
+        if !before.there {
+            before.there = stayed && before.opened.elapsed() <= NOBODY_SO_FAST;
+            if !before.there && before.opened.elapsed() > NOBODY_SO_FAST {
+                self.before = None;
+                return seen;
+            }
+        }
+        if seen == Seen::Unclear && before.there && stayed { before.seen } else { seen }
+    }
+
     /// Takes a picture as it is, only to see if something moves.
     pub fn take_scene(&mut self) {
         let (cameras, done, opening) = (self.cameras.clone(), self.dark_done.clone(), self.opening);
@@ -1752,6 +1787,8 @@ impl Owner {
             return;
         }
         self.photo_running = false;
+        let stayed = photo.watch.stayed();
+        self.crooked = photo.watch.is_crooked();
         self.watch = Some(photo.watch);
         if let Some(scene) = photo.scene {
             self.note_scene(scene);
@@ -1761,6 +1798,7 @@ impl Owner {
         }
         match photo.seen {
             Ok(seen) => {
+                let seen = self.or_as_before(seen, stayed);
                 self.loaded = seen;
                 match seen {
                     Seen::Empty => self.show_way(None),

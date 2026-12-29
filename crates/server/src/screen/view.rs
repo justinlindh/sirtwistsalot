@@ -361,6 +361,8 @@ fn short_title(p: &Problem) -> Option<&'static str> {
         "camera_missing" => "A camera doesn't answer",
         "camera_timeout" => "The cameras took too long",
         "loading_not_seen" => "The cube wasn't seen going in",
+        "layers_crooked" => "Straighten the cube's layers",
+        "stands_anywhere" => "One side can't be seen",
         "still_looking" => "Looking at the cube",
         "no_cube" => "No cube inside",
         "odd_tip" => "One tip is different",

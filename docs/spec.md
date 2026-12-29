@@ -110,6 +110,8 @@ A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12
 ```
 
 1. **Loading.** While the loop is open, photograph the cube about twice a second, and work out from the four side caps which way round it is. If the photos leave a doubt when the lid closes, take one more. If that doesn't help, refuse to run, and ask the user to open the lid and the lever and take their hands out for a moment.
+   **If nobody takes the cube out,** closing the lid is enough, in the middle of a turn too. The machine knew how the cube lay. The first photo comes within 1.5 s, sooner than anybody could swap the cube, and each one after it has to show the cube in the same place. Any other way of putting it in moves every corner and edge, so at most 28 of the 48 stickers around the centers could still agree. Somebody who only turns a layer doesn't matter, and neither does a hand in the way, as long as the last photo is clear. After a jam this doesn't count.
+   If a cube is put in with two opposite layers crooked, their corners can hide too many caps. Then the machine asks for the layers to be straightened.
    Some robot caps all look the same and show nothing. Then go by the setting `load_orientation`, run anyway, and show a calm notice that says which color must be on top and which in front.
 2. **Ready.** Every condition in rule S1 holds. The ring is blue. The orientation stays good while the loop stays closed, so runs can follow each other with the lid shut.
 3. **Start.** The physical button (section 5.2), the touchscreen or the web page (section 5.3).

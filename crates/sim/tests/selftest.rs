@@ -723,13 +723,81 @@ async fn after_a_run_that_the_power_cut_off_no_layer_catches_another() {
             match it.run {
                 Ok(run) => assert_eq!(run.outcome, Outcome::Done, "{what}: {:?}", run.problem),
                 // Two layers at once can hide how the cube lies.
-                Err(p) => assert_eq!((it.between, &*p.code), (2, "loading_not_seen"), "{what}"),
+                Err(p) => assert_eq!((it.between, &*p.code), (2, "layers_crooked"), "{what}"),
             }
             // With two sides to put right there may be too few others to go by, and then all six are measured.
             let most = if text == SINGLE { 10 } else { 30 };
             assert!(it.waited < Duration::from_secs(most), "{what}");
         }
     }
+}
+
+/// Somebody looks inside in the middle of a turn, takes nothing out and closes the lid again. That is enough.
+#[tokio::test(start_paused = true)]
+async fn a_lid_that_was_only_opened_and_closed_asks_for_nothing() {
+    for (tips, text, after, how) in [
+        (Tips::Claw, PAIRS[0], 120, Cut::Lid(2000)),
+        (Tips::Claw, PAIRS[1], 120, Cut::LidAlone(2000)),
+        (Tips::Claw, SINGLE, 330, Cut::Lid(700)),
+        (Tips::Corner, SINGLE, 560, Cut::LidAlone(2000)),
+    ] {
+        let after = Duration::from_millis(after);
+        let it = Bench::stopped_after(tips, true, text, after, how).await.expect("still turning");
+        let what = format!("{tips:?}, {text}, {how:?} after {after:?}, {} between", it.between);
+        println!("{what}: {:?} until the first turn", it.waited);
+        assert!(!it.opened, "{what}: {:?}", it.run);
+        assert_eq!((it.run.unwrap().outcome, it.jams), (Outcome::Done, 0), "{what}");
+    }
+}
+
+/// Then the machine can't know how it lies, says so, and its advice helps.
+#[tokio::test(start_paused = true)]
+async fn a_cube_put_in_with_crooked_layers_has_to_be_straightened() {
+    let (b, mut events) = Bench::turning(Tips::Claw, true, "R U").await;
+    assert_eq!(Bench::ended(&mut events).await, Outcome::Done);
+    ms(500).await;
+    close(&mut b.world.lock(), false);
+    ms(2000).await;
+    let cube = b.world.lock().cube.take();
+    ms(1500).await;
+    let put_in = |side: Face, degrees: f32| {
+        let mut w = b.world.lock();
+        w.cube = cube;
+        (w.up, w.front) = (Face::F, Face::R);
+        w.turning = [0.0; 6];
+        (w.turning[side.motor()], w.turning[side.opposite().motor()]) = (degrees, degrees);
+    };
+    let mut asked = 0;
+    for (side, degrees) in [(Face::U, -35.0), (Face::R, 45.0), (Face::F, -68.0), (Face::R, -40.0)] {
+        put_in(side, degrees);
+        ms(2500).await;
+        close(&mut b.world.lock(), true);
+        ms(1500).await;
+        let blocked = b.status().blocked;
+        println!("{side:?} {degrees}: {blocked:?}");
+        match blocked {
+            Some(problem) => {
+                assert_eq!(problem.code, "layers_crooked");
+                asked += 1;
+            }
+            None => {
+                let way = b.machine.snapshot().orientation.unwrap();
+                assert_eq!((way.up, way.front), (Face::F, Face::R), "it only seems to know");
+            }
+        }
+        close(&mut b.world.lock(), false);
+        b.world.lock().cube = None;
+        ms(1500).await;
+    }
+    assert!(asked > 0);
+
+    put_in(Face::U, 0.0);
+    ms(2500).await;
+    close(&mut b.world.lock(), true);
+    ms(1500).await;
+    assert_eq!(b.told().0, None);
+    assert_eq!(b.run(Action::Solve).await, Outcome::Done);
+    assert!(b.is_solved());
 }
 
 /// Every motor jumps to a place that has nothing to do with its tip.
@@ -753,24 +821,52 @@ struct After {
     jams: u32,
     /// From the request to the first turn.
     waited: Duration,
-    /// The machine asked for the lid to be opened first.
+    /// The machine asked for the lid to be opened first, or once more.
     opened: bool,
     /// Layers that stood between two positions after the cut.
     between: usize,
 }
 
+/// What stops a run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Cut {
+    Power,
+    /// Somebody opens the machine for so many milliseconds, and touches nothing inside.
+    Lid(u64),
+    /// The same, but without the lever.
+    LidAlone(u64),
+}
+
 impl Bench {
+    async fn cut_after(tips: Tips, ring: bool, text: &str, after: Duration) -> Option<After> {
+        Bench::stopped_after(tips, ring, text, after, Cut::Power).await
+    }
+
     /// Cuts the power this long after somebody asked for these turns. `None` if they were over by then.
     /// Whoever switches it on again leaves the lid closed unless the machine asks for it, and has the cube solved.
-    async fn cut_after(tips: Tips, ring: bool, text: &str, after: Duration) -> Option<After> {
+    async fn stopped_after(tips: Tips, ring: bool, text: &str, after: Duration, how: Cut) -> Option<After> {
         let (b, _events) = Bench::turning(tips, ring, text).await;
         sleep(after).await;
         if !b.motors_on() {
             return None;
         }
         let mut between = 0;
-        b.off_and_on(|w| between = w.turning.iter().filter(|t| t.abs() > 10.0).count()).await;
-        ms(5500).await;
+        let mut count = |w: &mut World| between = w.turning.iter().filter(|t| t.abs() > 10.0).count();
+        match how {
+            Cut::Power => {
+                b.off_and_on(count).await;
+                ms(5500).await;
+            }
+            Cut::Lid(open) | Cut::LidAlone(open) => {
+                b.world.lock().lid_closed = false;
+                b.world.lock().lever_closed = matches!(how, Cut::LidAlone(_));
+                ms(20).await;
+                count(&mut b.world.lock());
+                ms(open).await;
+                close(&mut b.world.lock(), true);
+                ms(1500).await;
+            }
+        }
         let opened = b.status().blocked.is_some();
         if opened {
             close(&mut b.world.lock(), false);
@@ -801,6 +897,7 @@ impl Bench {
 }
 
 /// `TIPS=corner` for those, `RING=0` without rubber rings, and `PAIRS=1` with opposite sides. `PARTS` programs can share the `CUTS`, each with its own `PART`.
+/// `LID=2000` opens the machine for so long instead of cutting the power, and `ALONE=1` leaves the lever closed.
 #[tokio::test(start_paused = true)]
 #[ignore = "takes minutes: cargo test -p twist-sim --test selftest -- --ignored --nocapture cut_off_at_any_moment"]
 async fn a_run_cut_off_at_any_moment_is_put_right_without_a_jam() {
@@ -819,7 +916,12 @@ async fn a_run_cut_off_at_any_moment_is_put_right_without_a_jam() {
     for n in (part..cuts).step_by(parts as usize) {
         let after = lasts * n / cuts;
         let text = if pairs { PAIRS[n as usize / parts as usize % 2] } else { SINGLE };
-        let Some(it) = Bench::cut_after(tips, ring, text, after).await else { continue };
+        let how = match (from_env("LID", 0), from_env("ALONE", 0)) {
+            (0, _) => Cut::Power,
+            (open, 0) => Cut::Lid(open.into()),
+            (open, _) => Cut::LidAlone(open.into()),
+        };
+        let Some(it) = Bench::stopped_after(tips, ring, text, after, how).await else { continue };
         let (done, problem) = match &it.run {
             Ok(run) => (format!("{:?}", run.outcome), run.problem.as_ref()),
             Err(problem) => ("Asked".into(), Some(problem)),

@@ -1,6 +1,7 @@
 use twist_api::Filament;
 use twist_cube::check::Impossible;
 use twist_cube::{Amount, Turn};
+use twist_machine::orientation::Orientation;
 use twist_vision::{
     Loading, LoadingWatch, Reading, Unreadable, check_loading, face_errors, kinds, learn_colors, orientation,
     read, recognize, tip_errors, unmeasurable,
@@ -1515,4 +1516,60 @@ fn two_opposite_sides_in_the_middle_of_a_turn_are_both_measured() {
             }
         }
     }
+}
+
+fn leave_two_layers_crooked(world: &mut World, noise: &mut Noise) {
+    let side = Face::MOTORS[noise.next() as usize % 6];
+    for side in [side, side.opposite()] {
+        world.turning[side.motor()] = (noise.next() % 91) as f32 - 45.0;
+    }
+}
+
+/// Somebody opens the machine, and puts the cube back another way while no photo is taken. Its layers may be crooked
+/// before and after.
+fn turned_round_is_noticed(count: u64, seed: u64) {
+    println!("seed {seed}");
+    let mut noise = Noise::new(seed);
+    let calibration = super::calibration(Tips::Claw);
+    let mut kept = 0;
+    for n in 0..count {
+        let mut world = open(Kind::DEMO, Some(scrambled(&mut noise)));
+        world.lever_closed = n % 2 == 0;
+        turn_about(&mut world, &mut noise);
+        if n % 3 > 0 {
+            leave_two_layers_crooked(&mut world, &mut noise);
+        }
+        let mut watch = LoadingWatch::new();
+        watch.add(&shoot(&world, 3 * n), &calibration);
+        watch.add(&shoot(&world, 3 * n + 1), &calibration);
+        kept += u64::from(watch.stayed());
+
+        let way = |w: &World| Orientation::new(w.up, w.front).unwrap();
+        let old = way(&world);
+        let usual = old.unload(&world.cube.unwrap());
+        if n % 3 == 1 {
+            leave_two_layers_crooked(&mut world, &mut noise);
+        }
+        while way(&world) == old {
+            turn_about(&mut world, &mut noise);
+        }
+        world.cube = Some(way(&world).load(&usual));
+        for again in 0..3 {
+            watch.add(&shoot(&world, 1000 * count + 3 * n + again), &calibration);
+            assert!(!watch.stayed(), "cube {n}, photo {again}");
+        }
+    }
+    println!("{kept} of {count} were seen to stay before that");
+    assert!(kept * 10 >= count * 9, "{kept} of {count}");
+}
+
+#[test]
+fn a_cube_that_was_turned_round_has_not_stayed() {
+    turned_round_is_noticed(12, 7);
+}
+
+#[test]
+#[ignore = "takes minutes: cargo test --release -p twist-sim --lib -- --ignored --nocapture many_cubes_turned_round"]
+fn many_cubes_turned_round_have_not_stayed() {
+    turned_round_is_noticed(400, 8);
 }
