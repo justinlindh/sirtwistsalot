@@ -98,8 +98,8 @@ make demo
 
 Then open <http://127.0.0.1:8080> and press **Play the demo**. The **MOCK** button opens a panel for everything you would do by hand: open the lid, put in a cube, blow a fuse, or cut the power in the middle of a turn. It has the touchscreen too, once `make screen` has built it.
 
-`make check` runs every check.
+`make check` runs every check. It needs the headers of libdbus, which are in `libdbus-1-dev` on Debian and Ubuntu.
 
 ## License
 
-[MIT](LICENSE). The web page includes the Archivo font under the SIL Open Font License, and three.js and Svelte under MIT. Their notices are in [`web/public/licenses`](web/public/licenses). The touchscreen contains LVGL under MIT and ESP-IDF under Apache 2.0, and its builds put all notices beside it.
+[MIT](LICENSE). The web page includes the Archivo font under the SIL Open Font License, and three.js and Svelte under MIT. Their notices are in [`web/public/licenses`](web/public/licenses). What smart cubes say is read after gan-web-bluetooth, smartcube-web-bluetooth and gan-sdk-ts, all under MIT, and BlueR connects them, under the BSD 2-clause license. Their notices are in [`crates/smartcube/licenses`](crates/smartcube/licenses). The touchscreen contains LVGL under MIT and ESP-IDF under Apache 2.0, and its builds put all notices beside it.

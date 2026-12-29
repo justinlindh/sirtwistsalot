@@ -101,6 +101,8 @@ export const client = {
   choosePractice: async (choice: PracticeChoice) => (await send('PUT', '/api/practice/choice', choice)).json() as Promise<PracticeChoice>,
   lights: (seconds: number) => post('/api/lights', { seconds }),
 
+  smartCube: (id: string, order: 'take' | 'forget' | 'solved') => post(`/api/smart-cubes/${id}/${order}`),
+
   schema: () => get<SettingDef[]>('/api/settings/schema'),
   saveSettings: async (settings: Settings) => (await send('PUT', '/api/settings', settings)).json() as Promise<Settings>,
   settingsVersions: () => get<SettingsVersion[]>('/api/settings/versions'),

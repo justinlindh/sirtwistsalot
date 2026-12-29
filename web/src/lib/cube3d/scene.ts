@@ -23,6 +23,7 @@ import type { Face } from '../api/Face';
 import { FACES, NORMALS, PLACES, type Turn, type Vec } from '../cube/cube.ts';
 import { COLORS, LETTER_COLORS } from '../cube/colors.ts';
 import type { Scheme } from '../cube/scheme.ts';
+import { type Rotation, same, towards, UPRIGHT } from './held.ts';
 import type { TurnPlayer } from './player.ts';
 
 export interface Look {
@@ -95,6 +96,9 @@ export class CubeScene {
   private look: Look | null = null;
   private yaw = HOME.yaw;
   private pitch = HOME.pitch;
+  /** How a smart cube is turned in the hand, and how it's shown on the way there. */
+  private rotation: Rotation = UPRIGHT;
+  private shownRotation: Rotation = UPRIGHT;
   private request = 0;
   private frames = 0;
   private size: [number, number] = [0, 0];
@@ -189,6 +193,13 @@ export class CubeScene {
     this.draw();
   }
 
+  /** Turns the cube as a hand does. It gets there within a few pictures. */
+  setRotation(way: Rotation | null): void {
+    this.rotation = way ?? UPRIGHT;
+    if (this.player.still) this.shownRotation = this.rotation;
+    this.draw();
+  }
+
   /** Looks from the front, or at the three sides that the front view hides. */
   setView(side: 'front' | 'back'): void {
     this.yaw = side === 'front' ? HOME.yaw : HOME.yaw + Math.PI;
@@ -216,16 +227,19 @@ export class CubeScene {
   private frame(now: number): void {
     this.request = 0;
     const shown = this.player.at(now);
+    const swinging = !same(this.shownRotation, this.rotation);
+    this.shownRotation = swinging ? towards(this.shownRotation, this.rotation, 0.4) : this.rotation;
     this.paint(shown.cube);
     this.pose(shown.turns, shown.progress);
     const tipped = Math.min(1, Math.max(0, (now - this.tippedAt) / TIP_MS));
     this.cube.quaternion
       .setFromAxisAngle(new Vector3(1, 0, 0), this.pitch)
       .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw))
-      .multiply(this.heldBefore.clone().slerp(this.held, tipped * tipped * (3 - 2 * tipped)));
+      .multiply(this.heldBefore.clone().slerp(this.held, tipped * tipped * (3 - 2 * tipped)))
+      .multiply(new Quaternion(...this.shownRotation));
     this.renderer.render(this.scene, this.camera);
     this.host.dataset['frames'] = String(++this.frames);
-    if (this.player.moving || tipped < 1) {
+    if (this.player.moving || tipped < 1 || swinging) {
       this.draw();
     } else {
       this.host.dataset['drawing'] = 'false';

@@ -24,6 +24,7 @@ Not goals: logins or user accounts, access from outside the home network, cubes 
 | Web server | axum, on Tokio | HTTP, WebSocket and embedded files in one process |
 | Web page | TypeScript, Svelte 5 and Vite, with three.js for the 3D cube | Compiled into the Rust binary, so there is nothing else to deploy |
 | Touchscreen | LVGL in C, around a Rust core | One program for the screen itself and for the mock (section 13) |
+| Smart cubes | The Pi's own Bluetooth, through BlueZ with the `bluer` crate, and our own code for what the cubes say (section 14) | It works with the page closed, and nobody needs a phone. A cube's program is a help, and what the cameras see counts |
 | Solver | Our own two-phase search | It aims for the shortest turning time, not the fewest turns, and goes from any state to any other. The Rust crates we found are ports with unclear licenses |
 | Storage | SQLite, plus image files | Survives a power cut. Easy to back up |
 | Start at boot | One systemd service | Restarts after a crash and works before the network is up |
@@ -68,6 +69,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/machine` | Runs, hardware traits, settings, calibration | |
 | `crates/sim` | Mock Pico, mock cameras, virtual cube, fault injection | |
 | `crates/camera` | The real cameras, through libcamera. Left out of builds without them | |
+| `crates/smartcube` | Smart cubes: what they say, mending lost turns, and the connections | |
 | `crates/server` | API, WebSocket, storage. Builds the `sirtwist` binary | |
 | `web/` | The web page | |
 | `firmware/` | Pico program. Thin: pins, timers and flash around `controller` and `motion` | yes |
@@ -289,6 +291,8 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | S10 | If the Pi goes silent for 500 ms during a run, finish the turn in progress, then stop as in S2 |
 | S11 | The Pico drives the ring by itself, so red still shows if the Pi hangs |
 
+A smart cube plays no part in any of these rules. It is never a reason to move, nor a reason not to stop.
+
 ### 5.2 The Start button
 
 | Press | Does |
@@ -408,6 +412,7 @@ The page for daily use.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
 - While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it.
+- While a smart cube is connected, a small cube follows each of its turns, and how it's held if it has a gyroscope. Below it stand its name, its battery, and whether it's in the hand or in the machine. Without a smart cube, the page says nothing about them.
 
 ### 6.3 Times
 
@@ -527,6 +532,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Live log with a level filter, and a download of everything needed for a bug report.
 - Flash the Pico with the program built into this version. The page warns if the versions don't match.
 - Back up and restore settings and calibration.
+- The smart cubes that the machine knows, with *It's solved now* and *Forget*, and others nearby to choose from.
 - *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
 
 ### 6.11 Access
@@ -686,12 +692,13 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
+| `POST /api/smart-cubes/{id}/{take,forget,solved}` | Connect to a smart cube, let go of it, or say that it's solved |
 | `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
 | `GET /api/ws` | Live events |
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `log`, `times_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_turn`, `smart_held`, `log`, `times_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -786,8 +793,9 @@ The signal rests low, so it's upside down for the Pi's serial port. One transist
 | Safety rules: the same `controller` crate | The cube and the user's hands |
 | Pi–Pico messages, encoded and decoded | The serial cable |
 | What the frames of a speed mat mean | The mat, and its cable |
+| The packets of smart cubes, encrypted and decrypted | The cubes and the radio |
 
-The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware. With any mock half, `--screen` chooses between the real touchscreen and the one in the mock panel.
+The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware. With any mock half, `--screen` chooses between the real touchscreen and the one in the mock panel. `--smart-cubes real` listens for real smart cubes with a mock machine, if the program was built with `--features bluetooth`.
 
 ### 9.2 Virtual machine
 
@@ -812,10 +820,13 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
 │ Load it  Up [any ▼]  Front [any ▼]                                   │
 │ Tips [robot|standard]  Printed in [orange or yellow ▼]               │
+│ Smart cube [GAN i3 ▼]  [Turn it] [Hold another way] [Put it in]      │
+│         [Fall asleep] [Cut it off] [Lose packets] [Confuse it]       │
+│         [Battery]                                                    │
 │ Faults  [Stall Right] [Trip driver] [Blow MOTORS fuse]               │
 │         [Stick motor switch] [Unplug top camera] [Cover top camera]  │
 │         [Dim lights] [Cut lights] [Misread sticker] [Freeze Pi link] │
-│         [Odd left tip] [Cut power now]                               │
+│         [Odd left tip] [Unplug Bluetooth] [Cut power now]            │
 │ Scenario [First power-up ▼] [Play]                                   │
 │ Speed mat   [Plug in mat] [Tells start and stop ▼] [Thousandths]     │
 │             [Noisy cable] [Reset]   (two pads and a display)         │
@@ -870,6 +881,7 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.
 - **Updates.** One command builds a package on the development computer, in a container with the Pi's libcamera, and installs it over SSH. The earlier package is kept, for going back. What is to be installed is noted first, so an update that a power cut interrupts is finished at the next start.
+- **Bluetooth.** For smart cubes, the program is built with `--features bluetooth` and talks to BlueZ over the system's message bus. Its user belongs to the group `bluetooth`. It never switches the radio on itself, and works the same without one.
 - **Power cuts** are normal. The rocker switch in the back wall cuts everything at once, the touchscreen included, and nobody shuts the Pi down first.
   - The boot and root partitions are never written, except by an update or after `sirtwist-card open`. An overlay in memory lies over the root, so every service of Raspberry Pi OS works unchanged.
   - Everything that must last is on an ext4 data partition: the database, pictures, `/etc/sirtwist.conf` and the packages. The database runs with full sync. Files are written to a temporary name, synced and renamed, and then the folder is synced.
@@ -1030,7 +1042,92 @@ It works like the timers of speedcubers:
 - The race waits until there is a time for it, from the timer, a mat or a smart cube. Any other run ends it. If its time is deleted, it waits again.
 - Above **Race** it says what it does, or why there can't be one now.
 
-## 14. Later
+## 14. Smart cubes
+
+A smart cube tells over Bluetooth how it's turned. The machine works with GAN's cubes of generation 2, such as the i3, and generation 4, such as the i Carry 4. A smart cube is a help and never a requirement, and nothing asks for one. What the cameras see counts more than what a cube says.
+
+### 14.1 Connecting
+
+- **By itself.** The machine looks for cubes all the time, for 2 s with a rest in between, and connects within a few seconds after a side is turned. There is no pairing. While a cube is being turned, the machine doesn't look for others, so the radio belongs to that cube.
+- **A new cube** is taken if it's the only one near and none is connected. If there are more, the System page lists them, and somebody picks one. A cube too weak to be in the same room isn't taken.
+- **Several at once** can be connected. The page shows the one that was turned last.
+- **Forgotten cubes** are only taken again if somebody picks them. Otherwise *Forget* would last for seconds.
+- **Left alone for 5 minutes,** a cube is let go, to spare its battery and so that a phone can have it. Nobody is told. A cube in the machine is kept while a run goes on, and through the rests of an endurance run.
+- **It comes back with the next turn.** A cube that was let go stays awake for a while, so hearing it means nothing at first. If three searches in a row don't hear it, it was asleep, and only a turn can have woken it. If it's turned before it falls asleep, there is no such silence. So the machine looks at it for 2 s, after 30 s at first and then ever more rarely, up to 8 minutes. If the cube has changed or is being turned, it's back. If not, it's let go again without a word.
+- **A cube that a phone uses** can't be heard, so it's simply not there.
+- **After a loss** it comes back by itself. If a cube can't be connected, the next tries wait longer, up to 30 s.
+- **A low battery** is said once, in a line that goes away after 10 s.
+- **Without Bluetooth,** only the System page mentions it. The machine never notices.
+
+| Cube | Reports | Peculiarities |
+|---|---|---|
+| Generation 2 | Turns with times, state, battery, and how it's held if it can | Each report repeats the last 7 turns with their times, so lost ones are mended exactly |
+| Generation 4 | Turns with times, state, battery | Lost turns can be asked for again, without their times. The i Carry 4 always says 0 for the counter in its state, so counting begins with its first live turn |
+
+### 14.2 No turn gets lost
+
+`Session` in `crates/smartcube` turns packets into quarter turns without gaps:
+
+- Each turn has a number. After a jump, generation 2 fills the gap from the repeats. Generation 4 is asked for the missing turns, and later ones wait for them.
+- A turn that nothing follows can't leave a gap. So 1 s after the last turn, the cube is asked for its whole state once. Up to three missing turns are worked out from the difference.
+- If that isn't enough, the whole state replaces the turns.
+- Times come from the cube's own clock, so the radio adds nothing to them. A mended turn without a time lies between its neighbors and is marked as guessed.
+
+### 14.3 What the cube believes
+
+A smart cube only counts turns from a state that it took for solved, and can be wrong. The difference between what it believes and how it is stays the same however it's turned. The machine stores that difference for each cube and corrects every report with it.
+
+It's found without a word in these ways:
+
+- **By the cameras.** If the last turns of a cube are the ones that the machine has just done, it's the one inside. After a good run, what the cameras saw is how it is. At least three steps must agree.
+- **By a solve.** After 12 turns or more, a cube that rests in a state which is solved by an earlier difference, or by its own idea, is solved.
+- **By hand,** with *It's solved now*.
+
+### 14.4 The events
+
+`Cubes::events` in `crates/server` is one stream, and everything that uses a smart cube needs nothing else. Another brand of cube needs only its own decoder. Each event names its cube and the time on our clock.
+
+| Event | Contents |
+|---|---|
+| `Connected` | The cube's name. Its state follows at once |
+| `Turned` | One quarter turn by color, the cube's clock in ms, whether that time is guessed, and the cube after it |
+| `Is` | How the cube is now, if no turn explains it: at the beginning, after turns lost for good, and after a correction |
+| `Solved` | Right after the turn or the correction that solved it |
+| `Held` | How it's held, as a rotation |
+| `Battery` | In percent |
+| `InMachine` | True once the machine is seen to turn it, false as soon as the lid or the lever opens |
+| `Gone` | It fell asleep, it was lost, or the machine let go of it |
+
+All cubes are the usual way and corrected. Turns never wait behind `Held`, which is left out if somebody reads too slowly.
+
+**What this has to carry.** None of it is built yet:
+
+| Wish | How the events carry it |
+|---|---|
+| A clock that runs by itself | It's ready at `InMachine(false)` after a scramble, starts with the first `Turned` and stops at `Solved`. The time is the difference of the two clocks, and `at` of the last event is when it ended. Turns by the machine come before `InMachine(false)`, so they never start it. If the first or the last time is guessed, the time is only nearly exact |
+| Four bars | Each `Turned` holds the whole cube, so a stage is done at the first turn after which it stays done. The pause before a stage's first turn is looking, and the rest is turning |
+| A stored time | Splits and turns are differences of the cube's clock, counted from the first turn |
+| Watch yourself | The turns with their clocks, and the cube before the first one as the state to begin with. Two quarter turns of one side in a row make a half turn. The machine turns by color, so it doesn't matter how the cube lies |
+| Puppet | See below |
+
+**Puppet has two cubes:** the one in the hand is known from its events, and the one in the machine from the cameras. The second needs no Bluetooth. If it has it, its events carry another name.
+
+- Each `Turned` of the hand's cube becomes a turn of the motor that holds this color. `Is` means that turns were lost, and then the machine solves from its own cube to that one.
+- An M slice arrives as turns of two opposite sides. The colors of the centers name the motors, so the result is right.
+- Runs that copy the hand must not go to `Follower::machine_turned`, or the hand's cube would seem to be the one inside.
+- The end comes from `Gone`, from any stop, or from half a minute without `Turned`.
+- **Delay.** The target is 250 ms from the hand to the motor. The cube and the radio take most of it, and only a real cube can tell how much. From the packet to the event, a test allows 10 ms in the middle of 200 turns. Reports come over a wire of their own from BlueZ and not over the message bus. No event is held back for the next one, except behind a gap.
+- While Puppet runs, the machine must not look for other cubes, not even after a pause.
+
+### 14.5 In mock mode
+
+The mock has an i3 and an i Carry 4, which speak the real packets, with their peculiarities. Either is turned in the mock panel, or by the machine when it's inside. It can fall asleep, lose its connection, lose every fifth packet, and be wrong about itself.
+
+### 14.6 Trying a real cube
+
+`cargo run -p twist-smartcube --example watch` finds a cube, connects, and prints its turns, state and battery until Ctrl-C. It says nothing about other devices, doesn't pair, and leaves nothing behind on the computer. For each turn it prints how much later than the quickest one it came. The delay of the quickest one can't be seen that way.
+
+## 15. Later
 
 - Hold Start for 5 s with the lid open to shut the Pi down.
 - Step through a run one turn at a time, with a photo after each.

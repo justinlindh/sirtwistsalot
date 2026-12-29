@@ -25,10 +25,13 @@ twist-vision = { path = "crates/vision" }
 twist-machine = { path = "crates/machine" }
 twist-mats = { path = "crates/mats" }
 twist-sim = { path = "crates/sim" }
+twist-smartcube = { path = "crates/smartcube", default-features = false }
 
+aes = "0.9"
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
+bluer = { version = "0.17", features = ["bluetoothd"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 cobs = { version = "0.3", default-features = false }

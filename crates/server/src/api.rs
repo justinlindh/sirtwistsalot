@@ -16,6 +16,7 @@ use twist_api::{
     TimeSummary, TimesOverview,
 };
 use twist_machine::problem::{busy, internal, problem};
+use twist_smartcube::Address;
 
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
 use crate::pictures::{Kind, from_files, jpeg};
@@ -43,6 +44,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/cameras/{camera}/stream", get(live::stream))
         .route("/cameras/{camera}/last/{kind}", get(last_picture))
         .route("/lights", post(lights))
+        .route("/smart-cubes/{id}/{order}", post(smart_cube))
         .route("/settings", get(settings).put(save_settings))
         .route("/settings/schema", get(schema))
         .route("/settings/versions", get(versions))
@@ -165,6 +167,27 @@ async fn lights(Shared(app): Ours, Body(on): Body<LightsOn>) -> Answer<StatusCod
     // The Pico allows no more than two minutes.
     app.machine.lights(Duration::from_secs(on.seconds.min(120).into())).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// Smart cubes.
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CubeOrder {
+    /// Connect to it, now and from now on.
+    Take,
+    Forget,
+    /// It is solved, whatever it believes.
+    Solved,
+}
+
+async fn smart_cube(Shared(app): Ours, At((id, order)): At<(Address, CubeOrder)>) -> Answer<StatusCode> {
+    let done = match order {
+        CubeOrder::Take => app.cubes.take(id).await,
+        CubeOrder::Forget => app.cubes.forget(id).await,
+        CubeOrder::Solved => app.cubes.solved(id, app.machine.now()),
+    };
+    if done { Ok(StatusCode::NO_CONTENT) } else { Err(Refusal::not_found("smart cube")) }
 }
 
 // Settings and calibration.

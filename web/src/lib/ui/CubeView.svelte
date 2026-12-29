@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import type { Rotation } from '../cube3d/held.ts';
   import type { CubeScene } from '../cube3d/scene.ts';
   import { TurnPlayer } from '../cube3d/player.ts';
   import { type Held, type Scheme, UPRIGHT, USUAL } from '../cube/scheme.ts';
@@ -18,8 +19,14 @@
     label: string;
     /** Called once drawing works, with a function that asks for a new picture. */
     onready?: (draw: () => void) => void;
+    /** Only the cube, without anything to press. */
+    bare?: boolean;
+    /** How a smart cube is turned in the hand, if that is known. */
+    rotation?: Rotation | null;
+    /** For tests. */
+    name?: string;
   }
-  let { cube = null, player, scheme = USUAL, held = UPRIGHT, label, onready }: Props = $props();
+  let { cube = null, player, scheme = USUAL, held = UPRIGHT, label, onready, bare = false, rotation = null, name = 'cube' }: Props = $props();
 
   const own = new TurnPlayer();
   let heldWith: Scheme | null = null;
@@ -64,6 +71,7 @@
   $effect(() => {
     scene?.setLook({ scheme, letters });
   });
+  $effect(() => scene?.setRotation(rotation));
 
   $effect(() => {
     if (!scene) return;
@@ -100,11 +108,11 @@
   }
 </script>
 
-<div class={['view', { flat }]}>
+<div class={['view', { flat, bare }]}>
   {#if flat}
     <div class="net"><Net cube={shownFlat} {scheme} {label} /></div>
   {:else}
-    <div class={['host', { ready: scene }]} bind:this={host} data-testid="cube"></div>
+    <div class={['host', { ready: scene }]} bind:this={host} data-testid={name}></div>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       class={['grab', { dragging }]}
@@ -118,15 +126,17 @@
       onkeydown={keys}
     ></div>
   {/if}
-  <div class="tools">
-    {#if !flat}
-      <button class="button small" onclick={flip}>{back ? 'Front view' : 'Back view'}</button>
-    {/if}
-    <label class="check small-text">
-      <input type="checkbox" checked={prefs.letters} onchange={(e) => prefs.setLetters(e.currentTarget.checked)} />
-      Letters
-    </label>
-  </div>
+  {#if !bare}
+    <div class="tools">
+      {#if !flat}
+        <button class="button small" onclick={flip}>{back ? 'Front view' : 'Back view'}</button>
+      {/if}
+      <label class="check small-text">
+        <input type="checkbox" checked={prefs.letters} onchange={(e) => prefs.setLetters(e.currentTarget.checked)} />
+        Letters
+      </label>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -170,6 +180,12 @@
   }
   .grab.dragging {
     cursor: grabbing;
+  }
+  .bare {
+    grid-template-rows: 1fr;
+  }
+  .bare .grab {
+    bottom: 0;
   }
   .tools {
     display: flex;

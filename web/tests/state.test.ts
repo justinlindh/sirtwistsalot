@@ -50,6 +50,17 @@ describe('events', () => {
     expect(s.run).toBeNull();
     expect(s.last_run?.id).toBe(7);
   });
+  it('follow the smart cube that was turned', () => {
+    const one = { model: 'GAN i3', name: 'GANi3', cube: SOLVED, battery: 80, held: null, in_machine: false };
+    const cubes = { radio: true, known: [], nearby: [], connected: [{ ...one, id: 'a' }, { ...one, id: 'b' }] };
+    let s = reduce(fresh(), { event: 'smart_cubes', data: cubes });
+    const before = situation(s);
+    s = reduce(s, { event: 'smart_turn', data: { id: 'b', turn: 'R', cube: 'x' } });
+    expect(s?.smart_cubes.connected.map((c) => c.cube)).toEqual([SOLVED, 'x']);
+    expect(reduce(s, { event: 'smart_held', data: { id: 'a', way: [0, 0, 0, 1] } })).toBe(s);
+    // It has nothing to do with the machine, so it takes no message away.
+    expect(situation(s)).toBe(before);
+  });
   it('drop a reading that belongs to a cube held another way', () => {
     const m = new Machine({ history: 0 });
     m.read();

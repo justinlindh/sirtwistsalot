@@ -12,17 +12,23 @@ name = "twist_server"
 name = "sirtwist"
 path = "src/main.rs"
 
+[features]
+# Real smart cubes, through the Bluetooth of Linux. Needs libdbus to build.
+bluetooth = ["twist-smartcube/bluez"]
+
 [lints]
 workspace = true
 
 [dependencies]
 twist-api.workspace = true
+twist-cube.workspace = true
 twist-machine.workspace = true
 twist-mats.workspace = true
 twist-practice.workspace = true
 twist-protocol.workspace = true
 twist-screen.workspace = true
 twist-sim.workspace = true
+twist-smartcube.workspace = true
 twist-startup.workspace = true
 twist-types.workspace = true
 twist-vision.workspace = true
@@ -50,7 +56,6 @@ zip.workspace = true
 [dev-dependencies]
 rand.workspace = true
 twist-screen-core.workspace = true
-twist-cube.workspace = true
 twist-machine = { workspace = true, features = ["fakes"] }
 reqwest.workspace = true
 rustix = { workspace = true, features = ["pty"] }

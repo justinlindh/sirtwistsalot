@@ -15,6 +15,7 @@ use twist_machine::hardware::MatPort;
 use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, settings, wall_clock};
 
+use crate::cubes::Cubes;
 use crate::logs::Logs;
 use crate::mats::{self, serial::SerialMat};
 use crate::mock::{self, Mock};
@@ -52,6 +53,10 @@ pub struct Options {
     /// machine, or with a mock the mat in the mock panel, which also stays beside any port given here
     #[arg(long, value_name = "PORT")]
     mat: Vec<PathBuf>,
+    /// Where smart cubes come from. By default the mock ones with any mock half, and the real ones without.
+    /// Real ones may be missing
+    #[arg(long, value_enum)]
+    smart_cubes: Option<Half>,
     /// How many times faster than real time the mock machine runs
     #[arg(long, default_value_t = 1.0, value_parser = speed)]
     mock_speed: f32,
@@ -194,6 +199,11 @@ async fn run(
     })?;
     hands::follow(machine.clone(), store.clone());
 
+    let mock_radio =
+        mock.as_ref().map(|m| m.radio.clone()).filter(|_| options.smart_cubes != Some(Half::Real));
+    let mock_smart_cubes = mock_radio.is_some();
+    let cubes = Cubes::start(mock_radio.unwrap_or_else(real::radio), machine.clone(), store.clone());
+
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
     let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock || options.control_pi) {
         Some(pi) => Arc::new(pi),
@@ -228,6 +238,7 @@ async fn run(
             mock_motion: motion == Half::Mock,
             mock_cameras: cameras == Half::Mock,
             mock_screen: mock_screen.is_some(),
+            mock_smart_cubes,
             version: env!("CARGO_PKG_VERSION").into(),
         },
         control,
@@ -236,6 +247,7 @@ async fn run(
         data,
         panel: mock.map(|m| m.panel),
         mock_screen,
+        cubes: cubes.clone(),
     };
     tracing::info!("Open http://{} in a browser.", listener.local_addr()?);
     let watched = machine.clone();
@@ -256,7 +268,7 @@ async fn run(
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }
-        machine.flush().await;
+        tokio::join!(machine.flush(), cubes.close());
         // If the page asked for this, the answer to it may still be on its way.
         tokio::time::sleep(Duration::from_millis(300)).await;
     };

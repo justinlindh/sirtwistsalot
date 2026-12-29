@@ -51,6 +51,8 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
     let mut times = app.store.times_changed();
     let mut mats = app.mats.clone();
     mats.mark_unchanged();
+    // Before the state, so that nothing falls in between. Hearing something twice does no harm.
+    let (_, mut cubes) = app.cubes.subscribe();
     let (now, mut events) = app.machine.subscribe();
     if !send(&mut socket, &Event::State(app.state_of(now))).await {
         return;
@@ -78,6 +80,11 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
                 Err(RecvError::Closed) => return,
             },
             Ok(()) = mats.changed() => Event::Mats(mats.borrow_and_update().clone()),
+            event = cubes.recv() => match event {
+                Ok(event) => event,
+                Err(RecvError::Lagged(_)) => Event::SmartCubes(app.cubes.describe()),
+                Err(RecvError::Closed) => return,
+            },
             state = mock_changed => Event::Mock(state),
             Ok(()) = times.changed() => Event::TimesChanged,
             line = logs.recv() => match line {

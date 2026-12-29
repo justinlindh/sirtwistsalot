@@ -1,0 +1,63 @@
+import type { SmartCube } from '../src/lib/api/SmartCube';
+import { applyTurns, SOLVED } from '../src/lib/cube/cube.ts';
+import { parseNotation } from '../src/lib/cube/notation.ts';
+import { expect, open, test } from './fixture.ts';
+
+const CUBE: SmartCube = { id: 'C0:00:00:00:00:01', model: 'GAN i3', name: 'GANi3-01', cube: SOLVED, battery: 80, held: null, in_machine: false };
+const turns = (text: string) => {
+  const p = parseNotation(text);
+  if (!p.ok) throw new Error(p.mistake.message);
+  return p.turns;
+};
+
+test('the Machine page says nothing about smart cubes until there is one', async ({ page, standIn }) => {
+  await expect(page.getByText(/smart|bluetooth/i)).toHaveCount(0);
+  standIn.machine.setSmartCubes({ radio: false });
+  await expect(page.getByText(/smart|bluetooth/i)).toHaveCount(0);
+});
+
+test('a smart cube shows up by itself and follows each turn', async ({ page, standIn }) => {
+  const solve = page.getByRole('button', { name: 'Solve', exact: true });
+  const before = await solve.boundingBox();
+  standIn.machine.setSmartCubes({ connected: [CUBE] });
+  const panel = page.getByRole('region', { name: 'Smart cube' });
+  await expect(panel).toContainText('In your hand');
+  await expect(panel).toContainText('GAN i3, battery 80 %');
+  // It takes nothing's place that somebody may be about to press.
+  expect(await solve.boundingBox()).toEqual(before);
+
+  const cube = page.getByTestId('smart-cube');
+  await expect(cube).toHaveAttribute('data-cube', SOLVED);
+  standIn.machine.smartTurns(turns("R U R' U' F2"));
+  await expect(cube).toHaveAttribute('data-cube', applyTurns(SOLVED, turns("R U R' U' F2")));
+
+  await expect(panel.getByRole('button', { name: 'Straighten' })).toHaveCount(0);
+  standIn.machine.smartHeld([0, 0.7071, 0, 0.7071]);
+  await panel.getByRole('button', { name: 'Straighten' }).click();
+  standIn.machine.setSmartCubes({ connected: [] });
+  await expect(panel).toHaveCount(0);
+});
+
+test('a low battery is said in a line that goes away by itself', async ({ page, standIn }) => {
+  await page.clock.install();
+  standIn.machine.setSmartCubes({ connected: [{ ...CUBE, battery: 9 }] });
+  const line = page.getByText('Its battery is nearly empty.');
+  await expect(line).toBeVisible();
+  await page.clock.fastForward(11_000);
+  await expect(line).toHaveCount(0);
+  await expect(page.getByText('battery 9 %')).toBeVisible();
+});
+
+test('the System page lists the cubes and lets somebody choose', async ({ page, standIn }) => {
+  await open(page, 'System');
+  await expect(page.getByText('Turn a side of a GAN smart cube, and it connects by itself.')).toBeVisible();
+  const name = ({ id, model, name }: typeof CUBE) => ({ id, model, name });
+  standIn.machine.setSmartCubes({ nearby: [name(CUBE), { id: 'b', model: 'GAN i Carry 4', name: 'GANic4-02' }] });
+  await page.getByRole('button', { name: 'GAN i3: Use this one' }).click();
+  await expect(page.getByText('Connected', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: "GAN i3: It's solved now" }).click();
+  await page.getByRole('button', { name: 'GAN i3: Forget' }).click();
+  await expect(page.getByText('Connected', { exact: true })).toHaveCount(0);
+  standIn.machine.setSmartCubes({ radio: false, nearby: [] });
+  await expect(page.getByText(/no Bluetooth right now/)).toBeVisible();
+});

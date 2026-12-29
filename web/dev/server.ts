@@ -111,6 +111,8 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if (is('GET', '/api/patterns')) return json(res, PATTERNS);
     if (is('GET', '/api/practice')) return json(res, practice(machine.choice));
     if (is('PUT', '/api/practice/choice')) return json(res, (machine.choice = JSON.parse(await read(req))));
+    const smart = req.method === 'POST' && /^\/api\/smart-cubes\/([^/]+)\/(\w+)$/.exec(path);
+    if (smart) return done(res, () => machine.smartOrder(decodeURIComponent(smart[1]!), smart[2]!));
     if (is('POST', '/api/lights')) return done(res, () => machine.lights(body.seconds), await read(req));
 
     if ((m = at(/^\/api\/cameras\/(top|lower)\/stream$/))) return stream(res, m[1] as CameraId);

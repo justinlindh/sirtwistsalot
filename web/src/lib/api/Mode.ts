@@ -4,4 +4,8 @@ export type Mode = { mock_motion: boolean, mock_cameras: boolean,
 /**
  * The touchscreen is the one in the mock panel.
  */
-mock_screen: boolean, version: string, };
+mock_screen: boolean, 
+/**
+ * The smart cubes are those in the mock panel.
+ */
+mock_smart_cubes: boolean, version: string, };

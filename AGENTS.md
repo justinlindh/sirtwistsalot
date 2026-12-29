@@ -18,6 +18,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `make screen-board`, `make screen-board-test` | Builds the touchscreen's program for its board in a container, and tries it in an emulator |
 | `make screen-header` | Writes the C header of `crates/screen-core` anew |
 | `deploy/test-power.sh` | Takes the power away from the real Raspberry Pi OS in an emulator. Run it after changing how the card or the data is written. Takes hours |
+| `cargo run -p twist-smartcube --example watch` | Shows what a real smart cube says. Uses this computer's Bluetooth |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
 ## Where things live
@@ -38,6 +39,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/machine` | Runs, settings, calibration, hardware traits | |
 | `crates/sim` | Mock Pico, mock cameras, scenarios | |
 | `crates/camera` | The real cameras, through libcamera | Left out of builds without it |
+| `crates/smartcube` | Smart cubes: packets, lost turns, connections | Pure, but for `bluez.rs`. That needs libdbus and is left out of the server without `--features bluetooth` |
 | `crates/api` | Every type the web page sees | |
 | `crates/server` | HTTP, WebSocket, storage, the `sirtwist` program | |
 | `web/` | The web page | `src/lib/api` is generated. Never edit it |

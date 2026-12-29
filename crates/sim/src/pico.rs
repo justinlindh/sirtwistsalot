@@ -425,9 +425,7 @@ impl Board {
                 3 => Amount::Ccw,
                 _ => continue,
             };
-            if let Some(cube) = &mut world.cube {
-                cube.turn(Turn::new(face, amount));
-            }
+            world.turn(Turn::new(face, amount));
         }
     }
 }

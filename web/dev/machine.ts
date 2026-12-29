@@ -29,6 +29,7 @@ import type { RunSummary } from '../src/lib/api/RunSummary';
 import type { SafetyState } from '../src/lib/api/SafetyState';
 import type { Settings } from '../src/lib/api/Settings';
 import type { SettingsVersion } from '../src/lib/api/SettingsVersion';
+import type { SmartCubes } from '../src/lib/api/SmartCubes';
 import type { State } from '../src/lib/api/State';
 import type { Tips } from '../src/lib/api/Tips';
 import type { StickerCorrection } from '../src/lib/api/StickerCorrection';
@@ -152,6 +153,8 @@ export class Machine {
   private hold({ up, front }: Held): void {
     this.mockState = { ...this.mockState, up, front };
   }
+  /** What the server would say about smart cubes. Tests set it as they need it. */
+  private smartCubes: SmartCubes = { radio: true, connected: [], known: [], nearby: [] };
   private seen: Orientation | null = null;
   /** What the last reading's pictures show. */
   private photo: { cube: string; held: Held } | null = null;
@@ -177,6 +180,7 @@ export class Machine {
       pi_on: true,
       start_trouble: null,
       mat: { plugged: false, kind: 'start_stop', thousandths: true, noisy: false, hands: [false, false], ready: false, running: false, ms: 0 },
+      smart: [],
     };
     this.seen = fresh ? null : this.held;
     this.notice = options.notice ?? null;
@@ -239,7 +243,7 @@ export class Machine {
 
   state(): State {
     return {
-      mode: { mock_motion: true, mock_cameras: true, mock_screen: true, version: '0.1.0' },
+      mode: { mock_motion: true, mock_cameras: true, mock_screen: true, mock_smart_cubes: true, version: '0.1.0' },
       machine: this.status(),
       cube: this.cube,
       orientation: this.seen,
@@ -249,6 +253,7 @@ export class Machine {
       settings: this.settings,
       calibration: this.calibration(),
       mats: this.mats,
+      smart_cubes: this.smartCubes,
       mock: this.mockState,
     };
   }
@@ -1032,6 +1037,9 @@ export class Machine {
         return this.scenario(action.id);
       case 'demo':
         return this.demo();
+      case 'smart_cube':
+        if (action.act.kind === 'turn') this.smartTurns(notation(action.act.text));
+        return;
     }
     if (wasLoop && !this.loop) {
       if (this.active) this.stop('loop_opened');
@@ -1114,6 +1122,40 @@ export class Machine {
     const phase = ms === 0 ? waiting : mat.running ? 'running' : 'stopped';
     this.mats = mat.plugged ? [{ jack: 1, phase, ms, thousandths: mat.thousandths }] : [];
     this.emit({ event: 'mats', data: this.mats });
+  }
+
+  setSmartCubes(change: Partial<SmartCubes>): void {
+    this.smartCubes = { ...this.smartCubes, ...change };
+    this.emit({ event: 'smart_cubes', data: this.smartCubes });
+  }
+
+  /** The hand turns the first connected smart cube. */
+  smartTurns(turns: readonly Turn[]): void {
+    for (const turn of turns) {
+      const [first, ...rest] = this.smartCubes.connected;
+      if (!first) return;
+      const cube = applyTurns(first.cube, [turn]);
+      this.smartCubes = { ...this.smartCubes, connected: [{ ...first, cube }, ...rest] };
+      this.emit({ event: 'smart_turn', data: { id: first.id, turn: writeTurn(turn), cube } });
+    }
+  }
+
+  smartHeld(way: [number, number, number, number]): void {
+    const first = this.smartCubes.connected[0];
+    if (first) this.emit({ event: 'smart_held', data: { id: first.id, way } });
+  }
+
+  smartOrder(id: string, order: string): void {
+    const { connected, known, nearby } = this.smartCubes;
+    const cube = [...connected, ...known, ...nearby].find((c) => c.id === id);
+    if (!cube) throw new Refusal(404, 'not_found', 'There is no such smart cube.', 'Reload the page.');
+    const others = { connected: connected.filter((c) => c.id !== id), known: known.filter((c) => c.id !== id), nearby: nearby.filter((c) => c.id !== id) };
+    if (order === 'forget') this.setSmartCubes(others);
+    else if (order === 'solved') this.setSmartCubes({ connected: connected.map((c) => (c.id === id ? { ...c, cube: SOLVED } : c)) });
+    else {
+      const taken = { ...cube, cube: SOLVED, battery: 80, held: null, in_machine: false };
+      this.setSmartCubes({ ...others, connected: [taken, ...others.connected] });
+    }
   }
 
   /** Hands get to the cube only with everything open. */
