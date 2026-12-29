@@ -8,8 +8,8 @@ use libcamera::camera::{ActiveCamera, CameraConfiguration, Orientation, SensorCo
 use libcamera::camera_manager::CameraManager;
 use libcamera::control::ControlList;
 use libcamera::controls::{
-    AfMode, AnalogueGain, AnalogueGainMode, ColourGains, DigitalGain, ExposureTime, ExposureTimeMode,
-    FrameDurationLimits, LensPosition, SensorTimestamp,
+    AfMode, AnalogueGain, AnalogueGainMode, ColourGains, ControlId, DigitalGain, ExposureTime,
+    ExposureTimeMode, FrameDurationLimits, LensPosition, SensorTimestamp,
 };
 use libcamera::formats;
 use libcamera::framebuffer::{AsFrameBuffer, FrameBufferPlane, FrameMetadataStatus, OwnedFrameBuffer};
@@ -29,6 +29,8 @@ const BUFFERS: usize = 6;
 /// The sensor's mode that shows all it sees, with four pixels in one. A smaller one would cut off the edges, and
 /// the library would choose that by itself.
 const SENSOR: (u32, u32, u32) = (2304, 1296, 10);
+/// Only with HDR does that mode need longer for a frame than this.
+const HDR_US: i64 = 25_000;
 /// Red and blue gains of a Camera Module 3 for plain white light of about 4600 K, from Raspberry Pi's tuning.
 const WHITE: [f32; 2] = [1.94, 1.85];
 
@@ -66,6 +68,12 @@ pub fn work(socket: &str, upside_down: bool) -> anyhow::Result<()> {
     let mut active = camera.acquire().context("another program has the camera")?;
     let mut config = configure(&active, upside_down)?;
     active.configure(&mut config).context("the camera refuses its configuration")?;
+    let limits = active.controls().find(ControlId::FrameDurationLimits as u32);
+    let quickest_us = limits.ok().and_then(|limits| i64::try_from(limits.min()).ok());
+    if quickest_us.is_some_and(|us| us > HDR_US) {
+        // Another program has left it on. The library doesn't switch it off, but a restart does.
+        eprintln!("The camera is in its HDR mode, which bends the colors. Restart the Pi.");
+    }
     let (stream, stride, step, size) = {
         let made = config.get(0).context("no stream")?;
         let step = if made.get_pixel_format() == formats::BGR888 { 3 } else { 4 };

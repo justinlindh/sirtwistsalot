@@ -53,6 +53,7 @@ The page says which camera isn't answering, and the machine tries again by itsel
 | `Camera frontend has timed out` | The Pi knows the camera but gets no pictures. Mostly the ribbon |
 | `another program has the camera` | Something else is using it, such as `rpicam-hello` |
 | `The cameras go on with ordinary colors` | The library's settings for this camera weren't found. Pictures work, but colors are harder to read |
+| `The camera is in its HDR mode` | Another program has switched it on, such as `rpicam-hello --hdr`. Restart the Pi |
 | `the camera doesn't take the settings` | An exposure or gain on the Tune page that the camera can't do |
 
 ## How it works
