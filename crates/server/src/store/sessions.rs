@@ -34,9 +34,9 @@ pub(super) fn sessions(db: &Connection, chosen: i64) -> rusqlite::Result<Vec<Ses
         .collect()
 }
 
-/// Such as `28 December`, or `28 December, 2` for the second one of a day.
+/// Such as `28 Dec`, or `28 Dec, 2` for the second one of a day.
 fn name_for(db: &Connection, at: i64, but: Option<i64>) -> rusqlite::Result<String> {
-    let day = Local.timestamp_millis_opt(at).single().unwrap_or_default().format("%-d %B").to_string();
+    let day = Local.timestamp_millis_opt(at).single().unwrap_or_default().format("%-d %b").to_string();
     let mut taken = db.prepare("SELECT 1 FROM sessions WHERE name = ?1 AND id IS NOT ?2")?;
     let mut name = day.clone();
     let mut n = 1;
@@ -131,17 +131,17 @@ mod tests {
         // Nothing was in the first one yet.
         let one = store.new_session(noon(7)).unwrap();
         assert_eq!(store.new_session(noon(8)).unwrap(), one);
-        assert_eq!(names(&store), [("8 March".into(), 0)]);
+        assert_eq!(names(&store), [("8 Mar".into(), 0)]);
         solve(&store, 100_000);
 
         let two = store.new_session(noon(8)).unwrap();
-        assert_eq!(names(&store), [("8 March, 2".into(), 0), ("8 March".into(), 1)]);
+        assert_eq!(names(&store), [("8 Mar, 2".into(), 0), ("8 Mar".into(), 1)]);
         assert!(store.choose_session(one).unwrap());
-        assert_eq!(names(&store), [("8 March".into(), 1)]);
+        assert_eq!(names(&store), [("8 Mar".into(), 1)]);
 
         // One with a name is wanted, even while it's empty.
         assert!(store.rename_session(two, "One-handed").unwrap());
-        assert_eq!(names(&store), [("One-handed".into(), 0), ("8 March".into(), 1)]);
+        assert_eq!(names(&store), [("One-handed".into(), 0), ("8 Mar".into(), 1)]);
         assert!(!store.choose_session(99).unwrap());
         assert!(!store.rename_session(99, "Nothing").unwrap());
 
@@ -149,7 +149,7 @@ mod tests {
         store.choose_session(two).unwrap();
         solve(&store, 200_000);
         store.choose_session(one).unwrap();
-        assert_eq!(names(&store), [("One-handed".into(), 1), ("8 March".into(), 1)]);
+        assert_eq!(names(&store), [("One-handed".into(), 1), ("8 Mar".into(), 1)]);
         assert_eq!(store.times(0).unwrap().session, one);
     }
 
