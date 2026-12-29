@@ -265,6 +265,14 @@ pub fn link_error(error: &LinkError) -> Problem {
     }
 }
 
+pub fn no_hand() -> Problem {
+    problem(
+        "no_smart_cube",
+        "There is no cube to follow.",
+        "Turn a side of your smart cube, and it connects.",
+    )
+}
+
 fn refused(why: Refusal) -> Problem {
     match why {
         Refusal::NotAsked => not_asked(),
@@ -280,7 +288,11 @@ fn refused(why: Refusal) -> Problem {
             "Press Start to let it look again.",
         ),
         Refusal::ProtocolMismatch => firmware_mismatch(),
-        Refusal::NoSuchRun | Refusal::BadStep | Refusal::BadStarts | Refusal::BadConfig => problem(
+        Refusal::NoSuchRun
+        | Refusal::BadStep
+        | Refusal::BadStarts
+        | Refusal::BadConfig
+        | Refusal::TooLate => problem(
             "refused",
             "The motor controller refused the turns.",
             "Try again. If it keeps happening, download a bug report on the System page.",

@@ -1,7 +1,7 @@
 // Connects the machine's reports to the 3D cube.
 import type { Event } from '../api/Event';
 import type { State } from '../api/State';
-import { applyTurns, readSteps } from '../cube/cube.ts';
+import { applyTurns, between, readSteps } from '../cube/cube.ts';
 import { type Held, type Scheme, USUAL } from '../cube/scheme.ts';
 import { holdsAfter } from './hands.ts';
 import type { TurnPlayer } from './player.ts';
@@ -33,8 +33,9 @@ export function feed(player: TurnPlayer, event: Event, state: State | null, now:
       const names = plan?.steps[step - 1];
       // Turns that a person wrote show the cube the way they would hold it.
       const held: Held | undefined = plan && plan.written.length > 0 ? holdsAfter(plan, step, scheme)[0] : undefined;
-      const turns = names ? (readSteps([names])[0] ?? []) : [];
       const before = player.latest;
+      // Without a plan, such as in Puppet, the two cubes say what was turned.
+      const turns = names ? (readSteps([names])[0] ?? []) : before === null ? [] : (between(before, cube) ?? []);
       if (!hidden && before !== null && applyTurns(before, turns) === cube) player.push(turns, cube, now, held);
       else player.set(cube, held);
       return true;

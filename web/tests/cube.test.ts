@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyTurns, FACES, inverse, SOLVED, type Turn } from '../src/lib/cube/cube';
+import { applyTurns, between, FACES, inverse, SOLVED, type Turn } from '../src/lib/cube/cube';
 import { checkCube, CORNERS, EDGES } from '../src/lib/cube/check';
 import { parseNotation, pretty, writeTurns } from '../src/lib/cube/notation';
 import { schemeOf, toMachine, toUsual, USUAL, WAYS } from '../src/lib/cube/scheme';
@@ -24,6 +24,14 @@ const swap = (cube: string, a: number, b: number) => {
 };
 
 describe('turns', () => {
+  it('tell which turn lies between two cubes', () => {
+    const from = after("R U2 F' L D B");
+    for (const text of ['R', "U'", 'B2', "R L2", "D' U'"]) {
+      const to = applyTurns(from, turns(text));
+      expect(applyTurns(from, between(from, to)!)).toBe(to);
+    }
+    expect(between(from, applyTurns(from, turns('R U')))).toBeNull();
+  });
   it('match the Rust cube', () => {
     expect(order("R U R' U'")).toBe(6);
     expect(order('R U')).toBe(105);

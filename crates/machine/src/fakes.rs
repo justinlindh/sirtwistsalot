@@ -116,7 +116,7 @@ pub struct Truth {
     pub commands: Vec<ToPico>,
     pub activities: Vec<Activity>,
     loaded: Option<(u32, Vec<Step>, Speed, Vec<u32>)>,
-    paused: Option<(u32, u8)>,
+    paused: Option<(u32, u16)>,
     /// The motors have held the tips since the lid was closed.
     held: bool,
     /// Somebody has asked for something since the last stop.
@@ -401,11 +401,11 @@ impl Rig {
         for (i, step) in steps.iter().enumerate() {
             match trouble {
                 Some(Trouble::Pause(n)) if n == i => {
-                    self.truth().paused = Some((run, i as u8));
+                    self.truth().paused = Some((run, i as u16));
                     return Ok(());
                 }
                 Some(Trouble::Stop(n, reason)) if n == i => {
-                    self.truth().paused = Some((run, i as u8));
+                    self.truth().paused = Some((run, i as u16));
                     self.stop(reason);
                     return Ok(());
                 }
@@ -425,7 +425,7 @@ impl Rig {
                 t.clock_us = t.clock_us.max(due) + estimate(&[*step], &pace).as_micros() as u64;
                 t.clock_us
             };
-            self.emit(FromPico::StepDone { run, step: i as u8, at_us });
+            self.emit(FromPico::StepDone { run, step: i as u16, at_us });
         }
         self.status(|s| s.safety = SafetyState::Ready);
         if !matches!(trouble, Some(Trouble::Vanish)) {
@@ -539,6 +539,8 @@ impl Rig {
                 self.emit(FromPico::Nudged { face });
             }
             ToPico::EndNudges => self.end_nudges(),
+            // Nothing here needs open runs. The mock's Pico has them.
+            ToPico::Follow { .. } | ToPico::Steps { .. } => return Err(Refusal::NoSuchRun),
         }
         Ok(())
     }

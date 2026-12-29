@@ -21,6 +21,7 @@ use crate::calibration::CalibrationData;
 use crate::hardware::{CameraSource, MotionLink};
 use crate::orientation::Orientation;
 use crate::problem;
+use crate::puppet::Hand;
 use crate::run::{Armed, Early};
 use crate::settings::{self, Tuning};
 use crate::store::Store;
@@ -83,6 +84,7 @@ pub(crate) enum Command {
     /// Begin what was made ready, as if since that moment.
     Begin(Instant, Reply<()>),
     EndEarly(Early),
+    Follow(Hand, Reply<()>),
     Stop(oneshot::Sender<()>),
     Read(Reply<Reading>),
     Correct(Vec<StickerCorrection>, Reply<Reading>),
@@ -253,6 +255,12 @@ impl Machine {
     pub async fn arm(&self, action: Action) -> Result<Armed, Problem> {
         let prepared = actions::prepare(action, &*self.planner, &self.way())?;
         self.ask(|reply| Command::Arm(prepared, reply)).await
+    }
+
+    /// Follows a cube in somebody's hand, turn by turn, until half a minute without a turn, or until anything
+    /// stops the machine. Whoever calls this must have been asked to, like for [`act`](Self::act).
+    pub async fn follow(&self, hand: Hand) -> Result<(), Problem> {
+        self.ask(|reply| Command::Follow(hand, reply)).await
     }
 
     /// What waits to be begun.

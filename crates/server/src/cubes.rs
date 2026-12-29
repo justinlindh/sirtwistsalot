@@ -2,7 +2,7 @@
 //!
 //! [`Cubes::events`] is the one stream that everything else about smart cubes builds on.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
-use twist_api::{Event as Page, Outcome, RunProgress, SmartCube, SmartCubeName, SmartCubes};
+use twist_api::{Action, Event as Page, Outcome, RunProgress, SmartCube, SmartCubeName, SmartCubes};
 use twist_cube::{Cube, notation};
 use twist_machine::Machine;
 use twist_machine::orientation::Orientation;
@@ -54,7 +54,16 @@ struct Shared {
     inner: Mutex<Inner>,
     /// One for each radio, so that no cube of one waits for a cube of the other.
     keepers: Vec<Keeper>,
+    /// Which cubes each of these wants to have watched closely.
+    watched: Mutex<HashMap<Watcher, HashSet<Address>>>,
     ended: watch::Receiver<bool>,
+}
+
+/// Who needs every turn of a cube at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Watcher {
+    Clock,
+    Puppet,
 }
 
 /// What one keeper has said.
@@ -115,7 +124,8 @@ impl Cubes {
             store: to_store,
         };
         inner.told = inner.describe();
-        let cubes = Cubes(Arc::new(Shared { inner: Mutex::new(inner), keepers, ended }));
+        let cubes =
+            Cubes(Arc::new(Shared { inner: Mutex::new(inner), keepers, watched: Mutex::default(), ended }));
         tokio::spawn(follow(Arc::downgrade(&cubes.0), machine, news, end));
         cubes
     }
@@ -177,11 +187,27 @@ impl Cubes {
         self.inner().with(address, |f| f.is_solved(at))
     }
 
-    /// Somebody may be about to solve these, or does so.
-    pub fn watch(&self, cubes: &HashSet<Address>) {
+    /// Turns of these cubes that get lost must be noticed soon.
+    pub fn watch(&self, who: Watcher, cubes: HashSet<Address>) {
+        let mut watched = self.0.watched.lock().unwrap_or_else(|e| e.into_inner());
+        watched.insert(who, cubes);
+        let all: HashSet<_> = watched.values().flatten().copied().collect();
         for keeper in &self.0.keepers {
-            keeper.watch(cubes.clone());
+            keeper.watch(all.clone());
         }
+    }
+
+    /// The radio looks for no other cube while this one is connected.
+    pub fn only(&self, cube: Option<Address>) {
+        self.0.keepers.iter().for_each(|k| k.only(cube));
+    }
+
+    /// The cube in somebody's hand, of several the one that was turned last, and what happens to it from now on.
+    pub fn in_hand(&self) -> Option<(Address, Cube, broadcast::Receiver<Event>)> {
+        let inner = self.inner();
+        let mut hands = inner.followers.iter().filter(|f| !f.in_machine());
+        let found = hands.find_map(|f| Some((f.address(), f.cube()?)));
+        found.map(|(address, cube)| (address, cube, inner.events.subscribe()))
     }
 
     /// The connected cubes, as far as anybody knows how they are.
@@ -388,6 +414,18 @@ impl Inner {
                 self.with(address, |f| f.hear(&report, at));
                 return;
             }
+            News::Timing { address, timing } => {
+                let name = self.followers.iter().find(|f| f.address() == address).map(Follower::name);
+                let [middle, high] = timing.later;
+                let answer = timing.answer.map_or("?".into(), |ms| ms.to_string());
+                tracing::info!(
+                    "{} turns of the smart cube {}: a question and its answer took {answer} ms at best, so the \
+                     quickest turn was on its way for about half of that. The others took {middle} ms longer in \
+                     the middle, and {high} ms for 95 of 100.",
+                    timing.turns,
+                    name.unwrap_or_default()
+                );
+            }
             News::Gone { address, why } => {
                 if let Some(i) = self.followers.iter().position(|f| f.address() == address) {
                     let gone = self.followers.remove(i);
@@ -428,6 +466,10 @@ impl Inside {
                 self.look = None;
                 inner.each(|f| f.machine_opened(at));
             }
+            // It copies the cube in the hand, which would seem to be the one inside.
+            Page::Run(RunProgress { action: Action::Puppet, .. }) => {
+                (self.run, self.look, self.busy) = (None, None, true);
+            }
             Page::Run(run) => {
                 if self.run.as_ref().is_none_or(|r| r.id != run.id) {
                     self.look = None;
@@ -450,7 +492,7 @@ impl Inside {
             Page::RunEnded(summary) => {
                 // The rest after a round begins with an event of its own.
                 self.busy = false;
-                if summary.outcome != Outcome::Done {
+                if summary.outcome != Outcome::Done || matches!(summary.action, Action::Puppet) {
                     return;
                 }
                 let cube = machine.snapshot().cube.and_then(|c| c.parse().ok());

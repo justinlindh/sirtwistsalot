@@ -14,6 +14,7 @@ mod origin;
 mod pictures;
 pub mod play;
 mod practice;
+pub mod puppet;
 pub mod race;
 mod real;
 pub mod receivers;

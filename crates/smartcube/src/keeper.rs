@@ -12,7 +12,7 @@ use twist_cube::Cube;
 
 use crate::Address;
 use crate::radio::{Found, Link, Radio, RadioError};
-use crate::session::{Report, Session};
+use crate::session::{Report, Session, Timing};
 
 /// Looking takes the radio away from everything else, so it's done in turns with resting.
 const LOOK: Duration = Duration::from_secs(2);
@@ -91,6 +91,11 @@ pub enum News {
         report: Report,
         heard: Instant,
     },
+    /// Of a connection that ends now, if there was anything to measure.
+    Timing {
+        address: Address,
+        timing: Timing,
+    },
     Gone {
         address: Address,
         why: Why,
@@ -108,6 +113,7 @@ pub struct Keeper {
     orders: mpsc::Sender<Order>,
     in_use: Arc<Mutex<HashSet<Address>>>,
     watched: watch::Sender<HashSet<Address>>,
+    only: Arc<Mutex<Option<Address>>>,
 }
 
 impl Keeper {
@@ -123,6 +129,7 @@ impl Keeper {
             let_go: HashMap::new(),
             in_use: Arc::default(),
             watched: watch::Sender::default(),
+            only: Arc::default(),
             trouble: HashMap::new(),
             links: JoinSet::new(),
             open: HashMap::new(),
@@ -130,9 +137,9 @@ impl Keeper {
             has_radio: None,
             listed: Vec::new(),
         };
-        let (in_use, watched) = (work.in_use.clone(), work.watched.clone());
+        let (in_use, watched, only) = (work.in_use.clone(), work.watched.clone(), work.only.clone());
         tokio::spawn(work.run(inbox));
-        (Keeper { orders, in_use, watched }, outbox)
+        (Keeper { orders, in_use, watched, only }, outbox)
     }
 
     /// Connects to one from the list, now and from now on.
@@ -157,6 +164,11 @@ impl Keeper {
             *old = cubes;
             changed
         });
+    }
+
+    /// While this cube is connected, the radio belongs to it alone, also in a pause.
+    pub fn only(&self, cube: Option<Address>) {
+        *lock(&self.only) = cube;
     }
 
     /// Ends every connection. The news ends once that is done.
@@ -198,6 +210,7 @@ struct Work {
     let_go: HashMap<Address, LetGo>,
     in_use: Arc<Mutex<HashSet<Address>>>,
     watched: watch::Sender<HashSet<Address>>,
+    only: Arc<Mutex<Option<Address>>>,
     /// Cubes that couldn't be connected to lately.
     trouble: HashMap<Address, Trouble>,
     /// Each ends with its cube, if that was let go.
@@ -305,6 +318,9 @@ impl Work {
 
     /// When to look at the earliest, if a cube is being turned.
     fn still_until(&self) -> Option<Instant> {
+        if lock(&self.only).is_some_and(|cube| self.open.contains_key(&cube)) {
+            return Some(Instant::now() + REST);
+        }
         let last = lock(&self.last_turn).filter(|_| !self.open.is_empty())?;
         Some(last + STILL).filter(|later| *later > Instant::now())
     }
@@ -577,6 +593,9 @@ impl Follow {
                 (false, true) => Why::Asleep,
                 (false, false) => Why::Lost,
             };
+            if let Some(timing) = session.timing() {
+                let _ = self.news.send(News::Timing { address: self.address, timing }).await;
+            }
             let _ = self.news.send(News::Gone { address: self.address, why }).await;
         }
         (self.address, cube.filter(|_| idle))

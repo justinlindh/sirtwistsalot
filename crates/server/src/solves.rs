@@ -22,7 +22,7 @@ use twist_smartcube::events::{Event, What};
 use twist_smartcube::keeper::Why;
 use twist_smartcube::session::Turned;
 
-use crate::cubes::Cubes;
+use crate::cubes::{Cubes, Watcher};
 use crate::race::{PersonClock, Races};
 use crate::store::SqliteStore;
 use crate::store::times::{BELIEVABLE_MS, InHand, NewTime};
@@ -433,7 +433,7 @@ pub fn follow(
         // Heard already, but not looked at yet.
         let mut waiting = VecDeque::new();
         loop {
-            cubes.watch(&table.watched());
+            cubes.watch(Watcher::Clock, table.watched());
             let clocks = table.clocks();
             let running = |c: &&Clock| c.phase == SmartClockPhase::Running;
             let now: Vec<_> = clocks.iter().filter(running).map(|c| c.cube).collect();

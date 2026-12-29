@@ -33,6 +33,9 @@
   let dismissed = $state<number | null>(null);
 
   const run = $derived(machine.run);
+  /** The machine follows the cube in the hand, so there are no turns to look forward to. */
+  const puppet = $derived(run?.action.kind === 'puppet');
+  const hand = $derived(machine.smart_cubes.connected.some((c) => !c.in_machine));
   const turnsBy = $derived(run?.action.kind === 'repeat' ? run.action.turns_by : null);
   const last = $derived(machine.last_run);
   const steps = $derived(run?.plan?.steps ?? []);
@@ -92,8 +95,10 @@
     <div class={['first', { open: panel !== null && !run }]}>
       {#if run}
         <div class="now">
-          <p class="big">{#if run.countdown}<span class="number">{run.countdown}</span>{:else}{STAGES[run.stage]}{/if}{#if run.stage === 'turn'}{' '}<span class="number">{run.steps_done} of {steps.length}</span>{/if}</p>
-          {#if run.plan?.timing && run.stage === 'turn'}
+          <p class="big">{#if puppet && run.stage === 'turn'}Puppet{:else if run.countdown}<span class="number">{run.countdown}</span>{:else}{STAGES[run.stage]}{/if}{#if run.stage === 'turn' && !puppet}{' '}<span class="number">{run.steps_done} of {steps.length}</span>{/if}</p>
+          {#if puppet && run.stage === 'turn'}
+            <p>Turn the cube in your hand. This ends by itself after half a minute without a turn.</p>
+          {:else if run.plan?.timing && run.stage === 'turn'}
             <p class="clock number">{seconds(app.turnTime)}{#if run.plan.timing.limited}{' '}<span class="muted">of {seconds(run.plan.timing.total_ms)}, as fast as it goes</span>{/if}</p>
             {#if written.length > 0}
               <p>{written[done]?.text ? pretty(written[done].text) : ''} <span class="muted">Motors: {(steps[run.steps_done] ?? []).map(pretty).join(' and ')}</span></p>
@@ -102,7 +107,7 @@
             <p class="muted">{runTitle(run)}{run.preparing ? ', the scramble first' : ''}, <span class="number">{seconds(app.runTime)}</span></p>
           {/if}
           {#if turnsBy}<p class="muted">Turns by <strong>{turnsBy}</strong></p>{/if}
-          <progress max={Math.max(1, steps.length)} value={run.steps_done} aria-label="Turns done"></progress>
+          {#if !puppet}<progress max={Math.max(1, steps.length)} value={run.steps_done} aria-label="Turns done"></progress>{/if}
         </div>
       {:else}
         <button class="solve" disabled={!app.canStart} aria-describedby="why" onclick={() => app.run({ kind: 'solve' })}>Solve</button>
@@ -135,6 +140,7 @@
         <button class="button" onclick={() => open('pattern')}>Pattern</button>
         <button class="button" onclick={() => open('turns')}>Turn faces</button>
         <button class="button" onclick={() => open('race')}>Race it</button>
+        {#if hand}<button class="button" disabled={!app.canStart} onclick={() => app.act(client.puppet)}>Puppet</button>{/if}
       </div>
     {:else}
       <div class="panel">
@@ -206,6 +212,8 @@
       {#if run}
         {#if written.length > 0}
           <TurnList steps={written.map((t) => [t.text])} {done} active={run.stage === 'turn'} />
+        {:else if puppet}
+          <p><span class="number">{run.steps_done}</span> {run.steps_done === 1 ? 'turn' : 'turns'} so far</p>
         {:else if steps.length > 0}
           <TurnList {steps} done={run.steps_done} active={run.stage === 'turn'} />
         {:else}

@@ -1,7 +1,8 @@
 import type { SmartCube } from '../src/lib/api/SmartCube';
 import { applyTurns, SOLVED } from '../src/lib/cube/cube.ts';
 import { parseNotation } from '../src/lib/cube/notation.ts';
-import { expect, open, test } from './fixture.ts';
+import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
+import { cubeMatches, expect, open, openUp, test } from './fixture.ts';
 
 const CUBE: SmartCube = { id: 'C0:00:00:00:00:01', model: 'GAN i3', name: 'GANi3-01', cube: SOLVED, battery: 80, held: null, in_machine: false };
 const turns = (text: string) => {
@@ -58,6 +59,23 @@ test('its clock starts and stops by itself, and shows where the time went', asyn
   await expect(page.getByTestId('smart-clock').getByText('Looking Turning')).toBeVisible();
   await page.getByRole('button', { name: /^Delete time 42,/ }).click();
   await expect(page.getByTestId('smart-clock')).toHaveCount(0);
+});
+
+test('the machine follows the smart cube with one tap, until it is stopped', async ({ page, standIn }) => {
+  const puppet = page.getByRole('button', { name: 'Puppet' });
+  await expect(puppet).toHaveCount(0);
+  standIn.machine.setSmartCubes({ connected: [CUBE] });
+  await puppet.click();
+  await expect(page.getByText('Turn the cube in your hand.')).toBeVisible();
+  standIn.machine.smartTurns(turns("R U R' F2"));
+  await expect(page.getByText('4 turns so far')).toBeVisible();
+  await cubeMatches(page, standIn);
+  const hand = standIn.machine.state().smart_cubes.connected[0]!.cube;
+  expect(standIn.machine.trueCube).toBe(toMachine(hand, schemeOf(standIn.machine.state().orientation)));
+  openUp(standIn);
+  await expect(page.getByText('Turn the cube in your hand.')).toHaveCount(0);
+  await expect(page.getByText('Puppet: stopped', { exact: true })).toBeVisible();
+  await expect(puppet).toBeDisabled();
 });
 
 test('a low battery is said in a line that goes away by itself', async ({ page, standIn }) => {

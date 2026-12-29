@@ -240,6 +240,20 @@ impl Bench {
         self.send(ToPico::LoadRun { run: 1, speed, steps: steps.into_iter().collect(), starts_ms })
     }
 
+    /// Begins an open run with number 1.
+    pub fn follow(&mut self, speed: Speed) -> Result<(), Refusal> {
+        self.send(ToPico::Follow { run: 1, speed })
+    }
+
+    /// What the open run does from this step on.
+    pub fn steps(&mut self, from: u16, steps: Vec<Step>) -> Result<(), Refusal> {
+        self.send(ToPico::Steps { run: 1, from, steps: steps.into_iter().collect() })
+    }
+
+    pub fn steps_done(&self) -> usize {
+        self.count(|e| matches!(e, FromPico::StepDone { .. }))
+    }
+
     pub fn run(&mut self, speed: Speed, steps: Vec<Step>) {
         self.start(speed, steps).unwrap();
         self.until("the end of the run", |b| {

@@ -313,6 +313,29 @@ How fast a person's turns can be repeated depends on the profile and the tips. `
 - **Two clocks for one solve** give one time (section 8.4). If the better one comes second, it corrects the result and Even.
 - **Any other run ends a race,** and so does a stop. With one cube, a race that only waits for the person survives a restart for an hour.
 
+### 4.12 Puppet
+
+Turn a smart cube in the hand, and the machine turns the cube inside along with it. One tap begins it. It ends by itself after half a minute without a turn, and with anything that stops the machine.
+
+- **It begins from any two cubes.** The machine reads its own, asks the solver for the way to the one in the hand, and goes there. The hand needn't wait.
+- **Each turn goes to the Pico at once,** as a step of one open run (section 5.9). If nothing moves, it begins at once. Nothing waits for a second turn that might come.
+- **What has to wait is joined** with what comes after it: R and R become R2, R and R' become nothing, and with robot tips opposite sides turn together. So only a machine that is behind joins turns.
+- **Far behind,** with more than 12 steps to do, the machine asks the solver again and again, and takes its way if that saves 15% of the time or more. The next steps stay as they are while the solver thinks.
+- **If the two drift apart,** it catches up without a word. If turns of the hand are lost for good, the solver finds the way from the machine's cube to the hand's. Once the hand has rested for 1.5 s, the machine looks at its own cube, and at the end once more. If that isn't as it should be, it puts it right and goes on, up to five times.
+- **Its speed** is that of the profile. Tips that have yet to prove themselves (section 4.3) turn at half of it, and never faster than has gone well.
+- **It teaches the machine nothing** about speed or slack, since its pace is the hand's. A motor that lost its place still counts.
+- **The way back after a turn** past square is part of every step, also if the next one waits already. Leaving it out would only help between turns of the same axis, which are joined anyway. Before any other side, a tip that isn't back yet blocks its neighbors.
+
+| From the hand to the motor | How long |
+|---|---|
+| The cube notices, and sends when the radio's turn comes | Only a real cube tells. The program logs it for each connection, and `watch` prints it (section 14.6) |
+| The Pi: packet, event, message | A test allows 20 ms with the Pico's part |
+| The wire, for a message of about 20 bytes | 0.2 ms |
+| The Pico | At most 0.5 ms, and 2.3 ms more after a rest of 2 s, when the motors are off |
+| The turn itself | As in any run |
+
+`cargo test -p twist-sim --test puppet -- --ignored --nocapture` prints how far the motors are behind the hand, for each speed and both kinds of tips.
+
 ## 5. Safety
 
 ### 5.1 Rules the Pico enforces
@@ -428,6 +451,18 @@ The nudge gives way to everything. The machine counts as ready meanwhile, and th
 - **Nobody starts:** after 10 minutes the machine waits no more, and the page says so.
 - **If the machine gives up** on the way, the person goes on alone. The time is kept without a winner.
 
+### 5.9 Open runs
+
+Puppet needs a run whose steps aren't known when it begins. `Follow` begins one, and `Steps` says what comes from a certain step on. It's as safe as a planned run:
+
+- **Somebody asked.** `Follow` needs a request since the last stop, less than 15 minutes ago, like `StartRun`. The tap on *Puppet* is that request. A turn of the cube in the hand never is.
+- **`Steps` begins nothing.** It's refused unless this very run is going on. After a stop, an opened lid or the end of the run, no `Steps` can bring it back.
+- **Only whole turns.** Each step is checked like those of any run, and held to the Pico's own limits. `Steps` replaces only what hasn't begun, so nothing changes under a turn that moves.
+- **If the stream breaks off** in the middle of a turn, the Pico finishes that turn, since it knows all of it. If the Pi goes silent, no other turn begins, and that counts as a stop. If only the hand rests, the machine waits.
+- **It ends by itself:** the Pico counts half a minute without a step, and no message makes that longer. After 15 minutes it begins no more steps in any case. That is as long as a request lasts and as long as any other run may take, so the motors get no warmer.
+- **In a pause** the motors hold for 2 s at most and then go off, as in section 5.8.
+- **Stops** work as in any run. The ring is white, so Start stops it.
+
 ## 6. Web page
 
 ### 6.1 Overall
@@ -472,6 +507,7 @@ The page for daily use.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - **Race it** has the levels with their times, one cube or two, and a clock to start and stop with a tap.
+- **Puppet** is there while a smart cube is in somebody's hand. It takes one tap (section 4.12).
 - A repeated solve shows its turns as they were written, which motors turn, and who worked the turns out. Its cube is held as the person held it, and turns as a whole where they turned it.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
@@ -713,6 +749,8 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | `Go` | Somebody chose something on the touchscreen or the web page. Counts like a press of Start |
 | `StartRun` | Start the loaded run, and say how late it is. Refused unless somebody has asked since the last stop |
 | `EndRun` | Leave out the steps of a run that haven't begun. Not a stop |
+| `Follow` | Begin an open run (section 5.9) |
+| `Steps` | What an open run does from this step on. Replaces what hasn't begun |
 | `Stop` | Stop now |
 | `Jog` | Move one motor by microsteps, slowly. For calibration |
 | `SetSquare` | Store the present phase as square |
@@ -727,6 +765,7 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | `Status` | Inputs, voltage, state, and whether the motors may be nudged. 20 times a second, and at once on a change |
 | `StartButton` | Tap, hold reached, hold released, or stuck |
 | `StepDone` | Run number, step, and time on the Pico's clock |
+| `StepBegun` | Only in an open run: which step begins now, and what it is |
 | `RunEnded` | Finished, or stopped with a reason |
 | `Nudged` | This motor stands off square now |
 | `Refused` | Which command, and which rule |
@@ -782,6 +821,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
+| `POST /api/puppet` | Follow the smart cube in somebody's hand (section 4.12) |
 | `POST /api/race`, `/api/race/beat` | Race the machine at a level, or beat somebody's solve |
 | `POST /api/race/{swapped,skip,clock}` | The other cube is in, leave out the machine's part, and the web page's own clock |
 | `POST /api/smart-cubes/{id}/{take,forget,solved}` | Connect to a smart cube, let go of it, or say that it's solved |
@@ -1251,16 +1291,14 @@ All cubes are the usual way and corrected. Turns never wait behind `Held`, which
 | A clock that shows on its own, and four bars | Built. See section 14.7 |
 | A stored time | Splits and turns are differences of the cube's clock, counted from the first turn |
 | Watch yourself | The turns with their clocks, and the cube before the first one as the state to begin with. Two quarter turns of one side in a row make a half turn. The machine turns by color, so it doesn't matter how the cube lies |
-| Puppet | See below |
+| Puppet | Built. See below and section 4.12 |
 
-**Puppet has two cubes:** the one in the hand is known from its events, and the one in the machine from the cameras. The second needs no Bluetooth. If it has it, its events carry another name.
+**Puppet has two cubes:** the one in the hand is known from its events, and the one in the machine from the cameras. The second needs no Bluetooth. If it has it, its events carry another name. Section 4.12 says how the machine follows.
 
-- Each `Turned` of the hand's cube becomes a turn of the motor that holds this color. `Is` means that turns were lost, and then the machine solves from its own cube to that one.
-- An M slice arrives as turns of two opposite sides. The colors of the centers name the motors, so the result is right.
-- Runs that copy the hand must not go to `Follower::machine_turned`, or the hand's cube would seem to be the one inside.
-- The end comes from `Gone`, from any stop, or from half a minute without `Turned`.
-- **Delay.** The target is 250 ms from the hand to the motor. The cube and the radio take most of it, and only a real cube can tell how much. From the packet to the event, a test allows 10 ms in the middle of 200 turns. Reports come over a wire of their own from BlueZ and not over the message bus. No event is held back for the next one, except behind a gap.
-- While Puppet runs, the machine must not look for other cubes, not even after a pause.
+- An M slice arrives as turns of two opposite sides. The colors of the centers name the motors, so the result is right. Turning the whole cube in the hand sends nothing and changes no colors, so the machine stays as it is.
+- Runs that copy the hand never go to `Follower::machine_turned`, or the hand's cube would seem to be the one inside.
+- A cube that is only out of reach may come back, and says how it is then. One that falls asleep ends Puppet.
+- While Puppet runs, the radio looks for no other cube, not even in a pause.
 
 ### 14.5 In mock mode
 
@@ -1268,7 +1306,7 @@ The mock has an i3 and an i Carry 4, which speak the real packets, with their pe
 
 ### 14.6 Trying a real cube
 
-`cargo run -p twist-smartcube --example watch` finds a cube, connects, and prints its turns, state and battery until Ctrl-C. It says nothing about other devices, doesn't pair, and leaves nothing behind on the computer. For each turn it prints how much later than the quickest one it came. The delay of the quickest one can't be seen that way.
+`cargo run -p twist-smartcube --example watch` finds a cube, connects, and prints its turns, state and battery until Ctrl-C. It says nothing about other devices, doesn't pair, and leaves nothing behind on the computer. For each turn it prints how much later than the quickest one it came. At the end it adds how long the quickest one was on its way, as about half of the time that a question with its answer took. The program writes the same into its log whenever a cube goes.
 
 ### 14.7 A clock that runs by itself
 

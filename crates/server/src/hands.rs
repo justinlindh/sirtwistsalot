@@ -176,7 +176,8 @@ async fn made(machine: &Machine, action: Action) -> Option<Given> {
         | Action::Turns { .. }
         | Action::Endurance { .. }
         | Action::SolveIn { .. }
-        | Action::Repeat { .. } => return None,
+        | Action::Repeat { .. }
+        | Action::Puppet => return None,
     };
     let plan = machine.preview(Action::Scramble { cube: Some(cube) }).await.ok()?;
     Some(Given { scramble: plan.scramble.filter(|s| !s.is_empty()), case, goal, ..Given::default() })

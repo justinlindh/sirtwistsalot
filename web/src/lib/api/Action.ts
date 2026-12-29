@@ -21,4 +21,4 @@ turns_by: string | null,
 /**
  * How long the person took. Without it, as fast as it goes.
  */
-total_ms: number | null, pace: RepeatPace, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };
+total_ms: number | null, pace: RepeatPace, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "puppet" } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };
