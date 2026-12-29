@@ -3,6 +3,7 @@ import type { Penalty } from '../api/Penalty';
 import type { TimeSource } from '../api/TimeSource';
 
 export const SOURCES: Readonly<Record<TimeSource, string>> = {
+  page: 'Web page',
   touchscreen: 'Touchscreen',
   mat: 'Mat',
   smart_cube: 'Smart cube',

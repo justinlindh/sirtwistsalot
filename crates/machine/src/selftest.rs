@@ -279,7 +279,7 @@ impl Owner {
         }
         match result {
             Ok(looks) => self.judge_motors(&looks, began.elapsed()),
-            Err(Halt::Cancelled | Halt::OtherTips(_)) => {
+            Err(Halt::Cancelled | Halt::Skipped | Halt::OtherTips(_)) => {
                 tracing::info!("Self-test: the motors weren't tried to the end.")
             }
             Err(Halt::Stopped(p) | Halt::Failed(p)) => {

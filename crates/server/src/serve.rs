@@ -20,6 +20,7 @@ use crate::famous::updates::{self, Updates};
 use crate::logs::Logs;
 use crate::mats;
 use crate::mock::{self, Mock};
+use crate::race::Races;
 use crate::receivers::{Receivers, Use};
 use crate::screen::herald::Herald;
 use crate::screen::socket::SocketPort;
@@ -215,9 +216,11 @@ async fn run(
     let radios = receivers.radios(mock.as_ref().map(|m| m.radio.clone()));
     let cubes = Cubes::start(radios, machine.clone(), store.clone());
 
-    let (heard, solving) = (cubes.events(), solves::follow(&cubes, store.clone()));
     let jacks = receivers.jacks(mock.as_ref().map(|m| m.mat.clone()));
+    let races = Races::start(machine.clone(), store.clone());
+    let (heard, solving) = (cubes.events(), solves::follow(&cubes, store.clone(), races.clone()));
     let mats = mats::start(jacks, mats::keep_in(store.clone()), clock);
+    races.listen_to_mats(mats.clone());
     let gadgets = gadgets::follow(mats.clone(), heard, solving);
 
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
@@ -247,6 +250,7 @@ async fn run(
     };
     let app = App {
         screen,
+        races,
         mats,
         machine: machine.clone(),
         store,

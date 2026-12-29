@@ -43,7 +43,114 @@ api! {
         /// The speed mats that are plugged in. Usually none.
         pub mats: Vec<Mat>,
         pub smart_cubes: SmartCubes,
+        pub race: Race,
         pub mock: Option<MockState>,
+    }
+
+    /// Races against the machine, and the one that is on.
+    #[derive(Default, PartialEq, Eq)]
+    pub struct Race {
+        /// How long the machine would take now at each level.
+        pub levels: Vec<LevelTime>,
+        /// The chosen session has a time or a race, so Even is about this person.
+        pub knows_you: bool,
+        /// The last ten in the chosen session, oldest first. True where the person won.
+        pub won: Vec<bool>,
+        pub now: Option<RaceNow>,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum RaceLevel {
+        /// The person wins about half of the races.
+        Even,
+        Easy,
+        Hard,
+        /// As fast as the machine goes.
+        Full,
+    }
+
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct LevelTime {
+        pub level: RaceLevel,
+        pub ms: u32,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct RaceNow {
+        pub against: Rival,
+        /// Both go at once. Otherwise the machine goes first, or isn't in it.
+        pub two_cubes: bool,
+        pub phase: RacePhase,
+        /// In ordinary notation, as soon as it's known.
+        pub scramble: Option<String>,
+        /// The time to beat.
+        pub rival_ms: u32,
+        /// That is as fast as speed, tips and calibration allow, and slower than the level.
+        pub limited: bool,
+        /// Since when the person's clock has been running, when this was sent.
+        pub clock_ms: Option<u32>,
+        /// Such as why the machine isn't in it.
+        pub note: Option<String>,
+        pub result: Option<RaceResult>,
+    }
+
+    /// Whose time is to be beaten.
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    #[derive(PartialEq, Eq)]
+    pub enum Rival {
+        Machine { level: RaceLevel },
+        /// A solve that somebody did, by its name.
+        Solve { name: String },
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum RacePhase {
+        /// The machine scrambles the cube.
+        Scramble,
+        /// With one cube, the machine solves it. The person may skip this.
+        Machine,
+        /// With one cube, the person gets the same scramble.
+        Again,
+        /// With two cubes, the person takes this one, and puts in the other.
+        Swap,
+        /// The other cube gets the same scramble.
+        Other,
+        /// It starts with the person's clock.
+        Ready,
+        /// The person's clock runs.
+        Going,
+        Done,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct RaceResult {
+        pub ms: u32,
+        /// `None` if the person was alone.
+        pub won: Option<bool>,
+        /// What Even is from now on, if this race has changed it.
+        pub even_ms: Option<u32>,
+    }
+
+    /// The clock of the web page, for a race.
+    pub struct PageClock {
+        pub running: bool,
+        /// What it shows, once it has stopped.
+        pub ms: Option<u32>,
+    }
+
+    pub struct RaceStart {
+        pub level: RaceLevel,
+        #[serde(default)]
+        pub two_cubes: bool,
+    }
+
+    /// A solve to beat.
+    pub struct BeatStart {
+        pub name: String,
+        pub scramble: String,
+        pub ms: u32,
     }
 
     /// A speed mat, and what its display shows.
@@ -128,6 +235,24 @@ api! {
         Turns { text: String },
         /// Read, solve and check in a loop. Stops at the first limit reached.
         Endurance { rounds: Option<u32>, minutes: Option<u32> },
+        /// Solve in this time, from the first turn to the end of the last. Without one, as fast as it goes.
+        SolveIn { total_ms: Option<u32> },
+        /// Bring the cube to `scramble`, count down, and do `turns` as a person did them. Without turns, the
+        /// machine solves it its own way.
+        Repeat {
+            /// Of the solve, such as who did it.
+            name: String,
+            scramble: String,
+            /// May have wide turns, middle ones, and ones of the whole cube.
+            turns: Option<String>,
+            /// Who worked out the turns. Show the name wherever they are played.
+            #[serde(default)]
+            turns_by: Option<String>,
+            /// How long the person took. Without it, as fast as it goes.
+            total_ms: Option<u32>,
+            #[serde(default)]
+            pace: RepeatPace,
+        },
         /// One of these cases, or of the whole set if there are none, whatever the cube looks like now.
         /// Everything else about the cube is random. `color` is the cross, by its usual letter, and `None`
         /// picks one. `handover` is filled in once the run begins.
@@ -148,6 +273,52 @@ api! {
             #[serde(default)]
             handover: Option<Handover>,
         },
+    }
+
+    /// How a solve is repeated.
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, Default, PartialEq, Eq)]
+    pub enum RepeatPace {
+        /// In the person's own time.
+        #[default]
+        Real,
+        /// In four times as long.
+        Quarter,
+        /// In half the time.
+        Double,
+    }
+
+    /// When the steps of a run with a given time happen.
+    #[derive(PartialEq, Eq)]
+    pub struct Timing {
+        /// What was asked for, from the first turn to the end of the last.
+        pub wanted_ms: Option<u32>,
+        /// What it takes. Longer than wanted if speed, tips and calibration allow no less.
+        pub total_ms: u32,
+        /// When each step begins.
+        pub starts_ms: Vec<u32>,
+        pub limited: bool,
+    }
+
+    /// A turn as a person writes it.
+    #[derive(PartialEq, Eq)]
+    pub struct RepeatedTurn {
+        /// In its short form, such as `r'`, `M2` or `x`.
+        pub text: String,
+        /// How many steps of the plan it takes. None if it turns the whole cube, which moves no motor.
+        pub steps: u32,
+        /// How the person holds the cube afterwards.
+        pub hold: Orientation,
+    }
+
+    /// How long a run with a given time really took.
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct Clocked {
+        /// From the first turn to the end of the last.
+        pub ms: u32,
+        pub wanted_ms: Option<u32>,
+        /// It couldn't be as fast as wanted.
+        pub limited: bool,
     }
 
     #[serde(rename_all = "snake_case")]
@@ -228,6 +399,10 @@ api! {
         pub estimated_ms: Option<u32>,
         /// Such as how to hold the cube, if the typed turns rotated it.
         pub note: Option<String>,
+        /// Only for a solve in a given time, or one that repeats a person's.
+        pub timing: Option<Timing>,
+        /// The steps as a person wrote them, in the same order. Empty if nobody did.
+        pub written: Vec<RepeatedTurn>,
     }
 
     pub struct Pattern {
@@ -242,6 +417,8 @@ api! {
     pub enum Stage {
         Read,
         Plan,
+        /// Everything is ready, and `countdown` says when it starts.
+        Countdown,
         Turn,
         Check,
         Rest,
@@ -259,6 +436,10 @@ api! {
         pub plan: Option<Plan>,
         pub steps_done: u32,
         pub times: StageTimes,
+        /// Still bringing the cube to the scramble of a solve that is to be repeated.
+        pub preparing: bool,
+        /// Seconds until the first turn: 3, 2, 1.
+        pub countdown: Option<u32>,
     }
 
     #[derive(Default)]
@@ -269,6 +450,8 @@ api! {
         pub check_ms: Option<u32>,
         /// From the start signal to the last turn standing still.
         pub total_ms: Option<u32>,
+        /// Only for a solve in a given time, or one that repeats a person's.
+        pub clock: Option<Clocked>,
     }
 
     #[serde(rename_all = "snake_case")]
@@ -441,6 +624,8 @@ api! {
         Touchscreen,
         Mat,
         SmartCube,
+        /// The clock of the web page, in a race.
+        Page,
         Typed,
     }
 
@@ -733,6 +918,36 @@ api! {
         pub hold: Orientation,
         /// When it was done, measured from the first turn. Only a smart cube knows.
         pub ms: Option<u32>,
+    }
+
+    /// How the machine can show a solve of the library.
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum PlayHow {
+        /// Turn for turn, in the time that it took.
+        Watch,
+        /// The same at a quarter of the speed.
+        Slow,
+        /// The machine's own turns, as fast as it goes.
+        Own,
+    }
+
+    pub struct Play {
+        pub how: PlayHow,
+    }
+
+    /// How long the machine would take now to show a solve.
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct PlayTimes {
+        pub watch: PlayTime,
+        pub slow: PlayTime,
+    }
+
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct PlayTime {
+        pub ms: u32,
+        /// It can't go as fast as it should.
+        pub limited: bool,
     }
 
     /// Whether typed turns solve a typed scramble.
@@ -1063,6 +1278,7 @@ api! {
         TimesChanged,
         /// The same for the library of famous solves.
         FamousChanged,
+        Race(Race),
     }
 }
 

@@ -226,8 +226,18 @@ impl Bench {
     }
 
     pub fn start(&mut self, speed: Speed, steps: Vec<Step>) -> Result<(), Refusal> {
-        self.send(ToPico::LoadRun { run: 1, speed, steps: steps.into_iter().collect() })?;
-        self.send(ToPico::StartRun { run: 1 })
+        self.start_at(speed, steps, &[])
+    }
+
+    /// With a time for each step.
+    pub fn start_at(&mut self, speed: Speed, steps: Vec<Step>, starts_ms: &[u32]) -> Result<(), Refusal> {
+        self.load(speed, steps, starts_ms)?;
+        self.send(ToPico::StartRun { run: 1, late_ms: 0 })
+    }
+
+    pub fn load(&mut self, speed: Speed, steps: Vec<Step>, starts_ms: &[u32]) -> Result<(), Refusal> {
+        let starts_ms = starts_ms.iter().copied().collect();
+        self.send(ToPico::LoadRun { run: 1, speed, steps: steps.into_iter().collect(), starts_ms })
     }
 
     pub fn run(&mut self, speed: Speed, steps: Vec<Step>) {

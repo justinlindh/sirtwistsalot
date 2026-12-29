@@ -15,7 +15,7 @@ use heapless::Vec;
 use serde::{Serialize, de::DeserializeOwned};
 
 /// Largest message with its sequence number and CRC. The longest run fits.
-const MAX_BODY: usize = 400;
+const MAX_BODY: usize = 600;
 /// COBS adds one byte per 254, and one more. Then come the two zeros.
 pub const MAX_FRAME: usize = MAX_BODY + MAX_BODY / 254 + 4;
 
@@ -117,7 +117,7 @@ mod tests {
     use twist_types::{Amount, Face, Step, Turn};
 
     use super::*;
-    use crate::{MAX_STEPS, Speed, ToPico};
+    use crate::{LATEST_START_MS, MAX_STEPS, Speed, ToPico};
 
     fn longest_run() -> ToPico {
         let step = Step::pair(Turn::new(Face::B, Amount::Ccw), Turn::new(Face::F, Amount::Ccw)).unwrap();
@@ -131,6 +131,7 @@ mod tests {
                 return_deg: 9.9,
             },
             steps: core::iter::repeat_n(step, MAX_STEPS).collect(),
+            starts_ms: core::iter::repeat_n(LATEST_START_MS, MAX_STEPS).collect(),
         }
     }
 
@@ -139,7 +140,7 @@ mod tests {
             0 => ToPico::Heartbeat,
             1 => ToPico::Jog { face: Face::L, microsteps: rng.random() },
             2 => ToPico::Lights { ms: rng.random() },
-            3 => ToPico::StartRun { run: 0 },
+            3 => ToPico::StartRun { run: 0, late_ms: 0 },
             _ => longest_run(),
         }
     }

@@ -72,7 +72,7 @@ Built. It's in section 14 of the main spec, with the events that steps 5 and 6 u
 
 **Watch yourself.** After a solve with a smart cube, put it back in and tap **Watch**. The machine goes to the same scramble and repeats the solve on the real cube, turn for turn, at the same pace or slower or faster. If the person turned faster than the motors may, it stays as close as it can.
 
-- Needs the pause before each turn, which a run can't carry today. That's a new version of the message that loads a run, and changes no safety rule. A run holds 64 steps, so long solves take several.
+- A run can say when each step begins. It holds 64 steps, so long solves take several, which fit together.
 
 **Puppet.** Turn a smart cube in the hand, and the machine turns the cube inside along with it.
 

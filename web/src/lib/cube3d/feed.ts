@@ -2,6 +2,8 @@
 import type { Event } from '../api/Event';
 import type { State } from '../api/State';
 import { applyTurns, readSteps } from '../cube/cube.ts';
+import { type Held, type Scheme, USUAL } from '../cube/scheme.ts';
+import { holdsAfter } from './hands.ts';
 import type { TurnPlayer } from './player.ts';
 
 /**
@@ -9,7 +11,7 @@ import type { TurnPlayer } from './player.ts';
  * the reported cube. Otherwise something was missed, and the cube is shown as reported. Returns
  * whether there is anything new to draw.
  */
-export function feed(player: TurnPlayer, event: Event, state: State | null, now: number, hidden: boolean): boolean {
+export function feed(player: TurnPlayer, event: Event, state: State | null, now: number, hidden: boolean, scheme: Scheme = USUAL): boolean {
   switch (event.event) {
     case 'state':
       if ((state?.cube ?? null) === player.latest) return false;
@@ -27,11 +29,14 @@ export function feed(player: TurnPlayer, event: Event, state: State | null, now:
         player.set(null);
         return true;
       }
-      const names = state?.run?.id === run ? state.run.plan?.steps[step - 1] : undefined;
+      const plan = state?.run?.id === run ? state.run.plan : null;
+      const names = plan?.steps[step - 1];
+      // Turns that a person wrote show the cube the way they would hold it.
+      const held: Held | undefined = plan && plan.written.length > 0 ? holdsAfter(plan, step, scheme)[0] : undefined;
       const turns = names ? (readSteps([names])[0] ?? []) : [];
       const before = player.latest;
-      if (!hidden && before !== null && applyTurns(before, turns) === cube) player.push(turns, cube, now);
-      else player.set(cube);
+      if (!hidden && before !== null && applyTurns(before, turns) === cube) player.push(turns, cube, now, held);
+      else player.set(cube, held);
       return true;
     }
     default:

@@ -203,7 +203,6 @@ impl SmartCubes {
                 toy.todo.clear();
                 toy.in_machine = true;
                 world.cube = Some(lies(world).load(&toy.real));
-                world.turned.clear();
             }
             MockSmartAction::Sleep => {
                 toy.awake_until = Instant::now();
@@ -233,9 +232,10 @@ impl SmartCubes {
         Ok(())
     }
 
-    /// Whatever was in the machine is taken out. A smart cube comes back into the hand.
-    pub fn taken_out(&self) {
-        self.toys().iter_mut().for_each(|t| t.in_machine = false);
+    /// Whatever is in the machine is taken out. A smart cube comes back into the hand. `world` is locked by the
+    /// caller, as in [`SmartCubes::act`].
+    pub fn take_out(&self, world: &mut World) {
+        self.0.take_out(&mut self.toys(), world);
     }
 }
 
@@ -244,19 +244,37 @@ impl Toys {
         self.toys.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The cube's own clock, in milliseconds.
+    fn clock(&self) -> u64 {
+        self.began.elapsed().as_millis() as u64
+    }
+
+    /// The smart cube in the machine makes the turns that the machine has done.
+    fn follow_machine(&self, toys: &mut [Toy], world: &mut World) {
+        let lies = lies(world);
+        for turn in world.turned.drain(..) {
+            for toy in toys.iter_mut().filter(|t| t.in_machine) {
+                toy.turn(Turn::new(lies.color_at(turn.face), turn.amount), self.clock());
+            }
+        }
+    }
+
+    fn take_out(&self, toys: &mut [Toy], world: &mut World) {
+        self.follow_machine(toys, world);
+        toys.iter_mut().for_each(|t| t.in_machine = false);
+    }
+
     fn step(&self) {
         let now = Instant::now();
-        let clock = (now - self.began).as_millis() as u64;
+        let clock = self.clock();
         let mut world = self.world.lock();
-        let inside: Vec<Turn> = world.turned.drain(..).collect();
-        let (lies, speed) = (lies(&world), world.speed);
+        let mut toys = self.toys();
+        self.follow_machine(&mut toys, &mut world);
+        let speed = world.speed;
         drop(world);
-        for toy in self.toys().iter_mut() {
-            if toy.in_machine {
-                for turn in &inside {
-                    toy.turn(Turn::new(lies.color_at(turn.face), turn.amount), clock);
-                }
-            } else if toy.next_turn <= now
+        for toy in toys.iter_mut() {
+            if !toy.in_machine
+                && toy.next_turn <= now
                 && let Some(turn) = toy.todo.pop_front()
             {
                 toy.turn(turn, clock);

@@ -1,4 +1,4 @@
-import { expect, open, test } from './fixture.ts';
+import { cubeMatches, expect, open, openUp, test } from './fixture.ts';
 
 type Page = import('@playwright/test').Page;
 
@@ -55,18 +55,71 @@ test('plays the turns to a solved cube, in the time that they took', async ({ pa
   await page.evaluate(() => (location.hash = '#/famous/made-up-0'));
   await expect(page.getByText(/turns, .* a second\. Turns by Rewind Rita$/)).toBeVisible();
   await expect(cube(page)).toHaveAttribute('data-cube', solve.start!);
-  const begun = Date.now();
+  // The page's own clock only goes on when told, so it doesn't matter how busy this computer is.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 60_000);
   await page.getByRole('button', { name: 'Play here' }).click();
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await page.clock.runFor(2950);
+  await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await expect(page.getByRole('timer')).not.toHaveText('3.00');
+  await page.clock.runFor(100);
   await expect(page.getByRole('button', { name: 'Play here' })).toBeVisible();
-  const took = Date.now() - begun;
-  expect(took).toBeGreaterThan(2900);
-  expect(took).toBeLessThan(3900);
+  // The last turn is still on its way on the cube.
+  await page.clock.resume();
   await expect(page.getByRole('timer')).toHaveText('3.00');
   await expect(cube(page)).toHaveAttribute('data-cube', 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB');
   await page.getByRole('slider').press('Home');
   await expect(cube(page)).toHaveAttribute('data-cube', solve.start!);
   await expect(page.getByRole('timer')).toHaveText('0.00');
+});
+
+/** The turns are the machine's to do, so its clock runs fast enough for a test. */
+test.describe('on the real cube', () => {
+  test.use({ options: { speed: 20 } });
+
+  test('is watched in its own turns, after a countdown, with the name of whoever worked them out', async ({ page, standIn }) => {
+    await page.evaluate(() => (location.hash = '#/famous/made-up-0'));
+    await expect(page.getByRole('button', { name: 'Slow motion' })).toBeEnabled();
+    await expect(page.getByText(/^Takes about/)).toHaveCount(0);
+    // Slow enough to be seen on a busy computer.
+    standIn.machine.mock({ kind: 'speed', factor: 4 });
+    await page.getByRole('button', { name: 'Watch it' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Starts in' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Turns by Rewind Rita')).toBeVisible();
+    await expect(page.getByRole('list', { name: 'Turns' }).getByRole('listitem').first()).toHaveText('x2');
+    await expect(page.getByText(/^Motors:/)).toBeVisible();
+    await expect(page.getByText(/^Repeat: Boris the Unhurried in 24\.\d\d.s, /)).toBeVisible({ timeout: 25_000 });
+    await cubeMatches(page, standIn);
+    await page.getByRole('link', { name: 'See this run' }).click();
+    await expect(page.getByText('Turns by Rewind Rita.')).toBeVisible();
+  });
+
+  test('says before the tap how long it takes with standard tips', async ({ page, standIn }) => {
+    standIn.famous.one('made-up-0')!.summary.ms = 5000;
+    openUp(standIn);
+    standIn.machine.mock({ kind: 'take_cube' });
+    standIn.machine.mock({ kind: 'fit_tips', tips: 'corner' });
+    await page.evaluate(() => (location.hash = '#/famous/made-up-0'));
+    await expect(page.getByText(/^Takes about .+ with Standard tips/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Watch it' })).toBeDisabled();
+  });
+
+  test("can be beaten, and shows the machine's way", async ({ page }) => {
+    await page.evaluate(() => (location.hash = '#/famous/made-up-2'));
+    // Its turns aren't known, but its scramble is.
+    await expect(page.getByRole('button', { name: 'Watch it' })).toBeDisabled();
+    await page.getByRole('button', { name: "The machine's way" }).click();
+    await expect(page.getByText(/^The machine's way in/)).toBeVisible({ timeout: 20_000 });
+    await page.evaluate(() => (location.hash = '#/famous/made-up-2'));
+    await page.getByRole('button', { name: 'Beat it' }).click();
+    await expect(page.getByText('Your turn. Take the cube out.')).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: /Start$/ }).click();
+    await expect(page.getByText(/ to beat\.$/)).toBeVisible();
+    await page.waitForTimeout(1200);
+    await page.getByRole('button', { name: /Stop$/ }).click();
+    await expect(page.getByText(/^You won by /)).toBeVisible();
+  });
 });
 
 test('says so where there are no turns, and shows the five of an average', async ({ page }) => {

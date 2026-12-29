@@ -27,19 +27,34 @@ pub struct Hands {
     given: Option<Given>,
     /// Of a race whose scramble is about to be known.
     machine_ms: Option<u32>,
+    /// The scramble of that race, as it was written before. There are many ways to write one.
+    wording: Option<String>,
     /// How the cube lay in the machine after the run.
     cube: Option<String>,
     /// When the machine was opened, in Unix milliseconds.
     opened_at: Option<i64>,
     /// The number of the time that was kept with it.
     used_by: Option<i64>,
+    /// What somebody took out before another cube went in, for a race with two cubes.
+    lent: Option<Lent>,
+}
+
+#[derive(Debug)]
+struct Lent {
+    given: Given,
+    used_by: Option<i64>,
 }
 
 impl Hands {
     /// A run ended well, and `cube` is inside now.
     pub fn made(&mut self, given: Given, cube: Option<String>) {
-        let given = Given { machine_ms: given.machine_ms.or(self.machine_ms), ..given };
-        *self = Hands { given: Some(given), cube, opened_at: self.opened_at, ..Hands::default() };
+        let given = Given {
+            machine_ms: given.machine_ms.or(self.machine_ms),
+            scramble: self.wording.take().or(given.scramble),
+            ..given
+        };
+        let (opened_at, lent) = (self.opened_at, self.lent.take());
+        *self = Hands { given: Some(given), cube, opened_at, lent, ..Hands::default() };
     }
 
     /// The machine is done with its part of a race. Its last run, which gave the scramble, may not be known
@@ -51,14 +66,43 @@ impl Hands {
         }
     }
 
+    /// What the machine made is still in it.
+    pub fn is_inside(&self) -> bool {
+        self.given.is_some() && self.opened_at.is_none()
+    }
+
     /// The number of the time that the present race ended with.
     pub fn race_ended_by(&self) -> Option<i64> {
         self.given.as_ref()?.machine_ms?;
         self.used_by
     }
 
+    /// The same for a race whose scramble has been shown already.
+    pub fn raced_on(&mut self, machine_ms: u32, scramble: Option<String>) {
+        self.raced(machine_ms);
+        match &mut self.given {
+            Some(given) if scramble.is_some() => given.scramble = scramble,
+            Some(_) => {}
+            None => self.wording = scramble,
+        }
+    }
+
+    /// Whatever goes into the machine from here on, the next solve is about this.
+    pub fn lend(&mut self, given: Given) {
+        self.lent = Some(Lent { given, used_by: None });
+    }
+
+    pub fn take_back(&mut self) {
+        self.lent = None;
+    }
+
+    /// The number of the time that was kept with what somebody was given last.
+    pub fn ended_by(&self) -> Option<i64> {
+        self.lent.as_ref().map_or(self.used_by, |lent| lent.used_by)
+    }
+
     pub fn clear(&mut self) {
-        *self = Hands::default();
+        *self = Hands { lent: self.lent.take(), ..Hands::default() };
     }
 
     pub fn opened(&mut self, at: i64) {
@@ -79,13 +123,18 @@ impl Hands {
     /// What a solve that began then was about. If its time is the last one and gets deleted, the same cube can
     /// be timed again.
     pub fn given(&self, began_at: i64, is_deleted: impl FnOnce(i64) -> bool) -> Option<&Given> {
+        if let Some(lent) = &self.lent {
+            return lent.used_by.is_none_or(is_deleted).then_some(&lent.given);
+        }
         let in_hand = self.opened_at.is_some_and(|at| began_at >= at);
         self.given.as_ref().filter(|_| in_hand && self.used_by.is_none_or(is_deleted))
     }
 
     /// A new time was kept, with what was `given` or without it.
     pub fn timed(&mut self, id: i64, with_given: bool) {
-        if with_given {
+        if let Some(lent) = self.lent.as_mut().filter(|_| with_given) {
+            lent.used_by = Some(id);
+        } else if with_given {
             self.used_by = Some(id);
         } else if self.used_by.is_some() {
             self.clear();
@@ -106,7 +155,11 @@ async fn made(machine: &Machine, action: Action) -> Option<Given> {
             case = Some(left.case);
             left.cube
         }
-        Action::Solve | Action::Turns { .. } | Action::Endurance { .. } => return None,
+        Action::Solve
+        | Action::Turns { .. }
+        | Action::Endurance { .. }
+        | Action::SolveIn { .. }
+        | Action::Repeat { .. } => return None,
     };
     let plan = machine.preview(Action::Scramble { cube: Some(cube) }).await.ok()?;
     Some(Given { scramble: plan.scramble.filter(|s| !s.is_empty()), case, ..Given::default() })
@@ -176,6 +229,22 @@ mod tests {
         assert!(hands.given(300, |id| id == 7).is_some());
         hands.timed(8, false);
         assert!(hands.given(300, |_| true).is_none());
+    }
+
+    #[test]
+    fn a_lent_cube_counts_whatever_goes_in_after_it() {
+        let mut hands = scrambled();
+        hands.opened(100);
+        hands.lend(Given { scramble: Some("F2".into()), ..Given::default() });
+        hands.seen("solved");
+        hands.clear();
+        hands.made(Given { scramble: Some("R U".into()), ..Given::default() }, None);
+        assert_eq!(scramble(&hands, 50), Some("F2".into()));
+        hands.timed(7, true);
+        assert_eq!((hands.ended_by(), scramble(&hands, 300)), (Some(7), None));
+        assert!(hands.given(300, |id| id == 7).is_some());
+        hands.take_back();
+        assert_eq!((hands.ended_by(), scramble(&hands, 300)), (None, None));
     }
 
     #[test]

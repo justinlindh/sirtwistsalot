@@ -9,11 +9,15 @@ import type { LogLine } from './api/LogLine';
 import type { MockAction } from './api/MockAction';
 import type { MockScenario } from './api/MockScenario';
 import type { Outcome } from './api/Outcome';
+import type { PageClock } from './api/PageClock';
 import type { Pattern } from './api/Pattern';
 import type { Plan } from './api/Plan';
 import type { Practice } from './api/Practice';
 import type { PracticeChoice } from './api/PracticeChoice';
+import type { PlayHow } from './api/PlayHow';
+import type { PlayTimes } from './api/PlayTimes';
 import type { Problem } from './api/Problem';
+import type { RaceStart } from './api/RaceStart';
 import type { RunDetail } from './api/RunDetail';
 import type { RunPage } from './api/RunPage';
 import type { SettingDef } from './api/SettingDef';
@@ -152,6 +156,15 @@ export const client = {
     await send('PUT', `/api/sessions/${id}`, { name });
   },
 
+  /** How long the machine would take to show it, with the tips and the speed of now. */
+  playTimes: (id: string) => get<PlayTimes>(`/api/famous/${encodeURIComponent(id)}/play`),
+  playSolve: (id: string, how: PlayHow) => post(`/api/famous/${encodeURIComponent(id)}/play`, { how }),
+  beatSolve: (id: string) => post(`/api/famous/${encodeURIComponent(id)}/beat`),
+
+  race: (start: RaceStart) => post('/api/race', start),
+  raceSwapped: () => post('/api/race/swapped'),
+  raceSkip: () => post('/api/race/skip'),
+  raceClock: (clock: PageClock) => post('/api/race/clock', clock),
   famous: () => get<Library>('/api/famous'),
   famousSolve: (id: string) => get<FamousSolve>(`/api/famous/${encodeURIComponent(id)}`),
   checkSolve: async (solve: TypedSolve) => (await send('POST', '/api/famous/check', solve)).json() as Promise<SolveCheck>,

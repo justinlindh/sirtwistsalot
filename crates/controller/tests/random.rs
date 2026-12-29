@@ -4,7 +4,7 @@ mod bench;
 
 use bench::*;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
-use twist_protocol::{Refusal, Speed, ToPico};
+use twist_protocol::{FromPico, Refusal, Speed, ToPico};
 use twist_types::{Amount, Face, Step, Turn};
 
 fn some_turn(rng: &mut StdRng) -> Turn {
@@ -67,6 +67,61 @@ fn thousands_of_turns_end_at_the_exact_angle() {
         }
         b.ms(10);
         b.tap();
+    }
+}
+
+#[test]
+fn each_step_begins_when_it_is_due_or_right_after_the_one_before() {
+    const SEED: u64 = 14;
+    println!("seed {SEED}");
+    let mut rng = StdRng::seed_from_u64(SEED);
+    let mut b = Bench::asked();
+    for _ in 0..150 {
+        let count = rng.random_range(1..=64);
+        let (speed, steps) = (some_speed(&mut rng), some_steps(&mut rng, count));
+        let longest = *[20, 200, 3000].choose(&mut rng).unwrap();
+        let mut starts: Vec<u32> = (0..count).map(|_| rng.random_range(0..longest * count as u32)).collect();
+        starts.sort_unstable();
+        let first = starts[0];
+        starts.iter_mut().for_each(|s| *s -= first);
+        b.events.clear();
+        b.start_at(speed, steps.clone(), &starts).unwrap();
+        b.until("the end", |b| !b.running());
+        assert!(b.is_square());
+        let began = b.events.iter().find_map(|(_, e)| match e {
+            FromPico::RunStarted { at_us, .. } => Some(*at_us),
+            _ => None,
+        });
+        let done = b.events.iter().filter_map(|(_, e)| match e {
+            FromPico::StepDone { at_us, .. } => Some(at_us - began.unwrap()),
+            _ => None,
+        });
+        // What the steps take without any times.
+        let lasts = steps.iter().map(|step| {
+            let half = step.turns().any(|t| t.amount == Amount::Half);
+            let amount = if half { Amount::Half } else { Amount::Cw };
+            let limits =
+                twist_motion::Limits::for_tips(twist_types::Tips::Claw).hold(speed.speed, speed.accel);
+            let turn = twist_motion::full_turn_seconds(
+                limits.speed(),
+                limits.accel(),
+                amount,
+                speed.overshoot_deg,
+                speed.return_deg,
+            );
+            turn * 1e6 + f32::from(speed.settle_ms) * 1e3
+        });
+        let mut free = 0;
+        for ((done, start), lasts) in done.zip(starts).zip(lasts) {
+            let expected = (u64::from(start) * 1000).max(free) + lasts as u64;
+            // The motors may have to go on first.
+            assert!(
+                (expected.saturating_sub(1000)..expected + 5000).contains(&done),
+                "{done}, not {expected}"
+            );
+            free = done;
+        }
+        b.ms(20);
     }
 }
 

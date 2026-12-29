@@ -14,6 +14,7 @@ pub mod memory;
 mod movement;
 pub mod orientation;
 mod owner;
+mod pacing;
 pub mod problem;
 mod run;
 mod selftest;
@@ -25,3 +26,5 @@ mod tips;
 mod writer;
 
 pub use handle::{Backup, Clock, Health, Machine, Parts, Snapshot, wall_clock};
+pub use pacing::LONGEST as LONGEST_RUN;
+pub use run::{Armed, Early};

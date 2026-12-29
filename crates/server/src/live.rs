@@ -49,6 +49,8 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
         m.mark_unchanged();
     }
     let mut times = app.store.times_changed();
+    let mut races = app.races.clone();
+    races.mark_unchanged();
     let mut mats = app.mats.clone();
     mats.mark_unchanged();
     // Before the state, so that nothing falls in between. Hearing something twice does no harm.
@@ -88,6 +90,7 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
             },
             state = mock_changed => Event::Mock(state),
             Ok(()) = times.changed() => Event::TimesChanged,
+            race = races.changed() => Event::Race(race),
             Ok(()) = famous.changed() => Event::FamousChanged,
             line = logs.recv() => match line {
                 Ok(line) => Event::Log(line),

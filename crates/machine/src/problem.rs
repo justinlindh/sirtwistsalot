@@ -227,6 +227,10 @@ pub fn not_asked() -> Problem {
     problem("not_asked", "Nobody has asked for anything since the last stop.", "Try again.")
 }
 
+pub fn nothing_waits() -> Problem {
+    problem("not_ready", "The machine isn't ready for this any more.", "Start again.")
+}
+
 pub fn stopped_by_user() -> Problem {
     problem("stopped", "You stopped the machine.", "Press Start or choose something to go on.")
 }
@@ -276,7 +280,7 @@ fn refused(why: Refusal) -> Problem {
             "Press Start to let it look again.",
         ),
         Refusal::ProtocolMismatch => firmware_mismatch(),
-        Refusal::NoSuchRun | Refusal::BadStep | Refusal::BadConfig => problem(
+        Refusal::NoSuchRun | Refusal::BadStep | Refusal::BadStarts | Refusal::BadConfig => problem(
             "refused",
             "The motor controller refused the turns.",
             "Try again. If it keeps happening, download a bug report on the System page.",

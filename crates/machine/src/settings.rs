@@ -10,6 +10,7 @@ use twist_types::{Amount, Step};
 
 use crate::calibration::{CalibrationData, Slack};
 use crate::orientation::Orientation;
+use crate::pacing::Drives;
 use crate::problem::problem;
 
 pub const FIRST_RUN: &str = "First run";
@@ -644,6 +645,10 @@ impl Tuning {
         }
     }
 
+    pub fn drives(&self) -> Drives {
+        Drives { tips: self.tips, microsteps: self.microsteps }
+    }
+
     pub fn pico_config(&self, reversed: [bool; 6]) -> Config {
         Config {
             tips: self.tips,
@@ -673,6 +678,11 @@ pub struct Pace {
 impl Pace {
     pub fn halved(self) -> Self {
         Pace { speed: (self.speed / 2.0).max(45.0), accel: (self.accel / 2.0).max(200.0), ..self }
+    }
+
+    /// The same movement in `by` times as long, without the wait afterwards.
+    pub fn slower(self, by: f32) -> Self {
+        Pace { speed: (self.speed / by).max(45.0), accel: (self.accel / (by * by)).max(200.0), ..self }
     }
 
     /// As the Pico takes it.

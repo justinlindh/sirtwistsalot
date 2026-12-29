@@ -41,24 +41,19 @@ One page with five ways to look at it (Records, Players, Competitions, Years, Yo
 
 ## 3. Runs that end at a given time
 
-A run can be given a total time from its first to its last turn. The machine spreads the turns so that it ends then, within 50 ms.
-
-- Limits of speed, tips and calibration stay in force. If they don't allow that time, it goes as fast as they do, and the page shows the time it really took: "9.80, as fast as these tips go".
-- In a slow run, the turns themselves get slower too, up to about a third of a second for a quarter turn, so that it's quiet. The rest of the time is spread between the turns.
-- Nothing about timing moves to the Pi. The Pico still gets the whole run in advance.
+Built, with repeating a solve. Sections 4.9 and 4.10 of the [main spec](spec.md) say how. The page shows the time it really took if there was too little: "9.80, as fast as these tips go".
 
 ## 4. Race the machine
 
-- **Levels:** Even, Easy, Hard and Full speed, each with its time in view. The machine ends exactly at that time.
-- **Even** begins at the session's average of 12, or of 5, or at 1:00 without times, and then takes the first race as its guide. After a win it gets 4% quicker, after a loss 4% slower. If it's far off, it goes half of the way at once. Easy is 20% slower than Even, Hard 20% quicker. Races on other levels don't move it. Each session has its own.
-- **One cube:** the machine goes first, and then the person gets the same scramble. *Skip, my turn* ends the machine's part.
-- **Two cubes:** both go at once. The machine scrambles the cube inside, which the person takes. The other cube goes in, and *My other cube is in* has it scrambled the same way. Letting go of the timer, on the screen, a mat or a smart cube, starts both. The person's clock is large, and the machine is a bar.
-- The machine starts within 150 ms of the person's clock. Lid and lever have to be closed, or it's the person's solve alone, and the page says so.
-- A person's time from a race is kept in the session like any other.
+Built in the machine and on the web page. Sections 4.11 and 5.8 of the [main spec](spec.md) say how. For the page here:
+
+- Each level has its time in view.
+- With two cubes, letting go of the timer starts both. The person's clock is large, and the machine is a bar.
+- If the machine isn't in it, the page says so.
 
 ## 5. Order of the work
 
 1. **Library.** Built.
-2. **Pacing:** runs that end at a given time, repeating a person's turns, race levels and the live race, in the machine and its mock, with an API.
+2. **Pacing.** Built.
 3. **Touchscreen:** the new menu and all of its pages, on top of 1 and 2.
 4. Watch yourself, Puppet and Duel, as in `practice-spec.md`, with their pages from the mock-up.

@@ -2,6 +2,23 @@
 import type { Face } from "./Face";
 import type { Handover } from "./Handover";
 import type { PracticeSet } from "./PracticeSet";
+import type { RepeatPace } from "./RepeatPace";
 import type { SolveStage } from "./SolveStage";
 
-export type Action = { "kind": "solve" } | { "kind": "scramble", cube: string | null, } | { "kind": "set_scramble", text: string, } | { "kind": "set_state", cube: string, } | { "kind": "pattern", id: string, } | { "kind": "turns", text: string, } | { "kind": "endurance", rounds: number | null, minutes: number | null, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };
+export type Action = { "kind": "solve" } | { "kind": "scramble", cube: string | null, } | { "kind": "set_scramble", text: string, } | { "kind": "set_state", cube: string, } | { "kind": "pattern", id: string, } | { "kind": "turns", text: string, } | { "kind": "endurance", rounds: number | null, minutes: number | null, } | { "kind": "solve_in", total_ms: number | null, } | { "kind": "repeat", 
+/**
+ * Of the solve, such as who did it.
+ */
+name: string, scramble: string, 
+/**
+ * May have wide turns, middle ones, and ones of the whole cube.
+ */
+turns: string | null, 
+/**
+ * Who worked out the turns. Show the name wherever they are played.
+ */
+turns_by: string | null, 
+/**
+ * How long the person took. Without it, as fast as it goes.
+ */
+total_ms: number | null, pace: RepeatPace, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };

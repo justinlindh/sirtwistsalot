@@ -23,7 +23,8 @@
 use heapless::{Deque, String};
 use twist_motion::{Drive, Limits, Movement, QUARTER_UNITS, Rate, UNITS_PER_STEP};
 use twist_protocol::{
-    Config, FromPico, LogLevel, MAX_STEPS, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico,
+    Config, FromPico, LATEST_START_MS, LogLevel, MAX_STEPS, PROTOCOL_VERSION, Refusal, ResetReason, Speed,
+    Status, ToPico,
 };
 use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopReason, Tips};
 
@@ -53,7 +54,7 @@ const SILENT_US: u64 = 500_000;
 /// After this long without the Pi, no program is running.
 const PROGRAM_GONE_US: u64 = 2_000_000;
 
-/// The motors hold still this long after a calibration move.
+/// The motors hold still this long after a calibration move, and at most this long between two steps of a run.
 const HOLD_US: u64 = 2_000_000;
 /// Lets the current rise and the tips settle after the motors go on.
 const SETTLE_AFTER_ALIGN_US: u32 = 2_000;
@@ -106,7 +107,28 @@ struct Run {
     id: u32,
     speed: Speed,
     steps: heapless::Vec<Step, MAX_STEPS>,
+    /// Empty, or one for each step.
+    starts_ms: heapless::Vec<u32, MAX_STEPS>,
     done: u8,
+    /// When the times of the steps begin to count: when the first one could begin, or that much earlier as it is
+    /// late.
+    began: Option<u64>,
+    late_us: u64,
+}
+
+impl Run {
+    /// When the next step is due. `None` if nothing holds it up, or there is no other.
+    fn waits_until(&self, now: u64) -> Option<u64> {
+        let start = *self.starts_ms.get(usize::from(self.done))?;
+        Some(self.began? + u64::from(start) * 1000).filter(|due| now < *due)
+    }
+
+    /// Leaves out the steps that haven't begun. `moving` tells if one has.
+    fn cut(&mut self, moving: bool) {
+        let keep = usize::from(self.done) + usize::from(moving);
+        self.steps.truncate(keep);
+        self.starts_ms.truncate(keep);
+    }
 }
 
 #[allow(clippy::large_enum_variant)] // There is no heap to box a run on.
@@ -610,7 +632,7 @@ impl Controller {
         if self.job.is_none() || self.moving.is_some() {
             return;
         }
-        if self.motors_on {
+        if self.motors_on || self.rests() {
             return self.move_on();
         }
         if self.saving.is_some() {
@@ -633,6 +655,13 @@ impl Controller {
         self.motors_on = true;
         let units = self.square.misalignment(self.microsteps());
         self.start(Movement::align(units, SETTLE_AFTER_ALIGN_US), true);
+    }
+
+    /// A run has begun, and there is nothing to do for the motors now.
+    fn rests(&self) -> bool {
+        let Some(Job::Run(run)) = &self.job else { return false };
+        let over = usize::from(run.done) == run.steps.len();
+        run.began.is_some() && (over || run.waits_until(self.now).is_some())
     }
 
     fn start(&mut self, movement: Movement, aligning: bool) {
@@ -721,7 +750,7 @@ impl Controller {
         let config = self.config.as_ref();
         let limits = Limits::for_tips(config.map_or(Tips::Corner, |c| c.tips));
         let forward = |face: Face| if config.is_some_and(|c| c.reversed[face.motor()]) { -1 } else { 1 };
-        let (movement, starts) = match &self.job {
+        let (movement, starts) = match &mut self.job {
             None => return,
             Some(Job::Nudge(nudge)) => {
                 match nudge.stage {
@@ -750,6 +779,16 @@ impl Controller {
                 if self.link_lost {
                     return self.stop(StopReason::LinkLost);
                 }
+                let starts = run.began.is_none().then_some(run.id);
+                run.began.get_or_insert(self.now.saturating_sub(run.late_us));
+                if let Some(due) = run.waits_until(self.now) {
+                    // In a long pause the motors needn't get warm.
+                    self.motors_on &= due - self.now <= HOLD_US;
+                    if let Some(run) = starts {
+                        self.tell(FromPico::RunStarted { run, at_us: self.now });
+                    }
+                    return;
+                }
                 let Speed { speed, accel, settle_ms, overshoot_deg, return_deg } = run.speed;
                 // Written so that NaN becomes zero.
                 let hold = |degrees: f32| if degrees > 0.0 { degrees.min(MAX_OVERSHOOT_DEG) } else { 0.0 };
@@ -761,10 +800,10 @@ impl Controller {
                 let drives: heapless::Vec<Drive, 2> = drives.collect();
                 let settle_ms = settle_ms.min(MAX_SETTLE_MS);
                 let movement = Movement::turn(microsteps, &drives, limits.hold(speed, accel), settle_ms);
-                (movement, (run.done == 0).then_some(run.id))
+                (movement, starts)
             }
             Some(Job::Jog { face, microsteps: far }) => {
-                let far = far * forward(*face);
+                let far = *far * forward(*face);
                 let drive = Drive { motor: face.motor(), microsteps: far, overshoot: 0, back: 0 };
                 (Movement::turn(microsteps, &[drive], Rate::SLOWEST, 0), None)
             }
@@ -828,13 +867,21 @@ impl Controller {
         match command {
             ToPico::Hello { .. } | ToPico::Stop | ToPico::Heartbeat => {}
             ToPico::Configure(config) => self.configure(config)?,
-            ToPico::LoadRun { run, speed, steps } => {
+            ToPico::LoadRun { run, speed, steps, starts_ms } => {
                 let config = self.config.as_ref().ok_or(Refusal::BadConfig)?;
                 let pairs = Limits::for_tips(config.tips).pairs;
                 if steps.is_empty() || !steps.iter().all(|s| s.is_valid() && (pairs || !s.is_pair())) {
                     return Err(Refusal::BadStep);
                 }
-                self.loaded = Some(Run { id: run, speed, steps, done: 0 });
+                let complete = starts_ms.is_empty() || starts_ms.len() == steps.len();
+                if !complete
+                    || !starts_ms.is_sorted()
+                    || starts_ms.last().is_some_and(|t| *t > LATEST_START_MS)
+                {
+                    return Err(Refusal::BadStarts);
+                }
+                self.loaded =
+                    Some(Run { id: run, speed, steps, starts_ms, done: 0, began: None, late_us: 0 });
             }
             ToPico::Go => {
                 if self.is_busy() && !self.is_nudging() {
@@ -845,13 +892,21 @@ impl Controller {
                 }
                 self.asked();
             }
-            ToPico::StartRun { run } => {
+            ToPico::StartRun { run, late_ms } => {
                 self.may_move()?;
                 if !self.square.known() {
                     return Err(Refusal::SquareUnknown);
                 }
-                let run = self.loaded.take_if(|r| r.id == run).ok_or(Refusal::NoSuchRun)?;
+                let mut run = self.loaded.take_if(|r| r.id == run).ok_or(Refusal::NoSuchRun)?;
+                run.late_us = u64::from(late_ms) * 1000;
                 self.begin_job(Job::Run(run));
+            }
+            ToPico::EndRun { run } => {
+                let moving = self.moving.as_ref().is_some_and(|m| !m.aligning);
+                match &mut self.job {
+                    Some(Job::Run(r)) if r.id == run => r.cut(moving),
+                    _ => return Err(Refusal::NoSuchRun),
+                }
             }
             ToPico::Jog { face, microsteps } => {
                 self.may_move()?;

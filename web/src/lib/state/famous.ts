@@ -1,6 +1,8 @@
 // The library of famous solves: ways to look at it, and words for it.
+import type { PlayTimes } from '../api/PlayTimes';
 import type { RecordKind } from '../api/RecordKind';
 import type { SolveSummary } from '../api/SolveSummary';
+import type { Tips } from '../api/Tips';
 import type { WrittenTurn } from '../api/WrittenTurn';
 
 export const WAYS = [
@@ -116,6 +118,15 @@ export function spread(turns: readonly WrittenTurn[], ms: number): number[] {
   const real = turns.map((t) => t.turns.length > 0);
   const [first, last] = [real.indexOf(true), real.lastIndexOf(true)];
   return turns.map((_, i) => (i < first ? 0 : Math.round((ms * Math.min(i - first + 1, last - first + 1)) / (last - first + 1))));
+}
+
+/** Said before anybody taps, if the machine can't be as quick as the person was. */
+export function takes({ watch, slow }: PlayTimes, tips: Tips, profile: string): string | null {
+  if (!watch.limited) return null;
+  const s = Math.round(watch.ms / 1000);
+  const time = s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+  const reason = tips === 'corner' ? 'with Standard tips' : `at the speed ${profile}`;
+  return `Takes about ${time} ${reason}${slow.limited ? ', in slow motion too' : ''}.`;
 }
 
 /** The host of a link, without `www`. */

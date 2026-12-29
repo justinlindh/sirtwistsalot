@@ -1,11 +1,13 @@
 <script lang="ts">
   import type { FamousSolve } from '../api/FamousSolve';
+  import type { PlayHow } from '../api/PlayHow';
+  import type { PlayTimes } from '../api/PlayTimes';
   import type { SolveSummary } from '../api/SolveSummary';
   import { client } from '../client.ts';
   import { USUAL } from '../cube/scheme.ts';
   import { app } from '../state/app.svelte.ts';
   import { whenInText } from '../state/describe.ts';
-  import { days, hostOf, marks, spread } from '../state/famous.ts';
+  import { days, hostOf, marks, spread, takes } from '../state/famous.ts';
   import { digits } from '../state/times.ts';
   import { pretty } from '../cube/notation.ts';
   import CubeView from './CubeView.svelte';
@@ -30,6 +32,30 @@
       whole = await client.famousSolve(id);
     });
   });
+
+  const has = $derived(whole !== null && whole.turns.length > 0);
+  let play = $state.raw<PlayTimes | null>(null);
+  const tips = $derived(app.state?.machine.tips);
+  const settings = $derived(app.state?.settings);
+  const version = $derived(settings?.version);
+  $effect(() => {
+    // Other tips or another speed take another time.
+    void [tips, version];
+    const { id } = s;
+    play = null;
+    if (!app.live || !has) return;
+    void app.load(`times ${id}`, async () => {
+      const found = await client.playTimes(id);
+      if (id === s.id) play = found;
+    });
+  });
+  const long = $derived(play && tips && settings ? takes(play, tips, String(settings.values['motion.profile'])) : null);
+
+  /** Everything that happens on the real cube is on the machine's page. */
+  async function go(send: () => Promise<void>) {
+    if (await app.act(send)) location.hash = '#/machine';
+  }
+  const show = (how: PlayHow) => go(() => client.playSolve(s.id, how));
 
   let at = $state(0);
   const times = $derived(whole ? spread(whole.turns, s.ms) : []);
@@ -78,9 +104,17 @@
       </p>
     {/if}
     <!-- What can be done with this solve. -->
+    {#if long}<p id="long">{long}</p>{/if}
     <div class="row actions">
+      {#if whole?.scramble}
+        <button class="button main" disabled={!has || !app.canStart} aria-describedby={long ? 'long' : undefined} onclick={() => show('watch')}>Watch it</button>
+        <button class="button" disabled={!has || !app.canStart} onclick={() => show('slow')}>Slow motion</button>
+        <button class="button" disabled={!app.canStart} onclick={() => go(() => client.beatSolve(s.id))}>Beat it</button>
+        <button class="button" disabled={!app.canStart} onclick={() => show('own')}>The machine's way</button>
+      {/if}
       {#if s.source === 'own'}<button class="button" onclick={ondelete}>Delete</button>{/if}
     </div>
+    {#if whole?.scramble && app.whyNot}<p class="muted">{app.whyNot.message} {app.whyNot.fix}</p>{/if}
   </div>
 
   {#if whole?.start}

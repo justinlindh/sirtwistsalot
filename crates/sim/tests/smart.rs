@@ -7,6 +7,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio::time::{Instant, sleep, timeout};
 use twist_api::{MockAction, MockFault, MockModel, MockSmartAction as Act};
 use twist_cube::{Cube, notation};
+use twist_machine::orientation::Orientation;
 use twist_sim::machine::MockMachine;
 use twist_sim::pico::MockPico;
 use twist_sim::world::SharedWorld;
@@ -284,4 +285,34 @@ async fn a_cube_in_use_is_kept() {
     assert!(b.quiet_for(10 * 60).await);
     b.keeper.in_use([].into());
     assert_eq!(b.until(15, gone).await, Why::LetGo);
+}
+
+/// The mock looks after its smart cubes every few milliseconds, and hands may be quicker than that.
+#[tokio::test(start_paused = true)]
+async fn a_cube_taken_out_right_after_its_last_turn_has_made_that_turn() {
+    let world = SharedWorld::default();
+    let hands = MockMachine::start(world.clone(), MockPico::start(world.clone()));
+    let b_turn = notation::parse("B'").unwrap().turns[0];
+    let after_it = [
+        MockAction::TakeCube,
+        MockAction::PutCube { scrambled: false, up: None, front: None },
+        MockAction::SmartCube { model: MockModel::GanICarry4, act: Act::PutIn },
+    ];
+    for hand in after_it {
+        hands.act(MockAction::SmartCube { model: MockModel::GanI3, act: Act::PutIn }).unwrap();
+        let real = |inside: bool| {
+            let smart = hands.state().borrow().smart.clone();
+            let i3 = smart.into_iter().find(|s| s.model == MockModel::GanI3).unwrap();
+            assert_eq!(i3.in_machine, inside);
+            i3.cube.parse::<Cube>().unwrap()
+        };
+        let before = real(true);
+        let after = {
+            let mut world = world.lock();
+            world.turn(b_turn);
+            Orientation::new(world.up, world.front).unwrap().unload(&world.cube.unwrap())
+        };
+        hands.act(hand).unwrap();
+        assert!(real(false) == after && after != before);
+    }
 }

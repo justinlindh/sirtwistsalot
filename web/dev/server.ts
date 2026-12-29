@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { extname, join, normalize } from 'node:path';
 import { type WebSocket, WebSocketServer } from 'ws';
+import type { Action } from '../src/lib/api/Action';
 import type { CalibrationStep } from '../src/lib/api/CalibrationStep';
 import type { CameraId } from '../src/lib/api/CameraId';
 import type { Receiver } from '../src/lib/api/Receiver';
@@ -14,6 +15,7 @@ import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
 import { practice } from './practice.ts';
 import { draw } from './picture.ts';
 import { Famous } from './famous.ts';
+import { Races } from './race.ts';
 import { Times } from './times.ts';
 
 const TYPES: Record<string, string> = {
@@ -50,6 +52,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
   const listeners = new Set<(what: 'times_changed' | 'famous_changed') => void>();
   const times = new Times(() => listeners.forEach((f) => f('times_changed')), options.times ?? 41);
   const famous = new Famous(() => listeners.forEach((f) => f('famous_changed')), options.famous ?? 30);
+  const races = new Races(machine, times);
   const posts = new Map<string, number>();
   const receivers: Receiver[] = [];
   let streams = 0;
@@ -115,6 +118,29 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if (is('POST', '/api/stop')) return done(res, () => machine.stop());
     if (is('POST', '/api/read')) return done(res, () => machine.read());
     if (is('PUT', '/api/reading/stickers')) return done(res, () => machine.correct(body), await read(req));
+    if ((m = at(/^\/api\/famous\/([^/]+)\/(play|beat)$/, method))) {
+      const solve = famous.one(decodeURIComponent(m[1]!));
+      if (!solve) throw new Refusal(404, 'not_found', 'There is no such solve.', 'Reload the page.');
+      const { summary, scramble, turns_by } = solve;
+      const action = (how: string): Action => {
+        const own = how === 'own';
+        return {
+          kind: 'repeat', name: summary.player, scramble: scramble!, turns: own ? null : solve.turns.map((t) => t.name).join(' '),
+          turns_by: own ? null : turns_by, total_ms: own ? null : summary.ms, pace: how === 'slow' ? 'quarter' : 'real',
+        };
+      };
+      if (m[2] === 'beat') return done(res, () => races.beat({ name: summary.player, scramble: scramble!, ms: summary.ms }));
+      if (method === 'POST') return done(res, () => machine.start(action(body.how)), await read(req));
+      const time = (how: string) => {
+        const { total_ms, limited } = machine.preview(action(how)).timing!;
+        return { ms: total_ms, limited };
+      };
+      return json(res, { watch: time('watch'), slow: time('slow') });
+    }
+    if (is('POST', '/api/race')) return done(res, () => races.start(body), await read(req));
+    if (is('POST', '/api/race/swapped')) return done(res, () => races.swapped());
+    if (is('POST', '/api/race/skip')) return done(res, () => races.skip());
+    if (is('POST', '/api/race/clock')) return done(res, () => races.clock(body), await read(req));
     if (is('GET', '/api/patterns')) return json(res, PATTERNS);
     if (is('GET', '/api/practice')) return json(res, practice(machine.choice));
     if (is('PUT', '/api/practice/choice')) return json(res, (machine.choice = JSON.parse(await read(req))));

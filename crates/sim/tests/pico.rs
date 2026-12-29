@@ -86,8 +86,15 @@ impl Pi {
     }
 
     async fn start(&mut self, speed: Speed, steps: &[Step]) -> Result<(), LinkError> {
-        self.pico.send(ToPico::LoadRun { run: 1, speed, steps: steps.iter().copied().collect() }).await?;
-        self.pico.send(ToPico::StartRun { run: 1 }).await
+        self.pico
+            .send(ToPico::LoadRun {
+                run: 1,
+                speed,
+                steps: steps.iter().copied().collect(),
+                starts_ms: Default::default(),
+            })
+            .await?;
+        self.pico.send(ToPico::StartRun { run: 1, late_ms: 0 }).await
     }
 
     /// The next event that isn't a status.
@@ -210,7 +217,7 @@ async fn square_holds_through_open_lids_and_power_cuts() {
             pi.world.lock().power_on = true;
             ms(50).await;
             assert_eq!(pi.pico.send(ToPico::Stop).await, Ok(()));
-            assert_eq!(pi.pico.send(ToPico::StartRun { run: 1 }).await, Err(LinkError::Mismatch));
+            assert_eq!(pi.pico.send(ToPico::StartRun { run: 1, late_ms: 0 }).await, Err(LinkError::Mismatch));
             pi.greet().await;
         }
         pi.arm().await;
