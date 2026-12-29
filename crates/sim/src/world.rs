@@ -53,6 +53,8 @@ pub struct World {
     pub wired_backwards: [bool; 6],
     /// The tips that are really on the motors, whatever the software believes.
     pub tips: Tips,
+    /// How much light they reflect, if they aren't printed in the usual colors. Linear.
+    pub tip_color: Option<[f32; 3]>,
     /// Slack between a tip and its face, from side to side in degrees.
     pub play: f32,
     /// Slack between a motor's hub and its tip, from side to side in degrees.
@@ -102,6 +104,7 @@ impl Default for World {
             shades: None,
             wired_backwards: [false; 6],
             tips: Tips::Claw,
+            tip_color: None,
             play: slack(Tips::Claw).0,
             hub_play: slack(Tips::Claw).1,
             ring_carries: true,

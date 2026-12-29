@@ -379,8 +379,13 @@ impl Scene {
             (false, true) => LIGHTS_DIM,
             (false, false) => 1.0,
         };
-        Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip: design::tip(world.tips) } }
+        Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip: tip_shape(world) } }
     }
+}
+
+fn tip_shape(world: &World) -> TipShape {
+    let shape = design::tip(world.tips);
+    TipShape { color: world.tip_color.unwrap_or(shape.color), ..shape }
 }
 
 /// The color that a sticker is most easily taken for.
@@ -589,7 +594,7 @@ fn tip(shapes: &mut Vec<Shape>, world: &World, face: Face, out: f32) {
     let frame = frame.turned(frame.out, turned);
     // Straight sides, with each round edge in a few flat pieces that are shaded as one curve.
     const PIECES: usize = 8;
-    let shape = design::tip(world.tips);
+    let shape = tip_shape(world);
     let plain = || Material::Plain { color: shape.color, gloss: 0.1 };
     let middle = shape.half - shape.radius;
     let mut outline = Vec::with_capacity(4 * (PIECES + 1));

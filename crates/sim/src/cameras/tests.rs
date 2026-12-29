@@ -1,8 +1,8 @@
 use twist_cube::check::Impossible;
 use twist_cube::{Amount, Turn};
 use twist_vision::{
-    Loading, LoadingWatch, Reading, Unreadable, check_loading, face_errors, learn_colors, orientation, read,
-    recognize, tip_errors,
+    Loading, LoadingWatch, Reading, Unreadable, check_loading, face_errors, kinds, learn_colors, orientation,
+    read, recognize, tip_errors,
 };
 
 use super::scene::Material;
@@ -1244,6 +1244,49 @@ fn every_piece_shows_enough_to_be_known() {
         }
         for edge in twist_cube::EDGES.iter() {
             assert!(edge.iter().all(&seen));
+        }
+    }
+}
+
+const FILAMENTS: [(&str, Option<[f32; 3]>); 8] = [
+    ("usual", None),
+    ("black", Some([0.022, 0.022, 0.024])),
+    ("white", Some([0.80, 0.80, 0.78])),
+    ("avocado", Some([0.16, 0.22, 0.05])),
+    ("violet", Some([0.17, 0.06, 0.38])),
+    ("baby blue", Some([0.32, 0.55, 0.78])),
+    ("orange", Some([0.888, 0.144, 0.011])),
+    ("yellow", Some([0.888, 0.474, 0.0015])),
+];
+
+/// How often each tip was told right, not at all and wrong.
+fn tell_kinds(kind: Kind, pictures: u64, most: f32, change: impl Fn(&mut World, u64)) -> [u32; 3] {
+    let calibration = calibration(kind);
+    let mut noise = Noise::new(23);
+    let mut told = [0; 3];
+    for n in 0..pictures {
+        let mut world = closed(kind, scrambled(&mut noise));
+        loose_tips(&mut world, &mut noise, most);
+        change(&mut world, n);
+        // Whichever tips the software believes in.
+        for tips in [Tips::Claw, Tips::Corner] {
+            let calibration = Calibration { tips, ..calibration.clone() };
+            for found in kinds(&shoot(&world, n), &calibration) {
+                told[found.map_or(1, |t| if t == kind.tips { 0 } else { 2 })] += 1;
+            }
+        }
+    }
+    told
+}
+
+#[test]
+fn the_kind_of_tips_is_told_whatever_their_color() {
+    for (name, color) in FILAMENTS {
+        for kind in KINDS {
+            let paint = |world: &mut World, _| world.tip_color = color;
+            let told = tell_kinds(kind, 5, 10.0, paint);
+            println!("{name} {kind:?}: {told:?}");
+            assert!(told[0] >= 54 && told[2] == 0, "{name} {kind:?}: {told:?}");
         }
     }
 }

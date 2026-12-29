@@ -13,6 +13,7 @@ mod color;
 pub mod design;
 mod faces;
 mod glow;
+mod kind;
 mod known;
 mod learn;
 mod loading;
@@ -30,6 +31,7 @@ use twist_cube::{Cube, Face, check::Impossible};
 use twist_types::Tips;
 
 pub use glow::{Glow, glow};
+pub use kind::kinds;
 pub use known::recognize;
 pub use loading::LoadingWatch;
 
