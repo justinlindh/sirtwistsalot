@@ -25,6 +25,7 @@ lv_color_t tone(uint32_t rgb);
 #define STOP tone(0xc62a21)
 #define STOP_PRESSED tone(0xd93a30)
 #define GOOD tone(0x45d287)
+#define WARNING tone(0xf7d02c)
 
 /* The stickers as up, right, front, down, left and back, and one that isn't known. */
 extern const uint32_t STICKERS[7];

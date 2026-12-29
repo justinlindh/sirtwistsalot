@@ -14,8 +14,8 @@ use twist_machine::problem::{internal, problem, storage};
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
-    Choice, FromScreen, Health, List, PROTOCOL_VERSION, Pick, Progress, SILENCE_MS, Starting, ToScreen,
-    VIEW_EVERY_MS, View,
+    Choice, FromScreen, Gadgets, Health, List, PROTOCOL_VERSION, Pick, Progress, SILENCE_MS, Starting,
+    ToScreen, VIEW_EVERY_MS, View,
 };
 
 use super::About;
@@ -293,6 +293,9 @@ pub struct Link<'a> {
     times: watch::Receiver<u64>,
     /// They are being read, and whether they have changed since that began.
     reading_yours: Option<bool>,
+    gadgets: watch::Receiver<Gadgets>,
+    /// When they last went out. `None` if they have changed since.
+    gadgets_at: Option<Instant>,
     /// When `yours` last went out. `None` if it has changed since.
     yours_at: Option<Instant>,
     facts: Option<Facts>,
@@ -344,6 +347,8 @@ impl<'a> Link<'a> {
             yours: None,
             times: store.times_changed(),
             reading_yours: None,
+            gadgets: about.gadgets.clone(),
+            gadgets_at: None,
             yours_at: None,
             facts: None,
             facts_at: None,
@@ -388,6 +393,7 @@ impl<'a> Link<'a> {
                 () = herald::next(&mut self.memory.ending) => {}
                 Ok(()) = self.memory.race.changed() => self.changed = true,
                 Ok(()) = self.times.changed() => self.read_yours(),
+                Ok(()) = self.gadgets.changed() => (self.gadgets_at, self.changed) = (None, true),
                 () = sleep_until(wake) => {}
             }
         }
@@ -505,6 +511,11 @@ impl<'a> Link<'a> {
             self.yours_at = Some(now);
             self.send(&yours);
             splits.iter().for_each(|splits| self.send(splits));
+        }
+        if is_due(self.gadgets_at) {
+            self.gadgets_at = Some(now);
+            let gadgets = self.gadgets.borrow().clone();
+            self.send(&ToScreen::Gadgets(gadgets));
         }
         if is_due(self.facts_at) {
             self.facts_at = Some(now);
@@ -775,6 +786,7 @@ impl<'a> Link<'a> {
             self.send_list(List::Sessions);
             self.view = None;
             self.health = None;
+            self.gadgets_at = None;
             self.count_solves();
             self.read_yours();
         }

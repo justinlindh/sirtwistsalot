@@ -21,9 +21,9 @@ use crate::famous::updates::{self, Updates};
 use crate::logs::Logs;
 use crate::mats::{self, serial::SerialMat};
 use crate::mock::{self, Mock};
-use crate::screen::About;
 use crate::screen::herald::Herald;
 use crate::screen::socket::SocketPort;
+use crate::screen::{About, gadgets};
 use crate::storage::Storage;
 use crate::store::SqliteStore;
 use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
@@ -215,7 +215,9 @@ async fn run(
     let mock_smart_cubes = mock_radio.is_some();
     let cubes = Cubes::start(mock_radio.unwrap_or_else(real::radio), machine.clone(), store.clone());
 
-    solves::follow(&cubes, store.clone());
+    let (heard, solving) = (cubes.events(), solves::follow(&cubes, store.clone()));
+    let mats = mats::start(jacks, mats::keep_in(store.clone()), clock);
+    let gadgets = gadgets::follow(mats.clone(), heard, solving);
 
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
     let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock || options.control_pi) {
@@ -230,6 +232,7 @@ async fn run(
     let time_of_day = TimeOfDay::start(any_mock && !options.control_pi);
     let about = About {
         time_of_day: Arc::new(move || time_of_day.now()),
+        gadgets,
         vitals,
         data: data.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -243,7 +246,7 @@ async fn run(
     };
     let app = App {
         screen,
-        mats: mats::start(jacks, mats::keep_in(store.clone()), clock),
+        mats,
         machine: machine.clone(),
         store,
         famous,

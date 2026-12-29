@@ -263,6 +263,22 @@ async fn however_quickly_times_come_the_screen_ends_up_with_all_of_them() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn mats_and_cubes_are_told_at_once_and_repeated() {
+    let b = Bench::ready("R").await;
+    let mut s = b.screen().await;
+    let gadgets = |m| if let ToScreen::Gadgets(gadgets) = m { Some(gadgets) } else { None };
+    assert_eq!(s.find(gadgets).await, Gadgets::default());
+    let new = Gadgets { mats: [twist_screen::Mat::There, twist_screen::Mat::Absent], ..Gadgets::default() };
+    b.gadgets.send_replace(new.clone());
+    let asked = Instant::now();
+    assert_eq!(s.find(gadgets).await, new);
+    assert!(asked.elapsed() < Duration::from_millis(500), "{:?}", asked.elapsed());
+    let all = s.collect(12_000).await;
+    let repeats = all.iter().filter(|(_, m)| matches!(m, ToScreen::Gadgets(g) if *g == new)).count();
+    assert!((2..=3).contains(&repeats), "{repeats}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn with_many_sessions_the_chosen_one_can_still_be_seen() {
     let b = Bench::ready("R").await;
     for n in 0..60 {

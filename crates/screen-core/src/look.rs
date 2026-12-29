@@ -64,6 +64,15 @@ pub enum ScreenAct {
     OpenSessions,
     /// An entry of the sessions.
     Session,
+    /// The notice about a mat or a smart cube.
+    News,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenGadget {
+    Mat,
+    SmartCube,
 }
 
 #[repr(u8)]
@@ -298,6 +307,18 @@ pub struct Look {
     pub is_healthy: bool,
     pub health_words: [u8; 97],
     pub health: [HealthRow; 8],
+    /// A mat or a smart cube has come, or was lost. This goes by itself, and nothing waits for it.
+    pub news: bool,
+    pub news_about: ScreenGadget,
+    pub news_name: [u8; 17],
+    pub news_text: [u8; 33],
+    /// What is connected, while there is room on the page to say so.
+    pub signs: bool,
+    pub mats: u8,
+    pub has_smart_cube: bool,
+    /// In percent, or -1 while it isn't known.
+    pub cube_battery: i16,
+    pub cube_battery_low: bool,
     /// The time of day, or nothing if it isn't known.
     pub idle_clock: [u8; 9],
     /// What is wrong with the machine, if it needs somebody.
@@ -372,6 +393,15 @@ impl Look {
         is_healthy: false,
         health_words: [0; 97],
         health: [HealthRow::EMPTY; 8],
+        news: false,
+        news_about: ScreenGadget::Mat,
+        news_name: [0; 17],
+        news_text: [0; 33],
+        signs: false,
+        mats: 0,
+        has_smart_cube: false,
+        cube_battery: -1,
+        cube_battery_low: false,
         idle_clock: [0; 9],
         idle_trouble: [0; 49],
     };

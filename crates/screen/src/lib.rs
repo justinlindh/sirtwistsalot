@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -70,6 +70,8 @@ pub enum ToScreen {
     Health(Health),
     /// Follows [`Yours`] if its newest time has any.
     Splits(Splits),
+    /// After the greeting, on every change, and every few seconds in case one got lost.
+    Gadgets(Gadgets),
 }
 
 /// What a person has done by hand, in the chosen session.
@@ -94,6 +96,45 @@ pub struct ByHand {
     pub machine_ms: Option<u32>,
     /// Such as `PLL T`. Practice doesn't count for the best and the averages.
     pub case: Option<Case>,
+}
+
+/// Speed mats and smart cubes. The screen decides what of it is worth a word.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Gadgets {
+    /// One for each jack.
+    pub mats: [Mat; 2],
+    /// Also those that have gone lately, with the reason. The one that came last comes first.
+    pub cubes: Vec<SmartCube, 3>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mat {
+    #[default]
+    Absent,
+    There,
+    /// It times a solve.
+    Running,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartCube {
+    pub id: u32,
+    /// Such as `GAN i3`.
+    pub name: String<16>,
+    /// In percent. It comes a moment after the cube.
+    pub battery: Option<u8>,
+    pub at: Whereabouts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Whereabouts {
+    Here,
+    /// Here, and in the middle of a solve that counts.
+    Solving,
+    Asleep,
+    /// Nobody has turned it for a while, so the Pi let go of it.
+    LetGo,
+    Lost,
 }
 
 /// Where the time of a solve went.
@@ -407,6 +448,11 @@ mod tests {
             session: u32::MAX,
             entry: u8::MAX,
             recent: core::iter::repeat_n(solve, RECENT).collect(),
+        }));
+        let cube = SmartCube { id: u32::MAX, name: full(), battery: Some(u8::MAX), at: Whereabouts::Lost };
+        round_trip(ToScreen::Gadgets(Gadgets {
+            mats: [Mat::Running; 2],
+            cubes: core::iter::repeat_n(cube, 3).collect(),
         }));
         let split = Split { name: full(), ms: u32::MAX, look_ms: Some(u32::MAX) };
         round_trip(ToScreen::Splits(Splits {

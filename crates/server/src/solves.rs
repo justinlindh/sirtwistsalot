@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
 use tokio::task::spawn_blocking;
 use twist_api::{TimeSource, TimedTurn};
 use twist_cube::{Cube, notation};
@@ -43,12 +44,19 @@ fn time(solve: &Solve, at: i64) -> Option<NewTime> {
     Some(NewTime { turns, ..NewTime::new(TimeSource::SmartCube, at, ms) })
 }
 
-/// Keeps every solve for as long as the program runs.
-pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) {
+/// Keeps every solve for as long as the program runs. The answer has the cubes that are being solved.
+pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) -> watch::Receiver<Vec<Address>> {
+    let (told, solving) = watch::channel(Vec::new());
     let mut events = cubes.events();
     tokio::spawn(async move {
         let mut solves: HashMap<Address, Solve> = HashMap::new();
         loop {
+            told.send_if_modified(|before| {
+                let now: Vec<_> = solves.keys().copied().collect();
+                let changed = *before != now;
+                *before = now;
+                changed
+            });
             let event = match events.recv().await {
                 Ok(event) => event,
                 Err(RecvError::Lagged(_)) => {
@@ -88,4 +96,5 @@ pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) {
             }
         }
     });
+    solving
 }

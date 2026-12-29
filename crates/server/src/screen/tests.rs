@@ -21,8 +21,8 @@ use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, Snapshot, wall_clock};
 use twist_protocol::frame::{Decoder, checksum, encode};
 use twist_screen::{
-    Choice, Clock, Controller, FromScreen, Health, List, Mode, PROTOCOL_VERSION, Pick, Race, Refused,
-    ToScreen, View, Yours,
+    Choice, Clock, Controller, FromScreen, Gadgets, Health, List, Mode, PROTOCOL_VERSION, Pick, Race,
+    Refused, ToScreen, View, Yours,
 };
 
 use super::About;
@@ -47,6 +47,7 @@ fn about(version: &str, mock: bool) -> About {
         url: "http://sirtwist.local".into(),
         mock,
         time_of_day: Arc::new(|| Some(Clock { minute: 1309, twelve: true })),
+        gadgets: watch::channel(Gadgets::default()).1,
         vitals: Vitals::start(),
         data: "/".into(),
         programs: None,
@@ -60,18 +61,21 @@ struct Common {
     info: watch::Receiver<Option<ScreenInfo>>,
     folder: TempDir,
     store: Arc<SqliteStore>,
+    gadgets: watch::Sender<Gadgets>,
 }
 
 impl Common {
     fn new(folder: TempDir, store: Arc<SqliteStore>, machine: Machine) -> Self {
         let port = Arc::new(SocketPort::default());
+        let (gadgets, heard) = watch::channel(Gadgets::default());
         let about = About {
+            gadgets: heard,
             data: folder.path().into(),
             programs: Some(folder.path().join("programs")),
             ..about("1.2.3", true)
         };
         let info = super::start(machine.clone(), store.clone(), port.clone(), about);
-        Common { machine, port, info, folder, store }
+        Common { machine, port, info, folder, store, gadgets }
     }
 
     fn plug_in(&self) -> Screen {
