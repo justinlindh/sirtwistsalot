@@ -62,6 +62,7 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 - There are two face orders: `Face::ALL` for stickers, and `Face::MOTORS` for pins and per-motor arrays. Use `index()` and `motor()`, never a cast.
 - `ToScreen::Hello`, `ToScreen::Progress`, `FromScreen::Hello` and the update messages keep their form in every version, and so do the enum places before and at them.
 - A quarter turn is 50 full steps, or 12.5 electrical cycles. After an odd number of them, square sits half a cycle further on.
+- The self-test after a power-up isn't a job. The machine counts as ready and free meanwhile, so whatever waits there has to go through `pump` or `during`, which end it as soon as anybody wants something.
 - The FAULT input also reads as a fault whenever the loop is open.
 - In the mock's `World`, a tip stands at `turning + tip_error`. Don't put the same angle in both.
 - `vision::read` takes the centers as known, so a cube loaded half a turn round looks possible. Only `check_loading` can catch it, and it needs the long exposures.

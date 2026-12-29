@@ -15,11 +15,12 @@ use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico};
 use twist_solver::{Options, Plan, SolveError};
 use twist_types::{Activity, Amount, Face, Inputs, Press, Ring, SafetyState, StopReason, Tips, Turn};
-use twist_vision::{Calibration, Picture, ReadingFrames, Shots, Sticker, Unreadable};
+use twist_vision::{Calibration, Glow, Picture, ReadingFrames, Shots, Sticker, Unreadable};
 
 use crate::brains::{Angles, Planner, Reader, Seen, Watch};
 use crate::calibration::{CalibrationData, PROVEN, STEPS, Slack};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
+use crate::memory::KnownCube;
 use crate::orientation::Orientation;
 use crate::settings::{Pace, estimate};
 use crate::store::{Result as Stored, Saved, Store};
@@ -99,6 +100,12 @@ pub struct Truth {
     pub troubles: VecDeque<Trouble>,
     /// Degrees per second above which every motor loses its place.
     pub slips_above: f32,
+    /// Motors that don't turn.
+    pub dead: Vec<Face>,
+    /// The motor that the self-test holds off square, and by how much.
+    pub nudged: Option<(Face, f32)>,
+    /// The cameras show the same with and without the lights.
+    pub lights_dead: bool,
     pub status: Status,
     pub config: Option<Config>,
     pub camera_config: Option<CameraConfig>,
@@ -192,6 +199,9 @@ impl Default for Rig {
             unclear: VecDeque::new(),
             troubles: VecDeque::new(),
             slips_above: f32::MAX,
+            dead: Vec::new(),
+            nudged: None,
+            lights_dead: false,
             status: Status {
                 inputs,
                 safety: SafetyState::Open,
@@ -199,6 +209,7 @@ impl Default for Rig {
                 motors_on: false,
                 lights_on: false,
                 square_known: true,
+                may_nudge: false,
             },
             config: None,
             camera_config: None,
@@ -284,6 +295,7 @@ impl Rig {
         self.stop(StopReason::LoopOpened);
         self.truth().held = false;
         self.status(|s| {
+            s.may_nudge = false;
             s.inputs = Inputs { loop_closed: false, motor_mv: 0, fault: true, start_pressed: false };
             s.safety = SafetyState::Open;
         });
@@ -310,6 +322,9 @@ impl Rig {
 
     /// Lets the next runs start, unless something is open.
     fn asked(&self) -> Result<(), Refusal> {
+        if self.truth().status.may_nudge {
+            self.end_nudges();
+        }
         let status = self.truth().status;
         let closed = status.inputs.loop_closed && status.inputs.motor_mv > 22_000;
         if !closed || matches!(status.safety, SafetyState::Stopped { needs_lid: true, .. }) {
@@ -408,6 +423,26 @@ impl Rig {
         Ok(())
     }
 
+    /// The power comes on with everything closed.
+    pub fn switch_on_closed(&self) {
+        self.truth().status.may_nudge = true;
+        self.close();
+    }
+
+    fn nudge_back(&self) {
+        let mut t = self.truth();
+        if let Some((face, far)) = t.nudged.take() {
+            let loose = t.loose;
+            t.shafts[face.motor()].go(-far, loose);
+        }
+    }
+
+    /// The Pico does this by itself when anything happens.
+    fn end_nudges(&self) {
+        self.nudge_back();
+        self.status(|s| (s.may_nudge, s.motors_on) = (false, false));
+    }
+
     fn perform(&self, command: ToPico) -> Result<(), Refusal> {
         match command {
             ToPico::Hello { .. } => self.emit(FromPico::HelloAck {
@@ -459,6 +494,25 @@ impl Rig {
             }
             ToPico::Activity(activity) => self.truth().activities.push(activity),
             ToPico::SetSquare { .. } | ToPico::Heartbeat => {}
+            ToPico::Nudge { face, clockwise } => {
+                if !self.truth().status.may_nudge {
+                    return Err(Refusal::NotAsked);
+                }
+                self.nudge_back();
+                {
+                    let mut t = self.truth();
+                    let dead = t.dead.contains(&face);
+                    let far = if clockwise { NUDGE } else { -NUDGE };
+                    let loose = t.loose;
+                    if !dead {
+                        t.shafts[face.motor()].go(far, loose);
+                        t.nudged = Some((face, far));
+                    }
+                }
+                self.status(|s| s.motors_on = true);
+                self.emit(FromPico::Nudged { face });
+            }
+            ToPico::EndNudges => self.end_nudges(),
         }
         Ok(())
     }
@@ -493,6 +547,9 @@ impl MotionLink for Rig {
 // Pictures: light, loading, the colors up and in front, six tips and six faces as hundredths of a
 // degree, then 54 stickers by their own color.
 
+/// How far the self-test moves a motor, in degrees.
+const NUDGE: f32 = 2.25;
+
 const TIPS: usize = 4;
 const FACES: usize = TIPS + 12;
 const STICKERS: usize = FACES + 12;
@@ -526,10 +583,10 @@ impl CameraSource for Rig {
             }
         }
         let mut t = self.truth();
-        let lit = t.lit;
+        let lit = t.lit && !t.lights_dead;
         t.light_log.push(lit);
         let mut bytes = vec![0u8; CODED];
-        if t.lit {
+        if lit {
             bytes[0] = 1;
             let way = t.way.to_api();
             (bytes[2], bytes[3]) = (way.up.index() as u8, way.front.index() as u8);
@@ -638,6 +695,26 @@ impl Reader for FakeReader {
     fn angles(&self, frames: &ReadingFrames, _: &Calibration) -> Angles {
         let bytes = &frames.top.long.rgb;
         Angles { tips: angles_at(bytes, TIPS), faces: angles_at(bytes, FACES) }
+    }
+
+    fn recognize(
+        &self,
+        frames: &ReadingFrames,
+        calibration: &Calibration,
+        way: &Orientation,
+        cube: &Cube,
+        min_confidence: f32,
+    ) -> Option<bool> {
+        self.read(frames, calibration, way, min_confidence).cube.ok().map(|seen| seen == *cube)
+    }
+
+    fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {
+        self.angles(frames, calibration).tips
+    }
+
+    fn glow(&self, frames: &ReadingFrames) -> [Glow; 2] {
+        let share = if frames.top.long.rgb[0] == 1 { 0.4 } else { 0.0 };
+        [Glow { level: share, contrast: share }; 2]
     }
 
     fn brightest(&self, _: &ReadingFrames, _: &Calibration) -> f32 {
@@ -763,6 +840,7 @@ pub struct Memory {
     pub runs: Vec<RunDetail>,
     pub readings: Vec<(Option<i64>, Reading)>,
     pub pictures: Vec<(i64, i64)>,
+    pub cube: Option<KnownCube>,
 }
 
 impl MemoryStore {
@@ -810,6 +888,7 @@ impl Store for MemoryStore {
             settings: m.settings.last().cloned(),
             calibration: m.calibration.clone(),
             last_run: m.runs.last().map(|r| r.summary.clone()),
+            cube: m.cube.clone(),
             next_run: m.begun.iter().max().map_or(1, |n| n + 1),
             next_reading: m.readings.iter().map(|(_, r)| r.id).max().map_or(1, |n| n + 1),
         })
@@ -826,6 +905,11 @@ impl Store for MemoryStore {
 
     fn save_calibration(&self, calibration: &CalibrationData, _: i64) -> Stored<()> {
         self.memory().calibration = Some(calibration.clone());
+        Ok(())
+    }
+
+    fn save_cube(&self, cube: Option<&KnownCube>) -> Stored<()> {
+        self.memory().cube = cube.cloned();
         Ok(())
     }
 

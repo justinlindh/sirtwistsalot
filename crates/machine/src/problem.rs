@@ -338,6 +338,60 @@ pub fn square_not_found() -> Problem {
     )
 }
 
+/// Tips that didn't move when their motors should have.
+pub fn motors_still(faces: &[Face]) -> Problem {
+    let sides: Vec<&str> = faces.iter().map(|f| side(*f)).collect();
+    let (message, fix) = match &sides[..] {
+        [one] => (
+            format!("The {one} motor doesn't turn its tip."),
+            "Open the lid. Check that the tip sits tight, and that the motor's cable is plugged in.",
+        ),
+        all if all.len() == Face::MOTORS.len() => (
+            "None of the motors turns its tip.".into(),
+            "Unplug the machine. Then check the cables between the Pico and the motor drivers.",
+        ),
+        [most @ .., last] => (
+            format!("The {} and {last} motors don't turn their tips.", most.join(", ")),
+            "Open the lid. Check that the tips sit tight, and that the motors' cables are plugged in.",
+        ),
+        [] => return internal(),
+    };
+    problem("motor_still", message, fix)
+}
+
+pub fn motor_backwards(face: Face) -> Problem {
+    problem(
+        "motor_backwards",
+        format!("The {} motor turns the wrong way.", side(face)),
+        "Do the Directions step on the Calibrate page.",
+    )
+}
+
+pub fn lights_dead() -> Problem {
+    problem(
+        "lights_dead",
+        "The lights inside don't come on.",
+        "Unplug the machine, and check the cable of the lights.",
+    )
+}
+
+pub fn camera_blank(camera: CameraId) -> Problem {
+    let name = camera_name(camera);
+    problem(
+        "camera_blank",
+        format!("The {name} camera's picture is blank."),
+        "Check that nothing covers it. If nothing does, unplug the machine and check that camera's cable.",
+    )
+}
+
+pub fn start_stuck() -> Problem {
+    problem(
+        "start_stuck",
+        "The Start button is stuck down.",
+        "Press it a few times to free it. Until then, use the screen or the web page.",
+    )
+}
+
 pub fn went_quiet() -> Problem {
     problem(
         "run_lost",

@@ -12,6 +12,8 @@ mod assign;
 mod color;
 pub mod design;
 mod faces;
+mod glow;
+mod known;
 mod learn;
 mod loading;
 mod map;
@@ -27,6 +29,8 @@ use serde::{Deserialize, Serialize};
 use twist_cube::{Cube, Face, check::Impossible};
 use twist_types::Tips;
 
+pub use glow::{Glow, glow};
+pub use known::recognize;
 pub use loading::LoadingWatch;
 
 /// 8-bit sRGB, row by row, with no padding.

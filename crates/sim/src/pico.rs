@@ -150,6 +150,13 @@ impl Board {
         self.flash = None;
     }
 
+    /// The capacitors have had time to empty, if nothing feeds them.
+    pub fn drain(&mut self) {
+        if !self.world.lock().power_on {
+            self.volts = 0.0;
+        }
+    }
+
     /// Puts every tip square and stores its phase, as after calibration. Takes effect at the next power-up.
     pub fn set_up_again(&mut self) {
         self.motors.iter_mut().for_each(|m| m.hub = 0);

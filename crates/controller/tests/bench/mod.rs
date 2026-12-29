@@ -132,6 +132,33 @@ impl Bench {
         b
     }
 
+    /// The power came on with everything closed.
+    pub fn switched_on() -> Self {
+        let mut b = Bench::ready();
+        b.power_cut();
+        b.ms(50);
+        assert_eq!(b.safety(), SafetyState::Ready);
+        b
+    }
+
+    /// Off square by this many units, of which a full step has 32.
+    pub fn off_square(&self, face: Face) -> i32 {
+        (self.motors[face.motor()].tip + 800).rem_euclid(1600) - 800
+    }
+
+    pub fn nudge(&mut self, face: Face, clockwise: bool) -> Result<(), Refusal> {
+        self.send(ToPico::Nudge { face, clockwise })
+    }
+
+    /// Nudges a motor, and waits until it stands off square.
+    pub fn nudge_out(&mut self, face: Face) {
+        let out = |b: &Bench| b.count(|e| *e == FromPico::Nudged { face });
+        let before = out(self);
+        self.nudge(face, true).unwrap();
+        self.until("the nudge", |b| out(b) > before);
+        assert_eq!(self.off_square(face), 40);
+    }
+
     /// Somebody has pressed Start.
     pub fn asked() -> Self {
         let mut b = Bench::ready();

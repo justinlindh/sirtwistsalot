@@ -395,6 +395,8 @@ impl Owner {
     /// Nothing moves again until somebody has looked inside.
     pub fn jam(&mut self, face: Face) -> Halt {
         self.jammed = true;
+        // Otherwise switching off and on would do instead of looking inside.
+        self.forget_cube();
         self.suspect([face]);
         Halt::Failed(problem::jam(face))
     }

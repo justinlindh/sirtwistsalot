@@ -467,7 +467,10 @@ api! {
         MotorFuse,
         SwitchStuck,
         CameraUnplugged { camera: CameraId },
+        /// It delivers black pictures.
+        CameraCovered { camera: CameraId },
         DimLights,
+        DeadLights,
         MisreadSticker { index: u8 },
         LinkFrozen,
     }
@@ -478,6 +481,8 @@ api! {
         Lever { closed: bool },
         Heat { tripped: bool },
         Power { on: bool },
+        /// Leave it switched off until the motors' capacitors are empty, which takes a while.
+        Drain,
         /// Down and up are separate, so that holding works.
         Start { pressed: bool },
         TakeCube,
