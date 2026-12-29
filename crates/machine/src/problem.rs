@@ -199,7 +199,7 @@ pub fn motor_slips(face: Face) -> Problem {
     problem(
         "motor_slips",
         format!("The {} motor keeps losing its place, even when it turns slowly.", side(face)),
-        "The cube is probably too stiff. Turn that side by hand. If it's easy, check the tip and the motor's cable.",
+        "The cube is probably too stiff. Turn that side by hand. If it's easy, check that the tip sits tight, and the motor's cable.",
     )
 }
 

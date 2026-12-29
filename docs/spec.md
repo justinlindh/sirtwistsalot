@@ -153,7 +153,7 @@ There is slack between a motor, its tip and its face. So a turn goes past square
 | Claw tips, until measured | 3.5° | 3.5° |
 | Corner tips, until measured | 8° | 13° |
 
-A tip or face that isn't square blocks its neighbors. So the machine looks before the first turn. It also looks after every step until a set of tips has done 3 runs of 6 turns or more without a problem. A problem starts that count again. At a speed that is higher than any that went well so far, it looks after the first 3 steps only, since a speed that is too much shows at once.
+A tip or face that isn't square blocks its neighbors. So the machine looks before the first turn. It also looks after every step until a set of tips has done 3 runs of 6 turns or more without a problem. A problem starts that count again. At a speed that is higher than any that went well so far, it looks after the first 3 steps, reads the cube, and does the rest in one go, since a speed that is too much shows at once.
 
 | After a step | Then |
 |---|---|
