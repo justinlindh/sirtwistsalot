@@ -206,12 +206,12 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 
 | # | Requirement |
 |---|---|
-| S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then somebody has to ask: with a choice on the touchscreen or the web page, or with Start, which must be seen released, then pressed, and acts when released again |
+| S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then somebody has to ask: with a choice on the touchscreen or the web page, or with Start, which must be seen released, then pressed, and acts when released again. The one exception is the self-test right after the power came on (section 5.7) |
 | S2 | A stop is the loop opening, a driver fault, the motor voltage falling below 19.5 V, or Start being pressed while the ring is white. On a stop, motors go off, every queued turn is forgotten, and nothing moves until somebody asks again. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
 | S3 | If the loop has been open for 5 s and the motor voltage is still above 19.5 V, the motor switch is stuck. Show red and refuse to start until power is removed |
 | S4 | Each motor's square position is a saved electrical phase plus a count of odd quarter turns. An odd count moves square by half a cycle |
 | S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
-| S6 | A stop during a turn, a missing count, or a tip seen out of square is a slip. After a slip, only slow square-finding moves are allowed until the cameras confirm square. The hardware watchdog is always on |
+| S6 | A stop during a turn, except in the self-test, a missing count, or a tip seen out of square is a slip. After a slip, only slow square-finding moves are allowed until the cameras confirm square. The hardware watchdog is always on |
 | S7 | One step at a time. A step turns one face, or two opposite faces. With corner tips, always one face |
 | S8 | Motors go off after every run, and after 2 s without movement |
 | S9 | Speed and acceleration are held to firmware limits for the fitted tips, whatever the Pi asks for |
@@ -271,6 +271,25 @@ The web page uses the same colors for the same states.
 - **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving.
 - **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
 - **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, for at most 2 minutes.
+
+### 5.7 Movement in the self-test
+
+The self-test (section 4.5) moves each motor a little way and back without anybody asking. The Pi says which motor and which way with `Nudge`, and the Pico decides about everything else:
+
+- **Only right after a power-up:** within 5 minutes, and only if the loop has been closed all the time. Neither a restart of the Pico alone nor closing the lid allows it.
+- **Only while nothing has happened.** Any stop, any press of Start, any choice, any run or calibration move, a second start of the Pi's program in between, and 500 ms of silence from the Pi end it until the next power-up.
+- **Only if** the gate of S1 is open and square is known.
+- **Each motor twice at most,** one at a time. A motor goes back after 1 s at the latest, and the one before goes back before the next one moves.
+- **2.25°,** gently. That is 1¼ full steps:
+
+| Limit | Angle | Why it matters |
+|---|---|---|
+| Half an electrical cycle | 3.6° | A motor that is cut off closer to square than this goes back to the same square when the motors go on again. So square stays known even if the lid opens or the power goes in the middle, and flash needs no mark. More than half a full step is left as a margin, since a motor without current may settle at its next full step |
+| Half the slack of claw tips | 3.5° | A face that is square doesn't move. One that isn't can only be brought closer |
+| A finger of a corner tip | 2.5° | Beyond this it touches the layers beside its own |
+| What the cameras can be wrong by between two pictures | 0.8° | The angle must be clearly larger |
+
+The nudge gives way to everything. The machine counts as ready meanwhile, and the ring says so. A press of Start isn't a stop then: the motor goes back while the button is down.
 
 ## 6. Web page
 
@@ -472,14 +491,17 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | `SetSquare` | Store the present phase as square |
 | `Lights` | On for a limited time |
 | `Activity` | Reading, idle, asking to go on, goal reached, or failed. For the ring |
+| `Nudge` | Move one motor a little way off square and hold it there, for the self-test (section 5.7) |
+| `EndNudges` | The self-test is over. Bring back the last motor |
 
 | From the Pico | Purpose |
 |---|---|
 | `HelloAck` | Versions, reset reason, and whether square is known |
-| `Status` | Inputs, voltage and state. 20 times a second, and at once on a change |
+| `Status` | Inputs, voltage, state, and whether the motors may be nudged. 20 times a second, and at once on a change |
 | `StartButton` | Tap, hold reached, hold released, or stuck |
 | `StepDone` | Run number, step, and time on the Pico's clock |
 | `RunEnded` | Finished, or stopped with a reason |
+| `Nudged` | This motor stands off square now |
 | `Refused` | Which command, and which rule |
 | `Log` | Text for the log |
 

@@ -8,7 +8,7 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 pub mod frame;
 
 /// Raised on any change to these messages. A mismatch refuses everything but flashing.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 
 /// Longest run the Pico accepts.
 pub const MAX_STEPS: usize = 64;
@@ -75,6 +75,15 @@ pub enum ToPico {
         ms: u32,
     },
     Activity(Activity),
+    /// Part of the self-test: moves one motor a little way off square and holds it there, so that the cameras
+    /// can see if its tip follows. The one before goes back first. The Pico alone decides how far and how fast.
+    /// Refused unless [`Status::may_nudge`].
+    Nudge {
+        face: Face,
+        clockwise: bool,
+    },
+    /// Ends the self-test. A motor that is off square goes back, and then the motors go off.
+    EndNudges,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +102,8 @@ pub struct Status {
     pub lights_on: bool,
     /// False after a slip, until the cameras confirm square.
     pub square_known: bool,
+    /// The power has just come on, and nothing has happened since, so the self-test may move the motors.
+    pub may_nudge: bool,
 }
 
 /// Why a command was refused. Names follow the rules in the spec.
@@ -154,6 +165,10 @@ pub enum FromPico {
         level: LogLevel,
         text: String<96>,
     },
+    /// This motor stands off square now, for a moment.
+    Nudged {
+        face: Face,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,6 +194,7 @@ mod tests {
                 motors_on: false,
                 lights_on: true,
                 square_known: true,
+                may_nudge: true,
             });
             let mut buffer = [0u8; 64];
             let bytes = postcard::to_slice(&sent, &mut buffer).unwrap();

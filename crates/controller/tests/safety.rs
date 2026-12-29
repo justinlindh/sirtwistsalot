@@ -135,6 +135,211 @@ fn s1_drivers_must_be_reset_after_a_restart() {
     assert!(b.is_square());
 }
 
+// The exception to S1: the self-test after a power-up.
+
+/// Something that ends it, and its name.
+type Ending = (&'static str, fn(&mut Bench));
+
+#[test]
+fn s1_right_after_power_up_each_motor_may_be_nudged_and_comes_back() {
+    let mut b = Bench::switched_on();
+    let writes = b.writes;
+    for clockwise in [true, false] {
+        for face in Face::MOTORS {
+            b.nudge(face, clockwise).unwrap();
+            let way = if clockwise { 1 } else { -1 };
+            b.until("the nudge", |b| b.off_square(face) == 40 * way);
+            // The others stand square meanwhile, and the machine looks as ready as it is.
+            assert!(Face::MOTORS.into_iter().all(|f| f == face || b.off_square(f) == 0));
+            assert_eq!((b.safety(), b.ring()), (SafetyState::Ready, Ring::Blue));
+            b.ms(60);
+        }
+    }
+    b.send(ToPico::EndNudges).unwrap();
+    b.until("the end", |b| !b.motors_on());
+    assert!(b.is_square() && b.square_known());
+    assert_eq!(b.count(|e| matches!(e, FromPico::Nudged { .. })), 12);
+    assert_eq!(b.writes, writes, "square never got lost, so flash has nothing to learn");
+    b.tap();
+    b.run(FAST, four_turns());
+    assert!(b.is_square());
+}
+
+#[test]
+fn s1_each_motor_is_nudged_twice_at_most() {
+    let mut b = Bench::switched_on();
+    b.nudge_out(Face::R);
+    b.nudge_out(Face::R);
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked));
+    b.nudge_out(Face::U);
+}
+
+#[test]
+fn s1_nudges_need_a_power_up_with_the_loop_closed() {
+    let mut b = Bench::ready();
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked), "the loop was open when the power came on");
+
+    // Closing it again doesn't bring the permission back.
+    let mut b = Bench::switched_on();
+    b.cycle_lid();
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked));
+
+    // Neither does a restart of the Pico alone, even if the drivers were reset meanwhile.
+    let mut b = Bench::switched_on();
+    b.motors.iter_mut().for_each(|m| m.driver = 0);
+    let off = Inputs { motor_mv: 0, ..b.inputs };
+    let watchdog = twist_protocol::ResetReason::Watchdog;
+    b.controller = twist_controller::Controller::new(b.now, off, b.flash, watchdog, "bench");
+    b.greet();
+    b.ms(50);
+    assert_eq!(b.safety(), SafetyState::Ready);
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked));
+    nothing_moves(&mut b, 100);
+}
+
+#[test]
+fn s1_nudges_end_a_few_minutes_after_the_power_came_on() {
+    let mut b = Bench::switched_on();
+    b.ms(295_000);
+    b.nudge_out(Face::R);
+
+    let mut b = Bench::switched_on();
+    b.ms(300_000);
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked));
+}
+
+#[test]
+fn s1_nudges_need_power_healthy_drivers_and_square() {
+    let mut b = Bench::switched_on();
+    b.set(|i| i.motor_mv = 21_000);
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotReady));
+    b.set(|i| i.motor_mv = 24_000);
+    b.set(|i| i.fault = true);
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotReady));
+    nothing_moves(&mut b, 100);
+
+    // The power was cut in the middle of a turn.
+    let mut b = Bench::mid_turn();
+    b.power_cut();
+    b.ms(50);
+    assert!(!b.square_known());
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::SquareUnknown));
+    nothing_moves(&mut b, 100);
+}
+
+#[test]
+fn s1_nudges_end_with_any_stop_request_or_move() {
+    let ends: [Ending; 5] = [
+        ("a stop", |b| b.send(ToPico::Stop).unwrap()),
+        ("a choice", |b| b.send(ToPico::Go).unwrap()),
+        ("a press", |b| b.tap()),
+        ("the end of the test", |b| b.send(ToPico::EndNudges).unwrap()),
+        ("a run", |b| {
+            b.tap();
+            b.run(FAST, four_turns());
+        }),
+    ];
+    for (what, end) in ends {
+        let mut b = Bench::switched_on();
+        end(&mut b);
+        b.ms(100);
+        assert!(!b.controller.status().may_nudge, "{what}");
+        assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked), "{what}");
+        nothing_moves(&mut b, 100);
+    }
+}
+
+#[test]
+fn s1_a_program_that_restarts_cannot_go_on_nudging() {
+    let mut b = Bench::switched_on();
+    b.greet();
+    b.nudge_out(Face::R);
+    b.send(ToPico::Hello { protocol: twist_protocol::PROTOCOL_VERSION }).unwrap();
+    b.ms(300);
+    assert!(b.is_square() && !b.motors_on());
+    b.greet();
+    assert_eq!(b.nudge(Face::B, true), Err(Refusal::NotAsked));
+}
+
+#[test]
+fn s1_a_nudged_motor_comes_back_by_itself() {
+    // The Pi forgets about it.
+    let mut b = Bench::switched_on();
+    b.nudge_out(Face::R);
+    b.ms(1200);
+    assert!(b.is_square() && !b.motors_on() && b.square_known());
+    assert_eq!(b.nudge(Face::B, true), Err(Refusal::NotAsked));
+
+    // The Pi hangs.
+    let mut b = Bench::switched_on();
+    b.nudge_out(Face::R);
+    b.heartbeat = false;
+    b.ms(800);
+    assert!(b.is_square() && !b.motors_on() && b.square_known());
+    assert_eq!(b.safety(), SafetyState::Ready);
+}
+
+#[test]
+fn s1_a_nudge_gives_way_to_a_press_and_a_choice() {
+    // Start isn't a stop here. The motor is back before the button is up again.
+    let mut b = Bench::switched_on();
+    b.nudge_out(Face::R);
+    b.set(|i| i.start_pressed = true);
+    b.ms(200);
+    assert!(b.is_square() && !b.motors_on());
+    assert_eq!((b.safety(), b.ring()), (SafetyState::Ready, Ring::Blue));
+    b.set(|i| i.start_pressed = false);
+    b.ms(30);
+    assert_eq!(b.count(|e| matches!(e, FromPico::StartButton(twist_types::Press::Tap))), 1);
+    b.run(FAST, four_turns());
+    assert!(b.is_square());
+
+    // On the way out, and with another one waiting.
+    for waiting in [false, true] {
+        let mut b = Bench::switched_on();
+        b.nudge_out(Face::R);
+        b.nudge(Face::B, true).unwrap();
+        if !waiting {
+            b.until("the next one", |b| b.off_square(Face::B) > 10);
+        }
+        b.send(ToPico::Go).unwrap();
+        let since = b.now;
+        b.until("the way back", |b| !b.motors_on());
+        assert!(b.now - since < 500_000, "{} µs", b.now - since);
+        assert!(b.is_square());
+        b.run(FAST, four_turns());
+        assert_eq!(b.count(|e| matches!(e, FromPico::StepDone { .. })), 4);
+    }
+}
+
+#[test]
+fn s1_a_nudge_that_is_cut_off_leaves_square_known() {
+    let cuts: [Ending; 3] = [
+        ("the lid", |b| b.open_lid()),
+        ("a stop", |b| b.send(ToPico::Stop).unwrap()),
+        ("the power", |b| {
+            b.power_cut();
+            b.ms(50);
+        }),
+    ];
+    for (what, cut) in cuts {
+        for at in [10, 40] {
+            let mut b = Bench::switched_on();
+            b.nudge(Face::R, false).unwrap();
+            b.until("the way out", |b| b.off_square(Face::R) <= -at);
+            cut(&mut b);
+            assert!(!b.motors_on(), "{what}");
+            assert!(b.square_known(), "{what}");
+            assert!(!matches!(b.safety(), SafetyState::Stopped { .. }), "{what}: {:?}", b.safety());
+            assert_ne!(b.ring(), Ring::Red, "{what}");
+            b.close_lid();
+            b.tap();
+            b.run(FAST, four_turns());
+            assert!(b.is_square(), "{what}");
+        }
+    }
+}
+
 /// A name, what happens, the reason to expect, and whether the lid must be opened afterwards.
 type Stop = (&'static str, fn(&mut Inputs), StopReason, bool);
 

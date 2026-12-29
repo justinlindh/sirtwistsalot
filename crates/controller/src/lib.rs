@@ -21,16 +21,18 @@
 #![no_std]
 
 use heapless::{Deque, String};
-use twist_motion::{Drive, Limits, Movement, QUARTER_UNITS, Rate};
+use twist_motion::{Drive, Limits, Movement, QUARTER_UNITS, Rate, UNITS_PER_STEP};
 use twist_protocol::{
     Config, FromPico, LogLevel, MAX_STEPS, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico,
 };
 use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopReason, Tips};
 
 mod button;
+mod nudge;
 mod square;
 
 use button::{Button, Times};
+use nudge::{Allowance, NUDGE_ACCEL, NUDGE_HOLD_US, NUDGE_SETTLE_MS, NUDGE_SPEED, Nudge, Stage};
 pub use square::Saved;
 use square::Square;
 
@@ -110,12 +112,19 @@ struct Run {
 #[allow(clippy::large_enum_variant)] // There is no heap to box a run on.
 enum Job {
     Run(Run),
-    Jog { face: Face, microsteps: i32 },
+    Jog {
+        face: Face,
+        microsteps: i32,
+    },
+    /// Nobody has asked for this one, so it gives way to everything.
+    Nudge(Nudge),
 }
 
 struct Moving {
     movement: Movement,
     aligning: bool,
+    /// Too short for the motor to lose its place, whatever happens.
+    nudge: bool,
     /// The drivers lost their phase after this movement began.
     forgot: bool,
     overdue_at: u64,
@@ -130,7 +139,7 @@ struct Ended {
 }
 
 /// What the Pi hears of at once, instead of at the next regular status.
-type Shown = (bool, bool, bool, SafetyState, Ring, bool, bool, bool);
+type Shown = (bool, bool, bool, SafetyState, Ring, bool, bool, bool, bool);
 
 pub struct Controller {
     now: u64,
@@ -142,6 +151,8 @@ pub struct Controller {
     /// When somebody last pressed Start or chose something, or when the last job after that ended. `None` since
     /// a stop.
     asked_at: Option<u64>,
+    /// `None` for good once the loop has opened, something has stopped or somebody has asked for anything.
+    nudges: Option<Allowance>,
 
     firmware: String<32>,
     reset: ResetReason,
@@ -189,6 +200,7 @@ impl Controller {
             open_since: None,
             button: Button::new(now, inputs.start_pressed),
             asked_at: None,
+            nudges: (reset == ResetReason::PowerUp).then(|| Allowance::new(now)),
             firmware: String::try_from(firmware).unwrap_or_default(),
             reset,
             config: None,
@@ -330,6 +342,7 @@ impl Controller {
             status.motors_on,
             status.lights_on,
             status.square_known,
+            status.may_nudge,
         );
         if self.shown == Some(shown) && self.now < self.status_at + STATUS_US {
             return None;
@@ -352,14 +365,28 @@ impl Controller {
             motors_on: self.motors_on,
             lights_on: self.lights_on(),
             square_known: self.square.known(),
+            may_nudge: self.may_nudge(),
         }
+    }
+
+    fn may_nudge(&self) -> bool {
+        self.square.known() && self.nudges.as_ref().is_some_and(|n| n.is_open(self.now))
+    }
+
+    fn is_nudging(&self) -> bool {
+        matches!(self.job, Some(Job::Nudge(_)))
+    }
+
+    /// Something that somebody has asked for goes on.
+    fn is_at_work(&self) -> bool {
+        self.job.is_some() && !self.is_nudging()
     }
 
     fn safety(&self) -> SafetyState {
         match self.gate {
             Gate::Open => SafetyState::Open,
             Gate::Waiting { .. } => SafetyState::NoPower,
-            Gate::Ready if self.job.is_some() => SafetyState::Moving,
+            Gate::Ready if self.is_at_work() => SafetyState::Moving,
             Gate::Ready => SafetyState::Ready,
             Gate::Stopped { reason, needs_lid, .. } => SafetyState::Stopped { reason, needs_lid },
             Gate::SwitchStuck => SafetyState::SwitchStuck,
@@ -401,6 +428,7 @@ impl Controller {
             }
         }
         if !loop_closed {
+            self.nudges = None;
             self.square.let_go();
             let since = *self.open_since.get_or_insert(self.now);
             match self.gate {
@@ -458,7 +486,10 @@ impl Controller {
 
     fn watch_link(&mut self) {
         let silent = self.now - self.heard_at;
-        if self.job.is_some() {
+        if silent >= SILENT_US && self.is_nudging() {
+            self.end_nudges();
+        }
+        if self.is_at_work() {
             self.link_lost |= silent >= SILENT_US;
         } else if silent >= PROGRAM_GONE_US {
             self.asked_at = None;
@@ -473,7 +504,7 @@ impl Controller {
     /// While the ring is white.
     fn is_working(&self) -> bool {
         let reading = self.activity == Activity::Reading && self.program_runs();
-        self.gate == Gate::Ready && (self.job.is_some() || reading)
+        self.gate == Gate::Ready && (self.is_at_work() || reading)
     }
 
     /// Whether somebody may ask for something to be done.
@@ -484,11 +515,12 @@ impl Controller {
             Gate::Stopped { needs_lid, .. } => !needs_lid && self.may_go_on(),
             _ => false,
         };
-        clear && self.job.is_none() && self.program_runs()
+        clear && !self.is_at_work() && self.program_runs()
     }
 
     /// Somebody asked, which also ends a stop.
     fn asked(&mut self) {
+        self.end_nudges();
         self.gate = Gate::Ready;
         self.asked_at = Some(self.now);
     }
@@ -505,6 +537,10 @@ impl Controller {
             // At most two at once.
             let _ = presses.push(p);
         });
+        if self.button.is_down() {
+            // The motor is back at square by the time the button is up again.
+            self.end_nudges();
+        }
         if was_up && self.button.is_down() && self.is_working() {
             return self.stop(StopReason::StartPressed);
         }
@@ -538,16 +574,21 @@ impl Controller {
         if self.next.take().is_some() {
             // Never handed over, so nothing has moved.
             self.moving = None;
-        } else if self.moving.is_some() {
+        } else if self.moving.as_ref().is_some_and(|m| !m.nudge) {
             self.square.slip();
         }
-        let cut_short = self.job.is_some();
+        if self.is_nudging() {
+            // Its tip may stand off square until the motors go on again.
+            self.square.let_go();
+        }
+        let cut_short = self.is_at_work();
+        self.nudges = None;
         match self.job.take() {
             Some(Job::Run(run)) => {
                 self.ended = Some(Ended { run: run.id, steps_done: run.done, reason, at: self.now });
             }
             Some(Job::Jog { .. }) => self.log(LogLevel::Warn, "A calibration move was cut short."),
-            None => {}
+            Some(Job::Nudge(_)) | None => {}
         }
         self.loaded = None;
         self.asked_at = None;
@@ -572,7 +613,15 @@ impl Controller {
         if self.motors_on {
             return self.move_on();
         }
-        if self.saving.is_some() || self.flash.is_none_or(|f| f.square) {
+        if self.saving.is_some() {
+            return;
+        }
+        if self.is_nudging() {
+            if self.nudges.is_none() || !self.may_go_on() {
+                (self.job, self.nudges) = (None, None);
+                return;
+            }
+        } else if self.flash.is_none_or(|f| f.square) {
             return;
         }
         if self.link_lost {
@@ -589,7 +638,8 @@ impl Controller {
     fn start(&mut self, movement: Movement, aligning: bool) {
         let overdue_at = self.now + movement.lasts_ns() / 1000 + OVERDUE_US;
         self.next = Some(movement.clone());
-        self.moving = Some(Moving { movement, aligning, forgot: false, overdue_at });
+        let nudge = self.is_nudging();
+        self.moving = Some(Moving { movement, aligning, nudge, forgot: false, overdue_at });
     }
 
     fn movement_ended(&mut self, now: u64, pulses: [u32; 6]) {
@@ -597,7 +647,8 @@ impl Controller {
         if let Some(m) = self.moving.take() {
             self.next = None;
             let units = m.movement.units_after(pulses);
-            if m.aligning {
+            if m.aligning || m.nudge {
+                // Off square on purpose, so square is where it was.
                 self.square.aligned(units);
             } else {
                 self.square.turned(units);
@@ -636,7 +687,31 @@ impl Controller {
                     self.stop(StopReason::LinkLost);
                 }
             }
+            Some(Job::Nudge(nudge)) => match (nudge.stage, nudge.next) {
+                (Stage::Out, _) if self.nudges.is_some() => {
+                    nudge.stage = Stage::Away { until: self.now + NUDGE_HOLD_US };
+                    let face = nudge.face;
+                    self.tell(FromPico::Nudged { face });
+                }
+                (Stage::Out | Stage::Away { .. }, _) => nudge.stage = Stage::Back,
+                (Stage::Back, Some((face, clockwise))) => *nudge = Nudge::new(face, clockwise),
+                (Stage::Back, None) => {
+                    self.job = None;
+                    self.motors_on = false;
+                }
+            },
             None => {}
+        }
+    }
+
+    /// No motor may be nudged from here on. One that is off square goes back at once.
+    fn end_nudges(&mut self) {
+        self.nudges = None;
+        if let Some(Job::Nudge(nudge)) = &mut self.job {
+            nudge.next = None;
+            if matches!(nudge.stage, Stage::Away { .. }) {
+                nudge.stage = Stage::Back;
+            }
         }
     }
 
@@ -648,6 +723,22 @@ impl Controller {
         let forward = |face: Face| if config.is_some_and(|c| c.reversed[face.motor()]) { -1 } else { 1 };
         let (movement, starts) = match &self.job {
             None => return,
+            Some(Job::Nudge(nudge)) => {
+                match nudge.stage {
+                    Stage::Away { until } if self.now < until => return,
+                    Stage::Away { .. } => return self.end_nudges(),
+                    // Ended while the motors were going on.
+                    Stage::Out if self.nudges.is_none() => {
+                        (self.job, self.motors_on) = (None, false);
+                        return;
+                    }
+                    Stage::Out | Stage::Back => {}
+                }
+                let far = nudge.units() * forward(nudge.face);
+                let drive = Drive { motor: nudge.face.motor(), microsteps: far, overshoot: 0, back: 0 };
+                let rate = limits.hold(NUDGE_SPEED, NUDGE_ACCEL);
+                (Movement::turn(UNITS_PER_STEP as u8, &[drive], rate, NUDGE_SETTLE_MS), None)
+            }
             Some(Job::Run(run)) => {
                 let Some(step) = run.steps.get(usize::from(run.done)) else {
                     let run = run.id;
@@ -704,7 +795,7 @@ impl Controller {
         if self.motors_on || self.moving.is_some() || self.saving.is_some() || self.now < self.save_after {
             return;
         }
-        let wanted = self.square.to_save(self.job.is_some());
+        let wanted = self.square.to_save(self.is_at_work());
         if !self.flash.is_some_and(|f| wanted.same(&f)) {
             self.saving = Some(wanted);
             self.next_save = Some(wanted);
@@ -717,7 +808,10 @@ impl Controller {
         match command {
             ToPico::Hello { protocol } => {
                 // The program restarted, so nobody follows this job any more.
-                self.link_lost = self.job.is_some();
+                self.link_lost = self.is_at_work();
+                if self.nudges.as_ref().is_some_and(Allowance::is_touched) {
+                    self.end_nudges();
+                }
                 self.asked_at = None;
                 self.loaded = None;
                 self.activity = Activity::Idle;
@@ -743,7 +837,7 @@ impl Controller {
                 self.loaded = Some(Run { id: run, speed, steps, done: 0 });
             }
             ToPico::Go => {
-                if self.is_busy() {
+                if self.is_busy() && !self.is_nudging() {
                     return Err(Refusal::Busy);
                 }
                 if !self.hears_requests() {
@@ -783,6 +877,8 @@ impl Controller {
                 self.lights_until = self.now + u64::from(ms.min(MAX_LIGHTS_MS)) * 1000;
             }
             ToPico::Activity(activity) => self.activity = activity,
+            ToPico::Nudge { face, clockwise } => self.nudge(face, clockwise)?,
+            ToPico::EndNudges => self.end_nudges(),
         }
         Ok(())
     }
@@ -819,6 +915,39 @@ impl Controller {
         if self.asked_at.is_some_and(|at| self.now - at < ASKED_US) { Ok(()) } else { Err(Refusal::NotAsked) }
     }
 
+    fn nudge(&mut self, face: Face, clockwise: bool) -> Result<(), Refusal> {
+        if self.is_at_work() {
+            return Err(Refusal::Busy);
+        }
+        if self.gate != Gate::Ready || !self.may_go_on() {
+            return Err(Refusal::NotReady);
+        }
+        if self.config.is_none() {
+            return Err(Refusal::BadConfig);
+        }
+        if !self.square.known() {
+            return Err(Refusal::SquareUnknown);
+        }
+        let now = self.now;
+        let allowance = self.nudges.as_mut().filter(|n| n.is_open(now)).ok_or(Refusal::NotAsked)?;
+        match &mut self.job {
+            Some(Job::Nudge(nudge)) if matches!(nudge.stage, Stage::Away { .. }) => {
+                if !allowance.take(face) {
+                    return Err(Refusal::NotAsked);
+                }
+                (nudge.stage, nudge.next) = (Stage::Back, Some((face, clockwise)));
+            }
+            None if self.moving.is_none() => {
+                if !allowance.take(face) {
+                    return Err(Refusal::NotAsked);
+                }
+                self.job = Some(Job::Nudge(Nudge::new(face, clockwise)));
+            }
+            _ => return Err(Refusal::Busy),
+        }
+        Ok(())
+    }
+
     /// The cameras can only judge a phase that the motors have held.
     fn may_judge_square(&self) -> Result<(), Refusal> {
         if self.is_busy() {
@@ -831,6 +960,7 @@ impl Controller {
     }
 
     fn begin_job(&mut self, job: Job) {
+        self.nudges = None;
         self.job = Some(job);
         self.link_lost = false;
         self.button.ignore();
@@ -854,7 +984,7 @@ impl Controller {
             }
             Gate::Stopped { .. } => Ring::Red,
             Gate::Open | Gate::Waiting { .. } => Ring::Dark,
-            Gate::Ready if self.job.is_some() => Ring::White,
+            Gate::Ready if self.is_at_work() => Ring::White,
             // Red stays if the Pi hangs.
             Gate::Ready if !self.program_runs() && self.activity != Activity::Failed => Ring::Dark,
             Gate::Ready if self.button.is_held() => Ring::Purple,

@@ -138,3 +138,34 @@ fn a_power_cut_at_any_moment_never_leaves_a_wrong_square() {
     }
     assert!(known > 10 && unknown > 100, "{known} known, {unknown} unknown");
 }
+
+#[test]
+fn a_self_test_cut_off_at_any_moment_leaves_every_motor_where_it_belongs() {
+    let mut rng = StdRng::seed_from_u64(13);
+    let mut b = Bench::ready();
+    for n in 0..400 {
+        b.power_cut();
+        b.ms(50);
+        for _ in 0..rng.random_range(1..4) {
+            let face = *Face::ALL.choose(&mut rng).unwrap();
+            let _ = b.nudge(face, rng.random_bool(0.5));
+            b.us(rng.random_range(0..300_000));
+        }
+        match n % 5 {
+            0 => b.cycle_lid(),
+            1 => b.power_cut(),
+            2 => b.send(ToPico::Stop).unwrap(),
+            3 => b.send(ToPico::Go).unwrap(),
+            _ => {}
+        }
+        // A press only counts once the button has been seen released.
+        b.ms(50);
+        b.tap();
+        b.ms(200);
+        assert!(b.square_known() && !b.motors_on());
+        b.run(FAST, some_steps(&mut rng, 2));
+        assert!(b.is_square());
+        b.ms(20);
+        b.events.clear();
+    }
+}
