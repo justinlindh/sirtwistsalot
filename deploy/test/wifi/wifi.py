@@ -281,7 +281,7 @@ def check_lost_data(m):
     m.until_in("Shop")
     before = m.saved()
     time.sleep(20)  # Until it's copied
-    m.root("dd if=/dev/zero of=/dev/mmcblk0p3 bs=1M count=300 conv=fsync 2> /dev/null", check=False)
+    m.root("dd if=/dev/zero of=$(findmnt -no SOURCE /data) bs=1M count=300 conv=fsync 2> /dev/null", check=False)
     m.restart()
     m.until_in("Shop")
     assert "data=remade" in m.root("cat /run/sirtwist-storage")
