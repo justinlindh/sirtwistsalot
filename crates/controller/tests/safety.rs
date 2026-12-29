@@ -4,7 +4,7 @@ mod bench;
 
 use bench::*;
 use twist_controller::Saved;
-use twist_protocol::{Config, FromPico, Refusal, Speed, ToPico};
+use twist_protocol::{Config, FromPico, Refusal, ResetReason, Speed, ToPico};
 use twist_types::{Activity, Amount, Face, Inputs, Ring, SafetyState, Step, StopReason, Tips, Turn};
 
 fn nothing_moves(b: &mut Bench, ms: u64) {
@@ -119,13 +119,7 @@ fn s1_drivers_must_be_reset_after_a_restart() {
     b.run(FAST, vec![turn(Face::R, Amount::Cw)]);
     b.ms(50);
     // Only the Pico restarts. The drivers keep their phase, which it can't know.
-    b.controller = twist_controller::Controller::new(
-        b.now,
-        b.inputs,
-        b.flash,
-        twist_protocol::ResetReason::Watchdog,
-        "bench",
-    );
+    b.restart(ResetReason::Watchdog);
     b.greet();
     b.tap();
     assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotReady));
@@ -187,10 +181,11 @@ fn s1_nudges_need_a_power_up_with_the_loop_closed() {
     // Neither does a restart of the Pico alone, even if the drivers were reset meanwhile.
     let mut b = Bench::switched_on();
     b.motors.iter_mut().for_each(|m| m.driver = 0);
-    let off = Inputs { motor_mv: 0, ..b.inputs };
-    let watchdog = twist_protocol::ResetReason::Watchdog;
-    b.controller = twist_controller::Controller::new(b.now, off, b.flash, watchdog, "bench");
+    let on = std::mem::replace(&mut b.inputs.motor_mv, 0);
+    b.restart(ResetReason::Watchdog);
     b.greet();
+    b.ms(5);
+    b.set(|i| i.motor_mv = on);
     b.ms(50);
     assert_eq!(b.safety(), SafetyState::Ready);
     assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked));
@@ -243,7 +238,7 @@ fn s1_nudges_end_with_any_stop_request_or_move() {
         let mut b = Bench::switched_on();
         end(&mut b);
         b.ms(100);
-        assert!(!b.controller.status().may_nudge, "{what}");
+        assert!(!b.status().may_nudge, "{what}");
         assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked), "{what}");
         nothing_moves(&mut b, 100);
     }

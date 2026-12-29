@@ -855,7 +855,7 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | Claw | 3.5° | 3.5° | Half of the slack. Without it every face ends short |
 | Corner | 8° | 13° | Leaves the tip square if a ring carries it, and within 2° if not, with the slack as drawn. The Square step finds the right value |
 
-STEP pulses are at least 1.9 µs high and 1.9 µs low. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
+STEP pulses are 2 µs high and at least 2 µs low. The DRV8825 needs 1.9 µs of each. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
 
 ### 8.3 Browser to Pi
 

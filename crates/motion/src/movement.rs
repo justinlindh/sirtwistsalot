@@ -2,8 +2,8 @@
 
 use crate::{QUARTER_STEPS, Rate, STEP_DEGREES, UNITS_PER_STEP};
 
-/// Shortest time that STEP may stay high, and the shortest that it may stay low.
-pub const PULSE_HIGH_NS: u64 = 1_900;
+/// How long STEP stays high, and the shortest that it stays low. The DRV8825 needs 1.9 µs of each.
+pub const PULSE_HIGH_NS: u64 = 2_000;
 
 /// Shortest time from one pulse to the next on the same motor.
 pub const MIN_PERIOD_NS: u64 = 2 * PULSE_HIGH_NS;

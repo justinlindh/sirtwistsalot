@@ -261,7 +261,8 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// `saved` is what flash holds, or `None` if that is blank or damaged.
+    /// `saved` is what flash holds, or `None` if that is blank or damaged. `reset` may only be `PowerUp` if the
+    /// Pico itself had no power.
     pub fn new(now: u64, inputs: Inputs, saved: Option<Saved>, reset: ResetReason, firmware: &str) -> Self {
         let square = Square::new(saved);
         let mut controller = Controller {
