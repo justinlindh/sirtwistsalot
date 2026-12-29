@@ -156,6 +156,7 @@ impl Board {
         let mut world = self.world.lock();
         world.turning = [0.0; 6];
         world.tip_error = [0.0; 6];
+        world.mount = [0.0; 6];
         let tips = world.tips;
         drop(world);
         self.fitted = tips;
@@ -348,12 +349,17 @@ impl Board {
     }
 
     /// Finds motors that won't be able to follow.
-    fn judge(&mut self, world: &World, movement: &Movement) {
+    fn judge(&mut self, world: &mut World, movement: &Movement) {
         let most = match world.tips {
             Tips::Claw => world.slip_accel,
             Tips::Corner => world.slip_accel.min(CORNER_TIP_ACCEL),
         };
-        let too_fast = movement.rate().is_some_and(|r| r.accel() > most);
+        let too_fast = movement.rate().is_some_and(|r| r.accel() > most || r.speed() > world.slip_speed);
+        for (i, units) in
+            movement.units().into_iter().enumerate().filter(|(_, u)| u.abs() >= QUARTER_UNITS / 2)
+        {
+            world.mount[i] -= world.loose_mount[i] * (units * way(world, i)).signum() as f32;
+        }
         self.motors.iter_mut().for_each(|m| (m.lost, m.jammed) = (too_fast, false));
     }
 
@@ -387,7 +393,8 @@ impl Board {
         for i in 0..6 {
             let m = self.motors[i];
             let half = CYCLE_UNITS / 2;
-            let away = (m.driver - square[i] - m.hub + half).rem_euclid(CYCLE_UNITS) - half;
+            let mount = units(world.mount[i]) * way(world, i);
+            let away = (m.driver - square[i] + mount - m.hub + half).rem_euclid(CYCLE_UNITS) - half;
             if away != 0 && !world.has(&MockFault::StallMotor { face: Face::MOTORS[i] }) {
                 turn_hub(world, &mut self.motors, i, away);
             }

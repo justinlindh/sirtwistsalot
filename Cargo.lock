@@ -2133,6 +2133,7 @@ dependencies = [
  "twist-motion",
  "twist-protocol",
  "twist-screen",
+ "twist-solver",
  "twist-types",
  "twist-vision",
 ]

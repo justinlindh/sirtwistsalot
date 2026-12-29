@@ -325,30 +325,121 @@ async fn a_lagging_face_is_carried_nudged_or_found_again() {
     b.rig.truth().troubles.push_back(Trouble::Lag(0, 8.0));
     let run = b.run(Action::Solve).await;
     assert_eq!(run.outcome, Outcome::Done, "{:?}", run.problem);
-    assert_eq!(moves(&b)[..4], ["run", "jog", "square", "run"]);
+    assert_eq!(moves(&b)[..5], ["run", "jog", "square", "jog", "run"]);
     assert!(b.truth().is_solved());
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_tip_in_the_way_ends_the_run_before_the_next_turn() {
-    let mut b = new_corner_tips(scrambled("R U F")).await;
-    // With this much slack the return is too short, so the first tip stays off square.
-    b.rig.truth().loose = Looseness { hub: 6.0, finger: 2.0, ring: true };
-    let run = b.run(Action::Solve).await;
-    assert_eq!((run.outcome, code(&run.problem), run.turns), (Outcome::Failed, "tip_not_square", 1));
-    assert!(run.problem.unwrap().fix.unwrap().contains("Square step"));
+/// What the last run wrote into its log.
+async fn log(b: &Bench) -> Vec<String> {
+    b.machine.flush().await;
+    b.store.memory().runs.last().unwrap().log.iter().map(|l| l.text.clone()).collect()
+}
+
+fn says(log: &[String], text: &str) -> bool {
+    log.iter().any(|l| l.contains(text))
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_cube_with_other_shades_brings_a_notice() {
-    let b = Bench::ready(Cube::solved()).await;
+async fn slack_that_has_changed_is_measured_again_and_the_run_goes_on() {
+    let mut b = new_corner_tips(scrambled("R U F")).await;
+    // With this much slack the return is too long, so the first tip stays off square.
+    b.rig.truth().loose = Looseness { hub: 3.0, finger: 5.0, ring: false };
+    let run = b.run(Action::Solve).await;
+    let log = log(&b).await;
+    assert_eq!((run.outcome, code(&run.problem)), (Outcome::Done, ""), "{log:#?}");
+    assert!(b.truth().is_solved() && says(&log, "The slack has changed"), "{log:#?}");
+    // The next run needs no repair.
+    let run = b.run(turns("R U F")).await;
+    assert_eq!((run.outcome, run.turns), (Outcome::Done, 3));
+    assert!(!says(&self::log(&b).await, "isn't square"));
+}
+
+/// Makes these tips and their speed count as proven, or not.
+async fn with_good_speed(good_speed: f32, start: Cube) -> Bench {
+    let store = MemoryStore::calibrated();
+    store.memory().calibration.as_mut().unwrap().sets.claw.good_speed = good_speed;
+    let b = Bench::open(store).await;
+    b.load(start).await;
+    b.arm().await;
+    b.rig.truth().commands.clear();
+    b
+}
+
+fn speeds(b: &Bench) -> Vec<f32> {
+    let commands = b.rig.truth().commands.clone();
+    let speed = |c: &ToPico| if let ToPico::LoadRun { speed, .. } = c { Some(speed.speed) } else { None };
+    commands.iter().filter_map(speed).collect()
+}
+
+const LONG: &str = "R U F R U F";
+
+#[tokio::test(start_paused = true)]
+async fn the_first_steps_at_a_new_speed_get_a_look() {
+    let mut b = with_good_speed(500.0, Cube::solved()).await;
+    b.run(turns(LONG)).await;
+    assert_eq!(moves(&b), ["run"; 4], "three steps alone, then the rest");
+    b.rig.truth().commands.clear();
+    b.run(turns(LONG)).await;
+    assert_eq!(moves(&b), ["run"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_a_miss_the_next_runs_are_slower_until_enough_went_well() {
+    let mut b = Bench::armed(Cube::solved()).await;
+    b.rig.truth().troubles.push_back(Trouble::Slip(5));
+    assert_eq!(b.run(turns(LONG)).await.outcome, Outcome::Done);
+    for n in 0..11 {
+        b.rig.truth().commands.clear();
+        let run = b.run(turns(LONG)).await;
+        assert_eq!((run.outcome, code(&run.problem)), (Outcome::Done, ""));
+        let (speed, profile) =
+            if n < 10 { (504.0, "Careful, held to 504 °/s") } else { (567.0, "Careful, held to 567 °/s") };
+        assert!(speeds(&b).iter().all(|s| (s - speed).abs() < 0.1), "run {n}: {:?}", speeds(&b));
+        assert_eq!(run.profile, profile, "run {n}");
+        assert!(b.machine.snapshot().machine.notice.is_none());
+    }
+    assert_eq!(b.machine.snapshot().settings.values["motion.profile"], "Careful");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_colors_follow_only_what_a_run_has_proven() {
+    // The pretend reader moves this number a little each time.
+    let learned = |b: &Bench| b.store.memory().calibration.as_ref().unwrap().vision.references[0][0];
+    let mut b = Bench::armed(scrambled("R U F")).await;
+    let before = learned(&b);
+    b.run(Action::Solve).await;
+    b.machine.flush().await;
+    let after = learned(&b);
+    assert!((after - before - 0.002).abs() < 1e-5, "the first and the last pictures count");
+
+    b.rig.truth().troubles.push_back(Trouble::Stop(1, StopReason::Requested));
+    b.run(turns("R U")).await;
+    b.arm().await;
     b.machine.read().await.unwrap();
-    assert!(b.machine.snapshot().machine.notice.is_none());
-    b.rig.truth().oddness = 6;
-    b.machine.read().await.unwrap();
-    wait(60).await;
-    assert_eq!(b.machine.snapshot().machine.notice.unwrap().code, "odd_colors");
-    assert_eq!(b.blocked(), None);
+    b.rig.truth().troubles.extend([Trouble::Slip(0); 20]);
+    assert_eq!(b.run(turns("R")).await.outcome, Outcome::Wrong);
+    b.machine.flush().await;
+    assert_eq!(learned(&b), after, "neither a stop, nor a reading, nor a wrong result proves anything");
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_text_about_a_run_asks_for_calibration() {
+    use twist_machine::problem as p;
+    let all = [
+        p::jam(Face::R),
+        p::look_inside(),
+        p::loose_tip(Face::R),
+        p::motor_slips(Face::R),
+        p::wrong_result(3),
+        p::square_not_found(),
+        p::finding_square(true),
+        p::finding_square(false),
+        p::link_error(&twist_machine::hardware::LinkError::Refused(Refusal::SquareUnknown)),
+    ];
+    for p in all {
+        let text = format!("{} {}", p.message, p.fix.unwrap_or_default());
+        assert!(!text.contains("Calibrat") && !text.contains(" step"), "{text}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

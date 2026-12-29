@@ -37,6 +37,18 @@ pub struct World {
     pub speed: f32,
     /// A motor told to accelerate faster than this loses its place, in degrees per second squared.
     pub slip_accel: f32,
+    /// The same for a top speed, in degrees per second.
+    pub slip_speed: f32,
+    /// How far each tip has turned on its motor's shaft since its square was stored, clockwise in degrees, in
+    /// `Face::MOTORS` order.
+    pub mount: [f32; 6],
+    /// How far each tip slips back on its shaft with every turn, in degrees.
+    pub loose_mount: [f32; 6],
+    /// How bright the light is in red, green and blue, 1 when new.
+    pub light: [f32; 3],
+    /// How much light each color of the cube reflects, if it isn't one of the usual cubes. Linear, in the order
+    /// U R F D L B.
+    pub shades: Option<[[f32; 3]; 6]>,
     /// Motors with their wires swapped, which turn the other way, in `Face::MOTORS` order.
     pub wired_backwards: [bool; 6],
     /// The tips that are really on the motors, whatever the software believes.
@@ -83,6 +95,11 @@ impl Default for World {
             faults: Vec::new(),
             speed: 1.0,
             slip_accel: 260_000.0,
+            slip_speed: f32::INFINITY,
+            mount: [0.0; 6],
+            loose_mount: [0.0; 6],
+            light: [1.0; 3],
+            shades: None,
             wired_backwards: [false; 6],
             tips: Tips::Claw,
             play: slack(Tips::Claw).0,
@@ -118,6 +135,7 @@ impl World {
     pub fn fit(&mut self, tips: Tips) {
         self.tips = tips;
         (self.play, self.hub_play) = slack(tips);
+        (self.mount, self.loose_mount) = ([0.0; 6], [0.0; 6]);
     }
 
     pub fn has(&self, fault: &MockFault) -> bool {

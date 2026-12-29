@@ -56,6 +56,10 @@ pub trait Reader: Send + Sync {
     ) -> Reading;
     fn watch(&self) -> Box<dyn Watch>;
     fn angles(&self, frames: &ReadingFrames, calibration: &Calibration) -> Angles;
+    /// Moves the learned colors a little towards those of a cube that is known for certain, given by color.
+    fn follow_colors(&self, frames: &ReadingFrames, calibration: &Calibration, known: &Cube) -> Calibration;
+    /// How much of the short exposure's range the brightest sticker fills, 0 to 1.
+    fn brightest(&self, frames: &ReadingFrames, calibration: &Calibration) -> f32;
     /// From pictures of a solved cube, any way round.
     fn learn_colors(
         &self,
@@ -134,6 +138,14 @@ impl Reader for RealReader {
             tips: twist_vision::tip_errors(frames, calibration),
             faces: twist_vision::face_errors(frames, calibration),
         }
+    }
+
+    fn follow_colors(&self, frames: &ReadingFrames, calibration: &Calibration, known: &Cube) -> Calibration {
+        twist_vision::follow_colors(frames, calibration, &known.0)
+    }
+
+    fn brightest(&self, frames: &ReadingFrames, calibration: &Calibration) -> f32 {
+        twist_vision::brightest(frames, calibration)
     }
 
     fn learn_colors(

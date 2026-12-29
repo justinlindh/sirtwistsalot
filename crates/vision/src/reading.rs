@@ -5,6 +5,7 @@ use twist_cube::check::Impossible;
 
 use crate::assign::{Costs, assign};
 use crate::color::Look;
+use crate::learn::{shade_of, stay_apart};
 use crate::map::{Axes, seen_from_top};
 use crate::orientation;
 use crate::sample::{Region, Regions};
@@ -25,6 +26,11 @@ const NO_COLOR: f32 = 0.35;
 const DARK_LEVEL: f32 = 0.14;
 /// A picture whose brighter parts are above this is lit, whatever the cube looks like.
 const LIT: f32 = 0.35;
+/// How often the colors of an unusual cube are worked out from its own stickers, each time a little better.
+const FITS: usize = 3;
+/// Its colors may be this far from the learned ones, and its stickers this far from its own colors.
+const FAR: f32 = 0.13;
+const TIGHT: f32 = 0.05;
 
 pub fn read(
     frames: &ReadingFrames,
@@ -38,6 +44,62 @@ pub fn read(
     // The color on each face of the machine.
     let colors = colors.unwrap_or(Face::ALL);
     let regions = Regions::measure(frames, calibration);
+    let dark = too_dark(frames, &regions, |s| regions.windows[s].is_some());
+    let first = name(&regions, calibration, colors, possible, dark, min_confidence);
+    if first.cube.is_ok() || dark || !possible {
+        return first;
+    }
+    by_its_own_colors(&regions, calibration, colors, &first, min_confidence).unwrap_or(first)
+}
+
+/// Reads a cube whose shades differ from the learned ones, or that stands in another light. Each color is on
+/// nine stickers, so what they have in common shows its shade here. `None` unless everything then fits well.
+fn by_its_own_colors(
+    regions: &Regions,
+    calibration: &Calibration,
+    colors: [Face; 6],
+    first: &Reading,
+    min_confidence: f32,
+) -> Option<Reading> {
+    let learned = calibration.references.map(Look::new);
+    let mut calibration = calibration.clone();
+    let mut names: Vec<Option<Face>> = first.stickers.iter().map(|s| s.color).collect();
+    for _ in 0..FITS {
+        let mut references = calibration.references;
+        for color in Face::ALL {
+            let own = (0..54).filter(|s| names[*s] == Some(color) && regions.windows[*s].is_some());
+            let shade = shade_of(own.map(|s| &regions.stickers[s]), calibration.references[color.index()])?;
+            if Look::new(shade).tone_distance(&learned[color.index()]) > FAR {
+                return None;
+            }
+            references[color.index()] = shade;
+        }
+        if !stay_apart(&references) {
+            return None;
+        }
+        calibration.references = references;
+        let reading = name(regions, &calibration, colors, true, false, min_confidence);
+        let fits = |(s, sticker): (usize, &Sticker)| {
+            regions.windows[s].is_none()
+                || sticker.color.is_some_and(|c| sticker.distances[c.index()] < TIGHT)
+        };
+        if reading.cube.is_ok() && reading.stickers.iter().enumerate().all(fits) {
+            return Some(reading);
+        }
+        names = reading.stickers.iter().map(|s| s.color).collect();
+    }
+    None
+}
+
+/// Finds the best cube for the measured light. `colors` are the ones on each face of the machine.
+fn name(
+    regions: &Regions,
+    calibration: &Calibration,
+    colors: [Face; 6],
+    possible: bool,
+    dark: bool,
+    min_confidence: f32,
+) -> Reading {
     let center = |s: usize| s % 9 == 4;
     let hidden = |s: usize| !center(s) && regions.windows[s].is_none();
     let references = calibration.references.map(Look::new);
@@ -65,7 +127,6 @@ pub fn read(
     }
     let best = assign(&costs);
 
-    let dark = too_dark(frames, &regions, |s| !hidden(s) && !center(s));
     let stickers: Vec<Sticker> = (0..54)
         .map(|s| {
             let color = colors[best.cube.0[s].index()];
@@ -82,7 +143,7 @@ pub fn read(
                 distances: if unseen { references.map(|r| reference.distance(&r)) } else { distances[s] },
                 confidence: if dark { 0.0 } else { confidence(best.margins[s]) },
                 hidden: hidden(s),
-                outline: outline(&regions, s),
+                outline: outline(regions, s),
             }
         })
         .collect();

@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use twist_cube::Step;
 use twist_protocol::{LogLevel, ToPico};
-use twist_types::Face;
+use twist_types::{Face, Tips};
 use twist_vision::ReadingFrames;
 
 use crate::brains::Angles;
@@ -34,6 +34,9 @@ const RUN_UP: f32 = 4.0;
 const LONGEST_RUN_UP: f32 = 12.0;
 /// A motor found further off than this is measured again after it was moved.
 const DOUBTFUL: f32 = 3.0;
+
+/// How often to look for square before giving up.
+const TRIES: u32 = 3;
 
 /// Takes a tip that stands halfway between two square positions close enough to one of them.
 const HALFWAY: f32 = 22.0;
@@ -154,7 +157,7 @@ impl Owner {
         Ok(())
     }
 
-    fn run_up(&self) -> i32 {
+    pub fn run_up(&self) -> i32 {
         let far = self.tuning().pace().slack.overshoot_deg + RUN_UP;
         self.microsteps(far.min(LONGEST_RUN_UP))
     }
@@ -176,15 +179,19 @@ impl Owner {
     }
 
     /// Brings a motor to square, as far as the cameras can tell. A tip can look square with its motor
-    /// further off than half the way to the next phase that could be meant.
-    pub async fn center(&mut self, face: Face) -> Result<(), Halt> {
+    /// further off than half the way to the next phase that could be meant. Says how far it was moved, in
+    /// microsteps.
+    pub async fn center(&mut self, face: Face) -> Result<i32, Halt> {
         let tip = self.tip_of(face).await?;
-        self.jog(face, self.microsteps(-tip)).await?;
+        let mut moved = self.microsteps(-tip);
+        self.jog(face, moved).await?;
         for _ in 0..MOST_ROUNDS {
             let error = self.motor_error(face).await?;
-            self.jog(face, self.microsteps(-error)).await?;
+            let back = self.microsteps(-error);
+            self.jog(face, back).await?;
+            moved += back;
             if error.abs() <= DOUBTFUL {
-                return Ok(());
+                return Ok(moved);
             }
         }
         Err(Halt::Failed(problem::square_not_found()))
@@ -248,7 +255,8 @@ impl Owner {
     }
 
     /// Brings every motor, tip and face to square, checked with the cameras, and tells the Pico so. It
-    /// takes a few seconds for each face in doubt, so the page says what is going on.
+    /// takes a few seconds for each face in doubt, so the page says what is going on. Afterwards the motors
+    /// hold every tip where a run would, so that the next look shows if that's square.
     pub async fn find_square(&mut self) -> Result<(), Halt> {
         let all = self.suspects.is_none();
         self.note(
@@ -257,10 +265,32 @@ impl Owner {
         );
         self.finding_square = Some(problem::finding_square(all));
         self.publish_machine();
-        let result = self.find_square_quietly().await;
+        let result = self.find_square_somehow().await;
         self.finding_square = None;
         self.publish_machine();
         result
+    }
+
+    async fn find_square_somehow(&mut self) -> Result<(), Halt> {
+        for _ in 1..TRIES {
+            let why = match self.find_square_quietly().await {
+                Ok(None) => return Ok(()),
+                // Its motor stands right by now, so the overshoot or the return doesn't fit its slack.
+                Ok(Some(face)) => {
+                    self.measure_again(face).await?;
+                    self.suspect([face]);
+                    continue;
+                }
+                Err(Halt::Failed(p)) if matches!(&*p.code, "square_not_found" | "tip_not_seen") => p.message,
+                Err(halt) => return Err(halt),
+            };
+            self.note(LogLevel::Warn, format!("{why} Trying again."));
+            self.suspects = None;
+        }
+        match self.find_square_quietly().await? {
+            None => Ok(()),
+            Some(_) => Err(Halt::Failed(problem::square_not_found())),
+        }
     }
 
     /// A tip about halfway between two square positions can't be measured. So move it out of there, and
@@ -277,7 +307,8 @@ impl Owner {
         Err(Halt::Failed(tip_not_seen(face)))
     }
 
-    async fn find_square_quietly(&mut self) -> Result<(), Halt> {
+    /// Returns a face that still isn't square in the end.
+    async fn find_square_quietly(&mut self) -> Result<Option<Face>, Halt> {
         if let Some(camera) = self.missing_camera() {
             return Err(Halt::Failed(problem::camera_missing(camera)));
         }
@@ -306,12 +337,13 @@ impl Owner {
             Verdict::Fine | Verdict::Nudge(..) => {}
             Verdict::Crooked(face, _) | Verdict::Lost(face) | Verdict::Jam(face) => {
                 self.note(LogLevel::Warn, format!("The {} face didn't come to square.", problem::side(face)));
-                return Err(Halt::Failed(problem::square_not_found()));
+                return Ok(Some(face));
             }
         }
         self.confirm_square().await?;
+        self.jog(Face::U, 0).await?;
         self.note(LogLevel::Info, "Every tip is square.");
-        Ok(())
+        Ok(None)
     }
 
     pub async fn confirm_square(&mut self) -> Result<(), Halt> {
@@ -320,32 +352,44 @@ impl Owner {
         Ok(())
     }
 
-    /// Looks at every tip and face after a step, before the next one turns. Returns a face that must be
-    /// brought back to square first.
-    pub async fn check_step(&mut self, step: &Step) -> Result<Option<Face>, Halt> {
-        for _ in 0..3 {
+    /// Looks at every tip and face after a step, before the next one turns. Returns what must be put right
+    /// first.
+    pub async fn check_step(&mut self, step: &Step) -> Result<Option<Verdict>, Halt> {
+        for n in 0..3 {
             let angles = self.angles_now().await?;
-            match judge(&angles, Some(step)) {
+            if n == 0 {
+                self.note_angles(&angles, &[*step]);
+            }
+            match self.judge_turn(&angles, step) {
                 Verdict::Fine => return Ok(None),
                 Verdict::Nudge(face, error) => {
                     let side = problem::side(face);
                     self.note(LogLevel::Info, format!("Nudging the {side} face by {:.1}°.", error.abs()));
                     self.nudge(face, error).await?;
                 }
-                Verdict::Lost(face) => {
-                    self.suspect([face]);
-                    return Ok(Some(face));
-                }
-                Verdict::Crooked(face, error) => {
-                    self.suspect([face]);
-                    return Err(Halt::Failed(problem::tip_in_the_way(face, error)));
-                }
+                verdict @ (Verdict::Lost(_) | Verdict::Crooked(..)) => return Ok(Some(verdict)),
                 Verdict::Jam(face) => return Err(self.jam(face)),
             }
         }
         // It doesn't follow the nudges.
         let angles = self.angles_now().await?;
-        Ok(worst(&angles.faces).filter(|(_, e)| e.abs() > FACE_FINE).map(|(f, _)| f))
+        Ok(worst(&angles.faces).filter(|(_, e)| e.abs() > FACE_FINE).map(|(f, _)| Verdict::Lost(f)))
+    }
+
+    /// The same as [`judge`] after a turn, but tells a motor that missed steps from a jam. If every face of the
+    /// cube stands at a quarter turn, nothing is stuck in the middle of one. Fingers of corner tips can break,
+    /// so there every doubt counts as a jam.
+    pub fn judge_turn(&self, angles: &Angles, step: &Step) -> Verdict {
+        match judge(angles, Some(step)) {
+            Verdict::Jam(face) if self.tips() == Tips::Claw => {
+                let square = angles.faces.iter().all(|f| f.is_some_and(|e| e.abs() <= FACE_LOST));
+                match angles.tips[face.motor()].filter(|_| square) {
+                    Some(tip) => Verdict::Crooked(face, tip),
+                    None => Verdict::Jam(face),
+                }
+            }
+            verdict => verdict,
+        }
     }
 
     /// Nothing moves again until somebody has looked inside.

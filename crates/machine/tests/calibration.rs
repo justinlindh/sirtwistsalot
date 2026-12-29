@@ -156,7 +156,7 @@ async fn square_is_found_for_every_tip() {
     wait(60_000).await;
     assert_eq!(done(&b), [Cutoffs, Directions, Square], "{}", result(&b, Square));
     assert!(b.rig.truth().shafts.iter().all(|s| s.motor.abs() <= 1.0), "{:?}", b.rig.truth().shafts);
-    assert!(result(&b, Square).contains("again after the Cameras and Colors steps"));
+    assert!(result(&b, Square).contains("measures it by itself"));
     assert!(b.machine.snapshot().machine.square_known);
     let stored: Vec<Face> = b
         .rig

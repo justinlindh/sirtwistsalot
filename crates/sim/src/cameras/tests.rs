@@ -1022,3 +1022,127 @@ fn shades_may_differ_from_the_calibrated_ones() {
         }
     }
 }
+
+/// How far apart the learned colors are in two calibrations, at the color that differs most.
+fn moved(a: &Calibration, b: &Calibration) -> f32 {
+    let share = |c: [f32; 3]| c.map(|v| (v / (c[0] + c[1] + c[2]) + 0.02).cbrt());
+    let far = |(a, b): (&[f32; 3], &[f32; 3])| {
+        share(*a).iter().zip(share(*b)).map(|(a, b)| (a - b).powi(2)).sum::<f32>().sqrt()
+    };
+    a.references.iter().zip(&b.references).map(far).fold(0.0, f32::max)
+}
+
+/// The colors of a cube by place, whichever way it lies.
+fn known(world: &World) -> [Face; 54] {
+    let sides = twist_vision::orientation::colors_by_side(world.up, world.front).unwrap();
+    world.cube.unwrap().0.map(|side| sides[side.index()])
+}
+
+#[test]
+fn the_colors_follow_a_cube_in_changing_light() {
+    for kind in KINDS {
+        let mut calibration = calibration(kind);
+        let mut noise = Noise::new(51);
+        for n in 0..40 {
+            let mut world = closed(kind, scrambled(&mut noise));
+            turn_about(&mut world, &mut noise);
+            // In the end the light has a third more red and a third less blue.
+            let share = n as f32 / 40.0;
+            world.light = [(0.3 * share).exp(), 1.0, (-0.3 * share).exp()];
+            let frames = shoot(&world, n);
+            let reading = read_world(&world, &frames, &calibration);
+            assert_eq!(reading.cube, Ok(world.cube.unwrap()), "{kind:?} picture {n}");
+            assert!(mean_distance(&reading) < 0.035, "{kind:?} picture {n}: {}", mean_distance(&reading));
+            calibration = twist_vision::follow_colors(&frames, &calibration, &known(&world));
+        }
+    }
+}
+
+#[test]
+fn one_odd_picture_hardly_moves_the_colors() {
+    let calibration = calibration(CORNER);
+    let mut noise = Noise::new(52);
+    let world = closed(CORNER, scrambled(&mut noise));
+    let frames = shoot(&world, 1);
+    // Every color is said to be another one.
+    let wrong = known(&world).map(|c| c.opposite());
+    let after = twist_vision::follow_colors(&frames, &calibration, &wrong);
+    assert!(moved(&calibration, &after) < 0.0105, "{}", moved(&calibration, &after));
+    assert_eq!(read_world(&world, &frames, &after).cube, Ok(world.cube.unwrap()));
+
+    // Even if it happens again and again, no color goes where another one belongs.
+    let mut after = calibration;
+    for _ in 0..300 {
+        after = twist_vision::follow_colors(&frames, &after, &wrong);
+    }
+    let apart = |a: usize, b: usize| {
+        let mut one = after.clone();
+        one.references[a] = one.references[b];
+        moved(&after, &one)
+    };
+    assert!((0..6).all(|a| (0..a).all(|b| apart(a, b) > 0.05)));
+}
+
+#[test]
+fn a_cube_with_other_shades_is_read_and_spoils_nothing() {
+    for kind in [CORNER, KINDS[2]] {
+        let first = calibration(kind);
+        let mut noise = Noise::new(53);
+        let make = Make::of(&closed(kind, Cube::solved()));
+        for _ in 0..4 {
+            let make = Make { shades: other_shades(make.shades, &mut noise, 0.35), ..make };
+            let mut calibration = first.clone();
+            for n in 0..20 {
+                let mut world = closed(kind, scrambled(&mut noise));
+                turn_about(&mut world, &mut noise);
+                let frames = draw_cube(&world, &make, &default_config(), n);
+                assert_eq!(read_world(&world, &frames, &calibration).cube, Ok(world.cube.unwrap()));
+                calibration = twist_vision::follow_colors(&frames, &calibration, &known(&world));
+            }
+            // Back to the first cube.
+            for n in 0..5 {
+                let mut world = closed(kind, scrambled(&mut noise));
+                turn_about(&mut world, &mut noise);
+                assert_eq!(read_world(&world, &shoot(&world, n), &calibration).cube, Ok(world.cube.unwrap()));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cube_with_other_shades_shows_how_it_lies() {
+    for kind in [CORNER, KINDS[0]] {
+        let calibration = calibration(kind);
+        let mut noise = Noise::new(54);
+        let mut unclear = 0;
+        for n in 0..40 {
+            let mut world = open(kind, Some(scrambled(&mut noise)));
+            turn_about(&mut world, &mut noise);
+            let make = Make::of(&world);
+            let make = Make { shades: other_shades(make.shades, &mut noise, 0.35), ..make };
+            match check_loading(&draw_cube(&world, &make, &default_config(), n), &calibration) {
+                Loading::Seen { up, front } => assert_eq!((up, front), (world.up, world.front)),
+                _ => unclear += 1,
+            }
+        }
+        println!("{kind:?}: {unclear} of 40 unclear");
+        assert!(unclear <= 1);
+    }
+}
+
+#[test]
+fn the_brightest_sticker_shows_how_the_exposure_fits() {
+    for kind in KINDS {
+        let mut noise = Noise::new(55);
+        let mut world = closed(kind, scrambled(&mut noise));
+        let level = |light: f32, world: &mut World| {
+            world.light = [light; 3];
+            twist_vision::brightest(&shoot(world, 1), &calibration(kind))
+        };
+        let usual = level(1.0, &mut world);
+        println!("{kind:?}: {usual:.2}");
+        assert!((0.5..0.85).contains(&usual), "{kind:?}: {usual}");
+        assert!(level(0.5, &mut world) < 0.6 * usual);
+        assert!(level(1.8, &mut world) > 0.9);
+    }
+}

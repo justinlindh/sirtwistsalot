@@ -69,6 +69,11 @@ struct Shared {
 impl MockCameras {
     /// Starts a small thread for the live pictures. It ends when the last clone is dropped.
     pub fn new(world: SharedWorld) -> Self {
+        Self::with_seed(world, clock_seed())
+    }
+
+    /// The same with noise that can be repeated.
+    pub fn with_seed(world: SharedWorld, seed: u64) -> Self {
         let up = {
             let world = world.lock();
             CAMERAS.map(|id| watch::Sender::new(plugged_in(&world, id)))
@@ -78,7 +83,7 @@ impl MockCameras {
             config: Mutex::new(default_config()),
             previews: CAMERAS.map(|_| watch::Sender::new(None)),
             up,
-            seed: AtomicU64::new(clock_seed()),
+            seed: AtomicU64::new(seed),
         });
         let weak = Arc::downgrade(&shared);
         let started =

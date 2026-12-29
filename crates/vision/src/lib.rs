@@ -161,6 +161,18 @@ pub fn face_errors(frames: &ReadingFrames, calibration: &Calibration) -> [Option
     Face::MOTORS.map(|face| pose[face.index()])
 }
 
+/// Lets the learned colors follow the cube and the light a little, from pictures of a cube whose stickers are
+/// known for certain. `known` are the colors in cube order.
+pub fn follow_colors(frames: &ReadingFrames, calibration: &Calibration, known: &[Face; 54]) -> Calibration {
+    learn::follow_colors(frames, calibration, known)
+}
+
+/// How much of the short exposure's range the brightest sticker fills, 0 to 1. At 1 it's cut off, and its color
+/// can't be read.
+pub fn brightest(frames: &ReadingFrames, calibration: &Calibration) -> f32 {
+    learn::brightest(frames, calibration)
+}
+
 /// Learns the colors and the light from pictures of a solved cube, whichever way it lies.
 pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result<Calibration, Unreadable> {
     learn::learn_colors(frames, calibration)

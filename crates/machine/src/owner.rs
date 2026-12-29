@@ -242,8 +242,6 @@ pub(crate) struct Owner {
     pub jogged: Option<Face>,
     /// Faces that may have stopped anywhere since square was last confirmed. `None` is any of them.
     pub suspects: Option<BTreeSet<Face>>,
-    /// The last cube's colors are rather different from the ones that were learned.
-    pub odd_colors: bool,
     /// What to tell the user while square is being looked for.
     pub finding_square: Option<Problem>,
 
@@ -373,7 +371,6 @@ impl Machine {
             not_moving_since: None,
             jogged: None,
             suspects: None,
-            odd_colors: false,
             finding_square: None,
             session: None,
             answers: VecDeque::new(),
@@ -558,9 +555,10 @@ impl Owner {
 
     pub fn camera_config(&self) -> CameraConfig {
         let tuning = self.tuning();
+        let time = |us: u32| (us as f32 * self.calibration.exposure) as u32;
         CameraConfig {
-            short_us: tuning.short_us,
-            long_us: tuning.long_us,
+            short_us: time(tuning.short_us),
+            long_us: time(tuning.long_us),
             gain: tuning.gain,
             white_balance: self.calibration.white_balance,
             focus: self.calibration.focus,
@@ -966,7 +964,7 @@ impl Owner {
             let name = |side| color_name(way.color_at(side));
             return Some(problem::same_caps(name(Face::U), name(Face::F)));
         }
-        self.odd_colors.then(problem::odd_colors)
+        None
     }
 
     /// Which way round the cube is, as far as anybody knows.

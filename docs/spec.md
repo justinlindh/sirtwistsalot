@@ -108,7 +108,7 @@ A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12
 4. **Read.** Lights on and steady, then a short and a long exposure from both cameras. Turn the pictures into 54 stickers. The lights stay on until the check is done, so that people can watch the cube turn. They go out when the run ends, however it ends, and in the rests of an endurance run. The Pi renews them every few seconds, so they also go out if it hangs.
 5. **Plan.** Find a turn list from the detected state to the goal state.
 6. **Turn.** Send the whole list to the Pico, which runs it and reports each finished turn. While a set of tips is new, or after a problem, send one step at a time and look at every tip and face in between (section 4.3).
-7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half speed, twice at most.
+7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half the speed, twice at most. Then learn from what the run has shown (section 4.4).
 
 Every kind of run is the same pipeline with a different goal:
 
@@ -153,17 +153,50 @@ There is slack between a motor, its tip and its face. So a turn goes past square
 | Claw tips, until measured | 3.5° | 3.5° |
 | Corner tips, until measured | 8° | 13° |
 
-A tip or face that isn't square blocks its neighbors. So the machine looks before the first turn. It also looks after every step until a set of tips has done 3 runs of 6 turns or more without a problem. A problem starts that count again.
+A tip or face that isn't square blocks its neighbors. So the machine looks before the first turn. It also looks after every step until a set of tips has done 3 runs of 6 turns or more without a problem. A problem starts that count again. At a speed that is higher than any that went well so far, it looks after the first 3 steps, reads the cube, and does the rest in one go, since a speed that is too much shows at once.
 
 | After a step | Then |
 |---|---|
 | Tip within 1.5°, face within 3° | Go on |
 | Face 3 to 5° off | Push it to square first |
 | Face more than 5° off | Find square again, read the cube, and plan afresh |
-| Tip 1.5 to 5° off | End the run and ask for the Square step |
-| Tip more than 5° off, or out of sight | A jam. Stop at once, and let nothing move until the lid has been opened. Ask the user to look for loose pieces, since a jam can break a finger of a corner tip |
+| Tip 1.5 to 5° off | Bring it back to square and find out why it was off (section 4.4). Then read the cube, and plan afresh |
+| Claw tip more than 5° off, and all six faces measured within 5° | The motor missed steps, but nothing is stuck. As above |
+| Tip more than 5° off otherwise, or out of sight | A jam. Stop at once, and let nothing move until the lid has been opened. Ask the user to look for loose pieces, since a jam can break a finger of a corner tip |
 
-To find square after a stop, look at the tip of each face that may have been cut short, then approach from both sides. The motor stands halfway between the two results, because the tip lags by the same amount either way.
+To find square after a stop, look at the tip of each face that may have been cut short, then approach from both sides. The motor stands halfway between the two results, because the tip lags by the same amount either way. If a tip then still stands crooked, the slack must have changed, so measure it again.
+
+### 4.4 Keeping the calibration right
+
+The guided steps in section 6.6 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
+
+**A crooked tip.** Hold it with its motor, then bring the motor to square from both sides. How far the motor had to go tells the reason:
+
+| The motor stood | Reason | Then |
+|---|---|---|
+| Within 0.9° of a multiple of 3.6° off | It missed steps | Go on at half the speed, and see *Speed* |
+| Somewhere else, 0.45° or more off | The tip has turned on its shaft | Store its square anew. It may be loose, so look after every 4 steps in the next 50 runs |
+| Right | The slack has changed | Measure the overshoot and the return of this face, without turning it on, and use them |
+
+One face may be put right 4 times in a run, and all of them together 10 times. After that the run ends and names the likely cause: a loose tip, a cracked finger, a cube that is too stiff or a cable.
+
+**Slow drift.** The pictures of every good run show how far each tip and the last face stand from square. An error that keeps its sign for 3 runs or more is corrected a little at a time, before it matters:
+
+| What | From | At most, at once | In all |
+|---|---|---|---|
+| A tip's square, if it's off after turns either way | 0.45° | 0.9° | No limit, since it's measured against the cube each time |
+| The overshoot, if faces end short or go too far | 0.7° | 0.5° | 5.5° for claws, 10° for corner tips |
+| The return, if tips end off square to the same side of their turn | 0.4° | 0.5° | 7.5° for claws, 18° for corner tips |
+
+The limits in all are what 4° more slack than drawn would need. One picture counts as 1.5° at most, and for a fifth of the mean, so an odd one stays below every limit. Whether a longer return moves a tip forward or back depends on its ring, so the return is only corrected once that has been measured.
+
+**Colors.** A run that came out as planned proves its first and its last pictures right. Each color moves by 30% of the way towards what they show, but by 0.01 at most in the measure of section 10, which is less than the spread between stickers of one color. It never comes within 0.055 of another color, nor further than 0.2 from the ordinary one. A reading that isn't proven changes nothing.
+
+**Light.** The same pictures show if the light has faded or got brighter. When the brightest sticker fills less than half or more than 85% of the short exposure's range, both exposure times change by 5% after the run, up to three times as long or as short as set.
+
+**Speed.** After missed steps, the next runs turn at 0.7 times the speed that missed, but not below 180 °/s. That is the margin of the Speed step. After 10 good runs the machine tries an eighth more. If that misses, it goes back and waits twice as long before the next try, up to 320 runs. The chosen profile stays chosen, and each set of tips has its own limit. The history shows a slower run as, for example, "Fast, held to 1176 °/s".
+
+An overshoot and a return that somebody typed into a profile are used until they leave a tip crooked. Then the measured ones take their place.
 
 ## 5. Safety
 
@@ -335,7 +368,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 
 - Until steps 1 to 3 are done, only the *First run* profile and single turns are available.
 - Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so choosing the other tips switches to what was saved for them.
-- Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The page says to do it again afterwards.
+- Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The machine does that by itself once the usual values don't fit.
 - After choosing other tips, nothing runs until the machine has been opened and closed. The page says which tips to fit and which cube to load: one with robot caps for claws, and an ordinary one for corner tips.
 
 ### 6.7 History
@@ -380,7 +413,7 @@ Every setting is defined once, in Rust, with its type, unit, range, default and 
 | `vision.short_us`, `vision.long_us` | 4000, 32 000 | 50–200 000 | Exposure times |
 | `vision.gain` | 1.0 | 1–16 | Sensor gain |
 | `vision.min_confidence` | 0.6 | 0–1 | Below this, ask instead of guessing |
-| `run.retries` | 2 | 0–5 | Slower repeats after a wrong result |
+| `run.retries` | 2 | 0–5 | Slower repeats after a wrong result, each at half the speed of the one before |
 | `run.keep` | 200 | 10–5000 | Runs whose pictures are kept |
 | `endurance.rest_s` | 10 | 5–600 | Rest after each scramble and solve |
 | `button.hold_ms` | 1000 | 500–2000 | Press this long to scramble |
@@ -530,6 +563,7 @@ The two halves can be mixed: `--motion mock --cameras real`, and the reverse. Th
 - Cameras render the cube in perspective from the two real viewpoints. The pictures include tips and motors that hide what they really hide, uneven light with the bottom at about an eighth of the front, sensor noise, slight blur, and glossy highlights. Both exposures behave as on the machine: too bright in one, too dark in the other.
 - Motors have an electrical phase, so the square logic is exercised. Acceleration above a set limit makes a motor slip.
 - Either kind of tips can be fitted, whatever the software believes. Both have slack, from side to side: 7° between tip and face for claws, and for corner tips 11° there plus 4° between the motor's hub and the tip. A rubber ring may carry the tip along with the hub. The mock can be set to any of this.
+- Things wear, on request: tips creep around their shafts or slip back with every turn, slack grows, motors miss steps above a top speed, and the light and the cube's shades change. `crates/sim/tests/healing.rs` counts how many runs in a row the software manages then.
 - A corner tip more than 2.5° from square catches the layers beside it. A layer up to 5° from square is pulled into line when a face beside it turns, if its own motor leaves it room. Beyond either limit the motor slips instead, and the mock says so in its log.
 
 ### 9.3 Mock panel
@@ -575,7 +609,7 @@ Letters mean two things here. A **color** is named by its usual face, so white i
 1. **Regions.** Four corners per face, from calibration, give the position of each camera. From that and the design's sizes follows the part of each sticker that no tip, motor or rim covers, with a margin for tips a few degrees off square and corners a few pixels off. Only that part is sampled, and shown on the page.
 2. **Combine exposures.** Work in linear light. Ignore clipped pixels, and take each region from the exposure that suits it. Glare adds white light, so go by the darker part of a region, and allow for glare where the brightness varies.
 3. **Correct.** Divide by the region's brightness from calibration, which removes the uneven light.
-4. **Compare.** Measure the distance to the six reference colors, mostly by hue and saturation. Red against orange is the hard pair, so test it on its own. Other cubes have other shades. When the measured stickers are more than 0.05 from their own colors on average, the page should suggest learning the colors again.
+4. **Compare.** Measure the distance to the six reference colors, mostly by hue and saturation. Red against orange is the hard pair, so test it on its own. Other cubes have other shades. If the learned colors give no clear result, work out this cube's own from its stickers, since each color is on nine of them. That counts only if every sticker then lies within 0.05 of its color, and no color is more than 0.13 from the learned one. The loading photos do the same for the caps.
 5. **Assign together.** Centers are known from the loading photos, which show which way round the cube is. Choose the best overall assignment in which every edge and corner is a real piece used once, instead of taking the nearest color sticker by sticker.
 6. **Fill in** the six hidden stickers from their corners.
 7. **Check** that the state is possible, and give each sticker a confidence from the gap between its best and second-best color.

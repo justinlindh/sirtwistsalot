@@ -182,16 +182,24 @@ pub fn look_inside() -> Problem {
     )
 }
 
-/// A tip that would block the faces next to it.
-pub fn tip_in_the_way(face: Face, error: f32) -> Problem {
+/// A tip that was brought back to square several times in one run, and still doesn't stay there.
+pub fn loose_tip(face: Face) -> Problem {
     problem(
-        "tip_not_square",
+        "loose_tip",
         format!(
-            "The {} tip stopped {:.1}° from square, which would block the next face.",
-            side(face),
-            error.abs()
+            "The {} tip doesn't stay square, although the machine put it right several times.",
+            side(face)
         ),
-        "Check that the tip sits tight. Then do the Square step on the Calibrate page again.",
+        "It's probably loose on its motor, or one of its fingers is cracked. Open the lid and check it.",
+    )
+}
+
+/// A motor that lost its place several times in one run, although it turned slower each time.
+pub fn motor_slips(face: Face) -> Problem {
+    problem(
+        "motor_slips",
+        format!("The {} motor keeps losing its place, even when it turns slowly.", side(face)),
+        "The cube is probably too stiff. Turn that side by hand. If it's easy, check that the tip sits tight, and the motor's cable.",
     )
 }
 
@@ -245,7 +253,7 @@ fn refused(why: Refusal) -> Problem {
         Refusal::SquareUnknown => problem(
             "square_unknown",
             "The machine doesn't know if every tip is square.",
-            "Press Start to let it look again. If that doesn't help, redo the Square step on the Calibrate page.",
+            "Press Start to let it look again.",
         ),
         Refusal::ProtocolMismatch => firmware_mismatch(),
         Refusal::NoSuchRun | Refusal::BadStep | Refusal::BadConfig => problem(
@@ -300,19 +308,14 @@ pub fn cannot_see() -> Problem {
 }
 
 pub fn wrong_result(attempts: u32) -> Problem {
-    let tries = if attempts == 1 { "one try".to_string() } else { format!("{attempts} tries") };
+    let tries = match attempts {
+        1 => "one try".to_string(),
+        n => format!("{n} tries, each slower than the one before"),
+    };
     problem(
         "wrong_result",
         format!("The cube didn't end up as planned after {tries}."),
-        "Choose a slower speed on the Machine page and try again.",
-    )
-}
-
-pub fn odd_colors() -> Problem {
-    problem(
-        "odd_colors",
-        "The colors of this cube are a little different from the ones that were learned.",
-        "It was read well this time. If that stops working, do the Colors step on the Calibrate page with this cube.",
+        "Check that every tip sits tight, and that the cube turns easily by hand. Then press Start again.",
     )
 }
 
@@ -322,7 +325,7 @@ pub fn finding_square(all: bool) -> Problem {
             "The machine is finding square for all six motors, as after a swap of tips or a power cut.";
         problem("finding_square", message, "This takes about half a minute. Nothing is wrong.")
     } else {
-        let message = "The machine is finding square again after a stop.";
+        let message = "The machine is finding square again.";
         problem("finding_square", message, "This takes a few seconds.")
     }
 }
@@ -331,7 +334,7 @@ pub fn square_not_found() -> Problem {
     problem(
         "square_not_found",
         "The machine couldn't bring every tip back to square.",
-        "Check that no tip is loose or stuck, then press Start again.",
+        "A tip is probably loose or cracked, or the cube is stuck. Open the lid and check them.",
     )
 }
 

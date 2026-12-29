@@ -3,11 +3,13 @@
 mod actions;
 pub mod brains;
 pub mod calibration;
+pub mod drift;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 mod guide;
 mod handle;
 pub mod hardware;
+mod heal;
 pub mod orientation;
 mod owner;
 pub mod problem;

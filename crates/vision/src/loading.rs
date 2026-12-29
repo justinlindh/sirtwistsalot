@@ -8,6 +8,7 @@ use twist_cube::Face;
 use crate::color::Look;
 use crate::design::{self, LEVER_TRAVEL, TIP_END};
 use crate::faces;
+use crate::learn::{shade_of, stay_apart};
 use crate::map::{Axes, Projection, behind_corners, seen_from_top};
 use crate::orientation;
 use crate::reading::{overall_gain, through_glare};
@@ -21,6 +22,8 @@ const DARK: f32 = 0.02;
 /// A sticker or cap is this close to its color, and the next color at least this much further.
 const FITS: f32 = 0.13;
 const CLEAR_BY: f32 = 0.03;
+/// The same for stickers that are only wanted to find out in which shades this cube comes.
+const LOOSELY: f32 = 0.2;
 /// Brightness next to what a color should have. Darker or brighter things aren't stickers.
 const SHADES: std::ops::Range<f32> = 0.2..3.0;
 /// Caps whose light differs by less than this look the same.
@@ -224,21 +227,24 @@ fn photo(frames: &ReadingFrames, calibration: &Calibration) -> Photo {
     let corrected: Vec<[f32; 3]> =
         regions.stickers.iter().enumerate().map(|(s, r)| r.rgb.map(|c| c / place(s))).collect();
     let gain = overall_gain(&corrected, &references, |s| regions.windows[s].is_some());
-    let name = |rgb: [f32; 3], glare: f32, light: f32| -> Option<Face> {
-        let distances = through_glare(rgb.map(|c| c / (light * gain)), glare / (light * gain), &references);
+    let name = |rgb: [f32; 3], glare: f32, light: f32, references: &[Look; 6], fits: f32| -> Option<Face> {
+        let distances = through_glare(rgb.map(|c| c / (light * gain)), glare / (light * gain), references);
         let best =
             Face::ALL.into_iter().min_by(|a, b| distances[a.index()].total_cmp(&distances[b.index()]))?;
         let next = Face::ALL.into_iter().filter(|f| *f != best).map(|f| distances[f.index()]);
         let near = distances[best.index()];
         let shade = Look::new(rgb.map(|c| c / (light * gain))).brighter_than(&references[best.index()]);
-        (near < FITS && next.fold(f32::INFINITY, f32::min) > near + CLEAR_BY && SHADES.contains(&shade))
+        (near < fits && next.fold(f32::INFINITY, f32::min) > near + CLEAR_BY && SHADES.contains(&shade))
             .then_some(best)
     };
+    let name_all = |references: &[Look; 6], fits: f32| -> Stickers {
+        std::array::from_fn(|s| {
+            regions.windows[s].as_ref()?;
+            name(regions.stickers[s].rgb, regions.stickers[s].glare, place(s), references, fits)
+        })
+    };
 
-    let stickers: Stickers = std::array::from_fn(|s| {
-        regions.windows[s].as_ref()?;
-        name(regions.stickers[s].rgb, regions.stickers[s].glare, place(s))
-    });
+    let stickers = name_all(&references, FITS);
     let colorful = stickers.iter().flatten().filter(|c| !matches!(c, Face::U | Face::L)).count();
     if colorful <= EMPTY_TO {
         return Photo::Empty;
@@ -255,17 +261,33 @@ fn photo(frames: &ReadingFrames, calibration: &Calibration) -> Photo {
         square([0.0; 2], CAP_REACH).into_iter().any(corner)
     });
     let in_view = |face: &Face| !blocked[SIDES.iter().position(|f| f == face).unwrap_or(0)];
+    // A cube in unusual shades shows by its stickers what its caps look like.
+    let own = own_colors(&regions, &name_all(&references, LOOSELY), calibration)
+        .and_then(|own| own_colors(&regions, &name_all(&own, LOOSELY), calibration));
     let caps = SIDES.map(|face| {
         (in_view(&face) && back(face, &regions.cameras[usize::from(seen_from_top(face))])).then(|| {
             let cap = regions.cap(frames, face);
             let light = place(face.index() * 9 + 4);
             Cap {
-                color: name(cap.rgb, cap.glare, light),
+                color: name(cap.rgb, cap.glare, light, &references, FITS)
+                    .or_else(|| name(cap.rgb, cap.glare, light, own.as_ref()?, FITS)),
                 tint: cap.rgb.map(|c| (c / (light * gain)).max(0.0).cbrt()),
             }
         })
     });
     Photo::Cube { stickers, caps, blocked }
+}
+
+/// The colors as this cube shows them, from the stickers that could be named. The others stay as they were
+/// learned. `None` if two of them would be too alike.
+fn own_colors(regions: &Regions, stickers: &Stickers, calibration: &Calibration) -> Option<[Look; 6]> {
+    let references: [[f32; 3]; 6] = std::array::from_fn(|c| {
+        let usual = calibration.references[c];
+        let own =
+            stickers.iter().zip(&regions.stickers).filter(|(name, _)| name.is_some_and(|f| f.index() == c));
+        shade_of(own.map(|(_, region)| region), usual).unwrap_or(usual)
+    });
+    stay_apart(&references).then(|| references.map(Look::new))
 }
 
 /// Looks for the outer end of a tip where it only reaches with the lever open. With the lever closed
