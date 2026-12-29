@@ -342,7 +342,7 @@ def update(times):
 
 # ── A damaged card ──────────────────────────────────────────────────────────────────────────────
 
-def damage(_=None):
+def damage(first=0):
     folder = Path(tempfile.mkdtemp(dir=WORK))
     card, used, here = folder / "card.img", folder / "used.img", "/sirtwist/motion-mock-cameras-mock"
     data, copies = (partitions(PROTECTED)[n]["start"] * 512 for n in (2, 3))
@@ -389,8 +389,10 @@ def damage(_=None):
     pi.api("/api/settings", settings, "PUT")
     time.sleep(30)  # Until it's copied
     pi.cut_power()
+    # Or the next start would replay the journal over the damage.
+    subprocess.run(["e2fsck", "-fy", ext4(used, 3)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    for name, spoil in cases.items():
+    for name, spoil in list(cases.items())[first:]:
         run("cp", "--sparse=always", used, card)
         spoil()
         pi = Pi(card, folder).start()
