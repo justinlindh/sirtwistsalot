@@ -25,6 +25,7 @@ import { COLORS, LETTER_COLORS } from '../cube/colors.ts';
 import type { Scheme } from '../cube/scheme.ts';
 import { type Rotation, same, towards, UPRIGHT } from './held.ts';
 import type { TurnPlayer } from './player.ts';
+import { angleOf, type Roll, rolled, rollOf } from './roll.ts';
 
 export interface Look {
   /** The colors of the sides that the cube's letters stand for. */
@@ -230,13 +231,15 @@ export class CubeScene {
     const swinging = !same(this.shownRotation, this.rotation);
     this.shownRotation = swinging ? towards(this.shownRotation, this.rotation, 0.4) : this.rotation;
     this.paint(shown.cube);
-    this.pose(shown.turns, shown.progress);
+    const roll = rollOf(this.player.holds);
+    this.pose(shown.turns, shown.progress, roll);
     const tipped = Math.min(1, Math.max(0, (now - this.tippedAt) / TIP_MS));
     this.cube.quaternion
       .setFromAxisAngle(new Vector3(1, 0, 0), this.pitch)
       .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), this.yaw))
       .multiply(this.heldBefore.clone().slerp(this.held, tipped * tipped * (3 - 2 * tipped)))
-      .multiply(new Quaternion(...this.shownRotation));
+      .multiply(new Quaternion(...this.shownRotation))
+      .multiply(rolled(roll, shown.progress));
     this.renderer.render(this.scene, this.camera);
     this.host.dataset['frames'] = String(++this.frames);
     if (this.player.moving || tipped < 1 || swinging) {
@@ -258,7 +261,7 @@ export class CubeScene {
     });
   }
 
-  private pose(turns: readonly Turn[], progress: number): void {
+  private pose(turns: readonly Turn[], progress: number, roll: Roll): void {
     const spin = new Quaternion();
     for (const { group, cubie } of this.pieces) {
       group.position.set(...cubie);
@@ -266,9 +269,7 @@ export class CubeScene {
       for (const t of turns) {
         const axis = NORMALS[t.face];
         if (axis[0] * cubie[0] + axis[1] * cubie[1] + axis[2] * cubie[2] !== 1) continue;
-        // Clockwise from outside is a negative angle about the outward axis.
-        const quarters = t.quarters === 3 ? -1 : t.quarters;
-        spin.setFromAxisAngle(new Vector3(...axis), (-Math.PI / 2) * quarters * progress);
+        spin.setFromAxisAngle(new Vector3(...axis), angleOf(t, roll) * progress);
         group.position.applyQuaternion(spin);
         group.quaternion.copy(spin);
       }

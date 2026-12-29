@@ -205,6 +205,11 @@
       </fieldset>
     {/if}
 
+    <fieldset>
+      <legend>Network</legend>
+      <div class="set"><button class="button small" onclick={() => app.act(client.mockFamous)}>New famous solve</button></div>
+    </fieldset>
+
     {#if app.state?.mode.mock_screen}<Touchscreen {mock} />{/if}
 
     <fieldset>

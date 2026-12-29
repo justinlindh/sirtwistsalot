@@ -5,8 +5,10 @@
     value: string;
     parsed: Parsed;
     label: string;
+    /** For turns as a person makes them. Small letters matter there, and a middle turn counts as one. */
+    byHand?: boolean;
   }
-  let { value = $bindable(), parsed, label }: Props = $props();
+  let { value = $bindable(), parsed, label, byHand = false }: Props = $props();
   const id = $props.id();
   const mistake = $derived(parsed.ok ? null : parsed.mistake);
   let under = $state<HTMLElement>();
@@ -22,7 +24,7 @@
       rows="3"
       bind:value
       placeholder="R U2 F' L D' B2"
-      autocapitalize="characters"
+      autocapitalize={byHand ? 'off' : 'characters'}
       autocomplete="off"
       autocorrect="off"
       spellcheck="false"
@@ -34,7 +36,7 @@
   <p id="{id}-said" class={['said', { wrong: mistake }]} aria-live="polite">
     {#if mistake}
       <span class="number">Place {mistake.at + 1}:</span> {mistake.message}
-    {:else if parsed.ok && parsed.turns.length > 0}
+    {:else if parsed.ok && parsed.turns.length > 0 && !byHand}
       {parsed.turns.length} {parsed.turns.length === 1 ? 'turn' : 'turns'}
     {:else}
       Wide turns, slices, rotations and brackets like (R U R′ U′)3 work too.
