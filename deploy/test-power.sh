@@ -4,7 +4,8 @@
 # data partition is made, and during updates. Takes hours, and 20 GB for its files.
 #
 # Usage: test-power.sh <folder for the files> <image of Raspberry Pi OS Lite, .img.xz> <package>
-#        test-power.sh <folder for the files> cuts|room|update|damage <times>
+#        test-power.sh <folder for the files> cuts|room|update <times>
+#        test-power.sh <folder for the files> damage [number of the case to begin with]
 # The first form prepares and installs. The others then run as often as you like, several at once.
 set -euo pipefail
 
