@@ -168,7 +168,8 @@ impl Shared {
             | Event::SmartHeld { .. }
             | Event::Mock(_)
             | Event::Log(_)
-            | Event::TimesChanged => {}
+            | Event::TimesChanged
+            | Event::FamousChanged => {}
         }
         // Nobody listening is fine.
         let _ = inner.events.send(event);

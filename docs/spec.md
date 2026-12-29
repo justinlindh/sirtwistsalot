@@ -56,6 +56,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/types` | Faces, turns, inputs, ring and stop reasons, shared by everything | yes |
 | `crates/api` | Every type the web page sees. The TypeScript types are generated from it | |
 | `crates/cube` | Cube state, notation, facelets, validity, patterns | |
+| `crates/famous` | The library of famous solves: its format, and the check that turns solve a scramble | |
 | `crates/solver` | Two-phase search, tables, choice of the quickest solution | |
 | `crates/practice` | The cases of PLL, OLL and F2L, and random cubes that have them | |
 | `crates/protocol` | Messages between Pi and Pico, and their framing | yes |
@@ -75,6 +76,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `firmware/` | Pico program. Thin: pins, timers and flash around `controller` and `motion` | yes |
 | `screen/` | The touchscreen's pages, and its programs for the board and the browser | |
 | `deploy/` | systemd unit, package, install notes | |
+| `famous/` | The library's file, how to add to it, and its own license note | |
 
 ### 3.2 Faces, cameras and motors
 
@@ -381,7 +383,7 @@ Every page has this bar on top. On a phone the first four pages are at the botto
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ Sir Twists-a-Lot  ● READY  Lid ✓ Lever ✓ Heat ✓ 24.1 V ✓   [ STOP ]  │
-│ Machine  Times  Practice  Cube  History  Cameras  Tune  Calibrate …  │
+│ Machine  Times  Practice  Cube  History  Famous solves  Cameras  …   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -531,7 +533,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Versions, uptime, Pi temperature, power warnings, free space, and link quality to the Pico and cameras.
 - Live log with a level filter, and a download of everything needed for a bug report.
 - Flash the Pico with the program built into this version. The page warns if the versions don't match.
-- Back up and restore settings and calibration.
+- Back up and restore settings, calibration and solves of one's own.
 - The smart cubes that the machine knows, with *It's solved now* and *Forget*, and others nearby to choose from.
 - *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
 
@@ -540,6 +542,30 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 There is no login. The page is plain HTTP for a trusted home network.
 
 The server refuses requests that a browser sends on behalf of another website, by checking their origin. Otherwise any page the user visits could start the machine. Nobody using the machine's own page ever notices this.
+
+### 6.12 Famous solves
+
+The library of section 8.6, and the solves that people added here.
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ Famous solves                        [ Surprise me ] [ Add your own ]│
+│ ● 2 new since last week                                              │
+│ [ Records | Players | Competitions | Years | Yours ]                 │
+│ Groups      │ 9.41  Somebody  ▶ 2017 │ Somebody            0.00      │
+│ with their  │ 9.86  Somebody  ▶ 2012 │ Where, when        3D cube    │
+│ number of   │       One-handed       │ 9.41               ────●────  │
+│ solves      │ ...                    │ 43 turns, by whom  [Play here]│
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- **Five ways to look.** Records and Yours are one list each, the others have groups. Another way keeps the chosen solve. The page opens where it was left, at first on the newest record. On a phone, the list and the solve take turns, and going back finds the same place in the list.
+- **One solve** shows all that's known of it, and who worked out the turns. *Play here* plays it on the 3D cube in the time it really took, with a clock, or slowly. The turns are spread evenly over that time. Pauses aren't known, and none are made up. A smart cube knows them, so there they are right. The cube turns along with middle and wide turns, as in the person's hands.
+- **In a list,** a small play sign marks the solves that have turns. Averages and one-handed solves are marked in words.
+- **Without turns** a solve says *Turns not here yet*, and shows the scramble if there is one.
+- **Yours** has the best solve with a smart cube first, then those that were typed in. The form checks while somebody types, and says in a sentence what's missing or wrong. **Delete** asks nothing, and *Undo* stays for ten seconds.
+- *Surprise me* picks one with turns and plays it.
+- The notice of the World Cube Association stands at the bottom.
 
 ## 7. Settings
 
@@ -693,12 +719,15 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
 | `POST /api/smart-cubes/{id}/{take,forget,solved}` | Connect to a smart cube, let go of it, or say that it's solved |
+| `GET /api/famous`, `/api/famous/{id}` | The library with what's new since last week, and all of one solve |
+| `POST /api/famous/check`, `POST /api/famous` | Check typed turns, and add a solve of one's own |
+| `DELETE /api/famous/{id}`, `POST .../restore` | Delete a solve of one's own, or take it back |
 | `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
 | `GET /api/ws` | Live events |
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_turn`, `smart_held`, `log`, `times_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_turn`, `smart_held`, `log`, `times_changed`, `famous_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -779,6 +808,18 @@ The signal rests low, so it's upside down for the Pi's serial port. One transist
 
 **To try a real mat:** `cargo run -p twist-mats --example listen -- <port>` prints what comes. With `--sound` it listens to a sound input, so a plain cable will do. `--help` shows what to wire.
 
+### 8.6 Famous solves
+
+`famous/solves.json` is the library. `famous/README.md` describes its fields, what may be in it, and its license, which isn't the program's.
+
+- **An entry** has a player, a time, a competition, a date, and maybe a record, a line on why it's known, a scramble, turns, who worked out the turns, and a link. It's a single solve, or an average of five, which has no turns.
+- **Rights.** Results and scrambles come from the World Cube Association's export, and its notice is shown with them. Turns are only in there with the written consent of whoever worked them out, and name them.
+- **Checked where it's used.** `crates/famous` reads the file. Scramble and turns have to end in a solved cube, held any way round. Text has a longest length and no hidden characters, and links are `https`. An entry that doesn't fit is left out and logged, without its turns. `make check` runs a stricter check over the file.
+- **Built in,** so the library is full without a network. Of the built-in and the fetched list, the one with the later `updated` counts.
+- **Updates.** With a network, the machine fetches the file from the repository's `main` about once a day, at a time that differs from machine to machine. The address is fixed, only `https` counts, and nothing over 512 kB is read. The request says the program's name and version, and which list is known. Whatever fails, is older, needs a newer program or makes no sense leaves the list as it is. The last good list is in the database, so a power cut leaves the old or the new. `FAMOUS_UPDATES=off` in `/etc/sirtwist.conf` switches this off.
+- **New** is, for a week, what wasn't there before, and what has got its turns. The list that a machine begins with isn't new.
+- **One's own** are up to 500 solves in the database. They are part of the backup. Restoring one adds what's missing, and deletes nothing.
+
 ## 9. Mock mode
 
 `sirtwist serve --mock` runs everything on a normal computer.
@@ -830,12 +871,14 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Scenario [First power-up ▼] [Play]                                   │
 │ Speed mat   [Plug in mat] [Tells start and stop ▼] [Thousandths]     │
 │             [Noisy cable] [Reset]   (two pads and a display)         │
+│ Network [New famous solve]                                           │
 │ Touchscreen [Plug in] [Switch off and on] [Restart Pi] [Shut down Pi]│
 │             [The next start works ▼]   (its picture)                 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 - START works like the real one: click to tap, press and hold to scramble, and press during a run to stop.
+- *New famous solve* acts as if the library had been updated. A mock asks nobody on the network, unless the program is started with `--famous-updates on`. A few solves with made-up names stand in its library, so that there are some with turns.
 - A **MOCK** badge is always visible in the top bar.
 - The speed mat sends the bytes of a real one, as slowly. Hold it with the mouse, a finger or the space bar until it's green, and let go to start. It can be any of the three kinds in section 8.5, count hundredths, have a noisy cable, and be pulled out at any time.
 - A cube goes in any way round. What isn't chosen is picked at random.
@@ -876,7 +919,7 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
 - **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port, the cameras and the pins that the Pico is flashed over. Beyond that it may only restart and shut down the Pi.
 - **Address.** `http://sirtwist.local`, on port 80.
 - **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures and copies of the settings. The mock and the real machine keep separate databases and pictures there. The solver tables belong to the program, in `/usr/lib/sirtwist`.
-- **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Updates leave the file alone.
+- **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Updates leave the file alone. It also switches off the updates of the library (section 8.6).
 - **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, switches on the ones for the touchscreen on pins 32 and 33 and for two speed mats on pins 29 and 21, and lets the Pi find both cameras.
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.

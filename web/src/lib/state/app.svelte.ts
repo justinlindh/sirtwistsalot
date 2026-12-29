@@ -39,6 +39,8 @@ class App {
   timesRevision = $state(0);
   /** Times that stay on the display of a mat. */
   readonly standing = new Standing();
+  /** The same for the library of famous solves. */
+  famousRevision = $state(0);
   now = $state(performance.now());
 
   private up = $derived(this.state?.orientation?.up);
@@ -105,6 +107,7 @@ class App {
     if (event.event === 'mats') this.standing.hear(event.data, this.now, false);
     if (event.event === 'times_changed') this.standing.timesChanged(this.now);
     if (event.event === 'state' || event.event === 'times_changed') this.timesRevision++;
+    if (event.event === 'state' || event.event === 'famous_changed') this.famousRevision++;
     if (event.event === 'log') this.log = [...this.log.slice(1 - LOG_LINES), event.data];
     if (this.state?.run && this.state.run.id !== before?.run?.id) this.runSince = this.now;
     if (event.event === 'run' || event.event === 'run_ended') this.once.reacted();

@@ -26,6 +26,7 @@ use twist_machine::store::Store;
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
 use twist_server::cubes::{Cubes, NoRadio};
+use twist_server::famous::{Famous, mock};
 use twist_server::logs::Logs;
 use twist_server::mats;
 use twist_server::screen::{self, About, socket::SocketPort};
@@ -136,6 +137,7 @@ impl Site {
             cubes,
             machine: machine.clone(),
             store: store.clone(),
+            famous: Famous::open(store.clone(), Arc::new(|| 1_000_000), mock::lists()).unwrap(),
             logs: Logs::default(),
             mode: Mode {
                 mock_motion: true,
@@ -644,6 +646,73 @@ async fn a_time_can_be_typed_in() {
         assert_problem(&wrong, StatusCode::BAD_REQUEST, "bad_request");
     }
     assert_eq!(site.get("/times").await["solves"], 2);
+}
+
+/// Made up, like every solve in these tests.
+fn own_solve() -> Value {
+    json!({"player": "Made-up Molly", "ms": 21_700, "scramble": "R U2 F'", "turns": "F U2 R' y", "turns_by": "Max"})
+}
+
+#[tokio::test(start_paused = true)]
+async fn famous_and_own_solves_through_the_api() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::with_panel(folder.path()).await;
+    let mut socket = site.socket().await;
+    let library = site.get("/famous").await;
+    let famous = library["solves"].as_array().unwrap().len();
+    assert!(famous >= 30);
+    assert!(library["notice"].as_str().unwrap().contains("World Cube"));
+    let first = library["solves"][0]["id"].as_str().unwrap();
+    assert_eq!(site.get(&format!("/famous/{first}")).await["summary"], library["solves"][0]);
+
+    let (status, check) =
+        site.post("/famous/check", json!({"ms": null, "scramble": "R U2 F'", "turns": "F U2"})).await;
+    assert_eq!((status, &check["solved"]), (StatusCode::OK, &json!(false)));
+    assert_eq!(check["message"], "Not solved: 8 pieces are wrong at the end. A turn may be missing.");
+    let mut wrong = own_solve();
+    wrong["turns"] = json!("F");
+    assert_problem(&site.post("/famous", wrong).await, StatusCode::UNPROCESSABLE_ENTITY, "bad_solve");
+
+    let (status, id) = site.post("/famous", own_solve()).await;
+    assert_eq!(status, StatusCode::OK, "{id}");
+    socket.until("famous_changed").await;
+    let path = format!("/famous/{}", id.as_str().unwrap());
+    let one = site.get(&path).await;
+    assert_eq!((&one["summary"]["source"], &one["turns_by"]), (&json!("own"), &json!("Max")));
+    assert_eq!(site.send(Method::DELETE, &path, None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/famous").await["solves"].as_array().unwrap().len(), famous);
+    let gone = site.send(Method::GET, &path, None).await;
+    assert_problem(&gone, StatusCode::NOT_FOUND, "not_found");
+    assert_eq!(site.post(&format!("{path}/restore"), Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get(&path).await, one);
+    let theirs = site.send(Method::DELETE, &format!("/famous/{first}"), None).await;
+    assert_problem(&theirs, StatusCode::NOT_FOUND, "not_found");
+
+    assert_eq!(site.post("/mock/famous", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/famous").await["new"], 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn own_solves_are_in_the_backup() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    assert_eq!(site.post("/mock/famous", Value::Null).await.0, StatusCode::NOT_FOUND);
+    let without = site.get("/system/backup").await;
+    site.post("/famous", own_solve()).await;
+    let backup = site.get("/system/backup").await;
+
+    let other = tempfile::tempdir().unwrap();
+    let site = Site::new(other.path()).await;
+    let own = async || {
+        let solves = site.get("/famous").await["solves"].as_array().unwrap().clone();
+        solves.into_iter().filter(|s| s["source"] == "own").map(|s| s["player"].clone()).collect::<Vec<_>>()
+    };
+    assert!(own().await.is_empty());
+    assert_eq!(site.post("/system/backup", backup).await.0, StatusCode::OK);
+    assert_eq!(own().await, ["Made-up Molly"]);
+    // One from before there were any takes nothing away.
+    assert_eq!(site.post("/system/backup", without).await.0, StatusCode::OK);
+    assert_eq!(own().await, ["Made-up Molly"]);
 }
 
 #[tokio::test(start_paused = true)]

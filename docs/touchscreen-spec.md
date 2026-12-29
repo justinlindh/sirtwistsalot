@@ -26,20 +26,11 @@ A strip at the left edge always shows four places, so any page can be left for a
 
 A library of well-known solves that the machine repeats turn for turn.
 
-### 2.1 What an entry holds
-Player, time, competition, date, single or one of an average, one-handed or not, kind of record if any, a line on why it's known, scramble, turns, who worked out the turns, a link.
+### 2.1 The library
 
-- **Turns may be missing.** Such an entry is in the list with *Turns not here yet*. With a scramble it can still be tried by hand (*Beat it*).
-- **Every entry is checked** where it's used, not only where it's made: scramble and turns have to end in a solved cube, held any way round. One that doesn't is left out and logged.
-- **One-handed solves and averages** stand among the others with a small mark.
+Built. Section 8.6 of the [main spec](spec.md) says what is in it, where it comes from and how it's checked, and section 6.12 describes its page on the web. New entries carry a dot for a week, on the touchscreen too.
 
-### 2.2 Where they come from
-- **`famous/solves.json`** in this repository. It ships with the program, so the library is full without a network.
-- **Updates:** a machine with a network fetches the same file from the repository's `main` about once a day, and at most a few hundred kB. It says who's asking with nothing but the program's name and version. What fails or doesn't fit the format is ignored, and the last good list stays. New entries carry a dot for a week. Nobody has to press anything.
-- **Rights.** Times, players, competitions, dates and scrambles come from the World Cube Association's export, and its notice is shown with the library, with the date of the export. Turns only go into the repository with the written consent of whoever worked them out, and name them. The solves have a license note of their own, apart from the code's.
-- **Your own:** the web page has a form for a scramble, turns and a time, checked while typing. They stay on the machine, are part of its backup, and stand under *Yours*, next to the person's best solve from a smart cube.
-
-### 2.3 The page
+### 2.2 The page
 One page with five ways to look at it (Records, Players, Competitions, Years, Yours), the groups, the solves of the group, and the chosen solve. Another way keeps the chosen solve. It opens where it was left, at first on the newest record. *Surprise me* picks one with turns and plays it.
 
 - **Watch it:** the cube gets the scramble, 3, 2, 1, then the solve in its real total time with a large clock. The turns are spread evenly over that time. Pauses aren't known, and none are made up.
@@ -67,7 +58,7 @@ A run can be given a total time from its first to its last turn. The machine spr
 
 ## 5. Order of the work
 
-1. **Library:** format, check, the file with its first entries, updates, storage for one's own, API, and its page on the web.
+1. **Library.** Built.
 2. **Pacing:** runs that end at a given time, repeating a person's turns, race levels and the live race, in the machine and its mock, with an API.
 3. **Touchscreen:** the new menu and all of its pages, on top of 1 and 2.
 4. Watch yourself, Puppet and Duel, as in `practice-spec.md`, with their pages from the mock-up.

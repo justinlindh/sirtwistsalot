@@ -16,6 +16,8 @@ use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, settings, wall_clock};
 
 use crate::cubes::Cubes;
+use crate::famous::Famous;
+use crate::famous::updates::{self, Updates};
 use crate::logs::Logs;
 use crate::mats::{self, serial::SerialMat};
 use crate::mock::{self, Mock};
@@ -69,6 +71,9 @@ pub struct Options {
     /// Folder for the solver's tables. By default the folder "tables" with the other data
     #[arg(long)]
     tables: Option<PathBuf>,
+    /// Fetch new famous solves about once a day: on, off, or auto, which is on unless something is a mock
+    #[arg(long, default_value = "auto")]
+    famous_updates: String,
     /// Let the System page restart and shut down this Raspberry Pi, even with a mock
     #[arg(long)]
     control_pi: bool,
@@ -198,6 +203,12 @@ async fn run(
         clock: clock.clone(),
     })?;
     hands::follow(machine.clone(), store.clone());
+    let updates = Updates::read(&options.famous_updates, any_mock);
+    let own = machine.clone();
+    let famous = Famous::open(store.clone(), Arc::new(move || own.now()), updates.lists())?;
+    if updates == Updates::On {
+        tokio::spawn(updates::follow(famous.clone()));
+    }
 
     let mock_radio =
         mock.as_ref().map(|m| m.radio.clone()).filter(|_| options.smart_cubes != Some(Half::Real));
@@ -238,6 +249,7 @@ async fn run(
         mats,
         machine: machine.clone(),
         store,
+        famous,
         logs,
         mode: Mode {
             mock_motion: motion == Half::Mock,

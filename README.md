@@ -84,6 +84,7 @@ A mock mode runs all of it with no hardware. A simulated Pico runs the real safe
 | [`docs/touchscreen-spec.md`](docs/touchscreen-spec.md) | The touchscreen's new menu, famous solves and races, being built. [`docs/mockups/touchscreen.html`](docs/mockups/touchscreen.html) shows them |
 | [`crates/`](crates) | Cube, solver, vision, safety, motion, mock machine and server |
 | [`web/`](web) | The web page |
+| [`famous/`](famous) | The library of famous solves, and how to add to it |
 | [`screen/`](screen) | The touchscreen |
 | [`deploy/`](deploy) | The package for the Raspberry Pi |
 | [`AGENTS.md`](AGENTS.md) | How to work on the code, for people and coding agents |
@@ -102,4 +103,4 @@ Then open <http://127.0.0.1:8080> and press **Play the demo**. The **MOCK** butt
 
 ## License
 
-[MIT](LICENSE). The web page includes the Archivo font under the SIL Open Font License, and three.js and Svelte under MIT. Their notices are in [`web/public/licenses`](web/public/licenses). What smart cubes say is read after gan-web-bluetooth, smartcube-web-bluetooth and gan-sdk-ts, all under MIT, and BlueR connects them, under the BSD 2-clause license. Their notices are in [`crates/smartcube/licenses`](crates/smartcube/licenses). The touchscreen contains LVGL under MIT and ESP-IDF under Apache 2.0, and its builds put all notices beside it. The package for the Pi collects those of everything else in it, such as the Rust crates, in `/usr/share/doc/sirtwist/licenses.txt`.
+[MIT](LICENSE). The web page includes the Archivo font under the SIL Open Font License, and three.js and Svelte under MIT. Their notices are in [`web/public/licenses`](web/public/licenses). What smart cubes say is read after gan-web-bluetooth, smartcube-web-bluetooth and gan-sdk-ts, all under MIT, and BlueR connects them, under the BSD 2-clause license. Their notices are in [`crates/smartcube/licenses`](crates/smartcube/licenses). The touchscreen contains LVGL under MIT and ESP-IDF under Apache 2.0, and its builds put all notices beside it. The package for the Pi collects those of everything else in it, such as the Rust crates, in `/usr/share/doc/sirtwist/licenses.txt`. The library of famous solves isn't under MIT. [`famous/README.md`](famous/README.md) has its license.

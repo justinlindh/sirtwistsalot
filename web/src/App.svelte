@@ -8,6 +8,7 @@
   import Calibrate from './pages/Calibrate.svelte';
   import Cameras from './pages/Cameras.svelte';
   import Cube from './pages/Cube.svelte';
+  import Famous from './pages/Famous.svelte';
   import History from './pages/History.svelte';
   import Machine from './pages/Machine.svelte';
   import Practice from './pages/Practice.svelte';
@@ -66,6 +67,8 @@
     <Times />
   {:else if page === 'practice'}
     <Practice state={app.state} />
+  {:else if page === 'famous'}
+    <Famous />
   {:else if page === 'cameras'}
     <Cameras state={app.state} />
   {:else if page === 'cube'}

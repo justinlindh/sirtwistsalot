@@ -12,6 +12,7 @@ import { Machine, PATTERNS, Refusal, SCENARIOS, type Options } from './machine.t
 import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
 import { practice } from './practice.ts';
 import { draw } from './picture.ts';
+import { Famous } from './famous.ts';
 import { Times } from './times.ts';
 
 const TYPES: Record<string, string> = {
@@ -29,6 +30,7 @@ export interface StandIn {
   url: string;
   machine: Machine;
   times: Times;
+  famous: Famous;
   /** How often each `POST` path was called, for tests. */
   posts: Map<string, number>;
   /** Video streams that are open now. */
@@ -42,8 +44,9 @@ export interface StandIn {
 
 export async function serve(options: Options & { port?: number; pages?: string } = {}): Promise<StandIn> {
   const machine = new Machine(options);
-  const listeners = new Set<() => void>();
-  const times = new Times(() => listeners.forEach((f) => f()), options.times ?? 41);
+  const listeners = new Set<(what: 'times_changed' | 'famous_changed') => void>();
+  const times = new Times(() => listeners.forEach((f) => f('times_changed')), options.times ?? 41);
+  const famous = new Famous(() => listeners.forEach((f) => f('famous_changed')), options.famous ?? 30);
   const posts = new Map<string, number>();
   let streams = 0;
   // The far end of the touchscreen's wire. It only carries bytes and knows none of its messages.
@@ -81,7 +84,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
     sockets.handleUpgrade(req, socket, head, (ws) => {
       ws.send(JSON.stringify({ event: 'state', data: machine.state() }));
       const quiet = machine.listen((event) => ws.send(JSON.stringify(event)));
-      const tell = () => ws.send(JSON.stringify({ event: 'times_changed' }));
+      const tell = (event: string) => ws.send(JSON.stringify({ event }));
       listeners.add(tell);
       const leave = () => {
         quiet();
@@ -176,6 +179,17 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if ((m = at(/^\/api\/sessions\/(\d+)$/, 'DELETE'))) return found(times.keepSession(Number(m[1]), false));
     if ((m = at(/^\/api\/sessions\/(\d+)\/restore$/, 'POST'))) return found(times.keepSession(Number(m[1]), true));
     if ((m = at(/^\/api\/sessions\/(\d+)$/, 'PUT'))) return found(times.rename(Number(m[1]), JSON.parse(await read(req)).name));
+
+    if (is('GET', '/api/famous')) return json(res, famous.library());
+    if (is('POST', '/api/famous')) return json(res, famous.add(JSON.parse(await read(req))));
+    if (is('POST', '/api/famous/check')) return json(res, famous.check(JSON.parse(await read(req))));
+    if (is('POST', '/api/mock/famous')) return done(res, () => famous.more());
+    if ((m = at(/^\/api\/famous\/([\w-]+)$/))) {
+      const solve = famous.one(m[1]!);
+      return solve ? json(res, solve) : found(false);
+    }
+    if ((m = at(/^\/api\/famous\/([\w-]+)$/, 'DELETE'))) return found(famous.keep(m[1]!, false));
+    if ((m = at(/^\/api\/famous\/([\w-]+)\/restore$/, 'POST'))) return found(famous.keep(m[1]!, true));
 
     if (is('GET', '/api/system')) {
       return json(res, {
@@ -278,6 +292,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
     machine,
     times,
+    famous,
     posts,
     streams: () => streams,
     screen: { plugged: () => wire !== null, said, send: (bytes) => wire?.send(Uint8Array.from(bytes)) },

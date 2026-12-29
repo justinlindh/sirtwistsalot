@@ -35,6 +35,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/controller` | Safety rules, square tracking, ring colors | `no_std`. Runs on the Pico and in the mock |
 | `crates/cube`, `crates/solver` | Cube state, notation, finding turns | |
 | `crates/practice` | The cases of PLL, OLL and F2L, and random cubes that have them | The names are checked against the cube's geometry |
+| `crates/famous` | The library of famous solves: format and check | The file is `famous/solves.json` |
 | `crates/vision` | Pictures to stickers | Knows nothing of cameras |
 | `crates/machine` | Runs, settings, calibration, hardware traits | |
 | `crates/sim` | Mock Pico, mock cameras, scenarios | |
@@ -42,6 +43,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/smartcube` | Smart cubes: packets, lost turns, connections | Pure, but for `bluez.rs`. That needs libdbus and is left out of the server without `--features bluetooth` |
 | `crates/api` | Every type the web page sees | |
 | `crates/server` | HTTP, WebSocket, storage, the `sirtwist` program | |
+| `famous/` | The library's file | Read its README before adding a solve. Turns only with written consent |
 | `web/` | The web page | `src/lib/api` is generated. Never edit it |
 | `deploy/` | The package for the Pi, its service, and installing it | See its README |
 | `screen/` | The touchscreen's pages, and its programs | C with LVGL. Logic belongs in `screen-core`. See its README |
