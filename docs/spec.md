@@ -510,8 +510,8 @@ The page for daily use.
 ```
 ┌───────────────────────────────────┬──────────────────────────────────┐
 │                                   │  [        SOLVE        ]         │
-│                                   │  [ Scramble ]  [ Set to... ]     │
-│          3D cube, live            │  [ Pattern  ]  [ Turn faces ]    │
+│                                   │  Scramble Set to Pattern Turn    │
+│          3D cube, live            │  [ Race it     ]  [ Duel       ] │
 │       drag to look around         │                                  │
 │                                   │  Speed  Careful ▼                │
 │                                   │  Robot tips, for cubes with r…   │
@@ -524,6 +524,7 @@ The page for daily use.
 ```
 
 - The 3D cube shows the last known state and animates each turn as the Pico reports it. Before the first reading it is gray.
+- Below *Solve*, a quiet row of four buttons is about what to do with a cube. Two larger ones below them, *Race it* and *Duel*, are for playing, and say in a few words what they are.
 - **Scramble** shows the sequence first, with *Another* and *Go*.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
@@ -533,7 +534,7 @@ The page for daily use.
 - A repeated solve shows its turns as they were written, which motors turn, and who worked the turns out. Its cube is held as the person held it, and turns as a whole where they turned it.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
-- While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it.
+- While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it. While the page itself has a clock for each person, in a duel or a live race, the mat's isn't shown again.
 - While a smart cube is connected, a small cube beside the large one, or above it on a phone, follows each of its turns, and how it's held if it has a gyroscope. Below it stand its name, its battery, and whether it's in the hand or in the machine. Without a smart cube, the page says nothing about them.
 
 ### 6.3 Times
