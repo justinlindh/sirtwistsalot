@@ -2,7 +2,7 @@ use twist_cube::check::Impossible;
 use twist_cube::{Amount, Turn};
 use twist_vision::{
     Loading, LoadingWatch, Reading, Unreadable, check_loading, face_errors, learn_colors, orientation, read,
-    tip_errors,
+    recognize, tip_errors,
 };
 
 use super::scene::Material;
@@ -1144,5 +1144,106 @@ fn the_brightest_sticker_shows_how_the_exposure_fits() {
         assert!((0.5..0.85).contains(&usual), "{kind:?}: {usual}");
         assert!(level(0.5, &mut world) < 0.6 * usual);
         assert!(level(1.8, &mut world) > 0.9);
+    }
+}
+
+// Cubes that are remembered from before the power went.
+
+/// The same cube, put in with these colors up and in front. Its stickers are given by color.
+fn lying(by_color: &Cube, up: Face, front: Face) -> World {
+    let way = twist_machine::orientation::Orientation::new(up, front).unwrap();
+    World { cube: Some(way.load(by_color)), up, front, ..World::default() }
+}
+
+/// What the cameras say about `there` if `before` is remembered.
+fn is_same(kind: Kind, before: &World, there: &World, noise: &mut Noise) -> Option<bool> {
+    let mut world = closed(kind, there.cube.unwrap());
+    (world.up, world.front) = (there.up, there.front);
+    // As a run leaves them.
+    loose_faces(&mut world, noise, 3.0, 3.0);
+    let frames = shoot(&world, noise.next());
+    recognize(&frames, &calibration(kind), before.up, before.front, &before.cube.unwrap(), SURE)
+}
+
+/// Compares every way of lying with one that is remembered.
+fn remember_random_cubes(kind: Kind, cubes: u64, seed: u64) {
+    println!("seed {seed}");
+    let mut noise = Noise::new(seed);
+    let ways: Vec<_> = orientation::all().collect();
+    let mut unclear = 0;
+    for n in 0..cubes {
+        let cube = if n == 0 { Cube::solved() } else { scrambled(&mut noise) };
+        let (up, front) = ways[noise.next() as usize % ways.len()];
+        let before = lying(&cube, up, front);
+        for way in &ways {
+            let found = is_same(kind, &before, &lying(&cube, way.0, way.1), &mut noise);
+            unclear += u32::from(found.is_none() && *way == (up, front));
+            assert_eq!(found == Some(true), *way == (up, front) && found.is_some(), "cube {n}, {way:?}");
+        }
+        let other = is_same(kind, &before, &lying(&scrambled(&mut noise), up, front), &mut noise);
+        assert_ne!(other, Some(true), "another cube, {n}");
+    }
+    println!("{kind:?}: {cubes} cubes, {unclear} of them too unclear to recognize at first");
+    assert!(u64::from(unclear) * 20 <= cubes);
+}
+
+#[test]
+fn a_remembered_cube_is_told_from_the_same_one_lying_another_way() {
+    for kind in KINDS {
+        remember_random_cubes(kind, 2, 31);
+    }
+}
+
+#[test]
+#[ignore = "slow without optimization"]
+fn many_remembered_cubes_are_told_from_the_same_ones_lying_another_way() {
+    for kind in KINDS {
+        remember_random_cubes(kind, 12, 41);
+    }
+}
+
+/// As little as two cubes can differ by: three edges of one layer, where three stickers show it.
+#[test]
+fn a_remembered_cube_is_told_from_its_nearest_relatives() {
+    let mut noise = Noise::new(51);
+    for kind in KINDS {
+        for text in
+            ["R U' R U R U R U' R' U' R2", "R' F R' B2 R F' R' B2 R2", "R U R' U' R' F R2 U' R' U' R U R' F'"]
+        {
+            let cube = scrambled(&mut noise);
+            let before = lying(&cube, Face::U, Face::F);
+            let turns = twist_cube::notation::parse(text).unwrap().turns;
+            let there = lying(&cube.turned(turns), Face::U, Face::F);
+            assert_ne!(is_same(kind, &before, &there, &mut noise), Some(true), "{kind:?} {text}");
+        }
+        // Around a core that is turned by a quarter, two pieces can trade places alone. No reading fits that.
+        let edges = twist_cube::EDGES.iter().map(|e| e.to_vec());
+        let corners = twist_cube::CORNERS.iter().map(|c| c.to_vec());
+        for pieces in [edges.collect::<Vec<_>>(), corners.collect()] {
+            for other in 1..4 {
+                let before = lying(&Cube::solved(), Face::U, Face::F);
+                let mut there = before.clone();
+                let stickers = &mut there.cube.as_mut().unwrap().0;
+                pieces[0].iter().zip(&pieces[other]).for_each(|(a, b)| stickers.swap(*a, *b));
+                assert_ne!(is_same(kind, &before, &there, &mut noise), Some(true), "{kind:?} {other}");
+            }
+        }
+    }
+}
+
+/// Two stickers of each corner and both of each edge are what the comparison stands on.
+#[test]
+fn every_piece_shows_enough_to_be_known() {
+    for kind in [Kind::DEMO, CORNER] {
+        let world = closed(kind, Cube::solved());
+        let reading = read_world(&world, &shoot(&world, 1), &calibration(kind));
+        let seen = |s: &usize| !reading.stickers[*s].hidden;
+        assert_eq!((0..54).filter(|s| s % 9 != 4).filter(seen).count(), 42);
+        for corner in twist_cube::CORNERS.iter() {
+            assert!(corner.iter().filter(|s| seen(s)).count() >= 2);
+        }
+        for edge in twist_cube::EDGES.iter() {
+            assert!(edge.iter().all(&seen));
+        }
     }
 }
