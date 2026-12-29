@@ -6,11 +6,11 @@ As parts are built, their text moves to `spec.md` and goes from here.
 
 ## 1. Places
 
-Built, with Home, Solve part of it, *Again*, Settings, Practice, Pick cases, Famous solves, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
+Built, with Home, Solve part of it, *Again*, Settings, Practice, Pick cases, Famous solves, Race the machine, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
 
 | Place | Gets |
 |---|---|
-| **Play** | The levels of a race, Duel, Watch yourself, Puppet |
+| **Play** | Duel, Watch yourself, Puppet |
 
 - **Home is for the cube.** Nothing else is offered there. *Again* is the one exception.
 - **A place stays free** until what belongs there works, so nothing moves later. What is built but can't be used now says what it needs, such as "Needs a smart cube", and keeps its spot.
@@ -34,11 +34,7 @@ Built, with repeating a solve. Sections 4.9 and 4.10 of the [main spec](spec.md)
 
 ## 4. Race the machine
 
-Built in the machine and on the web page. Sections 4.11 and 5.8 of the [main spec](spec.md) say how. For the page here:
-
-- Each level has its time in view.
-- With two cubes, letting go of the timer starts both. The person's clock is large, and the machine is a bar.
-- If the machine isn't in it, the page says so.
+Built in the machine and on the web page. Sections 4.11 and 5.8 of the [main spec](spec.md) say how. Section 13.7 describes the page here.
 
 ## 5. Order of the work
 

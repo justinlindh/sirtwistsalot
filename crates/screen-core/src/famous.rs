@@ -5,7 +5,7 @@ use heapless::String;
 use twist_screen::{Famous, How, Shown, Way};
 
 use crate::look::{Look, ScreenPage};
-use crate::words;
+use crate::{Aside, words};
 
 pub(crate) const WAYS: [Way; 5] = [Way::Records, Way::Players, Way::Competitions, Way::Years, Way::Yours];
 
@@ -29,10 +29,11 @@ fn roughly(ms: u32) -> String<24> {
     out
 }
 
-pub(crate) fn look(famous: &Famous, adding: bool, look: &mut Look) {
+pub(crate) fn look(famous: &Famous, aside: Aside, look: &mut Look) {
     look.way = WAYS.iter().position(|w| *w == famous.way).unwrap_or(0) as u8;
     look.can_surprise = famous.can_surprise;
-    look.adding = adding && famous.way == Way::Yours;
+    look.adding = aside == Aside::Adding && famous.way == Way::Yours;
+    look.telling = aside == Aside::Notice && famous.way != Way::Yours;
     if !matches!(look.page, ScreenPage::Famous | ScreenPage::Play) {
         return;
     }

@@ -21,6 +21,7 @@
 #define BAR_GAP 10
 #define BAR_NAME_W 130
 #define KEY_H 26
+#define RACE_H 30
 
 static struct {
     lv_obj_t *pad, *session, *averages;
@@ -33,6 +34,8 @@ static struct {
     lv_obj_t *whole, *next, *times;
     /* While the time runs, it has the whole screen. */
     lv_obj_t *running, *running_session, *running_digits, *running_averages, *touch;
+    /* How far the machine is, in a race. */
+    lv_obj_t *race, *race_words, *race_track, *race_bar;
 } timer;
 
 static void on_rest(lv_event_t *event) {
@@ -115,9 +118,16 @@ lv_obj_t *timer_make(void) {
     timer.running = box(whole, EDGE_X, PAGE_Y, w, UI_HEIGHT - 2 * PAGE_Y);
     paint(timer.running, RAISED, 10);
     timer.running_session = label(timer.running, PAD_X, 14, 360, TEXT_21, MUTED, "");
-    lv_obj_t *middle = stack(timer.running, 0, 70, w, 300);
+    lv_obj_t *middle = stack(timer.running, 0, 60, w, 250);
     timer.running_digits = label(middle, 0, 0, 0, WIDE_160, INK, "");
     timer.touch = label(middle, 0, 0, 0, TEXT_21, MUTED, "");
+    timer.race = box(timer.running, PAD_X + 10, 318, w - 2 * PAD_X - 20, 80);
+    timer.race_words = label(timer.race, 0, 0, 0, TEXT_26, INK, "");
+    timer.race_track = box(timer.race, 0, 44, w - 2 * PAD_X - 20, RACE_H);
+    paint(timer.race_track, PRESSED, RACE_H / 2);
+    lv_obj_set_style_clip_corner(timer.race_track, true, 0);
+    timer.race_bar = box(timer.race_track, 0, 0, 0, RACE_H);
+    paint(timer.race_bar, ACCENT, 0);
     timer.running_averages = centered(label(timer.running, 0, UI_HEIGHT - 2 * PAGE_Y - 42, w, TEXT_21, MUTED, ""));
     return timer.whole = whole;
 }
@@ -177,8 +187,14 @@ void timer_fill(const ScreenLook *look, bool lit) {
     set_shown(timer.running, running);
     if (running) {
         fit_text(timer.running_digits, str(look->timer_digits), UI_WIDTH - 60, 200, ARRAY(RUNNING));
-        set_text(timer.touch, look->stops_by_itself ? "Stops with your last turn" : "Touch to stop");
+        set_text(timer.touch, look->stops_by_itself ? "Stops with your last turn" : look->runs_elsewhere ? "Another clock runs" : "Touch to stop");
         set_text(timer.running_session, str(look->session_name));
+        bool race = look->bar_words[0];
+        set_shown(timer.race, race);
+        set_shown(timer.running_averages, !race);
+        set_text(timer.race_words, str(look->bar_words));
+        set_shown(timer.race_track, look->has_bar);
+        lv_obj_set_width(timer.race_bar, lv_obj_get_width(timer.race_track) * look->bar / 1000);
         set_text(timer.running_averages, str(look->your_averages));
         return;
     }

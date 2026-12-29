@@ -17,6 +17,7 @@ const FAMOUS = {
   second: [280, 280], watch: [502, 372], beat: [618, 372], slow: [734, 372],
 };
 const AFTER = { beat: [210, 372], again: [377, 372], other: [543, 372], all: [709, 372] };
+const RACE = { easy: [326, 262], cubes: [725, 262], main: [349, 372], side: [682, 372], pad: [460, 110], skip: [440, 410] };
 const TIMER = { pad: [460, 150], next: [340, 370], times: [690, 370] };
 /** On the page with the times. */
 const SESSION = [210, 60];
@@ -438,6 +439,10 @@ test('the library, in all of its ways', async () => {
   desk.change('Groups', { rows: groups(PLAYERS), chosen: 3, about: 1 });
   desk.showFamous({ way: 'Players' });
   await picture('famous-players');
+  await desk.drag([200 + 156, 400], [200 + 156, 130]);
+  await desk.drag([200 + 156, 400], [200 + 156, 130]);
+  await desk.tap(360, 380);
+  await picture('famous-where-from');
   await desk.tap(205, 170);
   assert.deepEqual(Object.keys(desk.asked.at(-1)), ['PickGroup']);
   desk.change('Groups', { rows: groups(YEARS), chosen: 0, about: 2 });
@@ -579,6 +584,16 @@ for (const small of [18, 20, 22]) {
     desk.change('Groups', { rows: groups(PLAYERS), chosen: 3, about: 1 });
     desk.showFamous({ way: 'Players', solve: { ...SOLVE, place: 'Guangzhou Grand Open and Winter Games 2026', takes_ms: 42_000 } });
     await check('famous-players');
+    await desk.drag([360, 400], [360, 130]);
+    await desk.drag([360, 400], [360, 130]);
+    await desk.tap(360, 380);
+    await check('famous-where-from');
+    await desk.tap(...PLACE.play);
+    await desk.tap(...PLAY.race);
+    desk.showRace({ won: Array(10).fill(true), levels_ms: [61_000, 73_000, 48_800, 1900] }, { phase: 'Done', result: { ms: 58_120, won: true, even_ms: 58_600 } });
+    await check('race');
+    await desk.tap(...PLACE.play);
+    await desk.tap(...PLAY.famous);
     desk.change('Solves', { rows: [], chosen: null, about: 5 });
     desk.showFamous({ way: 'Yours', solve: null });
     await check('famous-yours');
@@ -802,24 +817,68 @@ test('what connects is said for a moment, and shown for good', async () => {
   await asked();
 });
 
-test('a race', async () => {
-  await open({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid' });
+test('a race with one cube', async () => {
+  await open();
   await desk.tap(...PLACE.play);
-  assert.equal(await changes(() => desk.tap(...PLAY.race)), false);
-  desk.show({ mode: 'Ready', ring: 'blue', title: 'Ready' });
-  await desk.settle(600);
   await desk.tap(...PLAY.race);
-  await asked({ Choose: 'Race' });
-  desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: "Race: the machine's turn", steps: 19, steps_done: 7, time_ms: 900, counting: true, race: 'Machine' });
-  await desk.shot('running-race');
-  desk.show({ mode: 'Done', ring: 'blue', title: 'Done', steps: 0, time_ms: 1420, counting: false, race: { Yours: { machine_ms: 1420 } } });
+  desk.showRace({ won: [true, false, true, true, false, false, true, true, false, true] });
+  await picture('race');
+  await desk.tap(...RACE.easy);
+  await asked({ SetRace: { level: 'Easy', two_cubes: false } });
+  await desk.tap(...RACE.pad);
+  await picture('race-too-early');
+  await desk.tap(...RACE.main);
+  assert.deepEqual(desk.asked.at(-1), { Choose: 'Race' });
+  desk.showRace({}, { phase: 'Machine' });
+  desk.show({ mode: 'Turning', ring: 'white', title: 'Even, 23.2\u{a0}s', detail: 'The machine goes first', steps: 19, steps_done: 7, time_ms: 9000, counting: true, can_skip: true });
+  await desk.settle(500);
+  await picture('running-race');
+  await desk.tap(...RACE.skip);
+  assert.equal(desk.asked.at(-1), 'Skip');
+  desk.showRace({}, { phase: 'Ready' });
+  desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid', detail: '', steps: 0, time_ms: 1420, counting: false, can_skip: false });
   await desk.settle(600);
   await picture('race-your-turn');
-  desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid' });
+  await desk.finger(true, RACE.pad);
+  await desk.settle(300);
+  await picture('race-hold');
+  await desk.settle(400);
+  await picture('race-armed');
+  await desk.finger(false, RACE.pad);
+  assert.deepEqual(desk.asked.at(-1), { Clock: { running: true, ago_ms: 0 } });
+  desk.showRace({}, { phase: 'Going', clock_ms: 50 });
+  await desk.settle(1500);
+  await picture('race-going');
+  await desk.tap(...RACE.pad);
+  desk.showRace({ won: [true] }, { phase: 'Done', result: { ms: 22_109, won: true, even_ms: 22_272 } });
+  await picture('race-won');
+});
+
+test('a race with two cubes', async () => {
+  await open();
+  desk.showRace({ two_cubes: true });
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.race);
+  await picture('race-two-cubes');
+  desk.showRace({}, { phase: 'Swap' });
   await desk.settle(600);
-  await solve(1500);
-  await picture('race-over');
-  await asked({ Choose: 'Race' }, { ByHand: desk.asked[1].ByHand });
+  await picture('race-swap');
+  await desk.tap(...RACE.main);
+  await asked({ Choose: 'OtherCube' });
+  desk.showRace({}, { phase: 'Ready', limited: true });
+  await picture('race-limited');
+  desk.showRace({}, { phase: 'Done', result: { ms: 22_109, won: true, even_ms: null } });
+  desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: 'Race' });
+  await desk.settle(600);
+  await picture('race-machine-still-turns');
+  await desk.tap(...RACE.side);
+  await desk.tap(...RACE.main);
+  await asked({ Choose: 'OtherCube' }, 'Stop', { Choose: 'Race' });
+  const note = 'That is still the scrambled cube, which is yours. Put your other one in, and tap once again now.';
+  desk.showRace({ levels_ms: [905_000, 4_294_967_295, 4_294_967_295, 1900] }, { phase: 'Swap', note, rival_ms: 4_294_967_295 });
+  desk.show({ mode: 'Ready' });
+  await desk.settle(600);
+  await picture('race-worst');
 });
 
 test('the timer works at a small size, and without the Pi', async () => {

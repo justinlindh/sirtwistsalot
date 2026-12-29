@@ -9,9 +9,9 @@ use core::fmt::Write;
 use heapless::Vec;
 use twist_protocol::frame::{self, Decoder};
 use twist_screen::{
-    Again, AgainPage, Choice, Contest, CubeClock, Famous, FromScreen, Health, How, List, Mark, Mode, Name,
-    PROTOCOL_VERSION, Pick, Practice, Progress, Race, Refused, SILENCE_MS, Shown, Splits, Step, Table, Tag,
-    ToScreen, View, Yours,
+    Again, AgainPage, Against, Choice, Contest, CubeClock, Famous, FromScreen, Health, How, List, Mark, Mode,
+    Name, PROTOCOL_VERSION, Phase, Pick, Practice, Progress, Refused, SILENCE_MS, Shown, Splits, Step, Table,
+    Tag, ToScreen, View, Yours,
 };
 use twist_types::Ring;
 
@@ -22,6 +22,7 @@ mod health;
 mod list;
 mod look;
 mod practice;
+mod race;
 mod startup;
 mod timer;
 mod update;
@@ -30,7 +31,7 @@ mod words;
 use list::Shelf;
 pub use look::{
     HealthRow, Look, RowLook, ScreenAct, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenPlace,
-    ScreenRing, ScreenStep, ScreenTimer, ScreenTips, ScreenWord, SplitRow,
+    ScreenRace, ScreenRing, ScreenStep, ScreenTimer, ScreenTips, ScreenWord, SplitRow,
 };
 use startup::Startup;
 use timer::Timer;
@@ -138,6 +139,17 @@ impl LeftOut {
     }
 }
 
+/// What stands beside the lists of the library.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Aside {
+    /// The chosen one.
+    Solve,
+    /// How to add one.
+    Adding,
+    /// Where the results are from.
+    Notice,
+}
+
 pub struct Core {
     version: Name,
     chip: u16,
@@ -176,10 +188,11 @@ pub struct Core {
     again: Option<Again>,
     famous: Option<Famous>,
     notice: heapless::String<240>,
-    /// Somebody wants to add a solve.
-    adding: bool,
+    aside: Aside,
     shown: Option<Shown>,
     contest: Option<Contest>,
+    /// When that came.
+    contest_at: u64,
     cube_clock: CubeClock,
     /// When that was said.
     clock_at: u64,
@@ -239,9 +252,10 @@ impl Core {
             again: None,
             famous: None,
             notice: heapless::String::new(),
-            adding: false,
+            aside: Aside::Solve,
             shown: None,
             contest: None,
+            contest_at: 0,
             cube_clock: CubeClock::Off,
             clock_at: 0,
             clock_away: false,
@@ -309,7 +323,7 @@ impl Core {
         }
         let busy = self.seen.as_ref().is_some_and(|s| is_running(s.view.mode));
         self.timer.give_up(now);
-        let solving = self.timer.is_busy() || self.cube_time(now).is_some();
+        let solving = self.timer.is_busy() || self.other_time(now).is_some();
         if busy || solving {
             self.awake = now;
         }
@@ -348,12 +362,13 @@ impl Core {
     /// A finger came down. False if the pages must not hear of it, until it lifts again.
     pub fn press(&mut self, now: u64) -> bool {
         // Wherever it is.
-        if self.timer.stop(now, self.seen.as_ref().map(|s| &s.view), self.yours.as_ref()) {
+        if self.timer.stop(now, self.yours.as_ref()) {
             self.awake = now;
+            self.tell_clock(false);
             return false;
         }
         let guarded = self.moved.is_some_and(|at| now.saturating_sub(at) < GUARD_MS);
-        if self.cube_time(now).is_some() {
+        if self.other_time(now).is_some() {
             self.clock_away = !guarded;
             self.awake = now;
             return false;
@@ -366,6 +381,19 @@ impl Core {
     /// The finger lifted.
     pub fn lift(&mut self, now: u64) {
         self.timer.lift(now);
+        if self.timer.is_solving() {
+            // What the Pi says of a clock is about this one now.
+            self.clock_away = true;
+            self.tell_clock(true);
+        }
+    }
+
+    /// In a race, the machine begins with the person's clock.
+    fn tell_clock(&mut self, running: bool) {
+        let heat = self.contest.as_ref().and_then(|c| c.now.as_ref());
+        if heat.is_some_and(|h| race::waits(h) || h.phase == Phase::Going) {
+            self.send(&FromScreen::Clock { running, ago_ms: 0 });
+        }
     }
 
     /// The finger is gone, but nobody has lifted it.
@@ -383,6 +411,7 @@ impl Core {
         let pick = Pick { revision, index };
         match (page, act) {
             (P::Running, A::Stop) => self.send(&FromScreen::Stop),
+            (P::Running, A::Skip) => self.send(&FromScreen::Skip),
             // These cover everything, and have nothing else to tap.
             _ if page.place() == ScreenPlace::Nowhere => {}
             (_, A::GoHome) => self.go(P::Home),
@@ -445,26 +474,49 @@ impl Core {
             (P::Pick, A::ClearCases) => {
                 self.ask(now, &FromScreen::ClearCases);
             }
-            (P::Play, A::Race) => {
-                self.choose(now, Choice::Race);
+            (P::Play, A::OpenRace) => self.go(P::Race),
+            (P::Race, A::OpenTimes) => self.go(P::Times),
+            (P::Race, A::Race) if self.can_race() => {
+                if self.ask(now, &FromScreen::Choose(Choice::Race)) {
+                    self.next = Some(P::Race);
+                }
             }
+            (P::Race, A::OtherCube) => self.show(now, Choice::OtherCube, P::Race),
+            (P::Race, A::Level | A::Cubes) => {
+                if let Some(contest) = &self.contest {
+                    let (mut level, mut two_cubes) = (contest.level, contest.two_cubes);
+                    match race::LEVELS.get(usize::from(index)) {
+                        Some(chosen) if act == A::Level => level = *chosen,
+                        _ if act == A::Cubes => two_cubes = !two_cubes,
+                        _ => return,
+                    }
+                    self.ask(now, &FromScreen::SetRace { level, two_cubes });
+                }
+            }
+            (P::Race, A::Stop) => self.send(&FromScreen::Stop),
+            (P::Race, A::Rest) => match race::not_yet(self.contest.as_ref()) {
+                Some(why) => self.refuse(now, note(why, "")),
+                None => self.timer.rest(now),
+            },
             (P::Timer | P::Beat, A::Rest) => self.timer.rest(now),
             (P::Famous, A::Way) => {
                 if let Some(way) = famous::WAYS.get(usize::from(index)) {
-                    self.adding = false;
+                    self.aside = Aside::Solve;
                     self.ask(now, &FromScreen::LookBy(*way));
                 }
             }
             (P::Famous, A::Group) if self.still_there(now, List::Groups, pick) => {
+                self.aside = Aside::Solve;
                 self.ask(now, &FromScreen::PickGroup(pick));
             }
             (P::Famous, A::FamousSolve) if self.still_there(now, List::Solves, pick) => {
-                self.adding = false;
+                self.aside = Aside::Solve;
                 self.ask(now, &FromScreen::PickSolve(pick));
             }
-            (P::Famous, A::AddSolve) => self.adding = true,
+            (P::Famous, A::AddSolve) => self.aside = Aside::Adding,
+            (P::Famous, A::Notice) => self.aside = Aside::Notice,
             (P::Famous, A::Surprise) => {
-                self.adding = false;
+                self.aside = Aside::Solve;
                 // Without a cube inside, there is still one to look at.
                 if self.can_start() && self.famous.as_ref().is_some_and(|f| f.can_surprise) {
                     self.show(now, Choice::Surprise, P::Shown);
@@ -534,7 +586,7 @@ impl Core {
         if page != ScreenPage::Times {
             self.left_out = None;
         }
-        self.adding = false;
+        self.aside = Aside::Solve;
         self.open = page;
     }
 
@@ -550,14 +602,14 @@ impl Core {
         // It needs nobody, and nobody may disturb it.
         if self.timer.is_busy() {
             // The running clock looks the same everywhere.
-            return if self.timer.is_solving() || self.open != P::Beat { P::Timer } else { P::Beat };
+            return if self.timer.is_solving() { P::Timer } else { self.open };
         }
-        if self.cube_time(now).is_some() {
+        if self.other_time(now).is_some() {
             return P::Timer;
         }
         match self.page_in_use(now) {
             // The timer works without the Pi as well.
-            P::Silent if matches!(self.open, P::Timer | P::Beat) => self.open,
+            P::Silent if matches!(self.open, P::Timer | P::Beat | P::Race) => self.open,
             page @ (P::Startup | P::Silent | P::Mismatch | P::Running) => page,
             _ if self.idle_for(now) >= IDLE_MS => P::Idle,
             page => page,
@@ -568,13 +620,28 @@ impl Core {
         let silent = self.silent(now);
         let seen = self.seen.as_ref().filter(|_| !silent && self.link == Link::Greeted);
         match seen.map(|s| s.view.mode) {
-            Some(mode) if is_running(mode) => ScreenPage::Running,
+            Some(mode) if is_running(mode) && !self.is_beside() => ScreenPage::Running,
             Some(_) if self.startup.is_over() => self.open,
             None if self.startup.is_over() && self.link == Link::Mismatch && !silent => ScreenPage::Mismatch,
             // What was last known of a program that ran is that it did.
             None if self.startup.is_over() || self.seen.is_some() => ScreenPage::Silent,
             _ => ScreenPage::Startup,
         }
+    }
+
+    /// In a race with two cubes the machine turns while the person has the page.
+    fn is_beside(&self) -> bool {
+        self.open == ScreenPage::Race && race::heat(self.contest.as_ref()).is_some_and(race::is_beside)
+    }
+
+    fn is_turning(&self) -> bool {
+        self.seen.as_ref().is_some_and(|s| is_running(s.view.mode))
+    }
+
+    /// Whoever wants the next race needn't wait until the machine has finished its cube.
+    fn can_race(&self) -> bool {
+        let over = race::heat(self.contest.as_ref()).is_some_and(|h| h.phase == Phase::Done);
+        self.can_start() || (over && self.is_turning())
     }
 
     /// Neither starting, nor waiting for the Pi. A page may have been dimmed.
@@ -648,7 +715,7 @@ impl Core {
             practice::look(practice, self.told, look);
         }
         if let Some(famous) = &self.famous {
-            famous::look(famous, self.adding, look);
+            famous::look(famous, self.aside, look);
         }
         words::copy(&mut look.notice, &self.notice);
         if look.page == ScreenPage::Shown
@@ -672,7 +739,7 @@ impl Core {
             }
             words::averages(&mut look.your_averages, numbers[1], numbers[2], numbers[0]);
         }
-        if look.place != ScreenPlace::Nowhere && !self.timer.is_busy() && self.cube_time(now).is_none() {
+        if look.place != ScreenPlace::Nowhere && !self.timer.is_busy() && self.other_time(now).is_none() {
             self.gadgets.look(look);
             look.signs = true;
             if let Some((refusal, _)) = &self.refusal {
@@ -680,15 +747,27 @@ impl Core {
                 words::join(&mut look.word, &[&refusal.message, " ", &refusal.fix]);
             }
         }
-        if matches!(look.page, ScreenPage::Timer | ScreenPage::Beat) {
-            let view = self.seen.as_ref().map(|s| &s.view);
-            self.timer.look(now, view, self.splits.as_ref(), look);
+        if matches!(look.page, ScreenPage::Timer | ScreenPage::Beat | ScreenPage::Race) {
+            self.timer.look(now, self.splits.as_ref(), look);
         }
         look.cube_is_ready = self.cube_clock == CubeClock::Ready;
-        if let Some(time) = self.cube_time(now) {
+        if let Some(time) = self.other_time(now) {
             look.timer = ScreenTimer::Solving;
-            look.stops_by_itself = true;
+            look.stops_by_itself = self.cube_time(now).is_some();
+            look.runs_elsewhere = !look.stops_by_itself;
             words::copy(&mut look.timer_digits, &words::digits(time));
+        }
+        if look.timer == ScreenTimer::Solving
+            && let Some(time) = self.other_time(now).or(self.timer.time(now))
+        {
+            race::bar(self.contest.as_ref(), time, look);
+        }
+        if look.page == ScreenPage::Race
+            && let Some(contest) = &self.contest
+        {
+            race::look(contest, look);
+            look.can_race = self.can_race();
+            look.turns_beside = self.is_turning();
         }
         if look.page == ScreenPage::Beat {
             timer::beat(self.contest.as_ref(), look);
@@ -719,6 +798,7 @@ impl Core {
             out.picked = row.mark == Mark::Picked;
             out.partly = row.mark == Mark::Partly;
             out.is_new = row.mark == Mark::New;
+            out.plays = row.plays;
             out.is_first = matches!(row.tag, Some(Tag::FirstUnder(_)));
             match row.tag {
                 Some(Tag::FirstUnder(s)) => {
@@ -728,7 +808,6 @@ impl Core {
                 }
                 Some(Tag::OneHanded) => words::copy(&mut out.tag, "One-handed"),
                 Some(Tag::Average) => words::copy(&mut out.tag, "Average of 5"),
-                Some(Tag::NoTurns) => words::copy(&mut out.tag, "No turns yet"),
                 None => {}
             }
             if let Some(stickers) = row.picture.and_then(|p| p.stickers()) {
@@ -782,7 +861,7 @@ impl Core {
         self.again = None;
         self.famous = None;
         self.notice.clear();
-        self.adding = false;
+        self.aside = Aside::Solve;
         self.shown = None;
         self.contest = None;
         self.cube_clock = CubeClock::Off;
@@ -806,7 +885,11 @@ impl Core {
             ScreenPage::Practice | ScreenPage::Pick => ScreenPage::Practice,
             ScreenPage::Part => ScreenPage::Part,
             // Somebody may choose first, and then put the cube in.
-            page @ (ScreenPage::Famous | ScreenPage::Shown | ScreenPage::Beat) if !for_a_run => page,
+            page @ (ScreenPage::Famous | ScreenPage::Shown | ScreenPage::Beat | ScreenPage::Race)
+                if !for_a_run =>
+            {
+                page
+            }
             _ => ScreenPage::Home,
         };
         self.left_out = None;
@@ -862,13 +945,12 @@ impl Core {
             ToScreen::Notice(notice) => self.notice = notice,
             ToScreen::Shown(shown) => {
                 // Something else has happened to the cube since.
-                let turning = self.seen.as_ref().is_some_and(|s| is_running(s.view.mode));
-                if shown.is_none() && !turning && self.open == ScreenPage::Shown {
+                if shown.is_none() && !self.is_turning() && self.open == ScreenPage::Shown {
                     self.open = ScreenPage::Famous;
                 }
                 self.shown = shown;
             }
-            ToScreen::Contest(contest) => self.contest = Some(contest),
+            ToScreen::Contest(contest) => self.on_contest(now, contest),
             ToScreen::CubeClock(clock) => self.on_cube_clock(now, clock),
             ToScreen::Health(health) => self.health = Some(health),
             ToScreen::Gadgets(gadgets) => self.gadgets.hear(now, &gadgets, self.timer.is_solving()),
@@ -939,9 +1021,8 @@ impl Core {
         };
         let is_news = old.is_some_and(|s| s.view.mode != view.mode || s.view.title != view.title);
         let new_problem = is_news && view.mode == Mode::Blocked;
-        let covers = is_running(view.mode) && !same_page(old, &view);
-        let failed = view.mode == Mode::Failed && !same_page(old, &view);
-        let raced = old.is_some_and(|s| s.view.race == Some(Race::Machine));
+        let covers = is_running(view.mode) && !same_page(old, &view) && !self.is_beside();
+        let failed = view.mode == Mode::Failed && !same_page(old, &view) && !self.is_beside();
         if is_news {
             self.awake = now;
         }
@@ -965,11 +1046,6 @@ impl Core {
         }
         if failed {
             self.open = ScreenPage::Home;
-        }
-        if raced && matches!(view.race, Some(Race::Yours { .. })) {
-            self.open = ScreenPage::Timer;
-            self.timer.clear();
-            self.left_out = None;
         }
         if let Some(cube) = look::cube_of(&view) {
             self.cube = cube;
@@ -1004,13 +1080,46 @@ impl Core {
         let CubeClock::Running { ms } = self.cube_clock else { return None };
         let time = u64::from(ms) + now.saturating_sub(self.clock_at);
         let free = !self.clock_away && !self.timer.is_busy() && self.is_in_use(now);
-        let turning = self.seen.as_ref().is_some_and(|s| is_running(s.view.mode));
-        (free && !turning && time < FORGOTTEN_MS).then_some(time)
+        (free && !self.is_turning() && time < FORGOTTEN_MS).then_some(time)
+    }
+
+    /// The clock that runs without this screen, if it has the page now.
+    fn other_time(&self, now: u64) -> Option<u64> {
+        self.cube_time(now).or_else(|| {
+            let heat = self.contest.as_ref()?.now.as_ref().filter(|h| h.phase == Phase::Going)?;
+            let time = u64::from(heat.clock_ms?) + now.saturating_sub(self.contest_at);
+            let open = matches!(self.open, ScreenPage::Race | ScreenPage::Beat);
+            let free = open && !self.clock_away && !self.timer.is_busy() && self.is_in_use(now);
+            (free && time < FORGOTTEN_MS).then_some(time)
+        })
+    }
+
+    fn on_contest(&mut self, now: u64, contest: Contest) {
+        let phase = |c: &Contest| c.now.as_ref().map(|h| h.phase);
+        let is_turn = |phase| matches!(phase, Some(Phase::Swap | Phase::Ready));
+        if let Some(before) = self.contest.as_ref().map(phase)
+            && !self.timer.is_busy()
+        {
+            let after = phase(&contest);
+            if before != Some(Phase::Going) && after == Some(Phase::Going) {
+                self.clock_away = false;
+            }
+            // Wherever it was asked for, the person needs this page now.
+            if is_turn(after) && !is_turn(before) {
+                let against = contest.now.as_ref().map(|h| &h.against);
+                let beat = matches!(against, Some(Against::Solve(_)));
+                self.open = if beat { ScreenPage::Beat } else { ScreenPage::Race };
+                self.next = None;
+                self.left_out = None;
+                self.timer.clear();
+                self.awake = now;
+            }
+        }
+        (self.contest, self.contest_at) = (Some(contest), now);
     }
 
     fn on_yours(&mut self, now: u64, yours: Yours) {
-        let view = self.seen.as_ref().map(|s| &s.view);
-        if self.timer.on_yours(&yours, self.yours.as_ref(), view) {
+        if self.timer.on_yours(&yours, self.yours.as_ref()) {
             self.awake = now;
         }
         self.yours = Some(yours);

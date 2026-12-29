@@ -184,7 +184,7 @@ static void mismatch_fill(const ScreenLook *look, bool lit) {
 #define STOP_Y 360
 
 static struct {
-    lv_obj_t *title, *stage, *time, *under, *turns, *track, *bar;
+    lv_obj_t *title, *stage, *time, *under, *turns, *aside, *skip, *track, *bar;
     CubeView cube;
 } running;
 
@@ -201,9 +201,11 @@ static lv_obj_t *running_make(void) {
     running.bar = box(running.track, 0, 0, 0, 8);
     paint(running.bar, ACCENT, 0);
     running.turns = label(root, RUN_X, STOP_Y + 36, 0, TEXT_21, MUTED, "");
-    lv_obj_t *aside = label(root, RUN_X + 180, STOP_Y + 26, RUN_W - 180 - STOP_W - 20, TEXT_SMALL, MUTED,
+    running.aside = label(root, RUN_X + 180, STOP_Y + 26, RUN_W - 180 - STOP_W - 20, TEXT_SMALL, MUTED,
                             "Not an emergency stop.\nThe lid cuts the power.");
-    lv_obj_set_style_text_align(aside, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_style_text_align(running.aside, LV_TEXT_ALIGN_RIGHT, 0);
+    running.skip = text_button(root, RUN_X + RUN_W - STOP_W - 20 - 200, STOP_Y, 200, TOUCH, PLAIN, SCREEN_ACT_SKIP, TEXT_21,
+                               "Skip, my turn");
     text_button(root, RUN_X + RUN_W - STOP_W, STOP_Y, STOP_W, TOUCH, DANGER, SCREEN_ACT_STOP, WIDE_36, "STOP");
     return root;
 }
@@ -231,6 +233,9 @@ static void running_fill(const ScreenLook *look, bool lit) {
     lv_obj_set_y(running.under, LV_MIN(lv_obj_get_y2(running.time) + 4, 330 - lv_obj_get_height(running.under)));
     cube_view_fill(&running.cube, look);
 
+    /* There isn't room for both. */
+    set_shown(running.skip, look->can_skip);
+    set_shown(running.aside, !look->can_skip);
     bool counted = look->steps > 0;
     char text[24];
     lv_snprintf(text, sizeof text, "%u of %u turns", look->steps_done, look->steps);
@@ -256,5 +261,6 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_FAMOUS] = {famous_make, famous_fill, NULL},
     [SCREEN_PAGE_SHOWN] = {shown_make, shown_fill, NULL},
     [SCREEN_PAGE_BEAT] = {beat_make, timer_fill, NULL},
+    [SCREEN_PAGE_RACE] = {race_make, race_fill, NULL},
     [SCREEN_PAGE_IDLE] = {idle_make, idle_fill, idle_move},
 };

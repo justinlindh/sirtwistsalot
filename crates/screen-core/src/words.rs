@@ -56,7 +56,18 @@ pub fn digits(ms: u64) -> String<16> {
     out
 }
 
-/// The same with only as many digits as are known, such as `~18.4`.
+/// Such as `23.2` or `1:05`, for what somebody aims at.
+pub fn tenths(ms: u32) -> String<16> {
+    let mut out = String::new();
+    let tenths = (u64::from(ms) + 50) / 100;
+    let _ = match tenths {
+        ..600 => write!(out, "{}.{}", tenths / 10, tenths % 10),
+        _ => write!(out, "{}:{:02}", (tenths + 5) / 600, (tenths + 5) / 10 % 60),
+    };
+    out
+}
+
+/// Like `digits`, with only as many of them as are known, such as `~18.4`.
 pub fn nearly(ms: u32, near: Near) -> String<17> {
     let digits = digits(ms.into());
     let cut = match near {
@@ -108,25 +119,14 @@ pub fn clock(clock: Clock) -> String<8> {
     out
 }
 
-/// What to say about a person's time. `machine` is its time for the same scramble.
-pub fn verdict(into: &mut [u8], ms: u32, machine: Option<u32>, is_best: bool) {
-    if ms < crate::timer::SHORTEST_MS {
-        return copy(into, "Too quick to count.");
-    }
-    let mut how = String::<48>::new();
-    if let Some(machine) = machine {
-        let tenths = u64::from(ms) * 10 / u64::from(machine.max(1));
-        let _ = match tenths {
-            _ if ms <= machine => write!(how, "You beat the machine!"),
-            ..11 => write!(how, "So close! The machine was just ahead."),
-            11..20 => write!(how, "Close! The machine was {}.{} times as fast.", tenths / 10, tenths % 10),
-            _ => write!(how, "The machine was {} times as fast.", tenths / 10),
-        };
-    }
-    let best = match (is_best, how.is_empty()) {
-        (true, true) => "Your best so far!",
-        (true, false) => "Your best so far! ",
-        _ => "",
-    };
-    join(into, &[best, &how]);
+/// What to say about a person's time.
+pub fn verdict(into: &mut [u8], ms: u32, is_best: bool) {
+    copy(
+        into,
+        match is_best {
+            _ if ms < crate::timer::SHORTEST_MS => "Too quick to count.",
+            true => "Your best so far!",
+            false => "",
+        },
+    );
 }

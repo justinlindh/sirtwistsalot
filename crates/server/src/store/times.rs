@@ -524,17 +524,6 @@ impl SqliteStore {
         let session = chosen(&self.db()).map_err(failed)?;
         self.session_times(session, 0, limit)
     }
-
-    /// The time that ended the present race, and whether it still counts.
-    pub fn race_time(&self) -> Result<Option<(i64, bool)>> {
-        let Some(id) = self.hands().race_ended_by() else { return Ok(None) };
-        self.db()
-            .query_row("SELECT id, deleted = 0 FROM times WHERE id = ?1", [id], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
-            .optional()
-            .map_err(failed)
-    }
 }
 
 #[cfg(test)]
@@ -819,13 +808,7 @@ mod tests {
         store.hands().raced(1420);
         store.hands().made(Given { scramble: Some("R".into()), ..Given::default() }, None);
         store.hands().opened(70_000);
-        assert_eq!(store.race_time().unwrap(), None);
         let time = store.add_time(&NewTime::new(Mat, 100_000, 20_000)).unwrap();
         assert_eq!(time.machine_ms, Some(1420));
-        assert_eq!(store.race_time().unwrap(), Some((time.id, true)));
-        store.keep_time(time.id, false).unwrap();
-        assert_eq!(store.race_time().unwrap(), Some((time.id, false)));
-        store.hands().clear();
-        assert_eq!(store.race_time().unwrap(), None);
     }
 }

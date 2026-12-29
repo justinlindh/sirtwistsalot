@@ -22,6 +22,7 @@ mod famous;
 mod gadgets;
 mod lists;
 mod practice;
+mod race;
 mod startup;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
@@ -59,9 +60,9 @@ fn view(mode: Mode) -> View {
         mock: false,
         starting: false,
         clock: None,
-        race: None,
         word: heapless::String::new(),
         aside: heapless::String::new(),
+        can_skip: false,
     }
 }
 
@@ -402,10 +403,11 @@ fn no_page_is_more_than_two_taps_from_home() {
         P::Play,
         P::Patterns,
         P::Famous,
+        P::Race,
     ] {
         assert!(pages.contains(&page), "nothing leads to {page:?}");
     }
-    assert_eq!(pages.len(), 10);
+    assert_eq!(pages.len(), 11);
 }
 
 #[test]
@@ -497,7 +499,7 @@ const TOUCHES: [Touch; 13] = [
     (&[], None, A::Solve),
     (&[], None, A::Scramble),
     (&[A::GoTimer], None, A::Scramble),
-    (&[A::GoPlay], None, A::Race),
+    (&[A::GoPlay, A::OpenRace], None, A::Race),
     (&[A::GoPlay, A::OpenPatterns], Some(List::Patterns), A::Pattern),
     (&[A::OpenSettings], Some(List::Speeds), A::Speed),
     (&[A::GoTimer, A::OpenTimes], Some(List::Sessions), A::Session),
@@ -641,7 +643,17 @@ fn nothing_starts_while_the_machine_is_blocked() {
     let mut desk = Desk::ready();
     desk.show(Mode::Blocked);
     assert!(!desk.look().can_start);
-    desk.go(&[A::Solve, A::Scramble, A::GoTimer, A::Scramble, A::GoPlay, A::Race, A::OpenPatterns]);
+    desk.go(&[
+        A::Solve,
+        A::Scramble,
+        A::GoTimer,
+        A::Scramble,
+        A::GoPlay,
+        A::OpenRace,
+        A::Race,
+        A::GoPlay,
+        A::OpenPatterns,
+    ]);
     desk.rows(List::Patterns);
     desk.tap_entry(A::Pattern, 7, 0);
     assert_eq!(desk.heard(), []);
@@ -1116,7 +1128,8 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
                     note: anything(rng),
                     ms: rng.random_bool(0.8).then(|| rng.random()),
                     mark: *[Mark::Plain, Mark::Picked, Mark::Partly, Mark::New].choose(rng).unwrap(),
-                    tag: *[None, Some(Tag::FirstUnder(200)), Some(Tag::NoTurns)].choose(rng).unwrap(),
+                    plays: rng.random(),
+                    tag: *[None, Some(Tag::FirstUnder(200)), Some(Tag::OneHanded)].choose(rng).unwrap(),
                     picture: rng
                         .random_bool(0.3)
                         .then(|| Picture::new([(); 9].map(|()| *Face::ALL.choose(rng).unwrap()))),
@@ -1187,9 +1200,8 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             real_ms: rng.random_bool(0.5).then(|| rng.random()),
             ..famous::shown(*[How::Watch, How::Slow, How::Own].choose(rng).unwrap())
         })),
-        40..42 => {
-            ToScreen::Contest(famous::contest(rng.random(), rng.random_bool(0.5).then(|| rng.random())))
-        }
+        40 => ToScreen::Contest(race::anything(rng)),
+        41 => ToScreen::Contest(famous::contest(rng.random(), rng.random_bool(0.5).then(|| rng.random()))),
         35 => ToScreen::Again(rng.random_bool(0.8).then(|| {
             Again {
                 name: anything(rng),
@@ -1261,21 +1273,23 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             mock: rng.random(),
             starting: rng.random(),
             clock: rng.random_bool(0.8).then(|| Clock { minute: rng.random(), twelve: rng.random() }),
-            race: match rng.random_range(0..4) {
-                0 => Some(Race::Machine),
-                1 => Some(Race::Yours { machine_ms: rng.random() }),
-                _ => None,
-            },
+            can_skip: rng.random(),
         }),
     }
 }
 
-const ALL_ACTS: [A; 39] = [
+const ALL_ACTS: [A; 45] = [
     A::OpenFamous,
+    A::OpenRace,
+    A::Level,
+    A::Cubes,
+    A::OtherCube,
+    A::Skip,
     A::Way,
     A::Group,
     A::FamousSolve,
     A::AddSolve,
+    A::Notice,
     A::Surprise,
     A::Watch,
     A::Slow,
@@ -1381,6 +1395,9 @@ fn anything_can_happen() {
             &look.big_word,
             &look.under,
             &look.rival,
+            &look.race_words,
+            &look.bar_words,
+            &look.levels[3],
             &look.solve_who,
             &look.solve_place,
             &look.solve_time,
@@ -1417,6 +1434,7 @@ fn anything_can_happen() {
                     | FromScreen::PickGroup(_)
                     | FromScreen::PickSolve(_)
                     | FromScreen::PickAny
+                    | FromScreen::SetRace { .. }
                     | FromScreen::Keep { .. }
             ) {
                 assert_ne!(last_request.replace(seq), Some(seq));

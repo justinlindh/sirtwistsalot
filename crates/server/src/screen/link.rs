@@ -9,32 +9,32 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
 use twist_api::{
-    Action, Event, FamousSolve, PracticeSet, Problem, ScreenInfo, SmartClock, SmartClockPhase, Stage,
-    Statistics, TimeSource,
+    Action, Event, FamousSolve, PracticeSet, Problem, RaceStart, ScreenInfo, SmartClock, SmartClockPhase,
+    Stage, Statistics, TimeSource,
 };
 use twist_machine::hardware::Wire;
 use twist_machine::problem::{internal, problem, storage};
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
-    Again, Choice, Contest, CubeClock, FromScreen, Gadgets, Health, How, Level, List, PROTOCOL_VERSION, Pick,
+    Again, Choice, Contest, CubeClock, FromScreen, Gadgets, Health, How, List, PROTOCOL_VERSION, Pick,
     Practice, Progress, Rows, SILENCE_MS, Shown, Starting, ToScreen, VIEW_EVERY_MS, View,
 };
 
 use super::About;
 use super::again::{Last, Used};
-use super::contest::contest;
+use super::contest::{RaceChoice, api_level, contest};
 use super::famous::{self, Page, Played};
 use super::herald::{self, Ending};
 use super::lists::{self, Lists, PROFILE};
 use super::practice::{self, set_of, stage_of};
-use super::race::{self, Races, State, Told};
 use super::text::sentences;
 use super::update::{Outcome, Program, Update};
 use super::view::{Extras, Facts, entry, health, is_idle, is_news, missing_parts, refusal, view};
 use super::yours;
 use crate::famous::Famous as Shelves;
 use crate::play;
+use crate::race::{PersonClock, Races};
 use crate::solves::Clocks;
 use crate::store::SqliteStore;
 use crate::store::times::{BELIEVABLE_MS, NewTime};
@@ -60,6 +60,8 @@ const WANTS: u32 = 40;
 const WANT_EVERY: Duration = Duration::from_millis(20);
 const ALL_LISTS: [List; 7] =
     [List::Patterns, List::Speeds, List::Sessions, List::Times, List::Cases, List::Groups, List::Solves];
+/// Under which the level of a race is remembered.
+const RACE: &str = "race_choice";
 const STOP_GAP: Duration = Duration::from_millis(200);
 /// How often everything outside of the view is sent again, in case it got lost, and the computer is measured.
 const REPEAT: Duration = Duration::from_secs(5);
@@ -77,7 +79,7 @@ pub struct Memory {
     tries: HashMap<String, u32>,
     noted_at: Option<Instant>,
     ending: watch::Receiver<Ending>,
-    race: watch::Receiver<Option<State>>,
+    race: watch::Receiver<RaceChoice>,
     requests_library: Arc<watch::Sender<Library>>,
     used: watch::Receiver<Option<Used>>,
     library: watch::Receiver<Library>,
@@ -128,6 +130,8 @@ enum Job {
     Look(famous::Change),
     Play(How, u32),
     Beat(u32),
+    SetRace(RaceChoice),
+    OtherCube,
 }
 
 /// Where somebody looks at the library, and what they have played.
@@ -155,7 +159,7 @@ pub struct Request {
 pub struct Requests {
     jobs: mpsc::Sender<Request>,
     stop: Arc<Notify>,
-    pub race: Told,
+    race: Arc<watch::Sender<RaceChoice>>,
     used: Last,
     library: Arc<watch::Sender<Library>>,
 }
@@ -173,7 +177,7 @@ async fn on_disk<T: Send + 'static>(
 
 /// Starts something that Home offers again afterwards. What was chosen for practice stays chosen.
 async fn use_it(used: Used, worker: &mut Worker) -> Result<(), Problem> {
-    let Worker { machine, store, last, races, .. } = worker;
+    let Worker { machine, store, last, races, race, .. } = worker;
     match used {
         Used::Practice { set } => {
             let store = store.clone();
@@ -194,7 +198,8 @@ async fn use_it(used: Used, worker: &mut Worker) -> Result<(), Problem> {
             Ok(())
         }
         Used::Race => {
-            races.start(machine).await?;
+            let RaceChoice { level, two_cubes } = *race.borrow();
+            races.race(RaceStart { level: api_level(level), two_cubes }).await?;
             last.note(Used::Race);
             Ok(())
         }
@@ -225,7 +230,7 @@ struct Worker {
     last: Last,
     races: Races,
     shelves: Arc<Shelves>,
-    contests: crate::race::Races,
+    race: Arc<watch::Sender<RaceChoice>>,
     library: Arc<watch::Sender<Library>>,
 }
 
@@ -262,7 +267,7 @@ impl Worker {
 
     async fn beat(&self, id: String) -> Result<(), Problem> {
         let solve = self.solve(id.clone()).await?;
-        self.contests.beat(play::to_beat(&solve)?).await?;
+        self.races.beat(play::to_beat(&solve)?).await?;
         let who = famous::who(&solve.summary);
         self.last.note(Used::Beat { id, who, ms: solve.summary.ms });
         Ok(())
@@ -279,6 +284,17 @@ fn cube_clock(clocks: &[SmartClock]) -> CubeClock {
     }
 }
 
+/// The screen counts a running clock by itself.
+fn same_but_time(old: &Contest, new: &Contest) -> bool {
+    let mut old = old.clone();
+    if let (Some(old), Some(new)) = (&mut old.now, &new.now)
+        && old.clock_ms.is_some() == new.clock_ms.is_some()
+    {
+        old.clock_ms = new.clock_ms;
+    }
+    old == *new
+}
+
 fn gone() -> Problem {
     problem("not_found", "That solve isn't in the library anymore.", "Pick another one.")
 }
@@ -287,8 +303,7 @@ fn gone() -> Problem {
 pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Requests {
     let (jobs, mut queue) = mpsc::channel::<Request>(8);
     let stop = Arc::new(Notify::new());
-    let race: Told = Arc::new(watch::channel(None).0);
-    tokio::spawn(race::follow(race.clone(), store.clone()));
+    let race = Arc::new(watch::Sender::new(store.remembered(RACE).unwrap_or_default()));
     let used = Last::new(store.clone());
     tokio::spawn(used.clone().follow(machine.clone()));
     let library = Arc::new(watch::Sender::new(Library::default()));
@@ -296,16 +311,15 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Req
         machine: machine.clone(),
         store: store.clone(),
         last: used.clone(),
-        races: Races::new(race.clone(), store.clone()),
+        races: about.races.clone(),
         shelves: about.famous.clone(),
-        contests: about.races.clone(),
+        race: race.clone(),
         library: library.clone(),
     };
-    let (stopping, asked, racing) = (machine.clone(), stop.clone(), race.clone());
+    let (stopping, asked) = (machine.clone(), stop.clone());
     tokio::spawn(async move {
         loop {
             asked.notified().await;
-            racing.send_if_modified(|race| race.take_if(|r| matches!(r, State::Machine(_))).is_some());
             stopping.stop().await;
             sleep(STOP_GAP).await;
         }
@@ -332,6 +346,11 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Req
                     });
                     done.await.map(|page| worker.library.send_modify(|library| library.page = page))
                 }
+                Job::SetRace(choice) => {
+                    worker.race.send_replace(choice);
+                    on_disk(move || store.remember(RACE, &choice)).await
+                }
+                Job::OtherCube => worker.races.swapped().await,
                 Job::Again => match worker.last.get() {
                     Some(used) => use_it(used, &mut worker).await,
                     None => Err(problem("not_found", "Nothing was used yet.", "Choose something first.")),
@@ -349,15 +368,14 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Req
                 Job::ByHand { number, ms, ago_ms } => {
                     let new = NewTime {
                         number: Some(number.into()),
-                        machine_ms: worker.races.told.borrow().and_then(State::to_beat),
                         ..NewTime::new(TimeSource::Touchscreen, machine.now() - i64::from(ago_ms), ms)
                     };
-                    on_disk(move || store.add_time(&new)).await.map(|time| worker.races.finish(time.id))
+                    on_disk(move || store.add_time(&new)).await.map(drop)
                 }
                 Job::Keep { id, keep } => {
                     let id = i64::from(id);
                     let done = on_disk(move || store.keep_time(id, keep)).await;
-                    done.map(|_| worker.races.keep(id, keep))
+                    done.map(drop)
                 }
                 Job::Session(Some(id)) => on_disk(move || store.choose_session(id)).await.map(drop),
                 Job::Session(None) => {
@@ -469,7 +487,7 @@ pub struct Link<'a> {
     shelves: watch::Receiver<u64>,
     /// It is being read, and whether something has changed since that began.
     reading_famous: Option<bool>,
-    contests: crate::race::Races,
+    races: Races,
     contest: Option<(Contest, Instant)>,
     clocks: Clocks,
     clock: Option<(CubeClock, Instant)>,
@@ -540,7 +558,7 @@ impl<'a> Link<'a> {
             famous_at: None,
             shelves: about.famous.changed(),
             reading_famous: None,
-            contests: about.races.clone(),
+            races: about.races.clone(),
             contest: None,
             clocks: about.clocks.clone(),
             clock: None,
@@ -603,7 +621,7 @@ impl<'a> Link<'a> {
                     self.changed = true;
                     self.read_famous();
                 }
-                _ = self.contests.changed() => self.changed = true,
+                _ = self.races.changed() => self.changed = true,
                 _ = self.clocks.changed() => self.changed = true,
                 Ok(()) = self.choice.changed() => self.read_yours(),
                 Ok(()) = self.memory.used.changed() => self.changed = true,
@@ -727,7 +745,9 @@ impl<'a> Link<'a> {
             self.practice = Some((new, now));
         }
         let used = self.memory.used.borrow_and_update().clone();
-        let again = used.and_then(|used| used.to_screen(|id| self.memory.lists.pattern(id)));
+        let again = used.and_then(|used| {
+            used.to_screen(|id| self.memory.lists.pattern(id), &self.races.now(), *self.memory.race.borrow())
+        });
         if self.again.as_ref().is_none_or(|(old, at)| *old != again || now >= *at + REPEAT) {
             self.send(&ToScreen::Again(again.clone()));
             self.again = Some((again, now));
@@ -737,8 +757,8 @@ impl<'a> Link<'a> {
             self.send(&ToScreen::Shown(shown.clone()));
             self.shown = Some((shown, now));
         }
-        let new = contest(self.contests.now(), (Level::Even, false));
-        if self.contest.as_ref().is_none_or(|(old, at)| *old != new || now >= *at + REPEAT) {
+        let new = contest(self.races.now(), *self.memory.race.borrow_and_update());
+        if self.contest.as_ref().is_none_or(|(old, at)| !same_but_time(old, &new) || now >= *at + REPEAT) {
             self.send(&ToScreen::Contest(new.clone()));
             self.contest = Some((new, now));
         }
@@ -816,7 +836,7 @@ impl<'a> Link<'a> {
                 pattern: &pattern,
                 mock: self.about.mock,
                 clock: (self.about.time_of_day)(),
-                race: *self.memory.race.borrow(),
+                race: self.races.now(),
                 turning_ms: turning.map(|(_, since)| since.elapsed().as_millis() as u32),
                 place: now.run.as_ref().and_then(|r| famous::place_of(played, &r.action)),
             },
@@ -849,7 +869,10 @@ impl<'a> Link<'a> {
     /// The clock of a solve that is repeated begins with its first turn.
     fn note_turning(&mut self) {
         let now = self.machine.snapshot();
-        let run = now.run.as_ref().filter(|r| matches!(r.action, Action::Repeat { .. }) && !r.preparing);
+        let run = now
+            .run
+            .as_ref()
+            .filter(|r| matches!(r.action, Action::Repeat { .. } | Action::SolveIn { .. }) && !r.preparing);
         if let Some(id) = run.filter(|r| r.stage == Stage::Turn).map(|r| r.id)
             && self.turning.is_none_or(|(old, _)| old != id)
         {
@@ -1049,6 +1072,7 @@ impl<'a> Link<'a> {
                     Choice::Practice(set) => Ok(Job::Use(Used::Practice { set: set_of(set) })),
                     Choice::SolveUpTo(stop) => Ok(Job::Use(Used::Part { stage: stage_of(stop) })),
                     Choice::Again => Ok(Job::Again),
+                    Choice::OtherCube => Ok(Job::OtherCube),
                     Choice::Play(how, number) => Ok(Job::Play(how, number)),
                     Choice::Beat(number) => Ok(Job::Beat(number)),
                     Choice::Surprise => Ok(Job::Use(Used::Surprise)),
@@ -1091,6 +1115,19 @@ impl<'a> Link<'a> {
             FromScreen::PickSolve(pick) => {
                 let picked = self.picked(List::Solves, pick).map(famous::Change::Solve);
                 self.on_tap(now, seq, picked.map(Job::Look));
+            }
+            FromScreen::SetRace { level, two_cubes } => {
+                self.on_tap(now, seq, Ok(Job::SetRace(RaceChoice { level, two_cubes })));
+            }
+            FromScreen::Skip => {
+                let races = self.races.clone();
+                tokio::spawn(async move { races.skip().await });
+            }
+            // Nothing comes before this. The machine may wait for it.
+            FromScreen::Clock { running, ago_ms } => {
+                let ago = Duration::from_millis(ago_ms.into());
+                let clock = if running { PersonClock::Started { ago } } else { PersonClock::Stopped };
+                self.races.clock(TimeSource::Touchscreen, clock);
             }
             FromScreen::PickAny => self.on_tap(now, seq, Ok(Job::Look(famous::Change::Any))),
             FromScreen::NewSession => self.on_tap(now, seq, Ok(Job::Session(None))),

@@ -182,6 +182,7 @@ static const Drawing DRAWINGS[] = {
     [ICON_CUBE] = {.line = CUBE_LINE},
     [ICON_MAT] = {.line = MAT_LINE},
     [ICON_BACK] = {.line = BACK_LINE},
+    [ICON_SHOWS] = {.line = PLAY_LINE},
 };
 
 static void draw_icon(lv_event_t *event) {

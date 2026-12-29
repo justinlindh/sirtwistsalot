@@ -53,6 +53,7 @@ pub(crate) fn open(page: AgainPage) -> ScreenPage {
         AgainPage::Timer => ScreenPage::Timer,
         AgainPage::Shown => ScreenPage::Shown,
         AgainPage::Beat => ScreenPage::Beat,
+        AgainPage::Race => ScreenPage::Race,
     }
 }
 
