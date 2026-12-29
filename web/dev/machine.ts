@@ -110,6 +110,8 @@ export interface Options {
   speed?: number;
   /** Past runs to begin with. */
   history?: number;
+  /** Solves by hand to begin with. */
+  times?: number;
   /** Begins open and empty, with nothing calibrated. */
   fresh?: boolean;
   profile?: string;

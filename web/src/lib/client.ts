@@ -19,6 +19,9 @@ import type { State } from './api/State';
 import type { Statistics } from './api/Statistics';
 import type { StickerCorrection } from './api/StickerCorrection';
 import type { SystemInfo } from './api/SystemInfo';
+import type { Time } from './api/Time';
+import type { TimesOverview } from './api/TimesOverview';
+import type { TimeSummary } from './api/TimeSummary';
 
 export class RequestError extends Error {
   readonly problem: Problem;
@@ -109,6 +112,19 @@ export const client = {
   },
   run: (id: number) => get<RunDetail>(`/api/runs/${id}`),
   statistics: () => get<Statistics>('/api/runs/statistics'),
+
+  times: (limit: number) => get<TimesOverview>(`/api/times?limit=${limit}`),
+  timesOfCase: (name: string, limit: number) => get<TimeSummary[]>(`/api/times/practice?${new URLSearchParams({ case: name, limit: String(limit) })}`),
+  time: (id: number) => get<Time>(`/api/times/${id}`),
+  deleteTime: async (id: number) => {
+    await send('DELETE', `/api/times/${id}`);
+  },
+  restoreTime: (id: number) => post(`/api/times/${id}/restore`),
+  newSession: () => post('/api/sessions'),
+  chooseSession: (id: number) => post(`/api/sessions/${id}/choose`),
+  renameSession: async (id: number, name: string) => {
+    await send('PUT', `/api/sessions/${id}`, { name });
+  },
 
   system: () => get<SystemInfo>('/api/system'),
   systemDo: (what: 'restart' | 'reboot' | 'shutdown' | 'flash') => post(`/api/system/${what}`),

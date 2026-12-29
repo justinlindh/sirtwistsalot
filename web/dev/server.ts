@@ -11,6 +11,7 @@ import type { Statistics } from '../src/lib/api/Statistics';
 import { Machine, PATTERNS, Refusal, SCENARIOS, type Options } from './machine.ts';
 import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
 import { draw } from './picture.ts';
+import { Times } from './times.ts';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -26,6 +27,7 @@ const TYPES: Record<string, string> = {
 export interface StandIn {
   url: string;
   machine: Machine;
+  times: Times;
   /** How often each `POST` path was called, for tests. */
   posts: Map<string, number>;
   /** Video streams that are open now. */
@@ -39,6 +41,8 @@ export interface StandIn {
 
 export async function serve(options: Options & { port?: number; pages?: string } = {}): Promise<StandIn> {
   const machine = new Machine(options);
+  const listeners = new Set<() => void>();
+  const times = new Times(() => listeners.forEach((f) => f()), options.times ?? 41);
   const posts = new Map<string, number>();
   let streams = 0;
   // The far end of the touchscreen's wire. It only carries bytes and knows none of its messages.
@@ -76,8 +80,14 @@ export async function serve(options: Options & { port?: number; pages?: string }
     sockets.handleUpgrade(req, socket, head, (ws) => {
       ws.send(JSON.stringify({ event: 'state', data: machine.state() }));
       const quiet = machine.listen((event) => ws.send(JSON.stringify(event)));
-      ws.on('close', quiet);
-      ws.on('error', quiet);
+      const tell = () => ws.send(JSON.stringify({ event: 'times_changed' }));
+      listeners.add(tell);
+      const leave = () => {
+        quiet();
+        listeners.delete(tell);
+      };
+      ws.on('close', leave);
+      ws.on('error', leave);
     });
   });
 
@@ -138,6 +148,23 @@ export async function serve(options: Options & { port?: number; pages?: string }
       if (!run) throw new Refusal(404, 'no_run', "That run isn't kept any more.");
       return json(res, run);
     }
+
+    const limit = Number(url.searchParams.get('limit') ?? 50);
+    const found = (there: boolean) => {
+      if (!there) throw new Refusal(404, 'not_found', 'There is no such thing.', 'Reload the page.');
+      res.writeHead(204).end();
+    };
+    if (is('GET', '/api/times')) return json(res, times.overview(limit));
+    if (is('GET', '/api/times/practice')) return json(res, times.ofCase(url.searchParams.get('case') ?? '', limit));
+    if ((m = at(/^\/api\/times\/(\d+)$/))) {
+      const time = times.one(Number(m[1]));
+      return time ? json(res, time) : found(false);
+    }
+    if ((m = at(/^\/api\/times\/(\d+)$/, 'DELETE'))) return found(times.keep(Number(m[1]), false));
+    if ((m = at(/^\/api\/times\/(\d+)\/restore$/, 'POST'))) return found(times.keep(Number(m[1]), true));
+    if (is('POST', '/api/sessions')) return json(res, times.newSession());
+    if ((m = at(/^\/api\/sessions\/(\d+)\/choose$/, 'POST'))) return found(times.choose(Number(m[1])));
+    if ((m = at(/^\/api\/sessions\/(\d+)$/, 'PUT'))) return found(times.rename(Number(m[1]), JSON.parse(await read(req)).name));
 
     if (is('GET', '/api/system')) {
       return json(res, {
@@ -239,6 +266,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
   return {
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
     machine,
+    times,
     posts,
     streams: () => streams,
     screen: { plugged: () => wire !== null, said, send: (bytes) => wire?.send(Uint8Array.from(bytes)) },

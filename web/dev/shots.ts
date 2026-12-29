@@ -144,6 +144,27 @@ const SHOTS: Shot[] = [
     await page.waitForTimeout(1500);
   }],
   ['system', {}, open('#/system')],
+  ...[0, 1, 4, 12, 150, 10_000].map((times): Shot => [`times-${times}`, { times }, open('#/times')]),
+  ['times-open', { times: 60 }, async (page, s) => {
+    s.times.add({ ms: 20_330, source: 'smart_cube', machine_ms: 1420 });
+    await open('#/times')(page);
+    await page.getByRole('button', { name: '20.33' }).first().click();
+    await page.waitForTimeout(1200);
+  }],
+  ['times-odd', { times: 98 }, async (page, s) => {
+    for (const ms of [583_210, 21_000, 9100, 22_000]) s.times.add({ ms });
+    for (let n = 1; n <= 40; n++) s.times.rename(s.times.newSession(), `Session ${n}`);
+    s.times.choose(1);
+    s.times.rename(1, 'One-handed with the old stickerless cube, every evening 2030');
+    await open('#/times')(page);
+    await page.getByRole('button', { name: /^Delete/ }).nth(4).click();
+  }],
+  ['times-practice', {}, async (page, s) => {
+    for (let n = 0; n < 40; n++) s.times.add({ ms: 1500 + ((n * 7919) % 2500), case: ['PLL T', 'PLL Ja', 'OLL 21', 'F2L 5'][n % 4]! });
+    await open('#/times')(page);
+    await page.getByText('Practice', { exact: true }).click();
+    await page.waitForTimeout(300);
+  }],
 ];
 
 for (const [name, options, act] of SHOTS.filter(([n]) => !only || n.startsWith(only))) {

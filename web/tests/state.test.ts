@@ -13,6 +13,7 @@ import { Once } from '../src/lib/state/once';
 import { reduce } from '../src/lib/state/reduce';
 import { situation } from '../src/lib/state/situation';
 import { correction, curve, speedAt, ticks } from '../src/lib/motion';
+import { digits, mark, result, scaleOf } from '../src/lib/state/times';
 import { neighbor } from '../src/lib/ui/net';
 import { CORNER, schema, SCHEMA } from '../dev/schema';
 
@@ -359,5 +360,32 @@ describe('drawing helpers', () => {
     expect(neighbor(18, 'ArrowLeft')).toBe(38);
     expect(neighbor(0, 'ArrowUp')).toBeNull();
     expect(neighbor(0, 'Enter')).toBeNull();
+  });
+});
+
+describe('times by hand', () => {
+  it('are cut to hundredths, as at competitions', () => {
+    expect([0, 9, 9999, 59_999, 62_459, 3_600_000].map(digits)).toEqual(['0.00', '0.00', '9.99', '59.99', '1:02.45', '60:00.00']);
+    expect(result({ ms: 18_429, penalty: 'plus_two' })).toBe('20.42+');
+    expect(result({ ms: 18_429, penalty: 'dnf' })).toBe('DNF');
+    expect([20_000, 20_500, 90_000].map(mark)).toEqual(['20', '20.5', '1:30']);
+  });
+  it('fill the graph, even if one of them is far off', () => {
+    const usual = [20_100, 21_500, 19_300, 22_800, 20_900, 21_000, 23_900, 20_200, 21_700, 20_500, 22_100];
+    const scale = scaleOf(usual);
+    expect(scale).toEqual({ low: 18_000, high: 24_000, marks: [18_000, 20_000, 22_000, 24_000] });
+    expect(scaleOf([...usual, 583_000])).toEqual(scale);
+  });
+  it('fit a graph when there are few or all are alike', () => {
+    for (const times of [[20_000], [20_000, 20_000], [20_000, 21_000, 22_000, 180_000], [900, 1100]]) {
+      const { low, high, marks } = scaleOf(times);
+      expect(high).toBeGreaterThan(low);
+      expect(marks.length).toBeLessThan(7);
+      expect(times.filter((t) => t >= low && t <= high).length).toBeGreaterThanOrEqual(Math.min(times.length, 3));
+    }
+  });
+  it('spread out over two kinds of solves are all shown', () => {
+    const { low, high } = scaleOf([...Array<number>(80).fill(20_000), ...Array<number>(20).fill(60_000)]);
+    expect([low <= 20_000, high >= 60_000]).toEqual([true, true]);
   });
 });

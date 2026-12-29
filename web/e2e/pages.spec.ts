@@ -287,7 +287,7 @@ test('every page fits its width and passes the accessibility checks', async ({ p
   test.setTimeout(40_000);
   standIn.machine.read();
   await page.getByRole('button', { name: 'MOCK' }).click();
-  for (const name of ['Machine', 'Cameras', 'Cube', 'Tune', 'Calibrate', 'History', 'System']) {
+  for (const name of ['Machine', 'Times', 'Cameras', 'Cube', 'Tune', 'Calibrate', 'History', 'System']) {
     await open(page, name);
     await expect(page.getByRole('heading', { level: 1 })).toBeAttached();
     await page.waitForTimeout(300);

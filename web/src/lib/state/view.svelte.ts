@@ -1,6 +1,7 @@
 // The page's own state: which page is open, and whether anyone can see it.
 export const PAGES = [
   { id: 'machine', name: 'Machine' },
+  { id: 'times', name: 'Times' },
   { id: 'cameras', name: 'Cameras' },
   { id: 'cube', name: 'Cube' },
   { id: 'tune', name: 'Tune' },

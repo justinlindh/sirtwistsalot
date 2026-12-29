@@ -168,7 +168,7 @@ To find square after a stop, look at the tip of each face that may have been cut
 
 ### 4.4 Keeping the calibration right
 
-The guided steps in section 6.6 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
+The guided steps in section 6.7 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
 
 **A crooked tip.** Hold it with its motor, then bring the motor to square from both sides. How far the motor had to go tells the reason:
 
@@ -349,12 +349,12 @@ The nudge gives way to everything. The machine counts as ready meanwhile, and th
 - A button that can't work now is disabled and says why, for example "Close the lid".
 - Esc is Stop, on every page.
 
-Every page has this bar on top:
+Every page has this bar on top. On a phone the pages are at the bottom, and scroll sideways:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ Sir Twists-a-Lot  ● READY  Lid ✓ Lever ✓ Heat ✓ 24.1 V ✓   [ STOP ]  │
-│ Machine   Cameras   Cube   Tune   Calibrate   History   System       │
+│ Machine   Times   Cameras   Cube   Tune   Calibrate   History  System│
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -385,7 +385,34 @@ The page for daily use.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
 
-### 6.3 Cameras
+### 6.3 Times
+
+A person's own times, however they were measured (section 8.4).
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ Times       [ New cube (41) ▾ ] [Rename] [New session]   │
+│                                                          │
+│ Best      Average of 5   Average of 12   Average of 50   │
+│ 18.42     21.07          22.31           23.02           │
+│           best 19.80     best 21.90      best 22.75      │
+│                                                          │
+│    ·  ·. · ─── · ··  (last 100, with the average of 12)  │
+│                                                          │
+│ 41  20.33   Mat           Today 9:41            Delete   │
+│ 40  21.90   Smart cube    Today 9:39            Delete   │
+└──────────────────────────────────────────────────────────┘
+```
+
+- **Sessions.** What is chosen here is where new times go, on the touchscreen too. A new one is named by its date and can be renamed. If the chosen one is still unused, it becomes the new one. An empty one without a name of its own leaves the list once another is chosen. The one used last comes first.
+- **Averages** as cubers count them. Of 5: without the best and the worst. Of 12: without one at each end. Of 50 and 100: without 5% at each end, rounded up. Now and best for each, once there are enough times. Times count in hundredths, cut and not rounded, and an average is rounded to the nearest hundredth. So adding up what the page shows gives the same.
+- **The graph** fits the usual times. A few that are far off stand at its edge, as small triangles, and don't squash the rest. Touching or pointing at it, or the arrow keys, read single times.
+- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube and a scramble, it can be replayed.
+- **Delete** asks nothing. *Undo* stays for ten seconds, and takes back everything deleted since it appeared.
+- **Practice** is a part of its own, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
+- A change shows on every open page at once.
+
+### 6.4 Cameras
 
 For seeing what the machine sees.
 
@@ -396,7 +423,7 @@ For seeing what the machine sees.
 - *Read now* does a reading without moving anything.
 - Click a sticker to correct it. A corrected reading can be used for the next run.
 
-### 6.4 Cube
+### 6.5 Cube
 
 For choosing a goal state.
 
@@ -408,7 +435,7 @@ For choosing a goal state.
 - Everything here is for a cube held with white on top and green in front, whichever way it lies in the machine.
 - A 3D preview of the result, the planned turns, and the estimated time. Then *Go*.
 
-### 6.5 Tune
+### 6.6 Tune
 
 All settings, grouped as in section 7. Each has its unit, its allowed range, its default, and one line on what it does.
 
@@ -418,7 +445,7 @@ All settings, grouped as in section 7. Each has its unit, its allowed range, its
 - Unsaved changes are marked. Saved versions are kept, so an earlier one can be restored.
 - Settings that could damage the machine ask for confirmation, with the reason.
 
-### 6.6 Calibrate
+### 6.7 Calibrate
 
 A checklist of guided steps. Each shows whether it's done, when, and its result.
 
@@ -437,14 +464,14 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Which tips are fitted shows in the pictures, even before step 4. So no step asks for it.
 - Once steps 4 and 5 are done, a second set of tips needs no guided step. The machine finds its square in the first run, and its slack after that.
 
-### 6.7 History
+### 6.8 History
 
 - A list of runs: time, action, result, number of turns, and total time. Filter by result.
 - One run shows its pictures, detected stickers, turn list, time per stage, time per turn, settings used, and events. *Replay* plays it on the 3D cube.
 - Statistics: best, average, average of the last 5 and 12, success rate, and a chart over time.
 - *Endurance* repeats scramble and solve for a number of rounds or minutes. It rests between rounds so the motors stay cool, and stops at the first failure, and reminds the user to do the heat check afterwards.
 
-### 6.8 System
+### 6.9 System
 
 - Versions, uptime, Pi temperature, power warnings, free space, and link quality to the Pico and cameras.
 - Live log with a level filter, and a download of everything needed for a bug report.
@@ -452,7 +479,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Back up and restore settings and calibration.
 - *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
 
-### 6.9 Access
+### 6.10 Access
 
 There is no login. The page is plain HTTP for a trusted home network.
 
@@ -598,12 +625,15 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `GET /api/settings/versions`, `POST .../restore` | Earlier settings |
 | `GET`, `POST /api/calibration/{step}/...` | Guided steps |
 | `GET /api/runs`, `/api/runs/{id}` | History |
+| `GET /api/times`, `/api/times/practice`, `/api/times/{id}` | The chosen session with its averages, the times of one case, and all of one time |
+| `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
+| `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
 | `GET /api/ws` | Live events |
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `log`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `log`, `times_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 

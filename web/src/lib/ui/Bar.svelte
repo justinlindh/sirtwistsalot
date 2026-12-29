@@ -6,6 +6,13 @@
   import Icon from './Icon.svelte';
   import Ring from './Ring.svelte';
 
+  /** On phones not all pages fit side by side. */
+  let nav = $state<HTMLElement>();
+  $effect(() => {
+    const link = nav?.querySelector<HTMLElement>(`[href='#/${view.at.page}']`);
+    if (nav && link) nav.scrollLeft = link.offsetLeft - (nav.clientWidth - link.offsetWidth) / 2;
+  });
+
   const machine = $derived(app.live ? app.state?.machine : undefined);
   // The Pico calls anything under 22 V too low to start.
   const powered = $derived((machine?.inputs.motor_mv ?? 0) >= 22_000);
@@ -48,7 +55,7 @@
       <button class="stop" onclick={stop} aria-describedby="stop-note" aria-keyshortcuts="Escape">{sent ? 'STOPPING' : 'STOP'}</button>
     </div>
   </div>
-  <nav aria-label="Pages">
+  <nav aria-label="Pages" bind:this={nav}>
     {#each PAGES as page (page.id)}
       <a href="#/{page.id}" aria-current={view.at.page === page.id ? 'page' : undefined}>
         <span class="icon"><Icon name={page.id} /></span>
@@ -239,8 +246,11 @@
       left: 0;
       z-index: 10;
       display: grid;
-      grid-template-columns: repeat(7, 1fr);
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(60px, 1fr);
       gap: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
       padding: 0 2px env(safe-area-inset-bottom);
       border-top: 1px solid var(--line);
       background: var(--base);

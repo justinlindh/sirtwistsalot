@@ -34,6 +34,7 @@ export function reduce(state: State | null, event: Event): State | null {
     case 'mock':
       return { ...state, mock: event.data };
     case 'log':
+    case 'times_changed':
       return state;
   }
 }

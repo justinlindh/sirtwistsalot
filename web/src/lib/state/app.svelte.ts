@@ -34,6 +34,8 @@ class App {
   log = $state.raw<LogLine[]>([]);
   /** What can be set. Some limits and choices depend on the settings themselves, so it's asked for after each change. */
   schema = $state.raw<SettingDef[]>([]);
+  /** Goes up whenever times or sessions may be different. */
+  timesRevision = $state(0);
   now = $state(performance.now());
 
   private up = $derived(this.state?.orientation?.up);
@@ -96,6 +98,7 @@ class App {
     this.now = performance.now();
     if (this.notice?.about != null && this.notice.about !== this.situation) this.clear();
     if (event.event === 'state' || event.event === 'settings') void this.loadSchema(this.state?.settings.version);
+    if (event.event === 'state' || event.event === 'times_changed') this.timesRevision++;
     if (event.event === 'log') this.log = [...this.log.slice(1 - LOG_LINES), event.data];
     if (this.state?.run && this.state.run.id !== before?.run?.id) this.runSince = this.now;
     if (event.event === 'run' || event.event === 'run_ended') this.once.reacted();
