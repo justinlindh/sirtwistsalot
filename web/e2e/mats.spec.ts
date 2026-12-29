@@ -102,3 +102,36 @@ test('a real mat and the mock one are told apart', async ({ page, standIn }) => 
   await expect(clock(page).first()).toContainText('On the mat, 1');
   await expect(clock(page).last()).toContainText(', mock');
 });
+
+test("the mat's clock steps aside while the page has one for each person", async ({ page, standIn }) => {
+  await plugIn(page);
+  // The panel would lie over the page.
+  await page.getByRole('button', { name: 'MOCK' }).click();
+  // A duel shows its own for as long as it has the page.
+  await page.getByRole('button', { name: 'Duel' }).click();
+  await page.locator('.panel').getByRole('button', { name: 'Duel' }).click();
+  await expect(page.locator('.score')).toBeVisible();
+  await expect(clock(page)).toHaveCount(0);
+  // Times has none for each person.
+  await open(page, 'Times');
+  await expect(clock(page)).toBeVisible();
+  await open(page, 'Machine');
+  await expect(clock(page)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Leave' }).click();
+  await expect(clock(page)).toBeVisible();
+
+  // So does a race, from when the person may start until they are done.
+  await page.getByRole('button', { name: 'Race it' }).click();
+  await expect(clock(page)).toBeVisible();
+  await expect.poll(() => standIn.machine.state().run).toBeNull();
+  await page.getByLabel('Two cubes, both at once').check();
+  await page.getByRole('button', { name: 'Race', exact: true }).click();
+  await page.getByRole('button', { name: 'My other cube is in' }).click();
+  await expect(page.getByText('Both start with your clock.')).toBeVisible();
+  await expect(clock(page)).toHaveCount(0);
+  await page.getByRole('button', { name: /Start$/ }).click();
+  await expect(page.getByText(/^The machine takes/)).toBeVisible();
+  await expect(clock(page)).toHaveCount(0);
+  await page.getByRole('button', { name: /Stop$/ }).click();
+  await expect(clock(page)).toBeVisible();
+});

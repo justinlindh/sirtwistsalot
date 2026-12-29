@@ -21,4 +21,9 @@ turns_by: string | null,
 /**
  * How long the person took. Without it, as fast as it goes.
  */
-total_ms: number | null, pace: RepeatPace, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "puppet" } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };
+total_ms: number | null, 
+/**
+ * When the person had done each turn, measured from the first one. Without it, the turns are spread
+ * evenly over the time.
+ */
+done_ms: Array<number> | null, pace: RepeatPace, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "puppet" } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };

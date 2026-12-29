@@ -28,11 +28,11 @@ test('opens a time, and shows whatever is known of it', async ({ page, standIn }
   await expect(page.getByText(/^Scramble R2 F U′/)).toBeVisible();
   await expect(page.getByText('The machine took 1.42 s for the same scramble.')).toBeVisible();
   await expect(page.getByText('Cross')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Replay' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play here' })).toBeVisible();
   await page.getByRole('button', { name: '31.00', exact: true }).click();
   await expect(page.getByText('31.000 s, mat')).toBeVisible();
   await expect(page.getByText(/^Scramble/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Replay' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Play here|Watch yourself/ })).toHaveCount(0);
 });
 
 test('says quietly if a time is only nearly known', async ({ page, standIn }) => {
@@ -42,6 +42,16 @@ test('says quietly if a time is only nearly known', async ({ page, standIn }) =>
   await expect(page.getByText('this may be off by up to 0.2 s')).toBeVisible();
   // Two quarter turns of one side are one turn of a person.
   await expect(page.getByText('6 turns, 0.3 per second')).toBeVisible();
+});
+
+test('repeats a solve with a smart cube on the machine, as fast as somebody likes', async ({ page, standIn }) => {
+  standIn.times.add({ ms: 20_334, source: 'smart_cube' });
+  await open(page, 'Times');
+  await page.getByRole('button', { name: '20.33', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Slow motion' }).click();
+  await expect(page).toHaveURL(/#\/machine$/);
+  await expect(page.getByText('Repeat: Your solve')).toBeVisible();
+  expect(standIn.machine.state().run!.action).toMatchObject({ kind: 'repeat', pace: 'quarter', total_ms: 1500 });
 });
 
 test('deletes without asking, and takes it all back with one tap', async ({ page, standIn }) => {

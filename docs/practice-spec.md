@@ -21,8 +21,8 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 | 3 | Speed mats. **Built**, and not yet tried with a real one | 20 | A jack, a transistor and three resistors per mat |
 | 4 | Smart cube: connection and a live cube on the screen. **Built**, and not yet tried with a real one | (groundwork) | A GAN cube |
 | 5 | A clock that runs by itself, and a solve in four bars. **Built** | 11, 12 | Steps 1 and 4 |
-| 6 | Watch yourself, and Puppet. Puppet is **built** | 13, 15 | Step 4, a new message to the Pico |
-| 7 | Duel: two people, two cubes, the same scramble | 22 | Steps 1 and 3, a second mat or something that stands in for it |
+| 6 | Watch yourself, and Puppet. **Built**, and not yet tried with a real cube | 13, 15 | Step 4, a new message to the Pico |
+| 7 | Duel: two people, two cubes, the same scramble. **Built** on the web page | 22 | Steps 1 and 3, a second mat or something that stands in for it |
 
 Steps 1 to 4 don't depend on each other and can be built at the same time, once section 4 is agreed. Left for later, but allowed for: inspection, +2 and DNF, players, the coach and the rest of the list.
 
@@ -65,24 +65,13 @@ Built. It's in section 14.7 of the main spec. Still to be done: the parts of 50 
 
 ## 10. Step 6: Watch yourself, and Puppet
 
-**Watch yourself.** After a solve with a smart cube, put it back in and tap **Watch**. The machine goes to the same scramble and repeats the solve on the real cube, turn for turn, at the same pace or slower or faster. If the person turned faster than the motors may, it stays as close as it can.
-
-- A run can say when each step begins. It holds 64 steps, so long solves take several, which fit together.
+**Watch yourself.** Built. It's in section 4.10 of the main spec.
 
 **Puppet.** Built. It's in sections 4.12 and 5.9 of the main spec. Still to be done with the owner's cube: how long a turn takes from the cube to the Pi. The aim is a quarter of a second from hand to motor.
 
 ## 11. Step 7: Duel
 
-1. Tap **Duel** and put in the first cube. The machine scrambles it.
-2. Take it out, put in the second one. It gets the very same scramble.
-3. Both players put their hands down. Each clock starts when that player lets go, and stops at that player's touch.
-4. The screen shows both times side by side, and who won. **Again** begins the next round, and the score stays until somebody leaves.
-
-- Each player needs a clock: a mat, a smart cube, or half of the touchscreen.
-- The scramble stays off the screen until both are done, so nobody gets a head start by looking at it.
-- Both times are kept with a player's name if there is one. The machine can join as a third, and shows its time last.
-
-**Done when** two mats in the mock run a duel of ten rounds without a time landing on the wrong side.
+Built on the web page. It's in section 4.13 of the main spec. Two mats in the mock run ten rounds without a time landing on the wrong side. Left for later: the machine joins as a third.
 
 ## 12. Who builds what
 

@@ -24,7 +24,7 @@
       <tr>
         <td class="number muted n">{total - i}</td>
         <td><button class="time number" aria-expanded={open === t.id} onclick={() => (open = open === t.id ? null : t.id)}>{result(t)}</button></td>
-        <td class="muted source">{SOURCES[t.source]}</td>
+        <td class="muted source">{t.player ?? SOURCES[t.source]}</td>
         <td class="muted number wide">{when(t.at)}</td>
         <td class="end"><button class="button plain" onclick={() => ondelete(t)}>Delete<span class="sr"> time {total - i}, {result(t)}</span></button></td>
       </tr>

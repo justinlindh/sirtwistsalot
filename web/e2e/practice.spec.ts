@@ -116,7 +116,7 @@ test('once the cube is solved, its time and the average with that case are there
   await next(page).click();
   await expect(words).toContainText('Take it out like this:');
   await expect(theCase(page, 'Which case?')).toBeEnabled();
-  standIn.machine.setSmartClocks([{ id: 'x', phase: 'running', ms: 100, unsure_ms: 0, time: null, splits: [] }]);
+  standIn.machine.setSmartClocks([{ id: 'x', phase: 'running', ms: 100, unsure_ms: 0, time: null, splits: [], turns: 0 }]);
   await expect(page.getByText('Average of 5: 3.05')).toHaveCount(0);
   standIn.machine.setSmartClocks([]);
   standIn.times.add({ ms: 2500, case: 'PLL T', source: 'smart_cube', look_ms: 2440 });

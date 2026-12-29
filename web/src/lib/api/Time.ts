@@ -50,7 +50,7 @@ turns: Array<TimedTurn>,
  */
 penalty: Penalty | null, 
 /**
- * Nothing sets it yet.
+ * Who it was, in a duel.
  */
 player: string | null, 
 /**

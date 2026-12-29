@@ -3,6 +3,8 @@ import type { Action } from './api/Action';
 import type { CalibrationInput } from './api/CalibrationInput';
 import type { CalibrationStep } from './api/CalibrationStep';
 import type { CameraId } from './api/CameraId';
+import type { DuelClock } from './api/DuelClock';
+import type { DuelStart } from './api/DuelStart';
 import type { FamousSolve } from './api/FamousSolve';
 import type { Library } from './api/Library';
 import type { LogLine } from './api/LogLine';
@@ -18,6 +20,7 @@ import type { PlayHow } from './api/PlayHow';
 import type { PlayTimes } from './api/PlayTimes';
 import type { Problem } from './api/Problem';
 import type { RaceStart } from './api/RaceStart';
+import type { RepeatPace } from './api/RepeatPace';
 import type { RunDetail } from './api/RunDetail';
 import type { RunPage } from './api/RunPage';
 import type { SettingDef } from './api/SettingDef';
@@ -163,8 +166,16 @@ export const client = {
   playSolve: (id: string, how: PlayHow) => post(`/api/famous/${encodeURIComponent(id)}/play`, { how }),
   beatSolve: (id: string) => post(`/api/famous/${encodeURIComponent(id)}/beat`),
 
+  /** The machine repeats a solve that was done with a smart cube. */
+  watchTime: (id: number, pace: RepeatPace) => post(`/api/times/${id}/watch`, { pace }),
   /** The machine does what the smart cube in the hand does. */
   puppet: () => post('/api/puppet'),
+  duel: (start: DuelStart) => post('/api/duel', start),
+  duelSwapped: () => post('/api/duel/swapped'),
+  duelClock: (clock: DuelClock) => post('/api/duel/clock', clock),
+  leaveDuel: async () => {
+    await send('DELETE', '/api/duel');
+  },
   race: (start: RaceStart) => post('/api/race', start),
   raceSwapped: () => post('/api/race/swapped'),
   raceSkip: () => post('/api/race/skip'),

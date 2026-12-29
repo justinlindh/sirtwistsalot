@@ -9,4 +9,8 @@ export type TimeSummary = { id: number, at: number, ms: number,
 /**
  * As in `Time`.
  */
-unsure_ms: number, source: TimeSource, penalty: Penalty | null, };
+unsure_ms: number, source: TimeSource, penalty: Penalty | null, 
+/**
+ * As in `Time`.
+ */
+player: string | null, };

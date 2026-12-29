@@ -7,11 +7,15 @@
   import { FACES, writeTurn } from '../lib/cube/cube.ts';
   import { pretty, spoken } from '../lib/cube/notation.ts';
   import { app } from '../lib/state/app.svelte.ts';
+  import { view } from '../lib/state/view.svelte.ts';
+  import { isSecret } from '../lib/state/duel.ts';
   import { writtenDone } from '../lib/state/race.ts';
   import { isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, verdict } from '../lib/state/describe.ts';
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
+  import DuelPanel from '../lib/ui/DuelPanel.svelte';
+  import DuelView from '../lib/ui/DuelView.svelte';
   import PuppetView from '../lib/ui/PuppetView.svelte';
   import RacePanel from '../lib/ui/RacePanel.svelte';
   import SmartCube from '../lib/ui/SmartCube.svelte';
@@ -21,12 +25,24 @@
 
   let { state: machine }: { state: State } = $props();
 
-  type Panel = 'scramble' | 'pattern' | 'turns' | 'race' | null;
+  type Panel = 'scramble' | 'pattern' | 'turns' | 'race' | 'duel' | null;
   let panel = $state<Panel>(null);
   const racing = $derived(machine.race.now !== null && machine.race.now.phase !== 'done');
   // A race that begins elsewhere shows here, unless something else is open.
   $effect(() => {
     if (racing) untrack(() => (panel ??= 'race'));
+  });
+  /** Somebody may want the machine for something else between two rounds. */
+  const dueling = $derived(machine.duel !== null && (isSecret(machine.duel) || machine.run === null));
+  const puppet = $derived(machine.run?.action.kind === 'puppet');
+  const timing = $derived.by(() => {
+    if (puppet) return false;
+    if (machine.duel && dueling) return true;
+    return panel === 'race' && (machine.race.now?.phase === 'ready' || machine.race.now?.phase === 'going');
+  });
+  $effect(() => {
+    view.timing = timing;
+    return () => (view.timing = false);
   });
   let scramble = $state.raw<Plan | null>(null);
   let picking = $state(false);
@@ -87,9 +103,12 @@
   </div>
 {/snippet}
 
-{#if run?.action.kind === 'puppet'}
+{#if run && puppet}
   <h1 class="sr">Machine</h1>
   <PuppetView {run} hand={machine.smart_cubes.connected.find((c) => !c.in_machine)} />
+{:else if machine.duel && dueling}
+  <h1 class="sr">Machine</h1>
+  <DuelView duel={machine.duel} run={machine.run} />
 {:else}
 <div class="machine">
   <h1 class="sr">Machine</h1>
@@ -140,12 +159,15 @@
         <a class="button" href="#/cube">Set to…</a>
         <button class="button" onclick={() => open('pattern')}>Pattern</button>
         <button class="button" onclick={() => open('turns')}>Turn faces</button>
-        <button class="button" onclick={() => open('race')}>Race it</button>
+      </div>
+      <div class="games" role="group" aria-label="Play">
+        <button onclick={() => open('race')}><strong>Race it</strong><span>You against the machine</span></button>
+        <button onclick={() => open('duel')}><strong>Duel</strong><span>Two people, one scramble</span></button>
       </div>
     {:else}
       <div class="panel">
         <div class="row head">
-          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces', race: 'Race the machine' }[panel]}</h2>
+          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces', race: 'Race the machine', duel: 'Duel' }[panel]}</h2>
           <button class="button small" onclick={() => (panel = null)}>Back</button>
         </div>
         {#if panel === 'scramble'}
@@ -173,6 +195,8 @@
           </ul>
         {:else if panel === 'race'}
           <RacePanel race={machine.race} />
+        {:else if panel === 'duel'}
+          <DuelPanel />
         {:else}
           <div class="faces">
             {#each FACES as face (face)}
@@ -375,14 +399,45 @@
   .demo {
     margin-top: 8px;
   }
+  /* What can be done with the cube, in one quiet row. */
   .others {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    gap: 8px;
+  }
+  .others .button {
+    padding-inline: 4px;
+    font-size: 0.95rem;
+    white-space: nowrap;
+  }
+  /* What can be played. */
+  .games {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 10px;
   }
-  .others .button {
-    min-height: 54px;
-    font-size: 1.05rem;
+  .games button {
+    display: grid;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--raised);
+    color: var(--ink);
+    text-align: left;
+    cursor: pointer;
+  }
+  .games button:hover {
+    background: var(--pressed);
+  }
+  .games strong {
+    font-variation-settings: 'wdth' 118;
+    font-size: 1.2rem;
+    font-weight: 800;
+  }
+  .games span {
+    color: var(--muted);
+    font-size: 0.9rem;
   }
   .panel {
     display: grid;

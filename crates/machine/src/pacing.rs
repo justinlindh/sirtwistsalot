@@ -17,6 +17,10 @@ pub const LONGEST: Duration = Duration::from_millis(LATEST_START_MS as u64);
 const GENTLE: f32 = 1.0 / 3.0;
 /// How much of the time from one turn to the next a slower turn may fill.
 const FILLED: f64 = 0.8;
+/// Two opposite faces that a person turned within this time were one middle turn.
+const TOGETHER: Duration = Duration::from_millis(120);
+/// How much later a turn may be done for the sake of a quieter one.
+const HARDLY_LATER: Duration = Duration::from_millis(5);
 /// Further from the given time than this is another time.
 pub const CLOSE: Duration = Duration::from_millis(50);
 
@@ -27,6 +31,8 @@ pub struct Timed {
     pub total: Option<Duration>,
     /// How a person wrote the turns. Empty if the machine finds its own.
     pub written: Vec<Written>,
+    /// When the person had done each of them, measured from the first. Empty to spread them evenly.
+    pub done: Vec<Duration>,
     /// Count down from three before the first turn.
     pub countdown: bool,
 }
@@ -110,11 +116,76 @@ impl Timed {
             arranged.places.extend(own.iter().map(|_| place));
             arranged.steps.append(&mut own);
         }
+        if pairs && !self.done.is_empty() {
+            self.join_middle_turns(&mut arranged);
+        }
         arranged
+    }
+
+    /// A smart cube tells of a middle turn as two turns of opposite faces, one right after the other.
+    fn join_middle_turns(&self, arranged: &mut Arranged) {
+        let mut n = 0;
+        while n + 1 < arranged.steps.len() {
+            let (first, second) = (arranged.places[n], arranged.places[n + 1]);
+            let at = |place: u32| self.done.get(place as usize).copied().unwrap_or_default();
+            let mut turns = arranged.steps[n].turns().chain(arranged.steps[n + 1].turns());
+            if let (Some(a), Some(b), None) = (turns.next(), turns.next(), turns.next())
+                && first != second
+                && at(second) - at(first) <= TOGETHER
+                && let Some(both) = Step::pair(a, b)
+            {
+                arranged.steps[n + 1] = both;
+                arranged.steps.remove(n);
+                arranged.places.remove(n);
+                arranged.written[first as usize].steps = 0;
+            }
+            n += 1;
+        }
+    }
+
+    /// Lays out the steps so that each turn is done when the person had done it, or as soon after that as it goes.
+    /// What is late catches up in the next pause. Says when the last one stands still, and how late any was at most.
+    fn as_done(&self, arranged: &Arranged, pace: &Pace, drives: Drives) -> (Vec<u64>, u64, u64) {
+        let settle = u64::from(pace.settle_ms) * 1000;
+        let beats = drives.beats(arranged, pace);
+        let (mut starts, mut free, mut latest) = (Vec::new(), 0, 0);
+        for turn in beats.chunk_by(|a, b| a.place == b.place) {
+            let lasts = turn.iter().map(|b| b.lasts_us).sum::<u64>();
+            let done = self.done.get(turn[0].place as usize).map_or(0, |t| t.as_micros() as u64);
+            let first = starts.is_empty();
+            free = free.max((done + settle).saturating_sub(lasts));
+            for beat in turn {
+                starts.push(free);
+                free += beat.lasts_us;
+            }
+            if !first {
+                latest = latest.max((free - settle).saturating_sub(done));
+            }
+        }
+        (starts, free.saturating_sub(settle), latest)
+    }
+
+    /// The same with turns as slow as they can be without being any later.
+    fn schedule_as_done(&self, arranged: &Arranged, pace: &Pace, drives: Drives) -> Schedule {
+        let (_, _, latest) = self.as_done(arranged, pace, drives);
+        let most = latest + HARDLY_LATER.as_micros() as u64;
+        let pace = slowest(pace, |pace| self.as_done(arranged, pace, drives).2 <= most);
+        let (starts, total, _) = self.as_done(arranged, &pace, drives);
+        let (total, wanted) = (Duration::from_micros(total), self.done.last().copied());
+        Schedule {
+            pace,
+            starts: starts.into_iter().map(Duration::from_micros).collect(),
+            total,
+            wanted,
+            limited: wanted.is_some_and(|w| total > w + CLOSE),
+        }
     }
 
     /// Says when each step begins. The steps turn at `pace`, or slower if there is time.
     pub fn schedule(&self, arranged: &Arranged, pace: &Pace, drives: Drives) -> Schedule {
+        if !self.done.is_empty() && self.done.len() == arranged.written.len() {
+            return self.schedule_as_done(arranged, pace, drives);
+        }
         let wanted = self.total.map(|t| t.min(LONGEST));
         let pace = wanted.map_or(*pace, |wanted| gentler(arranged, pace, drives, wanted));
         let beats = drives.beats(arranged, &pace);
@@ -136,15 +207,21 @@ impl Timed {
 fn gentler(arranged: &Arranged, pace: &Pace, drives: Drives, total: Duration) -> Pace {
     let (Some(first), Some(last)) = (arranged.places.first(), arranged.places.last()) else { return *pace };
     let room = total.as_micros() as f64 / f64::from(last - first + 1) * FILLED;
-    let fits = |by: f32| {
+    let fits = |pace: &Pace| {
         let (mut longest, mut here, mut place) = (0, 0, *first);
-        for beat in drives.beats(arranged, &pace.slower(by)) {
+        for beat in drives.beats(arranged, pace) {
             here = if beat.place == place { here + beat.lasts_us } else { beat.lasts_us };
             place = beat.place;
             longest = longest.max(here);
         }
         longest as f64 <= room
     };
+    slowest(pace, fits)
+}
+
+/// The slowest pace that still fits, down to a quiet one.
+fn slowest(pace: &Pace, fits: impl Fn(&Pace) -> bool) -> Pace {
+    let fits = |by: f32| fits(&pace.slower(by));
     let slowest = GENTLE / turn_seconds(pace.speed, pace.accel, Amount::Cw);
     if slowest <= 1.0 || !fits(1.0) {
         return *pace;
@@ -197,7 +274,7 @@ mod tests {
         let written = written(text).unwrap();
         let turns: Vec<_> = written.iter().flat_map(|w| w.turns.clone()).collect();
         let total = Some(Duration::from_secs_f32(total));
-        let timed = Timed { total, written, countdown: false };
+        let timed = Timed { total, written, ..Timed::default() };
         let arranged = timed.arrange(turns.into_iter().map(Step::single).collect(), tips);
         let schedule = timed.schedule(&arranged, pace, Drives { tips, microsteps: 8 });
         (arranged, schedule)
@@ -238,6 +315,60 @@ mod tests {
         // A pace that is slow anyway stays as it is.
         let slow = pace(200.0, 800.0, 80);
         assert_eq!(schedule(&text, 60.0, &slow, Tips::Corner).1.pace, slow);
+    }
+
+    /// Turns with the moment when each was done, and when the machine has done each.
+    fn as_done(text: &str, done: &[u64], pace: &Pace, tips: Tips) -> (Arranged, Schedule) {
+        let written = written(text).unwrap();
+        let steps = written.iter().flat_map(|w| w.turns.clone()).map(Step::single).collect();
+        let done: Vec<_> = done.iter().map(|ms| Duration::from_millis(*ms)).collect();
+        let timed = Timed { total: done.last().copied(), written, done, countdown: false };
+        let arranged = timed.arrange(steps, tips);
+        let schedule = timed.schedule(&arranged, pace, Drives { tips, microsteps: 8 });
+        (arranged, schedule)
+    }
+
+    #[test]
+    fn a_solve_is_repeated_with_its_own_pauses() {
+        let fast = pace(2400.0, 60_000.0, 15);
+        let (_, s) = as_done("R U R' U' F", &[0, 300, 700, 3000, 3400], &fast, Tips::Claw);
+        assert!(!s.limited && s.total.abs_diff(Duration::from_millis(3400)) < Duration::from_millis(1));
+        // The turns are as quiet as the quickest pair allows, and the pause stays a pause.
+        assert!(s.pace.speed < fast.speed);
+        let quarter = s.total - s.starts[4];
+        let ends: Vec<u64> = s.starts.iter().map(|t| (*t + quarter).as_millis() as u64).collect();
+        for (end, done) in ends[1..].iter().zip([300, 700, 3000, 3400]) {
+            assert!(end.abs_diff(done) <= 5, "{ends:?}");
+        }
+    }
+
+    #[test]
+    fn turns_too_quick_for_the_machine_are_drawn_out_and_caught_up_with_in_the_next_pause() {
+        let careful = pace(720.0, 8000.0, 60);
+        // Six turns within half a second take about two, and then there is time.
+        let done = [0, 100, 200, 300, 400, 500, 4000, 4500];
+        let (_, s) = as_done("R U R' U' F D R U", &done, &careful, Tips::Claw);
+        assert!(s.pace.speed > 0.99 * careful.speed);
+        let gaps: Vec<_> = s.starts.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps[..5].iter().all(|g| *g == gaps[0]) && gaps[0] < Duration::from_millis(330));
+        assert!(s.starts[6] > Duration::from_millis(3600) && !s.limited);
+        // Without a pause after them, the solve takes longer and says so.
+        let (_, s) = as_done("R U R' U' F D", &done[..6], &careful, Tips::Claw);
+        assert!(s.limited && s.total > Duration::from_millis(1500));
+    }
+
+    #[test]
+    fn a_middle_turn_from_a_smart_cube_is_one_step_if_the_tips_can_do_that() {
+        let fast = pace(2400.0, 60_000.0, 15);
+        let done = [0, 400, 430, 900, 1400];
+        for (tips, count, steps) in
+            [(Tips::Claw, 4, vec![1, 0, 1, 1, 1]), (Tips::Corner, 5, vec![1, 1, 1, 1, 1])]
+        {
+            // The last two came one after the other on purpose.
+            let (arranged, s) = as_done("U R L' F B", &done, &fast, tips);
+            assert_eq!((arranged.steps.len(), s.starts.len()), (count, count));
+            assert_eq!(arranged.written.iter().map(|w| w.steps).collect::<Vec<_>>(), steps);
+        }
     }
 
     #[test]

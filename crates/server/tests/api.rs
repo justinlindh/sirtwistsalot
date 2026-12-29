@@ -27,6 +27,7 @@ use twist_machine::store::Store;
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
 use twist_server::cubes::{Cubes, NoRadio};
+use twist_server::duel::Duels;
 use twist_server::famous::{Famous, mock};
 use twist_server::logs::Logs;
 use twist_server::mats;
@@ -129,7 +130,7 @@ impl Site {
         let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
         let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
         let races = Races::start(machine.clone(), store.clone());
-        let clocks = solves::follow(&cubes, store.clone(), races.clone()).0;
+        let clocks = solves::follow(&cubes, store.clone(), races.cubes_clock()).0;
         let mock_screen = panel.is_some().then(|| Arc::new(SocketPort::default()));
         let screen = match &mock_screen {
             Some(port) => {
@@ -153,10 +154,12 @@ impl Site {
         };
         let mat = MockMat::new();
         let logs = Logs::default();
+        let mats = mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock());
         let app = App {
             screen,
             clocks,
-            mats: mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock()),
+            duels: Duels::start(machine.clone(), store.clone(), cubes.clone(), mats.clone()),
+            mats,
             races,
             cubes,
             machine: machine.clone(),
@@ -1287,4 +1290,29 @@ async fn a_computer_whose_wifi_is_none_of_its_business() {
     assert_problem(&site.send(Method::GET, "/wifi", None).await, StatusCode::NOT_FOUND, "not_found");
     let answer = site.post("/wifi/join", json!({"name": "Shop", "password": "12345678"})).await;
     assert_problem(&answer, StatusCode::NOT_FOUND, "not_found");
+}
+
+#[tokio::test]
+async fn a_smart_cubes_solve_is_repeated_and_puppet_needs_a_cube() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::ready(folder.path(), scrambled("R U")).await;
+    let watch = async |id: i64| site.post(&format!("/times/{id}/watch"), json!({"pace": "double"})).await;
+    assert_problem(&watch(99).await, StatusCode::NOT_FOUND, "not_found");
+    // A mat knows nothing of turns.
+    let id = site.time(20_334).id;
+    assert_problem(&watch(id).await, StatusCode::UNPROCESSABLE_ENTITY, "no_turns");
+    assert_problem(&site.send(Method::POST, "/puppet", None).await, StatusCode::CONFLICT, "no_smart_cube");
+    // Quarter turns, as a smart cube tells them.
+    let turns =
+        [("U'", 0), ("R", 700), ("R", 900)].map(|(turn, ms)| twist_api::TimedTurn { turn: turn.into(), ms });
+    let new = NewTime {
+        scramble: Some("R2 U".into()),
+        turns: turns.into(),
+        ..NewTime::new(TimeSource::Typed, 9_000_000, 900)
+    };
+    let id = site.store.add_time(&new).unwrap().id;
+    let mut socket = site.socket().await;
+    assert_eq!(watch(id).await.0, StatusCode::ACCEPTED);
+    let action = socket.until("run").await["action"].clone();
+    assert_eq!((&action["turns"], &action["done_ms"]), (&json!("U' R2"), &json!([0, 900])));
 }

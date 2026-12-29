@@ -31,6 +31,8 @@ class View {
   hidden = $state(document.hidden);
   still = $state(false);
   mockOpen = $state(false);
+  /** The page shows a clock for each person, so the mats' own would only be the same times again. */
+  timing = $state(false);
   /** The mock touchscreen plugs itself in again whenever the panel comes back. */
   screenPlugged = $state(false);
 

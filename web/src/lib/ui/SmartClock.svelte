@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { SmartClock } from '../api/SmartClock';
+  import { client } from '../client.ts';
+  import { app } from '../state/app.svelte.ts';
   import { digits, nearly } from '../state/times.ts';
   import RunningClock from './RunningClock.svelte';
   import SplitBars from './SplitBars.svelte';
@@ -7,12 +9,12 @@
   /** The clock that a smart cube starts and stops by itself. */
   let { clock, large = false }: { clock: SmartClock; large?: boolean } = $props();
 
-  /** After that, a time is only one of many in the list. */
+  /** After that, a time is only one of many in the list. Beside the cube there is no list. */
   const NEWS_MS = 60_000;
   let old = $state(false);
   $effect(() => {
     old = false;
-    if (clock.phase !== 'stopped') return;
+    if (clock.phase !== 'stopped' || !large) return;
     const timer = setTimeout(() => (old = true), NEWS_MS);
     return () => clearTimeout(timer);
   });
@@ -33,6 +35,10 @@
         </dl>
       {/if}
     {/if}
+    {#if !large && clock.time !== null && clock.turns > 0}
+      {const id = $derived(clock.time)}
+      <button class="button small" disabled={!app.canStart} title="Put your cube back in, and the machine repeats your solve" onclick={() => app.act(() => client.watchTime(id, 'real'))}>Watch yourself</button>
+    {/if}
   </div>
 {/if}
 
@@ -40,6 +46,7 @@
   .clock {
     display: grid;
     gap: 4px;
+    margin-bottom: 10px;
   }
   .time {
     font-variation-settings: 'wdth' 115;
@@ -64,6 +71,7 @@
     text-align: right;
   }
   .large {
+    margin-bottom: 0;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     align-items: center;
     gap: 14px 40px;

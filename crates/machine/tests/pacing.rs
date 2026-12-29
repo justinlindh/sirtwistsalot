@@ -26,6 +26,7 @@ fn repeat(scramble: &str, turns: &str, ms: u32, pace: RepeatPace) -> Action {
         turns: Some(turns.into()),
         turns_by: None,
         total_ms: Some(ms),
+        done_ms: None,
         pace,
     }
 }
@@ -165,6 +166,7 @@ async fn the_machines_own_way_takes_its_own_turns() {
         turns: None,
         turns_by: None,
         total_ms: None,
+        done_ms: None,
         pace: RepeatPace::Real,
     };
     let run = b.run(own).await;

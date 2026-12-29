@@ -9,6 +9,7 @@ use tokio::sync::broadcast::error::RecvError;
 use twist_api::{Action, Event, Outcome, PracticeSet};
 use twist_machine::Machine;
 use twist_practice::stages::Goal;
+use twist_smartcube::Address;
 
 use crate::store::SqliteStore;
 
@@ -23,6 +24,38 @@ pub struct Given {
     pub machine_ms: Option<u32>,
     /// When a smart cube's clock stops.
     pub goal: Goal,
+}
+
+/// One of the clocks that may measure a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClockId {
+    /// By its jack.
+    Mat(u8),
+    Cube(Address),
+    /// On the web page or the touchscreen, for this side of a duel.
+    Page(usize),
+    Screen(usize),
+}
+
+/// Two people have the same scramble, each on a cube of their own.
+#[derive(Clone, Debug, Default)]
+pub struct Pair {
+    pub given: Given,
+    pub sides: [Side; 2],
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Side {
+    pub player: String,
+    pub clocks: Vec<ClockId>,
+    /// The number of the time that was kept for this side.
+    pub time: Option<i64>,
+}
+
+impl Pair {
+    pub fn side_of(&self, clock: ClockId) -> Option<usize> {
+        self.sides.iter().position(|side| side.clocks.contains(&clock))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -40,6 +73,8 @@ pub struct Hands {
     used_by: Option<i64>,
     /// What somebody took out before another cube went in, for a race with two cubes.
     lent: Option<Lent>,
+    /// While a duel goes on, it's about nothing else.
+    pub pair: Option<Pair>,
 }
 
 #[derive(Debug)]
@@ -56,8 +91,8 @@ impl Hands {
             scramble: self.wording.take().or(given.scramble),
             ..given
         };
-        let (opened_at, lent) = (self.opened_at, self.lent.take());
-        *self = Hands { given: Some(given), cube, opened_at, lent, ..Hands::default() };
+        let (opened_at, lent, pair) = (self.opened_at, self.lent.take(), self.pair.take());
+        *self = Hands { given: Some(given), cube, opened_at, lent, pair, ..Hands::default() };
     }
 
     /// The machine is done with its part of a race. Its last run, which gave the scramble, may not be known
@@ -105,7 +140,7 @@ impl Hands {
     }
 
     pub fn clear(&mut self) {
-        *self = Hands { lent: self.lent.take(), ..Hands::default() };
+        *self = Hands { lent: self.lent.take(), pair: self.pair.take(), ..Hands::default() };
     }
 
     pub fn opened(&mut self, at: i64) {
@@ -126,6 +161,9 @@ impl Hands {
     /// What a solve that began then was about. If its time is the last one and gets deleted, the same cube can
     /// be timed again.
     pub fn given(&self, began_at: i64, is_deleted: impl FnOnce(i64) -> bool) -> Option<&Given> {
+        if let Some(pair) = &self.pair {
+            return pair.sides.iter().any(|side| side.time.is_none()).then_some(&pair.given);
+        }
         if let Some(lent) = &self.lent {
             return lent.used_by.is_none_or(is_deleted).then_some(&lent.given);
         }
@@ -135,7 +173,7 @@ impl Hands {
 
     /// Since when what was `given` can be taken out.
     pub fn since(&self) -> Option<i64> {
-        self.opened_at.filter(|_| self.lent.is_none())
+        self.opened_at.filter(|_| self.lent.is_none() && self.pair.is_none())
     }
 
     /// A new time was kept, with what was `given` or without it.

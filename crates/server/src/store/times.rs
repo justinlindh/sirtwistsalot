@@ -12,9 +12,9 @@ use twist_api::{
 use twist_machine::store::{Result, StoreError};
 
 use super::averages::{averages, counted, now_and_best, to_ms};
-use super::sessions::{chosen, sessions};
+use super::sessions::{chosen, duels, sessions};
 use super::{SqliteStore, failed, from_json, to_json};
-use crate::hands::{Given, Hands};
+use crate::hands::{ClockId, Given, Hands};
 
 const MOST_SPLITS: usize = 8;
 /// How many of the latest times may be the same solve, measured by something else.
@@ -34,6 +34,8 @@ pub struct NewTime {
     pub unsure_ms: u32,
     /// See [`Time::look_ms`].
     pub look_ms: Option<u32>,
+    /// Which clock measured it, so that a duel knows whose it is.
+    pub clock: Option<ClockId>,
     /// For a source that repeats a time until it gets an answer. The same number and time as the last one
     /// from this source are the same solve.
     pub number: Option<u32>,
@@ -53,6 +55,7 @@ impl NewTime {
             ms,
             unsure_ms: 0,
             look_ms: None,
+            clock: None,
             number: None,
             scramble: None,
             splits: Vec::new(),
@@ -152,7 +155,11 @@ fn other_half(db: &Connection, new: &NewTime) -> rusqlite::Result<Option<Time>> 
     let mut query = db.prepare_cached(&format!("SELECT {TIME} FROM times ORDER BY id DESC LIMIT ?1"))?;
     for old in query.query_map([LOOK_BACK], time)? {
         let old = old?;
-        if old.source != new.source && rank(old.source).is_some() && overlap(new, &old) {
+        if old.player.is_none()
+            && old.source != new.source
+            && rank(old.source).is_some()
+            && overlap(new, &old)
+        {
             return Ok(Some(old));
         }
     }
@@ -201,7 +208,7 @@ fn best(times: &[u32]) -> Option<u32> {
     times.iter().min().and_then(|t| to_ms(*t))
 }
 
-const SUMMARY: &str = "SELECT id, at, ms, source, penalty, unsure_ms FROM times WHERE deleted = 0";
+const SUMMARY: &str = "SELECT id, at, ms, source, penalty, unsure_ms, player FROM times WHERE deleted = 0";
 
 fn summary(row: &Row) -> rusqlite::Result<TimeSummary> {
     let penalty: Option<String> = row.get(4)?;
@@ -212,6 +219,7 @@ fn summary(row: &Row) -> rusqlite::Result<TimeSummary> {
         source: word(row.get(3)?)?,
         penalty: penalty.map(word).transpose()?,
         unsure_ms: row.get(5)?,
+        player: row.get(6)?,
     })
 }
 
@@ -338,7 +346,22 @@ impl SqliteStore {
         if let Some(id) = repeated(&change, new).map_err(failed)? {
             return find(&change, id).map_err(failed)?.ok_or_else(|| StoreError("a time is missing".into()));
         }
-        let half = other_half(&change, new).map_err(failed)?;
+        // In a duel two people solve at once, so only what belongs to the same side can be the same solve.
+        let side = hands.pair.as_ref().and_then(|p| Some((p, p.side_of(new.clock?)?)));
+        let mut mine = side.map(|(pair, n)| (n, pair.sides[n].clone(), pair.given.scramble.clone()));
+        let mut half = None;
+        if let Some((_, side, _)) = &mine
+            && let Some(id) = side.time
+        {
+            half = find(&change, id).map_err(failed)?.filter(|old| overlap(new, old));
+            if half.is_none() {
+                // Another solve, after the one that counts.
+                mine = None;
+            }
+        }
+        if mine.is_none() && half.is_none() {
+            half = other_half(&change, new).map_err(failed)?;
+        }
         let is_new = half.is_none();
         let typed = new.source == TimeSource::Typed;
         let mut with_given = false;
@@ -370,8 +393,12 @@ impl SqliteStore {
         }
         whole.machine_ms = whole.machine_ms.or(new.machine_ms);
         whole.look_ms = whole.look_ms.or(new.look_ms);
-        if is_new {
-            let given = hands.given(new.began_at(), |id| is_deleted(&change, id)).filter(|_| !typed);
+        if let (true, Some((_, side, scramble))) = (is_new, &mine) {
+            (whole.player, whole.scramble) = (Some(side.player.clone()), scramble.clone());
+            whole.session = duels(&change, new.at).map_err(failed)?;
+        } else if is_new {
+            let given = hands.given(new.began_at(), |id| is_deleted(&change, id));
+            let given = given.filter(|_| !typed && hands.pair.is_none());
             if let Some(given) = given {
                 (whole.scramble, whole.case) = (given.scramble.clone(), given.case.clone());
                 whole.machine_ms = whole.machine_ms.or(given.machine_ms);
@@ -386,8 +413,8 @@ impl SqliteStore {
             let id = if is_new {
                 change.execute(
                     "INSERT INTO times (session, at, ms, source, scramble, practiced, splits, turns, machine_ms,
-                                        unsure_ms, look_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                        unsure_ms, look_ms, player)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         whole.session,
                         whole.at,
@@ -399,7 +426,8 @@ impl SqliteStore {
                         turns,
                         whole.machine_ms,
                         whole.unsure_ms,
-                        whole.look_ms
+                        whole.look_ms,
+                        whole.player
                     ],
                 )?;
                 change.last_insert_rowid()
@@ -432,7 +460,11 @@ impl SqliteStore {
         };
         whole.id = write().map_err(failed)?;
         change.commit().map_err(failed)?;
-        if is_new && !typed {
+        if let Some((n, ..)) = mine {
+            if let Some(pair) = &mut hands.pair {
+                pair.sides[n].time = Some(whole.id);
+            }
+        } else if is_new && !typed {
             hands.timed(whole.id, with_given);
         }
         self.tell_times_changed();

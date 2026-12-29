@@ -28,7 +28,7 @@ test('makes the scramble that it showed', async ({ page, standIn }) => {
   tapStart(standIn);
   await expect(page.getByText(/^Solved in/).first()).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Solved' })).toBeVisible();
-  await page.getByRole('button', { name: 'Scramble' }).click();
+  await page.getByRole('button', { name: 'Scramble', exact: true }).click();
   const list = page.getByRole('list', { name: 'Scramble' });
   const first = await list.innerText();
   await page.getByRole('button', { name: 'Another' }).click();

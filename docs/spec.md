@@ -305,6 +305,9 @@ One action takes a scramble, a person's turns, their time and a name. It brings 
 - **The plan** lists the turns as they were written, in their short form such as `r'`, each with its number of steps, next to what the motors do. So a page can show both.
 - **Without turns** the machine shows its own way, as fast as it goes.
 - The result needn't be a solved cube. A preview tells how it ends.
+- **With a time for each turn** (`done_ms`), as a smart cube has them, the solve keeps its own pauses. Each turn is done at the moment when the person had done it. Turns that come closer together than the machine can turn follow each other at once, and what is late catches up in the next pause. So the solve only takes longer if there is no pause left, and then says so. All turns are as slow as they can be without being any later, which is quieter.
+- **A middle turn from a smart cube** arrives as two turns of opposite sides. Within 0.12 s they count as one, and robot tips turn both at once.
+- **Watch yourself** repeats any kept solve with a smart cube that way, in its real time, in slow motion or at double speed. It takes the same scramble, so whatever cube is inside will do. *Watch it* on one's best solve in the library does the same.
 - **Solves of the library** (section 6.12) are repeated like this. Whoever worked out their turns is named wherever the turns are played.
 
 How fast a person's turns can be repeated depends on the profile and the tips. `cargo test -p twist-sim --test pacing -- --ignored --nocapture` works it out for 30, 45 and 60 turns. With half as much time again as the least, every turn begins in its place. Only middle turns with Standard tips need twice the time for that.
@@ -344,6 +347,23 @@ Turn a smart cube in the hand, and the machine turns the cube inside along with 
 | The turn itself | As in any run |
 
 `cargo test -p twist-sim --test puppet -- --ignored --nocapture` prints how far the motors are behind the hand, for each speed and both kinds of tips.
+
+### 4.13 Duel
+
+Two people, a cube each, the same scramble, and a running score.
+
+1. **Duel** mixes the cube inside, which is for the first player. They take it out, and the other cube goes in.
+2. **The other cube is in** gives it the same scramble. It's for the second player.
+3. Each clock starts and stops by itself. Once both are done, the page says who won and by how much, and shows the scramble.
+4. **Again** begins the next round with whichever cube is inside. The score stays until somebody taps *Leave*, or the program restarts.
+
+- **Two taps move the machine,** each for one ordinary run. The clocks never move anything.
+- **Any two clocks will do:** speed mats, smart cubes, the web page, and the touchscreen through `Duels::clock`. The mat in the lower jack is the first player's. A smart cube belongs to whoever got it from the machine. A single mat goes to the side that has nothing else. The first clock of a side to start is the one that shows. If a side has two, their times become one, as in section 8.4.
+- **A slip** of less than a second doesn't count, and that clock can start again.
+- **The scramble stays secret** until both are done. The duel takes the whole Machine page, without the cubes, the pictures and the turns, and without *Solve*, which somebody could tap by accident. Other pages still would, for whoever wants to cheat.
+- **Both times are kept** with the player's name, in a session of their own called *Duels*, so they change nobody's averages. A deleted time takes its round out of the score. A better clock corrects it.
+- **Equal hundredths** are a draw.
+- **Any other run,** a stop or the first cube going back in ends nothing but the round, or only says so. The machine itself doesn't take part.
 
 ## 5. Safety
 
@@ -498,8 +518,8 @@ The page for daily use.
 ```
 ┌───────────────────────────────────┬──────────────────────────────────┐
 │                                   │  [        SOLVE        ]         │
-│                                   │  [ Scramble ]  [ Set to... ]     │
-│          3D cube, live            │  [ Pattern  ]  [ Turn faces ]    │
+│                                   │  Scramble Set to Pattern Turn    │
+│          3D cube, live            │  [ Race it     ]  [ Duel       ] │
 │       drag to look around         │                                  │
 │                                   │  Speed  Careful ▼                │
 │                                   │  Robot tips, for cubes with r…   │
@@ -512,15 +532,17 @@ The page for daily use.
 ```
 
 - The 3D cube shows the last known state and animates each turn as the Pico reports it. Before the first reading it is gray.
+- Below *Solve*, a quiet row of four buttons is about what to do with a cube. Two larger ones below them, *Race it* and *Duel*, are for playing, and say in a few words what they are.
 - **Scramble** shows the sequence first, with *Another* and *Go*.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - **Race it** has the levels with their times, one cube or two, and a clock to start and stop with a tap.
+- **Duel** asks for two names, if somebody wants to give any. From then on the page shows the score, what to do next, and a large clock for each of the two (section 4.13). If the machine is used for something else between two rounds, the page shows that.
 - **Puppet** stands beside the small cube while that is in somebody's hand. It takes one tap (section 4.12). From then on the page shows two cubes of the same size and nothing else, both with white up and green in front: the one in the hand, and the one in the machine. A small check mark says that they are alike. If the machine is behind for more than a moment, the number of turns stands there instead. On a phone one is below the other, and both are in view.
 - A repeated solve shows its turns as they were written, which motors turn, and who worked the turns out. Its cube is held as the person held it, and turns as a whole where they turned it.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
-- While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it.
+- While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it. While the page itself has a clock for each person, in a duel or a live race, the mat's isn't shown again.
 - While a smart cube is connected, a small cube beside the large one, or above it on a phone, follows each of its turns, and how it's held if it has a gyroscope. Below it stand its name, its battery, and whether it's in the hand or in the machine. Without a smart cube, the page says nothing about them.
 
 ### 6.3 Times
@@ -545,7 +567,7 @@ A person's own times, however they were measured (section 8.4).
 - **Sessions.** What is chosen here is where new times go, on the touchscreen too. A new one is named by its date. *Edit* renames or deletes one, and there is always one left, if need be a fresh one. If the chosen one is still unused, it becomes the new one. An empty one without a name of its own leaves the list once another is chosen. The one used last comes first.
 - **Averages** as cubers count them. Of 5: without the best and the worst. Of 12: without one at each end. Of 50 and 100: without 5% at each end, rounded up. Now and best for each, once there are enough times. Times count in hundredths, cut and not rounded, and an average is rounded to the nearest hundredth. So adding up what the page shows gives the same.
 - **The graph** fits the usual times. A few that are far off stand at its edge, as small triangles, and don't squash the rest. Touching or pointing at it, or the arrow keys, read single times.
-- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube, it says how many there were and how many per second, and with the scramble it can be replayed. A time that is only nearly known looks like `~18.4`.
+- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube, it says how many there were and how many per second, and with the scramble it can be replayed on the page or, with *Watch yourself*, on the real cube (section 4.10). A time that is only nearly known looks like `~18.4`.
 - **A time can be typed in,** such as 20.33 or 1:02.45, with its scramble if somebody wants. It never gets the scramble of the cube that left the machine last, since nobody knows when it was solved.
 - **Delete** asks nothing. *Undo* stays for ten seconds, and takes back everything deleted since it appeared.
 - **Cases** is a part of its own for practice, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
@@ -841,8 +863,11 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `GET /api/times`, `/api/times/practice`, `/api/times/{id}` | The chosen session with its averages, the times of one case, and all of one time |
 | `POST /api/times` | Keep a typed time |
 | `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
+| `POST /api/times/{id}/watch` | Repeat a solve with a smart cube on the machine, at a `pace` (section 4.10) |
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
+| `POST`, `DELETE /api/duel` | Begin a round of a duel, or leave it (section 4.13) |
+| `POST /api/duel/{swapped,clock}` | The other cube is in, and a clock that the web page runs for one side |
 | `POST /api/puppet` | Follow the smart cube in somebody's hand (section 4.12) |
 | `POST /api/race`, `/api/race/beat` | Race the machine at a level, or beat somebody's solve |
 | `POST /api/race/{swapped,skip,clock}` | The other cube is in, leave out the machine's part, and the web page's own clock |
@@ -859,7 +884,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_clocks`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `famous_changed`, `practice_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_clocks`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `duel`, `famous_changed`, `practice_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -879,7 +904,8 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 | `look_ms` | From opening the machine to the first turn, from a smart cube |
 | `turns` | From a smart cube: each turn with its time. Empty otherwise |
 | `machine_ms` | What the machine took for the same scramble, after a race |
-| `penalty`, `player` | Nothing sets them yet |
+| `player` | Who it was, in a duel (section 4.13) |
+| `penalty` | Nothing sets it yet |
 
 - A source gives what it measured. The Pi adds session, scramble and case.
 - The scramble comes from the last run, and a wrong one is worse than none. So a time gets it only if the solve began after the machine was opened, and if no other cube was seen inside since. It's good for one time. If that one is deleted before the next, the cube is taken as still scrambled.
@@ -1357,7 +1383,7 @@ All cubes are the usual way and corrected. Turns never wait behind `Held`, which
 |---|---|
 | A clock that shows on its own, and four bars | Built. See section 14.7 |
 | A stored time | Splits and turns are differences of the cube's clock, counted from the first turn |
-| Watch yourself | The turns with their clocks, and the cube before the first one as the state to begin with. Two quarter turns of one side in a row make a half turn. The machine turns by color, so it doesn't matter how the cube lies |
+| Watch yourself | Built. See section 4.10. Two quarter turns of one side in a row make a half turn, done with the second |
 | Puppet | Built. See below and section 4.12 |
 
 **Puppet has two cubes:** the one in the hand is known from its events, and the one in the machine from the cameras. The second needs no Bluetooth. If it has it, its events carry another name. Section 4.12 says how the machine follows.
@@ -1379,7 +1405,7 @@ The mock has an i3 and an i Carry 4, which speak the real packets, with their pe
 
 `solves.rs` in `crates/server` runs the clock of each smart cube that the machine has mixed. No hand has to touch anything else.
 
-- **Ready** once the machine is open and the cube is still as the machine left it. **It starts** with the first turn and **stops** with the turn that solves the cube. It shows on the Machine page next to the cube, on the Times page, and for a case on the Practice page.
+- **Ready** once the machine is open and the cube is still as the machine left it. **It starts** with the first turn and **stops** with the turn that solves the cube. It shows on the Machine page next to the cube, with *Watch yourself* once it has stopped, on the Times page, and for a case on the Practice page.
 - **A slip** on taking it out, such as one turn there and back, starts nothing.
 - **A practice case** ends when it's done, also if the rest isn't: the cross, the first two layers, or the last layer facing up. It also says how long after opening the machine the first turn came, which is how long it took to recognize.
 - **A solve survives a lost connection** of up to 30 s, and turns that are lost for good. Then its turns aren't kept, and there are no bars.

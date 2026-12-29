@@ -176,6 +176,7 @@ impl Shared {
             | Event::Mats(_)
             | Event::SmartCubes(_)
             | Event::SmartClocks(_)
+            | Event::Duel(_)
             | Event::SmartTurn { .. }
             | Event::SmartHeld { .. }
             | Event::Mock(_)
