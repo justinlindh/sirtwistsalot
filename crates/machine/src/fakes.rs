@@ -625,6 +625,10 @@ impl Reader for FakeReader {
         Angles { tips: angles_at(bytes, TIPS), faces: angles_at(bytes, FACES) }
     }
 
+    fn brightest(&self, _: &ReadingFrames, _: &Calibration) -> f32 {
+        0.55
+    }
+
     /// Counts its calls in the light of the first sticker.
     fn follow_colors(&self, _: &ReadingFrames, old: &Calibration, _: &Cube) -> Calibration {
         let mut new = old.clone();

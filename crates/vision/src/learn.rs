@@ -107,6 +107,17 @@ const FOLLOW: f32 = 0.3;
 /// Fewer stickers than this don't show a color well enough.
 const FEW: usize = 5;
 
+/// How much of the short exposure's range the brightest sticker fills, 0 to 1. At 1 it's cut off.
+pub fn brightest(frames: &ReadingFrames, calibration: &Calibration) -> f32 {
+    let regions = Regions::measure(frames, calibration);
+    let seen = regions.stickers.iter().zip(&regions.windows).filter(|(_, window)| window.is_some());
+    let level = |region: &Region| match region.kept {
+        0.0 => 1.0,
+        _ => region.rgb.into_iter().fold(0.0, f32::max),
+    };
+    seen.map(|(region, _)| level(region)).fold(0.0, f32::max).min(1.0)
+}
+
 /// Moves the colors a little towards those of a cube whose stickers are known, in the order of the machine's
 /// places. Each color stays within reach of the ordinary one and apart from the others.
 pub fn follow_colors(frames: &ReadingFrames, calibration: &Calibration, known: &[Face; 54]) -> Calibration {

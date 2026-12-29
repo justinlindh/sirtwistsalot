@@ -192,6 +192,8 @@ The limits in all are what 4° more slack than drawn would need. One picture cou
 
 **Colors.** A run that came out as planned proves its first and its last pictures right. Each color moves by 30% of the way towards what they show, but by 0.01 at most in the measure of section 10, which is less than the spread between stickers of one color. It never comes within 0.055 of another color, nor further than 0.2 from the ordinary one. A reading that isn't proven changes nothing.
 
+**Light.** The same pictures show if the light has faded or got brighter. When the brightest sticker fills less than half or more than 85% of the short exposure's range, both exposure times change by 5% after the run, up to three times as long or as short as set.
+
 **Speed.** After missed steps, the next runs turn at 0.7 times the speed that missed, but not below 180 °/s. That is the margin of the Speed step. After 10 good runs the machine tries an eighth more. If that misses, it goes back and waits twice as long before the next try, up to 320 runs. The chosen profile stays chosen, and each set of tips has its own limit. The history shows a slower run as, for example, "Fast, held to 1176 °/s".
 
 An overshoot and a return that somebody typed into a profile are used until they leave a tip crooked. Then the measured ones take their place.

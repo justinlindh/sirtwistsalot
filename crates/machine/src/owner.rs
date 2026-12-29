@@ -555,9 +555,10 @@ impl Owner {
 
     pub fn camera_config(&self) -> CameraConfig {
         let tuning = self.tuning();
+        let time = |us: u32| (us as f32 * self.calibration.exposure) as u32;
         CameraConfig {
-            short_us: tuning.short_us,
-            long_us: tuning.long_us,
+            short_us: time(tuning.short_us),
+            long_us: time(tuning.long_us),
             gain: tuning.gain,
             white_balance: self.calibration.white_balance,
             focus: self.calibration.focus,

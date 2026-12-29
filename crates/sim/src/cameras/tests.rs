@@ -1129,3 +1129,20 @@ fn a_cube_with_other_shades_shows_how_it_lies() {
         assert!(unclear <= 1);
     }
 }
+
+#[test]
+fn the_brightest_sticker_shows_how_the_exposure_fits() {
+    for kind in KINDS {
+        let mut noise = Noise::new(55);
+        let mut world = closed(kind, scrambled(&mut noise));
+        let level = |light: f32, world: &mut World| {
+            world.light = [light; 3];
+            twist_vision::brightest(&shoot(world, 1), &calibration(kind))
+        };
+        let usual = level(1.0, &mut world);
+        println!("{kind:?}: {usual:.2}");
+        assert!((0.5..0.85).contains(&usual), "{kind:?}: {usual}");
+        assert!(level(0.5, &mut world) < 0.6 * usual);
+        assert!(level(1.8, &mut world) > 0.9);
+    }
+}

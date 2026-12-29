@@ -25,6 +25,13 @@ const UNEASY: u32 = 50;
 /// was used before, so this goes no further from it than necessary.
 const COMPROMISE: f32 = 0.5;
 
+/// The brightest sticker should fill the short exposure's range by no more and no less than these shares.
+const BRIGHT: f32 = 0.85;
+const DIM: f32 = 0.5;
+/// How much to change the exposure after one run, and in all.
+const EXPOSURE_STEP: f32 = 1.05;
+const MOST_EXPOSURE: f32 = 3.0;
+
 /// Why a tip stood crooked. It's square again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cause {
@@ -210,6 +217,20 @@ impl Owner {
         }
     }
 
+    /// Keeps the brightest sticker well within what a picture can show, a little at a time.
+    fn adjust_exposure(&mut self, brightest: f32) {
+        let old = self.calibration.exposure;
+        let new = match brightest {
+            b if b > BRIGHT => old / EXPOSURE_STEP,
+            b if b < DIM => old * EXPOSURE_STEP,
+            _ => old,
+        };
+        self.calibration.exposure = new.clamp(1.0 / MOST_EXPOSURE, MOST_EXPOSURE);
+        if self.calibration.exposure != old {
+            self.apply_cameras();
+        }
+    }
+
     /// Lets the colors follow the cube and the light, from pictures whose cube is known because the run came
     /// out as planned.
     pub async fn follow_colors(&mut self, proven: Vec<Seen>) {
@@ -218,13 +239,18 @@ impl Owner {
         }
         let (reader, mut vision) = (self.reader.clone(), self.vision());
         let work = move || {
+            let mut brightest = 0.0f32;
             for Seen { frames, known } in proven {
                 vision = reader.follow_colors(&frames, &vision, &known);
+                brightest = brightest.max(reader.brightest(&frames, &vision));
             }
-            vision.references
+            (vision.references, brightest)
         };
         match self.through(tokio::task::spawn_blocking(work)).await {
-            Ok(references) => self.calibration.vision.references = references,
+            Ok((references, brightest)) => {
+                self.calibration.vision.references = references;
+                self.adjust_exposure(brightest);
+            }
             Err(e) => tracing::error!("following the colors crashed: {e}"),
         }
     }

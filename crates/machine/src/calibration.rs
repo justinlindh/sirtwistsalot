@@ -114,6 +114,13 @@ pub struct CalibrationData {
     pub vision: Vision,
     pub white_balance: [f32; 2],
     pub focus: [f32; 2],
+    /// By how much the exposure times are longer than set, since the light has faded or got brighter.
+    #[serde(default = "as_set")]
+    pub exposure: f32,
+}
+
+const fn as_set() -> f32 {
+    1.0
 }
 
 impl Default for CalibrationData {
@@ -153,6 +160,7 @@ impl Default for CalibrationData {
             },
             white_balance: [1.0, 1.0],
             focus: [8.0, 8.0],
+            exposure: as_set(),
         }
     }
 }
