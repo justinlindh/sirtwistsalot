@@ -5,8 +5,8 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
 use twist_screen::{
-    ByHand, Clock, Controller, Gadgets, Mat, Picture, ROWS, Row, Rows, SmartCube, Split, Starting, Trouble,
-    Whereabouts as W,
+    AgainPage, ByHand, Clock, Controller, Gadgets, Left, LeftBy, Mat, Picture, ROWS, Row, Rows, Set,
+    SmartCube, Solved, Split, Starting, Stop, Trouble, Whereabouts as W,
 };
 use twist_types::{Face, Ring, Tips};
 
@@ -18,10 +18,12 @@ use crate::update::TRIAL_MS;
 mod extras;
 mod gadgets;
 mod lists;
+mod practice;
 mod startup;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
 const SESSIONS: [&str; 2] = ["New cube", "One-handed"];
+const CASES: [&str; 5] = ["Aa", "Ab", "E", "F", "Ga"];
 const PATTERNS: [&str; 4] = ["Checkerboard", "Six spots", "Superflip", "Tetris"];
 
 /// The screen with a stand-in for the Pi on the other end of the wire.
@@ -91,6 +93,8 @@ impl Desk {
         self.send_names(List::Patterns, 7, &PATTERNS, None);
         self.send_names(List::Speeds, 7, &SPEEDS, Some(1));
         self.send_names(List::Sessions, 7, &SESSIONS, Some(0));
+        self.send_names(List::Cases, 7, &CASES, None);
+        self.send(ToScreen::Practice(Practice { set: Set::Pll, picked: 0, left: None }));
     }
 
     fn send_names(&mut self, list: List, revision: u16, names: &[&str], chosen: Option<u16>) {
@@ -130,6 +134,7 @@ impl Desk {
             List::Speeds => desk.look().speeds.count,
             List::Sessions => desk.look().sessions.count,
             List::Times => desk.look().times.count,
+            List::Cases => desk.look().cases.count,
         };
         // Each look asks for what is missing.
         for _ in 0..count(self) {
@@ -379,16 +384,20 @@ fn no_page_is_more_than_two_taps_from_home() {
         assert!(way.len() <= 2, "{page:?} takes {way:?}");
     }
     let pages: StdVec<_> = ways.into_iter().map(|(page, _)| page).collect();
-    for page in [P::Home, P::Settings, P::Timer, P::Times, P::Play, P::Patterns] {
+    for page in
+        [P::Home, P::Settings, P::Part, P::Practice, P::Pick, P::Timer, P::Times, P::Play, P::Patterns]
+    {
         assert!(pages.contains(&page), "nothing leads to {page:?}");
     }
-    assert_eq!(pages.len(), 6);
+    assert_eq!(pages.len(), 9);
 }
 
 #[test]
 fn every_page_leads_to_every_place_and_its_own_place_leads_back_up() {
     for (page, way) in ways() {
-        for (act, top) in [(A::GoHome, P::Home), (A::GoTimer, P::Timer), (A::GoPlay, P::Play)] {
+        for (act, top) in
+            [(A::GoHome, P::Home), (A::GoPractice, P::Practice), (A::GoTimer, P::Timer), (A::GoPlay, P::Play)]
+        {
             let mut desk = Desk::ready();
             desk.go(&way);
             let look = desk.look();
@@ -427,7 +436,13 @@ fn a_run_comes_up_over_every_page() {
             // Nothing leads away from it.
             desk.go(&[A::GoHome, A::GoPlay, A::Rest]);
             desk.show(Mode::Done);
-            let after = if page.place() == ScreenPlace::Timer { P::Timer } else { P::Home };
+            // Whoever has a cube in hand finds the page that it's for.
+            let after = match page {
+                P::Timer | P::Times => P::Timer,
+                P::Practice | P::Pick => P::Practice,
+                P::Part => P::Part,
+                _ => P::Home,
+            };
             assert_eq!(desk.page(), after);
         }
     }
@@ -462,7 +477,7 @@ fn ready_leaves_the_page_alone() {
 /// A tap on something of a page, with the way there and the list that it is from.
 type Touch = (&'static [A], Option<List>, A);
 
-const TOUCHES: [Touch; 8] = [
+const TOUCHES: [Touch; 13] = [
     (&[], None, A::Solve),
     (&[], None, A::Scramble),
     (&[A::GoTimer], None, A::Scramble),
@@ -471,6 +486,11 @@ const TOUCHES: [Touch; 8] = [
     (&[A::OpenSettings], Some(List::Speeds), A::Speed),
     (&[A::GoTimer, A::OpenTimes], Some(List::Sessions), A::Session),
     (&[A::GoTimer, A::OpenTimes], None, A::NewSession),
+    (&[A::OpenPart], None, A::Stage),
+    (&[A::GoPractice], None, A::Set),
+    (&[A::GoPractice], None, A::NextCase),
+    (&[A::GoPractice, A::OpenPick], Some(List::Cases), A::Case),
+    (&[A::GoPractice, A::OpenPick], None, A::ClearCases),
 ];
 
 impl Desk {
@@ -490,12 +510,17 @@ fn each_touch_sends_its_message() {
     let expected = [
         FromScreen::Choose(Choice::Solve),
         FromScreen::Choose(Choice::Scramble),
-        FromScreen::Choose(Choice::Scramble),
+        FromScreen::Choose(Choice::Next),
         FromScreen::Choose(Choice::Race),
         FromScreen::Choose(Choice::Pattern(pick)),
         FromScreen::SetSpeed(pick),
         FromScreen::SetSession(pick),
         FromScreen::NewSession,
+        FromScreen::Choose(Choice::SolveUpTo(Stop::OnePair)),
+        FromScreen::Choose(Choice::Practice(Set::Oll)),
+        FromScreen::Choose(Choice::Practice(Set::Pll)),
+        FromScreen::PickCase(pick),
+        FromScreen::ClearCases,
     ];
     for (touch, expected) in TOUCHES.into_iter().zip(expected) {
         let mut desk = Desk::ready();
@@ -1037,7 +1062,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         Mode::Failed,
     ];
     let steps = [Step::Waiting, Step::UnderWay, Step::Done, Step::Trouble];
-    match rng.random_range(0..32) {
+    match rng.random_range(0..36) {
         0 => ToScreen::Hello {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
@@ -1073,6 +1098,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
                     name: anything(rng),
                     note: anything(rng),
                     ms: rng.random_bool(0.8).then(|| rng.random()),
+                    mark: *[Mark::Plain, Mark::Picked, Mark::Partly].choose(rng).unwrap(),
                     picture: rng
                         .random_bool(0.3)
                         .then(|| Picture::new([(); 9].map(|()| *Face::ALL.choose(rng).unwrap()))),
@@ -1106,6 +1132,33 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
                 case: rng.random_bool(0.3).then(|| anything(rng)),
             }),
         }),
+        32..35 => ToScreen::Practice(Practice {
+            set: *[Set::Pll, Set::F2l, Set::LastLayer].choose(rng).unwrap(),
+            picked: rng.random(),
+            left: rng.random_bool(0.8).then(|| Left {
+                run: rng.random_range(0..3),
+                by: if rng.random() { LeftBy::Set(Set::Oll) } else { LeftBy::Stop(Stop::Cross) },
+                case: rng.random_bool(0.7).then(|| anything(rng)),
+                up: Face::U,
+                front: Face::F,
+                cube: (0..if rng.random() { 54 } else { 7 }).map(|_| Face::B).collect(),
+                solved: rng.random_bool(0.5).then(|| Solved {
+                    ms: rng.random(),
+                    solves: rng.random(),
+                    best_ms: rng.random_bool(0.8).then(|| rng.random()),
+                    average_of_5_ms: rng.random_bool(0.8).then(|| rng.random()),
+                }),
+            }),
+        }),
+        35 => ToScreen::Again(rng.random_bool(0.8).then(|| {
+            Again {
+                name: anything(rng),
+                note: anything(rng),
+                page: *[AgainPage::Home, AgainPage::Practice, AgainPage::Part, AgainPage::Timer]
+                    .choose(rng)
+                    .unwrap(),
+            }
+        })),
         28..32 => ToScreen::Gadgets(Gadgets {
             mats: [(); 2].map(|()| *[Mat::Absent, Mat::There, Mat::Running].choose(rng).unwrap()),
             cubes: (0..rng.random_range(0..=3))
@@ -1169,10 +1222,20 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
     }
 }
 
-const ALL_LISTS: [List; 4] = [List::Patterns, List::Speeds, List::Sessions, List::Times];
+const ALL_LISTS: [List; 5] = [List::Patterns, List::Speeds, List::Sessions, List::Times, List::Cases];
 
-const ALL_ACTS: [A; 18] = [
+const ALL_ACTS: [A; 28] = [
     A::GoHome,
+    A::GoPractice,
+    A::OpenPart,
+    A::OpenPick,
+    A::Again,
+    A::Stage,
+    A::Set,
+    A::NextCase,
+    A::Which,
+    A::Case,
+    A::ClearCases,
     A::GoTimer,
     A::GoPlay,
     A::OpenSettings,
@@ -1253,6 +1316,10 @@ fn anything_can_happen() {
             &look.health_words,
             &look.idle_clock,
             &look.idle_trouble,
+            &look.left_title,
+            &look.left_text,
+            &look.again_name,
+            &look.again_note,
         ];
         assert!(look.parts <= 8 && look.splits.iter().all(|s| s.looking <= 100 && s.turning <= 100));
         let rows: StdVec<_> = ALL_LISTS
@@ -1276,6 +1343,9 @@ fn anything_can_happen() {
                     | FromScreen::SetSpeed(_)
                     | FromScreen::SetSession(_)
                     | FromScreen::NewSession
+                    | FromScreen::SetPractice(_)
+                    | FromScreen::PickCase(_)
+                    | FromScreen::ClearCases
                     | FromScreen::Keep { .. }
             ) {
                 assert_ne!(last_request.replace(seq), Some(seq));

@@ -1089,7 +1089,9 @@ async fn the_choice_of_cases_is_kept_and_a_picked_cube_can_be_sent_back() {
     assert_eq!((&all["choice"]["set"], &all["choice"]["color"]), (&json!("pll"), &json!("U")));
 
     let wanted = json!({ "set": "oll", "pll": ["T", "none"], "oll": ["21"], "f2l": [], "color": null });
+    let mut socket = site.socket().await;
     let (status, kept) = site.send(Method::PUT, "/practice/choice", Some(wanted)).await;
+    socket.until("practice_changed").await;
     assert_eq!((status, &kept["pll"]), (StatusCode::OK, &json!(["T"])));
     drop(site);
     let site = Site::new(folder.path()).await;

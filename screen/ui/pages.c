@@ -200,7 +200,7 @@ static lv_obj_t *running_make(void) {
     running.bar = box(running.track, 0, 0, 0, 8);
     paint(running.bar, ACCENT, 0);
     running.turns = label(root, RUN_X, STOP_Y + 36, 0, TEXT_21, MUTED, "");
-    lv_obj_t *aside = label(root, RUN_X + 180, STOP_Y + 26, RUN_W - 180 - STOP_W - 20, TEXT_18, MUTED,
+    lv_obj_t *aside = label(root, RUN_X + 180, STOP_Y + 26, RUN_W - 180 - STOP_W - 20, TEXT_SMALL, MUTED,
                             "Not an emergency stop.\nThe lid cuts the power.");
     lv_obj_set_style_text_align(aside, LV_TEXT_ALIGN_RIGHT, 0);
     text_button(root, RUN_X + RUN_W - STOP_W, STOP_Y, STOP_W, TOUCH, DANGER, SCREEN_ACT_STOP, WIDE_36, "STOP");
@@ -236,6 +236,9 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_HOME] = {home_make, home_fill, NULL},
     [SCREEN_PAGE_RUNNING] = {running_make, running_fill, NULL},
     [SCREEN_PAGE_SETTINGS] = {settings_make, settings_fill, NULL},
+    [SCREEN_PAGE_PART] = {part_make, part_fill, NULL},
+    [SCREEN_PAGE_PRACTICE] = {practice_make, practice_fill, NULL},
+    [SCREEN_PAGE_PICK] = {pick_make, pick_fill, NULL},
     [SCREEN_PAGE_TIMER] = {timer_make, timer_fill, NULL},
     [SCREEN_PAGE_TIMES] = {times_make, times_fill, NULL},
     [SCREEN_PAGE_PLAY] = {play_make, play_fill, NULL},

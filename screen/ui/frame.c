@@ -20,19 +20,16 @@ static const struct {
     Icon icon;
     const char *name;
     ScreenAct act;
-    /* Its place stays free until then. */
-    bool is_built;
 } PLACE[PLACES] = {
-    {SCREEN_PLACE_HOME, ICON_HOME, "Home", SCREEN_ACT_GO_HOME, true},
-    {SCREEN_PLACE_PRACTICE, ICON_PRACTICE, "Practice", SCREEN_ACT_GO_HOME, false},
-    {SCREEN_PLACE_TIMER, ICON_TIMER, "Timer", SCREEN_ACT_GO_TIMER, true},
-    {SCREEN_PLACE_PLAY, ICON_PLAY, "Play", SCREEN_ACT_GO_PLAY, true},
+    {SCREEN_PLACE_HOME, ICON_HOME, "Home", SCREEN_ACT_GO_HOME},
+    {SCREEN_PLACE_PRACTICE, ICON_PRACTICE, "Practice", SCREEN_ACT_GO_PRACTICE},
+    {SCREEN_PLACE_TIMER, ICON_TIMER, "Timer", SCREEN_ACT_GO_TIMER},
+    {SCREEN_PLACE_PLAY, ICON_PLAY, "Play", SCREEN_ACT_GO_PLAY},
 };
 
 static void rail_make(lv_obj_t *parent) {
     rail.root = box(parent, EDGE_X, PAGE_Y, RAIL_W, PAGE_H);
     for (int i = 0; i < PLACES; i++) {
-        if (!PLACE[i].is_built) continue;
         lv_obj_t *obj = button(rail.root, 0, i * PLACE_STEP, RAIL_W, TOUCH, PLAIN, PLACE[i].act);
         lv_obj_set_style_border_width(obj, 0, 0);
         /* Up to the edge, and to the next one. */
@@ -50,7 +47,6 @@ static void rail_make(lv_obj_t *parent) {
 
 static void rail_fill(const ScreenLook *look) {
     for (int i = 0; i < PLACES; i++) {
-        if (!PLACE[i].is_built) continue;
         bool here = look->place == PLACE[i].place;
         set_ground(rail.places[i].button, here ? PRESSED : GROUND);
         set_color(rail.places[i].button, here ? INK : MUTED);
@@ -91,7 +87,7 @@ static void strip_make(lv_obj_t *parent) {
     lv_obj_set_style_text_color(strip.cube, ACCENT_DARK, 0);
     strip.text = words(strip.word, 0, 0, 0, TEXT_21, "");
 
-    strip.aside = label(strip.root, 0, 0, 0, TEXT_18, MUTED, "");
+    strip.aside = label(strip.root, 0, 0, 0, TEXT_SMALL, MUTED, "");
     lv_obj_align(strip.aside, LV_ALIGN_LEFT_MID, 4, 0);
 
     strip.signs = box(strip.root, 0, 0, LV_SIZE_CONTENT, STRIP_H);
@@ -101,10 +97,10 @@ static void strip_make(lv_obj_t *parent) {
     lv_obj_set_style_pad_column(strip.signs, 8, 0);
     lv_obj_set_style_text_color(strip.signs, MUTED, 0);
     strip.cube_sign = icon(strip.signs, 0, 0, SIGN, ICON_CUBE);
-    strip.battery = words(strip.signs, 0, 0, 0, TEXT_18, "");
+    strip.battery = words(strip.signs, 0, 0, 0, TEXT_SMALL, "");
     strip.mat_sign = icon(strip.signs, 0, 0, SIGN, ICON_MAT);
-    strip.mats = words(strip.signs, 0, 0, 0, TEXT_18, "");
-    strip.mock = words(strip.signs, 0, 0, 0, TEXT_18, "Mock machine");
+    strip.mats = words(strip.signs, 0, 0, 0, TEXT_SMALL, "");
+    strip.mock = words(strip.signs, 0, 0, 0, TEXT_SMALL, "Mock machine");
 }
 
 /* A long message gets two lines, in smaller letters. */
@@ -117,7 +113,7 @@ static void word_fill(const char *text) {
     lv_label_set_long_mode(strip.text, one_line ? LV_LABEL_LONG_MODE_WRAP : LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_size(strip.text, one_line ? LV_SIZE_CONTENT : WORD_MOST - 28, one_line ? LV_SIZE_CONTENT : STRIP_H - 4);
     lv_obj_set_style_text_line_space(strip.text, one_line ? 0 : -2, 0);
-    if (!one_line) set_font(strip.text, TEXT_18);
+    if (!one_line) set_font(strip.text, TEXT_SMALL);
     set_text(strip.text, text);
 }
 

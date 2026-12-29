@@ -17,10 +17,14 @@ pub const PROFILE: &str = "motion.profile";
 pub struct Entries {
     pub rows: Vec<(String, Row)>,
     pub chosen: Option<u16>,
+    /// Which list it is, if it can become quite another one.
+    pub about: u32,
 }
 
 struct Known {
     revision: u16,
+    /// Since this revision, every row has stood for the same thing.
+    same_since: u16,
     entries: Entries,
 }
 
@@ -32,6 +36,10 @@ impl Known {
         }
         if new.rows != self.entries.rows {
             self.revision = self.revision.wrapping_add(1);
+        }
+        let keys = |entries: &Entries| entries.rows.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>();
+        if keys(&new) != keys(&self.entries) {
+            self.same_since = self.revision;
         }
         self.entries = new;
         true
@@ -52,6 +60,7 @@ pub struct Lists {
     patterns: Known,
     speeds: Known,
     sessions: Known,
+    cases: Known,
     times: Times,
     /// What the first revision was.
     first: u16,
@@ -71,7 +80,7 @@ fn patterns(machine: &Machine) -> Entries {
         let row = Row { name: name(&p.name), picture: front(&p.cube), ..Row::default() };
         (p.id, row)
     };
-    Entries { rows: machine.patterns().into_iter().map(row).collect(), chosen: None }
+    Entries { rows: machine.patterns().into_iter().map(row).collect(), ..Entries::default() }
 }
 
 fn speeds(machine: &Machine) -> Entries {
@@ -85,6 +94,7 @@ fn speeds(machine: &Machine) -> Entries {
             .into_iter()
             .map(|o| (o.value, Row { name: name(&o.label), ..Row::default() }))
             .collect(),
+        about: 0,
     }
 }
 
@@ -92,12 +102,13 @@ impl Lists {
     pub fn new(machine: &Machine) -> Self {
         // Another number at each start, in case the screen still shows the lists from before.
         let first = twist_machine::wall_clock()() as u16;
-        let known = |entries| Known { revision: first, entries };
+        let known = |entries| Known { revision: first, same_since: first, entries };
         Lists {
             patterns: known(patterns(machine)),
             speeds: known(speeds(machine)),
             // These follow from the store.
             sessions: known(Entries::default()),
+            cases: known(Entries::default()),
             times: Times { session: 0, count: 0, version: 0 },
             first,
         }
@@ -108,6 +119,7 @@ impl Lists {
             List::Patterns => Some(&self.patterns),
             List::Speeds => Some(&self.speeds),
             List::Sessions => Some(&self.sessions),
+            List::Cases => Some(&self.cases),
             List::Times => None,
         }
     }
@@ -116,19 +128,19 @@ impl Lists {
         self.first.wrapping_add(self.times.version as u16)
     }
 
-    /// Sessions and times have to be read first.
+    /// All but these two have to be read first.
     pub fn is_read(&self, list: List) -> bool {
         matches!(list, List::Patterns | List::Speeds) || self.times.session != 0
     }
 
     pub fn table(&self, list: List) -> Table {
         match self.known(list) {
-            Some(Known { revision, entries }) => Table {
+            Some(Known { revision, entries, .. }) => Table {
                 list,
                 revision: *revision,
                 count: short(entries.rows.len()),
                 chosen: entries.chosen,
-                about: 0,
+                about: entries.about,
             },
             None => Table {
                 list,
@@ -142,14 +154,18 @@ impl Lists {
 
     /// The rows of a list that is at hand.
     pub fn rows(&self, list: List, from: u16) -> Option<Rows> {
-        let Known { revision, entries } = self.known(list)?;
+        let Known { revision, entries, .. } = self.known(list)?;
         let rows = entries.rows.iter().skip(from.into()).take(ROWS).map(|(_, row)| row.clone()).collect();
         Some(Rows { list, revision: *revision, from, rows })
     }
 
-    /// What this row stands for, unless the list has changed since.
+    /// What this row stands for, unless that has changed since.
     pub fn picked(&self, list: List, revision: u16, index: u16) -> Option<&str> {
-        let known = self.known(list).filter(|k| k.revision == revision)?;
+        let known = self.known(list)?;
+        let age = |of: u16| known.revision.wrapping_sub(of);
+        if age(revision) > age(known.same_since) {
+            return None;
+        }
         known.entries.rows.get(usize::from(index)).map(|(key, _)| key.as_str())
     }
 
@@ -166,6 +182,10 @@ impl Lists {
 
     pub fn change_sessions(&mut self, new: Entries) -> bool {
         self.sessions.change(new)
+    }
+
+    pub fn change_cases(&mut self, new: Entries) -> bool {
+        self.cases.change(new)
     }
 
     pub fn change_times(&mut self, new: Times) -> bool {
@@ -200,7 +220,7 @@ fn row(time: &Time) -> Row {
         name: name(time.case.as_deref().unwrap_or(source(time))),
         note: time.machine_ms.map(machine).unwrap_or_default(),
         ms: Some(time.ms),
-        picture: None,
+        ..Row::default()
     }
 }
 

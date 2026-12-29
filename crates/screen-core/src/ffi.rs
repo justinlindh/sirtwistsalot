@@ -15,11 +15,14 @@ use crate::{Core, Look, RowLook, ScreenAct, ScreenFlash, ScreenList};
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
     use ScreenAct as A;
-    const ALL: [A; 18] = [
+    const ALL: [A; 28] = [
         A::GoHome,
+        A::GoPractice,
         A::GoTimer,
         A::GoPlay,
         A::OpenSettings,
+        A::OpenPart,
+        A::OpenPick,
         A::OpenTimes,
         A::OpenPatterns,
         A::Solve,
@@ -34,6 +37,13 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::Undo,
         A::Session,
         A::NewSession,
+        A::Again,
+        A::Stage,
+        A::Set,
+        A::NextCase,
+        A::Which,
+        A::Case,
+        A::ClearCases,
     ];
     let number = number as usize;
     if number < ALL.len() { Some(ALL[number]) } else { None }
@@ -187,6 +197,7 @@ pub unsafe extern "C" fn screen_row(now: u64, list: u8, index: u16, row: *mut Ro
         l if l == ScreenList::Speeds as u8 => List::Speeds,
         l if l == ScreenList::Sessions as u8 => List::Sessions,
         l if l == ScreenList::Times as u8 => List::Times,
+        l if l == ScreenList::Cases as u8 => List::Cases,
         _ => return false,
     };
     let Some(found) = with(None, |core| core.row(now, list, index)) else { return false };
@@ -223,7 +234,7 @@ mod tests {
         for number in 0..=u8::MAX {
             assert_eq!(
                 act_of(number).map(|a| a as u8),
-                (number <= ScreenAct::NewSession as u8).then_some(number)
+                (number <= ScreenAct::ClearCases as u8).then_some(number)
             );
         }
     }

@@ -6,15 +6,13 @@ As parts are built, their text moves to `spec.md` and goes from here.
 
 ## 1. Places
 
-Built, with Home, Settings, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
+Built, with Home, Solve part of it, *Again*, Settings, Practice, Pick cases, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
 
 | Place | Gets |
 |---|---|
-| **Home** | Solve part of it, and *Again* |
-| **Practice** | All of it: PLL, OLL, F2L, Cross, Last layer, picking cases |
 | **Play** | Famous solves, the levels of a race, Duel, Watch yourself, Puppet |
 
-- **Home is for the cube.** Nothing else is offered there. *Again*, with the last thing used, is the one exception, and only appears once something was used. A solve or scramble doesn't count.
+- **Home is for the cube.** Nothing else is offered there. *Again* is the one exception.
 - **A place stays free** until what belongs there works, so nothing moves later. What is built but can't be used now says what it needs, such as "Needs a smart cube", and keeps its spot.
 - **At most two taps** from Home to any page. No menu inside a menu. No confirmations.
 

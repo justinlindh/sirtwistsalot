@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 8;
+pub const PROTOCOL_VERSION: u16 = 9;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -69,6 +69,88 @@ pub enum ToScreen {
     Gadgets(Gadgets),
     /// The answer to [`FromScreen::Want`].
     Rows(Rows),
+    /// After the greeting, on every change, and every few seconds in case one got lost. So is the next.
+    Practice(Practice),
+    /// What was used last, to use it again. `None` while there is nothing.
+    Again(Option<Again>),
+}
+
+/// What there is to practice, and what the machine has left to a person.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Practice {
+    /// The one that was chosen last. [`List::Cases`] has its cases.
+    pub set: Set,
+    /// How many cases of it are picked. 0 means all of them.
+    pub picked: u8,
+    /// `None` once something else has happened to the cube.
+    pub left: Option<Left>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Set {
+    Pll,
+    Oll,
+    F2l,
+    Cross,
+    LastLayer,
+}
+
+/// How far to solve. The rest is left to a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stop {
+    Cross,
+    OnePair,
+    TwoPairs,
+    ThreePairs,
+    F2l,
+    Oll,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeftBy {
+    Set(Set),
+    Stop(Stop),
+}
+
+/// A cube that a person goes on with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Left {
+    /// Tells one from the next.
+    pub run: u32,
+    pub by: LeftBy,
+    /// Such as `Ja` or `21`, for a set that has cases. The screen says it only if asked.
+    pub case: Option<String<8>>,
+    /// The colors on top and in front, if it's held as it should be, and all of its colors then.
+    pub up: Face,
+    pub front: Face,
+    pub cube: Vec<Face, 54>,
+    /// Once the person has solved it.
+    pub solved: Option<Solved>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Solved {
+    pub ms: u32,
+    /// Of all with this case.
+    pub solves: u32,
+    pub best_ms: Option<u32>,
+    pub average_of_5_ms: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Again {
+    pub name: String<32>,
+    pub note: String<24>,
+    pub page: AgainPage,
+}
+
+/// Where it goes on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgainPage {
+    Home,
+    Practice,
+    Part,
+    Timer,
 }
 
 /// A list, without what is in it.
@@ -102,6 +184,16 @@ pub struct Row {
     pub note: String<24>,
     pub ms: Option<u32>,
     pub picture: Option<Picture>,
+    pub mark: Mark,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mark {
+    #[default]
+    Plain,
+    Picked,
+    /// Some of what it stands for is picked.
+    Partly,
 }
 
 /// The front of a cube.
@@ -351,6 +443,12 @@ pub enum FromScreen {
     /// An entry of [`List::Sessions`].
     SetSession(Pick),
     NewSession,
+    /// Chooses what to practice, for a time when nothing can turn.
+    SetPractice(Set),
+    /// Picks an entry of [`List::Cases`], or no longer.
+    PickCase(Pick),
+    /// Picks none, which means all.
+    ClearCases,
     /// The rows from this one on. It gets no [`ToScreen::Answer`], but the rows, or the new table if the list
     /// has changed.
     Want {
@@ -375,6 +473,8 @@ pub enum List {
     Sessions,
     /// Of the chosen session, newest first.
     Times,
+    /// Of the chosen set, or groups of them where there are many.
+    Cases,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -384,6 +484,11 @@ pub enum Choice {
     Pattern(Pick),
     /// The machine scrambles the cube, solves it, and scrambles it the same way again for a person.
     Race,
+    /// A scramble for the timer.
+    Next,
+    Practice(Set),
+    SolveUpTo(Stop),
+    Again,
 }
 
 /// The machine and a person solve the same scramble.
@@ -507,6 +612,7 @@ mod tests {
             note: full(),
             ms: Some(u32::MAX),
             picture: Some(Picture(u32::MAX)),
+            mark: Mark::Partly,
         };
         round_trip(ToScreen::Rows(Rows {
             list: List::Times,
@@ -519,6 +625,25 @@ mod tests {
             mats: [Mat::Running; 2],
             cubes: core::iter::repeat_n(cube, 3).collect(),
         }));
+        round_trip(ToScreen::Practice(Practice {
+            set: Set::LastLayer,
+            picked: u8::MAX,
+            left: Some(Left {
+                run: u32::MAX,
+                by: LeftBy::Stop(Stop::Oll),
+                case: Some(full()),
+                up: Face::B,
+                front: Face::B,
+                cube: core::iter::repeat_n(Face::B, 54).collect(),
+                solved: Some(Solved {
+                    ms: u32::MAX,
+                    solves: u32::MAX,
+                    best_ms: Some(u32::MAX),
+                    average_of_5_ms: Some(u32::MAX),
+                }),
+            }),
+        }));
+        round_trip(ToScreen::Again(Some(Again { name: full(), note: full(), page: AgainPage::Timer })));
         let split = Split { name: full(), ms: u32::MAX, look_ms: Some(u32::MAX) };
         round_trip(ToScreen::Splits(Splits {
             id: u32::MAX,

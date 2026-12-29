@@ -795,7 +795,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_clocks`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `famous_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_clocks`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `famous_changed`, `practice_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -1060,8 +1060,11 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 
 | Place | Page | Contents |
 |---|---|---|
-| Home | Home | What the machine is doing, in the ring's color, and what to do next. The time, large, and the cube. **Solve** and **Scramble** |
+| Home | Home | What the machine is doing, in the ring's color, and what to do next. The time, large, and the cube. **Solve**, **Scramble** and **Solve part of it**. **Again**, once there is something to do again |
+| | Solve part of it | Six places to stop: Cross, One pair, Two pairs, Three pairs, F2L and OLL. A tap solves up to there (section 4.8), and the page says how to hold the cube and what is left |
 | | Settings | The speed profiles, how the machine is, and the web address as text and as a QR code. Calibration and pictures are there |
+| Practice | Practice | PLL, OLL, F2L, Cross and Last layer. A tap on one brings a cube to practice it, and **Next** another one. **Which case?** tells its name |
+| | Pick cases | Each PLL. For OLL and F2L there are groups, and the single cases are on the web page |
 | Timer | Timer | For solving by hand (section 13.7) |
 | | Your times | The sessions, with **New session** at the end. The best time and the averages of the chosen one, and all of its times, each with **Delete**. Practice shows its case |
 | Play | Play | What there is besides solving: Race the machine, and Patterns |
@@ -1077,8 +1080,9 @@ These have no place, and cover everything:
 
 - **A tap shows its page at once,** also if the Pi is slow. What isn't here yet stays blank until it comes.
 - **Home speaks of health** only if something is wrong: one line, and *See why* in the place of the button for Settings. There, one line says what is worst. Below it are the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, and version. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them.
-- **One strip along the bottom** holds every short message: a refusal, or what has connected (section 13.8). It goes by itself after 4 to 8 s, or with a tap, and covers nothing. None comes up during a run or a running clock. At its right are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
-- Running comes up by itself, whatever page is open. Afterwards comes Home, or the timer if that was open. Home also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- **One strip along the bottom** holds every short message: a refusal, or what has connected (section 13.9). It goes by itself after 4 to 8 s, or with a tap, and covers nothing. None comes up during a run or a running clock. At its right are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
+- Running comes up by itself, whatever page is open. Afterwards comes Home, or the page that the cube is for: the timer, Practice or Solve part of it. Home also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- An open lid or lever leaves the pages up that a cube comes out for. A fault brings up Home instead of them, and only the timer stays even then.
 - For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
 - Buttons are just under 12 mm on each side, or more.
 - With the lever open, its handle hangs over the top edge, right of the middle. On the pages that are used while the cube comes out, nothing to read stands in the top 60 pixels between 400 and 640 across.
@@ -1093,12 +1097,12 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 
 - `Progress` says how the machine starts or ends, about once a second. While the Pi starts, nobody there listens to the screen. So its form never changes, it needs no greeting, and it counts with any version.
 - Whoever starts sends `Hello`. The Pi answers with its own, the address, a `Table` for each list and a `View`.
-- **Lists have any length.** A `Table` says how long a list is now, which entry is the present one, and its revision. The Pi sends it on a change, and every 5 s in case one got lost. The screen asks for the rows that it shows, and a few around them, with `Want`. It gets four of them in a message, `Rows`. It keeps the 32 rows of each list that it used last, so its memory doesn't grow with the list. Lost rows are asked for again after half a second. So it is with the patterns, the speeds, the sessions and the times.
-- **Nothing old is picked.** A touch names the revision that was drawn. Until new rows are here the old ones may still show, but can't be tapped.
+- **Lists have any length.** A `Table` says how long a list is now, which entry is the present one, and its revision. The Pi sends it on a change, and every 5 s in case one got lost. The screen asks for the rows that it shows, and a few around them, with `Want`. It gets four of them in a message, `Rows`. It keeps the 32 rows of each list that it used last, so its memory doesn't grow with the list. Lost rows are asked for again after half a second. So it is with the patterns, the speeds, the sessions, the times and the cases.
+- **Nothing old is picked.** A touch names the revision that was drawn. An older one counts only as long as every row has stood for the same thing since, so that several cases can be tapped quickly. Until new rows are here the old ones may still show, but can't be tapped.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
-- `Yours` holds the person's newest time, the averages and the session, `Splits` where the newest of them went, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
+- `Yours` holds the person's newest time, the averages and the session, `Splits` where the newest of them went, `Practice` what there is to practice and the cube that was left to a person, `Again` what was used last, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
 - `Gadgets` says which mats and smart cubes there are, and why a cube has gone. The Pi sends it on a change and every 5 s. It says nothing about notices: the screen decides on those.
-- `Choose`, `SetSpeed`, `SetSession`, `NewSession` and `Keep` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `Choose`, `SetSpeed`, `SetSession`, `NewSession`, `Keep`, `SetPractice`, `PickCase` and `ClearCases` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
 - `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time, and it says how long ago the solve ended.
 - `SetSpeed` is refused while anything is going on.
 - The Pi drops what comes faster than a person can tap or scroll, without an answer. It never drops `Stop`.
@@ -1171,7 +1175,15 @@ It works like the timers of speedcubers:
 - These are three ordinary runs, under the same rules as any other. **Stop**, an open lid or a failure in any of them ends the race.
 - The race waits until there is a time for it, from the timer, a mat or a smart cube. Any other run ends it. If its time is deleted, it waits again.
 
-### 13.8 What connects
+### 13.8 Practice, and again
+
+- **Practice** shares its choice with the web page (section 6.4), so what is picked on one shows on the other at once. The color of the cross is chosen on the web page.
+- **With the lid open** the cubes can't turn, but another kind and its cases can be picked. The next cube comes with **Next**.
+- **The page** shows the cube as the person should hold it. Once it's solved and timed, their time stands there, with the name of the case. The next run takes both away.
+- **Groups.** OLL has Dot, Line, L shape and Cross, by the edges that already lie right. F2L has the four that go in with three turns, and else goes by which of the two pieces are on top. A tap picks a whole group. One of which only a part is picked has an orange edge, and says how many.
+- **Again** on Home does what was used last, with one tap, and then shows its page. That is a kind of practice, a part of a solve, a pattern, a scramble for the timer or a race, from any screen. Solving and scrambling don't count, as they have buttons there. The Pi remembers it, also over a restart.
+
+### 13.9 What connects
 
 `gadgets.rs` in `screen-core` decides what is worth a notice.
 

@@ -6,10 +6,18 @@
 #define UI_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define UI_WIDTH 800
 #define UI_HEIGHT 480
+
+/* How tall the smallest letters are, in pixels. Another size counts if it's set before ui_start. */
+extern int32_t ui_small_letters;
+
+/* Each program brings this. Room for a large picture that stays, or NULL if there is none to spare. The page then
+ * goes without the picture. */
+void *ui_picture(size_t bytes);
 
 /* Call this once, after lv_init and after creating the display. See screen_start for the rest. */
 void ui_start(uint64_t now, const char *version, uint16_t chip);

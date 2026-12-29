@@ -49,7 +49,7 @@ export interface StandIn {
 
 export async function serve(options: Options & { port?: number; pages?: string } = {}): Promise<StandIn> {
   const machine = new Machine(options);
-  const listeners = new Set<(what: 'times_changed' | 'famous_changed') => void>();
+  const listeners = new Set<(what: 'times_changed' | 'famous_changed' | 'practice_changed') => void>();
   const times = new Times(() => listeners.forEach((f) => f('times_changed')), options.times ?? 41);
   const famous = new Famous(() => listeners.forEach((f) => f('famous_changed')), options.famous ?? 30);
   const races = new Races(machine, times);
@@ -143,7 +143,11 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if (is('POST', '/api/race/clock')) return done(res, () => races.clock(body), await read(req));
     if (is('GET', '/api/patterns')) return json(res, PATTERNS);
     if (is('GET', '/api/practice')) return json(res, practice(machine.choice));
-    if (is('PUT', '/api/practice/choice')) return json(res, (machine.choice = JSON.parse(await read(req))));
+    if (is('PUT', '/api/practice/choice')) {
+      machine.choice = JSON.parse(await read(req));
+      listeners.forEach((f) => f('practice_changed'));
+      return json(res, machine.choice);
+    }
     const smart = req.method === 'POST' && /^\/api\/smart-cubes\/([^/]+)\/(\w+)$/.exec(path);
     if (smart) return done(res, () => machine.smartOrder(decodeURIComponent(smart[1]!), smart[2]!));
     if (is('POST', '/api/lights')) return done(res, () => machine.lights(body.seconds), await read(req));

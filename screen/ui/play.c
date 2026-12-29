@@ -19,7 +19,7 @@ static lv_obj_t *tile(lv_obj_t *root, int32_t x, int32_t y, ScreenAct act, const
     lv_obj_t *lines = column(obj, 0, 0, TILE_W - 32, 5);
     lv_obj_align(lines, LV_ALIGN_LEFT_MID, 14, 0);
     words(lines, 0, 0, TILE_W - 32, WIDE_24, name);
-    lv_obj_t *second = label(lines, 0, 0, TILE_W - 32, TEXT_18, MUTED, text);
+    lv_obj_t *second = label(lines, 0, 0, TILE_W - 32, TEXT_SMALL, MUTED, text);
     if (more) *more = second;
     return obj;
 }
@@ -56,7 +56,7 @@ static lv_obj_t *pattern_make(lv_obj_t *parent) {
     for (int i = 0; i < 9; i++) {
         paint(box(picture, i % 3 * STICKER_STEP, i / 3 * STICKER_STEP, STICKER, STICKER), LINE, 3);
     }
-    lv_obj_t *name = words(obj, 0, 0, PATTERN_W - 12, TEXT_18, "");
+    lv_obj_t *name = words(obj, 0, 0, PATTERN_W - 12, TEXT_SMALL, "");
     lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(name, -3, 0);
     return obj;

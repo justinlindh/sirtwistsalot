@@ -7,8 +7,8 @@
 use heapless::Vec;
 use twist_protocol::frame::{self, Decoder};
 use twist_screen::{
-    Choice, FromScreen, Health, List, Mode, Name, PROTOCOL_VERSION, Pick, Progress, Race, Refused,
-    SILENCE_MS, Splits, Step, Table, ToScreen, View, Yours,
+    Again, Choice, FromScreen, Health, List, Mark, Mode, Name, PROTOCOL_VERSION, Pick, Practice, Progress,
+    Race, Refused, SILENCE_MS, Splits, Step, Table, ToScreen, View, Yours,
 };
 use twist_types::Ring;
 
@@ -17,6 +17,7 @@ mod gadgets;
 mod health;
 mod list;
 mod look;
+mod practice;
 mod startup;
 mod timer;
 mod update;
@@ -145,6 +146,7 @@ pub struct Core {
     speeds: Shelf,
     sessions: Shelf,
     times: Shelf,
+    cases: Shelf,
     /// Counts the changes to any rows.
     rows: u32,
     address: heapless::String<96>,
@@ -157,6 +159,12 @@ pub struct Core {
     /// Of the newest time, if it has any.
     splits: Option<Splits>,
     left_out: Option<LeftOut>,
+    practice: Option<Practice>,
+    /// The run whose case somebody has asked for.
+    told: Option<u32>,
+    again: Option<Again>,
+    /// The page to come back to after a run that was just asked for.
+    next: Option<ScreenPage>,
     health: Option<Health>,
     gadgets: gadgets::Watch,
     /// As the machine last knew it, however long ago.
@@ -192,6 +200,7 @@ impl Core {
             speeds: Shelf::new(),
             sessions: Shelf::new(),
             times: Shelf::new(),
+            cases: Shelf::new(),
             rows: 0,
             address: heapless::String::new(),
             request: None,
@@ -201,6 +210,10 @@ impl Core {
             yours: None,
             splits: None,
             left_out: None,
+            practice: None,
+            told: None,
+            again: None,
+            next: None,
             health: None,
             gadgets: gadgets::Watch::new(),
             cube: SOLVED,
@@ -246,6 +259,7 @@ impl Core {
         }
         if self.request.as_ref().is_some_and(|r| now.saturating_sub(r.at) >= ANSWER_MS) {
             self.request = None;
+            self.next = None;
             self.refuse(now, note("That didn't work.", "The machine didn't answer. Try again."));
         }
         if self.link == Link::Greeted && self.seen.is_some() {
@@ -334,6 +348,7 @@ impl Core {
             // These cover everything, and have nothing else to tap.
             _ if page.place() == ScreenPlace::Nowhere => {}
             (_, A::GoHome) => self.go(P::Home),
+            (_, A::GoPractice) => self.go(P::Practice),
             (_, A::GoTimer) => self.go(P::Timer),
             (_, A::GoPlay) => self.go(P::Play),
             (_, A::Word) => {
@@ -342,11 +357,60 @@ impl Core {
                 }
             }
             (P::Home, A::OpenSettings) => self.go(P::Settings),
+            (P::Home, A::OpenPart) => self.go(P::Part),
+            (P::Practice, A::OpenPick) => self.go(P::Pick),
             (P::Timer, A::OpenTimes) => self.go(P::Times),
             (P::Play, A::OpenPatterns) => self.go(P::Patterns),
-            (P::Home, A::Solve) => self.choose(now, Choice::Solve),
-            (P::Home | P::Timer, A::Scramble) => self.choose(now, Choice::Scramble),
-            (P::Play, A::Race) => self.choose(now, Choice::Race),
+            (P::Home, A::Solve) => {
+                self.choose(now, Choice::Solve);
+            }
+            (P::Home, A::Scramble) => {
+                self.choose(now, Choice::Scramble);
+            }
+            (P::Timer, A::Scramble) => {
+                self.choose(now, Choice::Next);
+            }
+            (P::Home, A::Again) => {
+                if let Some(page) = self.again.as_ref().map(|a| practice::open(a.page))
+                    && self.choose(now, Choice::Again)
+                {
+                    self.next = Some(page);
+                }
+            }
+            (P::Part, A::Stage) => {
+                if let Some(stop) = practice::STOPS.get(usize::from(index)) {
+                    self.choose(now, Choice::SolveUpTo(*stop));
+                }
+            }
+            (P::Practice, A::Set) => {
+                if let Some(set) = practice::SETS.get(usize::from(index)) {
+                    // With the lid open, the cases of another kind can be picked all the same.
+                    if self.can_start() {
+                        self.choose(now, Choice::Practice(*set));
+                    } else {
+                        self.ask(now, &FromScreen::SetPractice(*set));
+                    }
+                }
+            }
+            (P::Practice | P::Pick, A::NextCase) => {
+                if let Some(set) = self.practice.as_ref().map(|p| p.set) {
+                    self.choose(now, Choice::Practice(set));
+                }
+            }
+            (P::Practice, A::Which) => {
+                let run = self.practice.as_ref().and_then(|p| p.left.as_ref()).map(|l| l.run);
+                self.told = if self.told == run { None } else { run };
+            }
+            // The Pi knows best what a row stands for, and each pick changes the list.
+            (P::Pick, A::Case) if index < self.cases.state().count => {
+                self.ask(now, &FromScreen::PickCase(pick));
+            }
+            (P::Pick, A::ClearCases) => {
+                self.ask(now, &FromScreen::ClearCases);
+            }
+            (P::Play, A::Race) => {
+                self.choose(now, Choice::Race);
+            }
             (P::Timer, A::Rest) => self.timer.rest(now),
             (P::Patterns, A::Pattern) if self.still_there(now, List::Patterns, pick) => {
                 self.choose(now, Choice::Pattern(pick));
@@ -449,6 +513,7 @@ impl Core {
         look.speeds = self.speeds.state();
         look.sessions = self.sessions.state();
         look.times = self.times.state();
+        look.cases = self.cases.state();
         if self.times.table().zip(self.left_out.as_ref()).is_some_and(|(t, l)| l.is_missing_in(t)) {
             look.times.count += 1;
         }
@@ -477,6 +542,14 @@ impl Core {
         if asleep {
             look.has_cube = true;
             look.cube = self.cube;
+        }
+        if let Some(practice) = &self.practice
+            && matches!(look.page, ScreenPage::Practice | ScreenPage::Pick | ScreenPage::Part)
+        {
+            practice::look(practice, self.told, look);
+        }
+        if let Some(again) = &self.again {
+            practice::again(again, look);
         }
         if let Some(yours) = &self.yours {
             look.your_solves = yours.solves;
@@ -526,6 +599,8 @@ impl Core {
             if let Some(ms) = row.ms {
                 words::copy(&mut out.time, &words::digits(ms.into()));
             }
+            out.picked = row.mark == Mark::Picked;
+            out.partly = row.mark == Mark::Partly;
             if let Some(stickers) = row.picture.and_then(|p| p.stickers()) {
                 out.has_picture = true;
                 out.picture = stickers.map(|f| f.index() as u8);
@@ -542,6 +617,7 @@ impl Core {
             List::Speeds => &mut self.speeds,
             List::Sessions => &mut self.sessions,
             List::Times => &mut self.times,
+            List::Cases => &mut self.cases,
         }
     }
 
@@ -549,7 +625,7 @@ impl Core {
         if self.link != Link::Greeted || self.silent(now) {
             return;
         }
-        for list in [List::Patterns, List::Speeds, List::Sessions, List::Times] {
+        for list in [List::Patterns, List::Speeds, List::Sessions, List::Times, List::Cases] {
             while let Some(want) = self.shelf(list).due(now) {
                 self.send(&want);
             }
@@ -568,21 +644,27 @@ impl Core {
         self.speeds.clear();
         self.sessions.clear();
         self.times.clear();
+        self.cases.clear();
         self.address.clear();
         self.request = None;
         self.refusal = None;
         self.yours = None;
         self.splits = None;
+        self.practice = None;
+        self.again = None;
+        self.next = None;
         self.health = None;
         self.gadgets.forget();
         self.left_out = None;
-        self.go_home_but_to_the_timer();
+        self.leave_the_page();
     }
 
-    /// Whoever solves by hand opens the lid, and may let the machine scramble in between.
-    fn go_home_but_to_the_timer(&mut self) {
+    /// Whoever solves by hand opens the lid, and has the machine turn in between. So those pages stay.
+    fn leave_the_page(&mut self) {
         self.open = match self.open {
             ScreenPage::Timer | ScreenPage::Times => ScreenPage::Timer,
+            ScreenPage::Practice | ScreenPage::Pick => ScreenPage::Practice,
+            ScreenPage::Part => ScreenPage::Part,
             _ => ScreenPage::Home,
         };
         self.left_out = None;
@@ -632,6 +714,8 @@ impl Core {
             ToScreen::Address { url } => self.address = url,
             ToScreen::Yours(yours) => self.on_yours(now, yours),
             ToScreen::Splits(splits) => self.splits = Some(splits),
+            ToScreen::Practice(practice) => self.practice = Some(practice),
+            ToScreen::Again(again) => self.again = again,
             ToScreen::Health(health) => self.health = Some(health),
             ToScreen::Gadgets(gadgets) => self.gadgets.hear(now, &gadgets, self.timer.is_solving()),
             ToScreen::Answer { to, refused } => {
@@ -686,6 +770,7 @@ impl Core {
             self.speeds.clear();
             self.sessions.clear();
             self.times.clear();
+            self.cases.clear();
             self.hello(now);
         }
     }
@@ -719,7 +804,14 @@ impl Core {
         }
         if covers || new_problem {
             self.refusal = None;
-            self.go_home_but_to_the_timer();
+            self.leave_the_page();
+        }
+        if covers && let Some(next) = self.next.take() {
+            self.open = next;
+        }
+        // A fault has to be seen. An open lid is none.
+        if new_problem && view.ring == Ring::Red && self.open != ScreenPage::Timer {
+            self.open = ScreenPage::Home;
         }
         if failed {
             self.open = ScreenPage::Home;
@@ -783,14 +875,18 @@ impl Core {
         if let Some(why) = refused {
             // It wasn't deleted after all.
             self.left_out = None;
+            self.next = None;
             self.refuse(now, why);
         }
     }
 
-    fn choose(&mut self, now: u64, choice: Choice) {
-        if self.seen.as_ref().is_some_and(|s| can_start(s.view.mode)) {
-            self.ask(now, &FromScreen::Choose(choice));
-        }
+    fn can_start(&self) -> bool {
+        self.seen.as_ref().is_some_and(|s| can_start(s.view.mode))
+    }
+
+    /// True if it's on its way.
+    fn choose(&mut self, now: u64, choice: Choice) -> bool {
+        self.can_start() && self.ask(now, &FromScreen::Choose(choice))
     }
 
     /// Sends a request that gets an answer. False if another one is still without, or nobody is there.

@@ -8,19 +8,21 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
-use twist_api::{Action, Event, Problem, ScreenInfo, Statistics, TimeSource};
+use twist_api::{Action, Event, PracticeSet, Problem, ScreenInfo, Statistics, TimeSource};
 use twist_machine::hardware::Wire;
 use twist_machine::problem::{internal, problem, storage};
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
-    Choice, FromScreen, Gadgets, Health, List, PROTOCOL_VERSION, Pick, Progress, Rows, SILENCE_MS, Starting,
-    ToScreen, VIEW_EVERY_MS, View,
+    Again, Choice, FromScreen, Gadgets, Health, List, PROTOCOL_VERSION, Pick, Practice, Progress, Rows,
+    SILENCE_MS, Starting, ToScreen, VIEW_EVERY_MS, View,
 };
 
 use super::About;
+use super::again::{Last, Used};
 use super::herald::{self, Ending};
 use super::lists::{self, Lists, PROFILE};
+use super::practice::{self, set_of, stage_of};
 use super::race::{self, Races, State, Told};
 use super::update::{Outcome, Program, Update};
 use super::view::{Extras, Facts, entry, health, is_idle, is_news, missing_parts, refusal, view};
@@ -65,21 +67,26 @@ pub struct Memory {
     noted_at: Option<Instant>,
     ending: watch::Receiver<Ending>,
     race: watch::Receiver<Option<State>>,
+    used: watch::Receiver<Option<Used>>,
 }
 
 impl Memory {
-    pub fn new(
-        machine: &Machine,
-        ending: watch::Receiver<Ending>,
-        race: watch::Receiver<Option<State>>,
-    ) -> Self {
-        Memory { lists: Lists::new(machine), tries: HashMap::new(), noted_at: None, ending, race }
+    pub fn new(machine: &Machine, ending: watch::Receiver<Ending>, requests: &Requests) -> Self {
+        Memory {
+            lists: Lists::new(machine),
+            tries: HashMap::new(),
+            noted_at: None,
+            ending,
+            race: requests.race.subscribe(),
+            used: requests.used.subscribe(),
+        }
     }
 }
 
 enum Job {
     Choose(Action),
-    Race,
+    Use(Used),
+    Again,
     Set(&'static str, Value),
     ByHand {
         number: u16,
@@ -92,6 +99,15 @@ enum Job {
     },
     /// `None` for a new one.
     Session(Option<i64>),
+    Practice(Change),
+}
+
+/// To what is practiced.
+enum Change {
+    Set(PracticeSet),
+    /// An entry of the cases, by its key.
+    Case(String),
+    Clear,
 }
 
 pub struct Request {
@@ -105,6 +121,7 @@ pub struct Requests {
     jobs: mpsc::Sender<Request>,
     stop: Arc<Notify>,
     pub race: Told,
+    used: Last,
 }
 
 /// Does something with the store without holding up anything else.
@@ -113,9 +130,44 @@ async fn on_disk<T: Send + 'static>(
 ) -> Result<T, Problem> {
     let result = tokio::task::spawn_blocking(work).await;
     result.map_err(|_| internal())?.map_err(|e| {
-        tracing::error!("a time by hand couldn't be stored: {e}");
+        tracing::error!("what the touchscreen sent couldn't be stored: {e}");
         storage()
     })
+}
+
+/// Starts something that Home offers again afterwards. What was chosen for practice stays chosen.
+async fn use_it(
+    used: Used,
+    last: &Last,
+    machine: &Machine,
+    store: &Arc<SqliteStore>,
+    races: &mut Races,
+) -> Result<(), Problem> {
+    match used {
+        Used::Practice { set } => {
+            let store = store.clone();
+            let choice = on_disk(move || store.change_practice_choice(|c| c.set = set)).await?;
+            let cases = practice::picked(&choice);
+            machine.act(Action::Practice { set, cases, color: choice.color, handover: None }).await
+        }
+        Used::Part { stage } => {
+            let store = store.clone();
+            let choice = on_disk(move || store.change_practice_choice(|c| c.stage = stage)).await?;
+            machine.act(Action::SolveUpTo { stage, color: choice.color, handover: None }).await
+        }
+        Used::Pattern { id } => machine.act(Action::Pattern { id }).await,
+        // Nobody else can tell what these two are for.
+        Used::Timer => {
+            machine.act(Action::Scramble { cube: None }).await?;
+            last.note(Used::Timer);
+            Ok(())
+        }
+        Used::Race => {
+            races.start(machine).await?;
+            last.note(Used::Race);
+            Ok(())
+        }
+    }
 }
 
 /// Does what was asked, one thing after another. Any number of stops that come at once are one.
@@ -125,6 +177,9 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
     let race: Told = Arc::new(watch::channel(None).0);
     let mut races = Races::new(race.clone(), store.clone());
     tokio::spawn(race::follow(race.clone(), store.clone()));
+    let used = Last::new(store.clone());
+    tokio::spawn(used.clone().follow(machine.clone()));
+    let last = used.clone();
     let (stopping, asked, racing) = (machine.clone(), stop.clone(), race.clone());
     tokio::spawn(async move {
         loop {
@@ -139,7 +194,21 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
             let store = store.clone();
             let result = match job {
                 Job::Choose(action) => machine.act(action).await,
-                Job::Race => races.start(&machine).await,
+                Job::Use(used) => use_it(used, &last, &machine, &store, &mut races).await,
+                Job::Again => match last.get() {
+                    Some(used) => use_it(used, &last, &machine, &store, &mut races).await,
+                    None => Err(problem("not_found", "Nothing was used yet.", "Choose something first.")),
+                },
+                Job::Practice(change) => {
+                    let done = on_disk(move || {
+                        store.change_practice_choice(|choice| match &change {
+                            Change::Set(set) => choice.set = *set,
+                            Change::Case(key) => practice::toggle(choice, key),
+                            Change::Clear => practice::clear(choice),
+                        })
+                    });
+                    done.await.map(drop)
+                }
                 Job::ByHand { number, ms, ago_ms } => {
                     let new = NewTime {
                         number: Some(number.into()),
@@ -170,7 +239,7 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
             }
         }
     });
-    Requests { jobs, stop, race }
+    Requests { jobs, stop, race, used }
 }
 
 /// What other tasks found out for this connection.
@@ -248,6 +317,10 @@ pub struct Link<'a> {
     statistics: Statistics,
     yours: Option<Box<yours::Now>>,
     times: watch::Receiver<u64>,
+    /// Counts the changes to what is practiced.
+    choice: watch::Receiver<u64>,
+    practice: Option<(Practice, Instant)>,
+    again: Option<(Option<Again>, Instant)>,
     /// They are being read, and whether they have changed since that began.
     reading_yours: Option<bool>,
     gadgets: watch::Receiver<Gadgets>,
@@ -306,6 +379,9 @@ impl<'a> Link<'a> {
             statistics: Statistics::default(),
             yours: None,
             times: store.times_changed(),
+            choice: store.practice_changed(),
+            practice: None,
+            again: None,
             reading_yours: None,
             gadgets: about.gadgets.clone(),
             gadgets_at: None,
@@ -355,6 +431,8 @@ impl<'a> Link<'a> {
                 () = herald::next(&mut self.memory.ending) => {}
                 Ok(()) = self.memory.race.changed() => self.changed = true,
                 Ok(()) = self.times.changed() => self.read_yours(),
+                Ok(()) = self.choice.changed() => self.read_yours(),
+                Ok(()) = self.memory.used.changed() => self.changed = true,
                 Ok(()) = self.gadgets.changed() => (self.gadgets_at, self.changed) = (None, true),
                 () = sleep_until(wake) => {}
             }
@@ -388,7 +466,7 @@ impl<'a> Link<'a> {
 
     fn send_tables(&mut self, now: Instant) {
         self.tables_at = now;
-        for list in [List::Patterns, List::Speeds, List::Sessions, List::Times] {
+        for list in [List::Patterns, List::Speeds, List::Sessions, List::Times, List::Cases] {
             // These wait for the store, right after the start.
             if self.memory.lists.is_read(list) {
                 self.send_table(list);
@@ -448,6 +526,8 @@ impl<'a> Link<'a> {
     fn send_view(&mut self, now: Instant) {
         self.changed = false;
         let snapshot = self.machine.snapshot();
+        // Before the view, or the page would show the cube from before the run for a moment.
+        self.send_practice(now, &snapshot);
         // A run is about to begin, or something short is going on. Only if it lasts is it worth a word.
         let busy = snapshot.run.is_none() && !is_idle(&snapshot) && snapshot.calibration.active.is_none();
         if busy && self.view.as_ref().is_some_and(|(_, at)| now < *at + LONGEST_GAP) {
@@ -462,6 +542,21 @@ impl<'a> Link<'a> {
             }
             self.send(&ToScreen::View(new.clone()));
             self.view = Some((new, now));
+        }
+    }
+
+    fn send_practice(&mut self, now: Instant, snapshot: &Snapshot) {
+        let Some(yours) = &self.yours else { return };
+        let new = practice::practice(snapshot, &yours.choice, yours.solved);
+        if self.practice.as_ref().is_none_or(|(old, at)| *old != new || now >= *at + REPEAT) {
+            self.send(&ToScreen::Practice(new.clone()));
+            self.practice = Some((new, now));
+        }
+        let used = self.memory.used.borrow_and_update().clone();
+        let again = used.and_then(|used| used.to_screen(|id| self.memory.lists.pattern(id)));
+        if self.again.as_ref().is_none_or(|(old, at)| *old != again || now >= *at + REPEAT) {
+            self.send(&ToScreen::Again(again.clone()));
+            self.again = Some((again, now));
         }
     }
 
@@ -563,8 +658,9 @@ impl<'a> Link<'a> {
         }
         self.reading_yours = Some(false);
         let version = *self.times.borrow();
+        let made = practice::made(&self.machine.snapshot());
         self.ask_store("times by hand", move |store| {
-            let read = yours::read(store, version)
+            let read = yours::read(store, version, made.as_ref())
                 .inspect_err(|e| tracing::warn!("the times couldn't be read: {e}"));
             Ok(News::Yours(read.ok().map(Box::new)))
         });
@@ -603,6 +699,9 @@ impl<'a> Link<'a> {
                 }
                 if self.memory.lists.change_sessions(std::mem::take(&mut yours.sessions)) {
                     self.send_table(List::Sessions);
+                }
+                if self.memory.lists.change_cases(practice::cases(&yours.choice)) {
+                    self.send_table(List::Cases);
                 }
                 self.yours = Some(yours);
                 self.yours_at = None;
@@ -663,9 +762,13 @@ impl<'a> Link<'a> {
                 let job = match choice {
                     Choice::Solve => Ok(Job::Choose(Action::Solve)),
                     Choice::Scramble => Ok(Job::Choose(Action::Scramble { cube: None })),
-                    Choice::Race => Ok(Job::Race),
+                    Choice::Next => Ok(Job::Use(Used::Timer)),
+                    Choice::Race => Ok(Job::Use(Used::Race)),
+                    Choice::Practice(set) => Ok(Job::Use(Used::Practice { set: set_of(set) })),
+                    Choice::SolveUpTo(stop) => Ok(Job::Use(Used::Part { stage: stage_of(stop) })),
+                    Choice::Again => Ok(Job::Again),
                     Choice::Pattern(pick) => {
-                        self.picked(List::Patterns, pick).map(|id| Job::Choose(Action::Pattern { id }))
+                        self.picked(List::Patterns, pick).map(|id| Job::Use(Used::Pattern { id }))
                     }
                 };
                 self.on_tap(now, seq, job);
@@ -687,6 +790,14 @@ impl<'a> Link<'a> {
                 let picked = self.picked(List::Sessions, pick);
                 self.on_tap(now, seq, picked.map(|key| Job::Session(key.parse().ok())));
             }
+            FromScreen::SetPractice(set) => {
+                self.on_tap(now, seq, Ok(Job::Practice(Change::Set(set_of(set)))));
+            }
+            FromScreen::PickCase(pick) => {
+                let picked = self.picked(List::Cases, pick);
+                self.on_tap(now, seq, picked.map(|key| Job::Practice(Change::Case(key))));
+            }
+            FromScreen::ClearCases => self.on_tap(now, seq, Ok(Job::Practice(Change::Clear))),
             FromScreen::NewSession => self.on_tap(now, seq, Ok(Job::Session(None))),
             FromScreen::Want { list, revision, from } => self.on_want(now, list, revision, from),
             FromScreen::Heartbeat | FromScreen::Hello { .. } => {}
@@ -760,6 +871,8 @@ impl<'a> Link<'a> {
             self.send_tables(now);
             self.view = None;
             self.health = None;
+            self.practice = None;
+            self.again = None;
             self.gadgets_at = None;
             self.count_solves();
             self.read_yours();

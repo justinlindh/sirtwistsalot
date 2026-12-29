@@ -51,6 +51,7 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
     let mut times = app.store.times_changed();
     let mut races = app.races.clone();
     races.mark_unchanged();
+    let mut practice = app.store.practice_changed();
     let mut mats = app.mats.clone();
     mats.mark_unchanged();
     let mut clocks = app.clocks.clone();
@@ -95,6 +96,7 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
             Ok(()) = times.changed() => Event::TimesChanged,
             race = races.changed() => Event::Race(race),
             Ok(()) = famous.changed() => Event::FamousChanged,
+            Ok(()) = practice.changed() => Event::PracticeChanged,
             line = logs.recv() => match line {
                 Ok(line) => Event::Log(line),
                 Err(_) => continue,
