@@ -64,6 +64,7 @@ pub struct App {
     pub races: race::Races,
     /// The speed mats that are plugged in.
     pub mats: watch::Receiver<Vec<Mat>>,
+    pub clocks: solves::Clocks,
     /// Where the one in the mock panel plugs in.
     pub mock_screen: Option<Arc<screen::socket::SocketPort>>,
     pub cubes: cubes::Cubes,
@@ -84,6 +85,7 @@ impl App {
             calibration: now.calibration,
             race: self.races.now(),
             smart_cubes: self.cubes.describe(),
+            smart_clocks: self.clocks.now(),
             mats: self.mats.borrow().clone(),
             mock: self.panel.as_ref().map(|p| p.state().borrow().clone()),
         }

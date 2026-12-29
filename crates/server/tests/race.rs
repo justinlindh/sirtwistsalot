@@ -426,7 +426,12 @@ async fn the_persons_scramble_is_known_at_every_moment_of_the_swap() {
     let races = b.races.clone();
     let swap = tokio::spawn(async move { races.swapped().await });
     while b.phase() != Some(RacePhase::Ready) {
-        assert_eq!(b.store.scramble_in_hand((b.clock)()).unwrap(), scramble, "in {:?}", b.phase());
+        assert_eq!(
+            b.store.in_hand((b.clock)()).and_then(|h| h.given.scramble),
+            scramble,
+            "in {:?}",
+            b.phase()
+        );
         // Every task gets one step.
         tokio::task::yield_now().await;
         if swap.is_finished() {

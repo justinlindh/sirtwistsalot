@@ -6,6 +6,7 @@
   import { app } from '../lib/state/app.svelte.ts';
   import { digits, result } from '../lib/state/times.ts';
   import Choice from '../lib/ui/Choice.svelte';
+  import SmartClock from '../lib/ui/SmartClock.svelte';
   import TimeList from '../lib/ui/TimeList.svelte';
   import TimesGraph from '../lib/ui/TimesGraph.svelte';
   import TypedTime from '../lib/ui/TypedTime.svelte';
@@ -22,6 +23,7 @@
   let picked = $state<string | null>(null);
   let ofCase = $state.raw<TimeSummary[]>([]);
 
+  const clocks = $derived(app.state?.smart_clocks ?? []);
   const session = $derived(all?.sessions.find((s) => s.id === all?.session));
   // Without any practice there is nothing to choose.
   const practice = $derived(part === 'practice' && (all?.practice.length ?? 0) > 0);
@@ -145,6 +147,10 @@
     {/if}
   </div>
 
+  {#each clocks as clock (clock.id)}
+    {#if clock.phase !== 'stopped' || all?.times.some((t) => t.id === clock.time)}<SmartClock {clock} large />{/if}
+  {/each}
+
   {#if all}
     {#if all.practice.length > 0}
       <Choice
@@ -178,7 +184,7 @@
         </tbody>
       </table>
     {:else if all.solves === 0}
-      <p class="none">No times yet. Solve a cube with a speed mat or the timer on the touchscreen, and your time shows up here.</p>
+      <p class="none">No times yet. Solve a cube with a smart cube, a speed mat or the timer on the touchscreen, and your time shows up here.</p>
       <TypedTime />
     {:else}
       <dl>

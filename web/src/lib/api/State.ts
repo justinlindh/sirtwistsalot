@@ -10,6 +10,7 @@ import type { Reading } from "./Reading";
 import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
 import type { Settings } from "./Settings";
+import type { SmartClock } from "./SmartClock";
 import type { SmartCubes } from "./SmartCubes";
 
 /**
@@ -27,4 +28,4 @@ orientation: Orientation | null, run: RunProgress | null, last_run: RunSummary |
 /**
  * The speed mats that are plugged in. Usually none.
  */
-mats: Array<Mat>, smart_cubes: SmartCubes, race: Race, mock: MockState | null, };
+mats: Array<Mat>, smart_cubes: SmartCubes, smart_clocks: Array<SmartClock>, race: Race, mock: MockState | null, };

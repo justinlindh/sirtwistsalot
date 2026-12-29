@@ -38,6 +38,28 @@ test('a smart cube shows up by itself and follows each turn', async ({ page, sta
   await expect(panel).toHaveCount(0);
 });
 
+test('its clock starts and stops by itself, and shows where the time went', async ({ page, standIn }) => {
+  const clock = { id: CUBE.id, phase: 'ready' as const, ms: 0, unsure_ms: 0, time: null, splits: [] };
+  standIn.machine.setSmartCubes({ connected: [CUBE] });
+  const panel = page.getByRole('region', { name: 'Smart cube' });
+  await expect(page.getByTestId('smart-clock')).toHaveCount(0);
+  standIn.machine.setSmartClocks([clock]);
+  await expect(panel).toContainText('Your first turn starts it');
+  standIn.machine.setSmartClocks([{ ...clock, phase: 'running', ms: 40 }]);
+  const time = panel.getByRole('timer');
+  await expect.poll(async () => Number(await time.textContent())).toBeGreaterThan(0.2);
+  const splits = [['Cross', 2100, 0], ['F2L', 8400, 3000], ['OLL', 3100, 900], ['PLL', 2900, 800]] as const;
+  const id = standIn.times.add({ ms: 16_500, source: 'smart_cube' });
+  standIn.machine.setSmartClocks([{ ...clock, phase: 'stopped', ms: 16_500, time: id, splits: splits.map(([name, ms, look_ms]) => ({ name, ms, look_ms })) }]);
+  await expect(time).toHaveText('16.50');
+  await expect(panel).toContainText('F2L');
+  // The page of times has room for the bars.
+  await open(page, 'Times');
+  await expect(page.getByTestId('smart-clock').getByText('Looking Turning')).toBeVisible();
+  await page.getByRole('button', { name: /^Delete time 42,/ }).click();
+  await expect(page.getByTestId('smart-clock')).toHaveCount(0);
+});
+
 test('a low battery is said in a line that goes away by itself', async ({ page, standIn }) => {
   await page.clock.install();
   standIn.machine.setSmartCubes({ connected: [{ ...CUBE, battery: 9 }] });

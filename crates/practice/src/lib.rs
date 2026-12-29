@@ -11,6 +11,7 @@ use twist_cube::check::Pieces;
 
 mod names;
 mod pieces;
+pub mod stages;
 #[cfg(test)]
 mod tests;
 

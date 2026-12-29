@@ -218,7 +218,8 @@ async fn run(
 
     let jacks = receivers.jacks(mock.as_ref().map(|m| m.mat.clone()));
     let races = Races::start(machine.clone(), store.clone());
-    let (heard, solving) = (cubes.events(), solves::follow(&cubes, store.clone(), races.clone()));
+    let heard = cubes.events();
+    let (clocks, solving) = solves::follow(&cubes, store.clone(), races.clone());
     let mats = mats::start(jacks, mats::keep_in(store.clone()), clock);
     races.listen_to_mats(mats.clone());
     let gadgets = gadgets::follow(mats.clone(), heard, solving);
@@ -252,6 +253,7 @@ async fn run(
         screen,
         races,
         mats,
+        clocks,
         machine: machine.clone(),
         store,
         famous,

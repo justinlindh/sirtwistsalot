@@ -95,7 +95,7 @@ test('once the cube is solved, its time and the average with that case are there
   await expect(time).toHaveCount(0);
   standIn.times.add({ ms: 3057, case: 'PLL T' });
   await expect(time).toBeVisible();
-  await expect(words).toHaveText(/^3\.05\s+Best: 2\.90$/);
+  await expect(words).toHaveText(/^3\.05\s+Best: 2\.90\s*$/);
   // It's no secret any more.
   await expect(theCase(page, 'Which case?')).toHaveCount(0);
   await expect(page.getByRole('strong').getByText('PLL T')).toBeVisible();
@@ -103,7 +103,11 @@ test('once the cube is solved, its time and the average with that case are there
   await next(page).click();
   await expect(words).toContainText('Take it out like this:');
   await expect(theCase(page, 'Which case?')).toBeEnabled();
-  standIn.times.add({ ms: 2500, case: 'PLL T' });
+  standIn.machine.setSmartClocks([{ id: 'x', phase: 'running', ms: 100, unsure_ms: 0, time: null, splits: [] }]);
+  await expect(page.getByText('Average of 5: 3.05')).toHaveCount(0);
+  standIn.machine.setSmartClocks([]);
+  standIn.times.add({ ms: 2500, case: 'PLL T', source: 'smart_cube', look_ms: 2440 });
+  await expect(page.getByText('First turn 2.4 s after you opened the machine')).toBeVisible();
   // Without the best and the worst: 3.10, 2.90 and 3.05.
-  await expect(words).toHaveText(/^2\.50\s+Your best yet\.\s+Average of 5: 3\.0[12]$/);
+  await expect(words).toHaveText(/^2\.50\s+Your best yet\.\s+Average of 5: 3\.0[12]\s+First turn 2\.4 s/);
 });

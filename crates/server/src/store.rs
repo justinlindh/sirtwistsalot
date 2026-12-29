@@ -159,6 +159,11 @@ const MIGRATIONS: &[&str] = &[
     ) STRICT;
     CREATE INDEX races_by_time ON races (time);
 ",
+    "
+    -- By how much a time may be wrong, and how long somebody looked before the first turn.
+    ALTER TABLE times ADD COLUMN unsure_ms INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE times ADD COLUMN look_ms INTEGER;
+",
 ];
 
 /// Tells an entry that was damaged on the memory card from a whole one.
@@ -325,6 +330,7 @@ pub struct SqliteStore {
     pictures: PathBuf,
     notice: Option<Problem>,
     hands: Mutex<Hands>,
+    hands_changed: watch::Sender<()>,
     /// Counts the changes to times and sessions.
     times_changed: watch::Sender<u64>,
 }
@@ -375,6 +381,7 @@ impl SqliteStore {
             pictures,
             notice: None,
             hands: Mutex::default(),
+            hands_changed: watch::Sender::default(),
             times_changed: watch::Sender::new(0),
         };
         let restored = store.restore_copy()?;

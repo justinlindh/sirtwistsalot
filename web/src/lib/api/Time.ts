@@ -17,6 +17,15 @@ at: number,
  */
 ms: number, 
 /**
+ * By how much `ms` may be wrong, either way. More than 0 if a smart cube's first or last turn got lost on
+ * its way.
+ */
+unsure_ms: number, 
+/**
+ * From opening the machine to the first turn. Only a smart cube tells.
+ */
+look_ms: number | null, 
+/**
  * The one that was chosen when it ended.
  */
 session: number, source: TimeSource, 

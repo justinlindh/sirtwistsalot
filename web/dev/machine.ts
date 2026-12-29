@@ -31,6 +31,7 @@ import type { RunSummary } from '../src/lib/api/RunSummary';
 import type { SafetyState } from '../src/lib/api/SafetyState';
 import type { Settings } from '../src/lib/api/Settings';
 import type { SettingsVersion } from '../src/lib/api/SettingsVersion';
+import type { SmartClock } from '../src/lib/api/SmartClock';
 import type { SmartCubes } from '../src/lib/api/SmartCubes';
 import type { State } from '../src/lib/api/State';
 import type { Tips } from '../src/lib/api/Tips';
@@ -158,6 +159,7 @@ export class Machine {
     this.mockState = { ...this.mockState, up, front };
   }
   /** What the server would say about smart cubes. Tests set it as they need it. */
+  private smartClocks: SmartClock[] = [];
   private smartCubes: SmartCubes = { radio: true, connected: [], known: [], nearby: [] };
   private seen: Orientation | null = null;
   /** Looked after by `Races`. */
@@ -261,6 +263,7 @@ export class Machine {
       race: this.race,
       mats: this.mats,
       smart_cubes: this.smartCubes,
+      smart_clocks: this.smartClocks,
       mock: this.mockState,
     };
   }
@@ -1216,6 +1219,11 @@ export class Machine {
   setSmartCubes(change: Partial<SmartCubes>): void {
     this.smartCubes = { ...this.smartCubes, ...change };
     this.emit({ event: 'smart_cubes', data: this.smartCubes });
+  }
+
+  setSmartClocks(clocks: SmartClock[]): void {
+    this.smartClocks = clocks;
+    this.emit({ event: 'smart_clocks', data: clocks });
   }
 
   /** The hand turns the first connected smart cube. */
