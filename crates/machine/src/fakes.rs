@@ -672,6 +672,8 @@ impl CameraSource for Rig {
         self.previews[camera as usize].subscribe()
     }
 
+    fn swap(&self) {}
+
     fn is_up(&self, camera: CameraId) -> watch::Receiver<bool> {
         self.cameras_up[camera as usize].subscribe()
     }

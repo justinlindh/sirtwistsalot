@@ -435,6 +435,8 @@ impl Owner {
             }
         }
         self.calibration.vision.faces = faces;
+        // If the cables turn out to be swapped after this, they were so already.
+        self.calibration.cables_right &= self.cables.is_settled();
         let [top, lower] = self.calibration.focus;
         Ok(format!(
             "Focus at {:.0} cm for the top camera and {:.0} cm for the lower one.",

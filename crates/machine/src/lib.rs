@@ -2,6 +2,7 @@
 
 mod actions;
 pub mod brains;
+mod cables;
 pub mod calibration;
 pub mod drift;
 #[cfg(feature = "fakes")]

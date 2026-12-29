@@ -126,6 +126,12 @@ pub struct CalibrationData {
     /// By how much the exposure times are longer than set, since the light has faded or got brighter.
     #[serde(default = "as_set")]
     pub exposure: f32,
+    /// The pictures have shown since the guided steps that each camera is the one it was taken for.
+    #[serde(default)]
+    pub cables_right: bool,
+    /// Both end tips can be told apart from what is behind them, in this light and in this color.
+    #[serde(default)]
+    pub ends_seen: bool,
 }
 
 const fn as_set() -> f32 {
@@ -172,6 +178,8 @@ impl Default for CalibrationData {
             white_balance: [1.0, 1.0],
             focus: [8.0, 8.0],
             exposure: as_set(),
+            cables_right: false,
+            ends_seen: false,
         }
     }
 }

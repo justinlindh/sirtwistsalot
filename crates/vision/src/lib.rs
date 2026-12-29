@@ -9,6 +9,7 @@
 //!   one color, however it was put in, and turns found for it fit the motors.
 
 mod assign;
+mod cables;
 mod color;
 pub mod design;
 mod faces;
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use twist_cube::{Cube, Face, check::Impossible};
 use twist_types::Tips;
 
+pub use cables::{Cables, cables, partner};
 pub use glow::{Glow, Scene, glow};
 pub use kind::{kinds, unmeasurable};
 pub use known::recognize;

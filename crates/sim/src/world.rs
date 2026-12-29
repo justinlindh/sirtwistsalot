@@ -35,6 +35,8 @@ pub struct World {
     pub away: bool,
     pub start_pressed: bool,
     pub lights_on: bool,
+    /// Each camera is plugged in where the other one should be.
+    pub cables_swapped: bool,
     pub faults: Vec<MockFault>,
     /// Simulated seconds per real second.
     pub speed: f32,
@@ -103,6 +105,7 @@ impl Default for World {
             away: false,
             start_pressed: false,
             lights_on: false,
+            cables_swapped: false,
             faults: Vec::new(),
             speed: 1.0,
             slip_accel: 260_000.0,

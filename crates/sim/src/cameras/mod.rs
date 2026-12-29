@@ -7,7 +7,7 @@ mod sensor;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use tokio::sync::watch;
 use twist_api::MockFault;
 use twist_cube::{Cube, Face};
-use twist_machine::hardware::{CameraConfig, CameraError, CameraId, CameraSource};
+use twist_machine::hardware::{CameraConfig, CameraError, CameraId, CameraSource, Shutter, Shutters};
 use twist_types::Tips;
 use twist_vision::{Calibration, Picture, Quad, ReadingFrames, Shots};
 
@@ -64,6 +64,10 @@ struct Shared {
     previews: [watch::Sender<Option<Arc<[u8]>>>; 2],
     up: [watch::Sender<bool>; 2],
     seed: AtomicU64,
+    /// Which way round the software believes the cables to be.
+    swapped: AtomicBool,
+    /// How long the last reading took.
+    took: Mutex<Option<Duration>>,
 }
 
 impl MockCameras {
@@ -84,6 +88,8 @@ impl MockCameras {
             previews: CAMERAS.map(|_| watch::Sender::new(None)),
             up,
             seed: AtomicU64::new(seed),
+            swapped: AtomicBool::new(false),
+            took: Mutex::new(None),
         });
         let weak = Arc::downgrade(&shared);
         let started =
@@ -113,6 +119,11 @@ impl Shared {
         self.seed.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// Whether each camera shows what the other one should.
+    fn exchanged(&self, world: &World) -> bool {
+        world.cables_swapped != self.swapped.load(Ordering::Relaxed)
+    }
+
     /// Tells everyone waiting whether each camera is there. Returns the first that is missing.
     fn notice_faults(&self, world: &World) -> Option<CameraId> {
         let mut missing = None;
@@ -139,7 +150,8 @@ fn run_previews(cameras: &Weak<Shared>) {
             shared.notice_faults(&world);
             for i in watched {
                 if plugged_in(&world, CAMERAS[i]) {
-                    let jpeg = draw_preview(&world, CAMERAS[i], shared.next_seed());
+                    let exchanged = shared.exchanged(&world);
+                    let jpeg = draw_preview(&world, CAMERAS[i], exchanged, shared.next_seed());
                     if jpeg.is_some() {
                         shared.previews[i].send_replace(jpeg);
                     }
@@ -171,10 +183,15 @@ impl CameraSource for MockCameras {
         let exposures = Duration::from_micros(u64::from(config.short_us) + u64::from(config.long_us));
         let takes = (exposures + FRAME_TIME * 2).div_f32(world.speed.max(0.01));
         let seed = self.0.next_seed();
-        let frames = tokio::task::spawn_blocking(move || draw(&world, &config, seed))
-            .await
-            .map_err(|_| CameraError::Timeout)?;
+        let exchanged = self.0.exchanged(&world);
+        let frames = tokio::task::spawn_blocking(move || {
+            let frames = draw(&world, &config, seed);
+            if exchanged { frames.exchanged() } else { frames }
+        })
+        .await
+        .map_err(|_| CameraError::Timeout)?;
         tokio::time::sleep(takes.saturating_sub(began.elapsed())).await;
+        *self.0.took.lock().unwrap_or_else(|e| e.into_inner()) = Some(began.elapsed());
         // The plug may have been pulled in the meantime.
         match self.0.notice_faults(&self.0.world.snapshot()) {
             Some(id) => Err(CameraError::Missing(id)),
@@ -189,6 +206,24 @@ impl CameraSource for MockCameras {
     fn is_up(&self, camera: CameraId) -> watch::Receiver<bool> {
         self.0.notice_faults(&self.0.world.snapshot());
         self.0.up[camera as usize].subscribe()
+    }
+
+    fn swap(&self) {
+        self.0.swapped.fetch_xor(true, Ordering::Relaxed);
+    }
+
+    fn shutters(&self) -> Shutters {
+        let config = self.0.config();
+        let shutter = |camera: usize, exposure_us| Shutter {
+            exposure_us,
+            gain: config.gain,
+            focus: Some(config.focus[camera]),
+            sharpness: None,
+        };
+        let both = [0, 1].map(|c| [config.short_us, config.long_us].map(|us| shutter(c, us)));
+        let live = [0, 1].map(|c| self.0.up[c].borrow().then_some(both[c][1]));
+        let took = *self.0.took.lock().unwrap_or_else(|e| e.into_inner());
+        Shutters { live, read: took.map(|took| (both, took)) }
     }
 }
 
@@ -215,10 +250,14 @@ pub fn draw_cube(world: &World, make: &Make, config: &CameraConfig, seed: u64) -
 }
 
 /// The live picture as JPEG, with the exposure chosen from the picture as a camera would.
-fn draw_preview(world: &World, id: CameraId, seed: u64) -> Option<Arc<[u8]>> {
+fn draw_preview(world: &World, id: CameraId, exchanged: bool, seed: u64) -> Option<Arc<[u8]>> {
+    let id = if exchanged { CAMERAS[1 - id as usize] } else { id };
     let light = Linear::draw(world, &Make::of(world), id, PREVIEW_WIDTH, PREVIEW_HEIGHT);
     let (micros, gain) = light.metered(id);
-    let [picture] = light.develop([micros], gain, seed);
+    let [mut picture] = light.develop([micros], gain, seed);
+    if exchanged {
+        picture = picture.half_turn();
+    }
     let mut jpeg = Vec::with_capacity(64 * 1024);
     jpeg_encoder::Encoder::new(&mut jpeg, PREVIEW_QUALITY)
         .encode(&picture.rgb, PREVIEW_WIDTH as u16, PREVIEW_HEIGHT as u16, jpeg_encoder::ColorType::Rgb)

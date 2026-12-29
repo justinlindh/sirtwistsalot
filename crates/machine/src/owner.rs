@@ -21,10 +21,11 @@ use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, Status, ToPico};
 use twist_solver::Options;
 use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason, Tips};
-use twist_vision::{ReadingFrames, Scene};
+use twist_vision::{Cables, ReadingFrames, Scene};
 
 use crate::actions::{self, Aim, Prepared};
 use crate::brains::{Planner, Reader, Seen, Watch};
+use crate::cables::Watcher;
 use crate::calibration::CalibrationData;
 use crate::guide::GO;
 use crate::handle::{Clock, Command, Life, Machine, Parts, Reply, Shared, Snapshot, blank_status, lock};
@@ -204,6 +205,7 @@ struct Photo {
     watch: Box<dyn Watch>,
     seen: Result<Seen, CameraError>,
     light: Option<Light>,
+    cables: Cables,
     /// The remembered cube, if that was looked for, and whether this is it.
     compared: Option<(Expected, Option<bool>)>,
     /// The cube, if this photo was only taken to remember it.
@@ -314,6 +316,7 @@ pub(crate) struct Owner {
     pub jammed: bool,
     pub next_photo: Instant,
     pub movement: Movement,
+    pub cables: Watcher,
     /// Set while the loop is open, for as long as the lights may stay on.
     pub loading_until: Option<Instant>,
     pub lights_until: Option<Instant>,
@@ -524,6 +527,7 @@ impl Machine {
             jammed: false,
             next_photo: Instant::now(),
             movement: Movement::default(),
+            cables: Watcher::default(),
             loading_until: None,
             lights_until: None,
             lit_for_run: false,
@@ -1704,6 +1708,7 @@ impl Owner {
         let (calibration, opening) = (self.vision(), self.opening);
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
         // How it lies is known already, so this can't change that.
+        let check_cables = !self.cables.is_settled();
         let known = (closed && self.loaded != Seen::Unclear).then(|| (self.loaded, self.way()));
         let (expected, confidence) = (self.expected().filter(|_| closed), self.tuning().min_confidence);
         self.helpers.spawn(async move {
@@ -1724,6 +1729,10 @@ impl Owner {
                         // What the rest of the picture means depends on the tips.
                         let kinds = reader.kinds(&frames, &calibration);
                         let calibration = with_tips_of(calibration, &kinds);
+                        let cables = match check_cables {
+                            true => reader.cables(&kinds, &frames, &calibration, !closed),
+                            false => Cables::Unknown,
+                        };
                         if known.is_none() {
                             watch.add(&frames, &calibration);
                         }
@@ -1736,7 +1745,7 @@ impl Owner {
                         });
                         let seen = Ok(known.map_or_else(|| watch.result(), |(seen, _)| seen));
                         let scene = Some(Scene::of(&frames));
-                        Photo { opening, watch, seen, kinds, light, compared, read, scene }
+                        Photo { opening, watch, seen, kinds, light, cables, compared, read, scene }
                     };
                     tokio::task::spawn_blocking(look).await.ok()
                 }
@@ -1748,6 +1757,7 @@ impl Owner {
                         seen: Err(e),
                         kinds,
                         light: None,
+                        cables: Cables::Unknown,
                         compared: None,
                         read: None,
                         scene: None,
@@ -1761,6 +1771,7 @@ impl Owner {
                 seen: Ok(Seen::Unclear),
                 kinds: [None; 6],
                 light: None,
+                cables: Cables::Unknown,
                 compared: None,
                 read: None,
                 scene: None,
@@ -1812,6 +1823,10 @@ impl Owner {
             return;
         }
         self.photo_running = false;
+        if self.note_cables(photo.cables) {
+            self.finish_watching();
+            return self.publish_machine();
+        }
         let stayed = photo.watch.stayed();
         self.crooked = photo.watch.is_crooked();
         self.watch = Some(photo.watch);
