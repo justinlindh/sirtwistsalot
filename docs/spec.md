@@ -68,7 +68,8 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/controller` | The safety state machine, square tracking, ring colors | yes |
 | `crates/vision` | Regions, color reading, sticker assignment | |
 | `crates/machine` | Runs, hardware traits, settings, calibration | |
-| `crates/sim` | Mock Pico, mock cameras, virtual cube, fault injection | |
+| `crates/sim` | Mock Pico, mock cameras, mock Wi-Fi, virtual cube, fault injection | |
+| `crates/wifi` | Getting the machine into a Wi-Fi, and never losing it. The real one goes through NetworkManager | |
 | `crates/camera` | The real cameras, through libcamera. Left out of builds without them | |
 | `crates/smartcube` | Smart cubes: what they say, mending lost turns, and the connections | |
 | `crates/server` | API, WebSocket, storage. Builds the `sirtwist` binary | |
@@ -628,6 +629,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 
 ### 6.10 System
 
+- Wi-Fi (section 6.13).
 - Versions, uptime, Pi temperature, power warnings, free space, link quality to the Pico and cameras, and whether the jacks for speed mats and Bluetooth are ready.
 - Live log with a level filter, and a download of everything needed for a bug report.
 - Flash the Pico with the program built into this version. The page warns if the versions don't match.
@@ -665,6 +667,18 @@ The library of section 8.6, and the solves that people added here.
 - **Yours** has the best solve with a smart cube first, then those that were typed in. The form checks while somebody types, and says in a sentence what's missing or wrong. **Delete** asks nothing, and *Undo* stays for ten seconds.
 - *Surprise me* picks one with turns and plays it.
 - The notice of the World Cube Association stands at the bottom.
+
+### 6.13 Wi-Fi
+
+The first part of the System page. It shows the network in use, its strength and the machine's addresses.
+
+- **Networks nearby,** the strongest first and each name once, with a lock where one needs a password. Tap one, type the password in plain sight, *Connect*. A known one and an open one need no password. One that doesn't tell its name can be typed in. One that wants more than a password, such as a user name, can't be chosen.
+- **Known networks,** each with *Forget*. The one in use can't be forgotten, unless a cable connects the machine, since that would cut off whoever asks.
+- **Before connecting** the page says that it may lose the machine, and at which address it is found afterwards. When it does lose it, it says so again, with the name of the network.
+- **After a failure** it says why, and opens the same row again with what was typed.
+- **Its own network:** the name, the password and a QR code for joining it, always, so that somebody without a touchscreen can note them at home. *Use its own network here* opens it on purpose, for places whose Wi-Fi wants a login page or keeps devices from seeing each other. It then stays until somebody chooses another network that works, also after switching off and on, and beside a network cable.
+
+A phone that has joined the machine's own network gets a page with nothing but this, at `#/wifi`. The rest of the page works there as well.
 
 ## 7. Settings
 
@@ -711,7 +725,7 @@ Motor current is set by hand on the drivers. The page shows the target of 0.75 V
 
 ### 8.1 Hardware traits
 
-Everything above these traits is the same code in the mock and on the real machine. Signatures are a guide, and the crate is the authority.
+The Wi-Fi has a trait of its own, `Radio` in `crates/wifi`, since no run depends on it. Everything above these traits is the same code in the mock and on the real machine. Signatures are a guide, and the crate is the authority.
 
 ```rust
 pub trait MotionLink: Send + Sync {
@@ -830,6 +844,8 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `GET /api/famous`, `/api/famous/{id}` | The library with what's new since last week, and all of one solve |
 | `POST /api/famous/check`, `POST /api/famous` | Check typed turns, and add a solve of one's own |
 | `DELETE /api/famous/{id}`, `POST .../restore` | Delete a solve of one's own, or take it back |
+| `GET /api/wifi` | The Wi-Fi: the network in use, those nearby and those known. Asking for it keeps the list fresh. The only password in it is that of the machine's own network |
+| `POST /api/wifi/join`, `/own`, `/forget` | Join a network, or use the machine's own. Both are answered before the machine leaves the present one. Forget one |
 | `GET /api/system`, `POST /api/system/{restart,reboot,shutdown,flash}` | System |
 | `GET /api/ws` | Live events |
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
@@ -948,6 +964,7 @@ The signal rests low, so it's upside down for the Pi's serial port. One transist
 | Pi–Pico messages, encoded and decoded | The serial cable |
 | What the frames of a speed mat mean | The mat, and its cable |
 | The packets of smart cubes, encrypted and decrypted | The cubes and the radio |
+| What to do about the Wi-Fi | The networks around, which are made up |
 
 The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware. With any mock half, `--screen` chooses between the real touchscreen and the one in the mock panel.
 
@@ -983,6 +1000,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Smart cube [GAN i3 ▼]  [Turn it] [Hold another way] [Put it in]      │
 │         [Fall asleep] [Cut it off] [Lose packets] [Confuse it]       │
 │         [Battery]                                                    │
+│ [Take it somewhere else]                                             │
 │ Faults  [Stall Right] [Trip driver] [Blow MOTORS fuse]               │
 │         [Stick motor switch] [Unplug top camera] [Cover top camera]  │
 │         [Dim lights] [Cut lights] [Misread sticker] [Freeze Pi link] │
@@ -1001,6 +1019,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 - A **MOCK** badge is always visible in the top bar.
 - The speed mat sends the bytes of a real one, as slowly. Hold it with the mouse, a finger or the space bar until it's green, and let go to start. It can be any of the three kinds in section 8.5, count hundredths, have a noisy cable, and be pulled out at any time.
 - A cube goes in any way round. What isn't chosen is picked at random.
+- *Take it somewhere else* puts the machine where it knows no Wi-Fi. It then opens its own network, within 15 s instead of a minute, and the same button takes it home. The password of every made-up network is "speedcube". One of them gives no address, and one vanishes when it is wanted.
 - The tips can be swapped, and their color changed, only while the lid and lever are open and there is no cube inside. The software finds out from the pictures.
 - *Demo* loads a scrambled cube any way round, closes the lever and lid and presses Start, so a visitor sees a solve with one click.
 - Scenarios are scripts of these same actions. The automated tests use them too.
@@ -1035,7 +1054,7 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
 
 ## 11. On the Raspberry Pi
 
-- **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port, the cameras and the pins that the Pico is flashed over. Beyond that it may only restart and shut down the Pi.
+- **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port, the cameras and the pins that the Pico is flashed over. Beyond that it may only restart and shut down the Pi, and ask NetworkManager for what the Wi-Fi needs.
 - **Address.** `http://sirtwist.local`, on port 80.
 - **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures and copies of the settings. The mock and the real machine keep separate databases and pictures there. The solver tables belong to the program, in `/usr/lib/sirtwist`.
 - **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Real speed mats and smart cubes work with either (section 9). Updates leave the file alone. It also switches off the updates of the library (section 8.6).
@@ -1046,10 +1065,18 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
 - **Bluetooth.** For smart cubes, the program is built with `--features bluetooth` and talks to BlueZ over the system's message bus. Its user belongs to the group `bluetooth`. The package sees to it that the radio is on before BlueZ starts. The program never switches it on itself, and works the same without one. What BlueZ remembers of a cube is gone after a restart, and nothing needs it.
 - **Power cuts** are normal. The rocker switch in the back wall cuts everything at once, the touchscreen included, and nobody shuts the Pi down first.
   - The boot and root partitions are never written, except by an update or after `sirtwist-card open`. An overlay in memory lies over the root, so every service of Raspberry Pi OS works unchanged.
-  - Everything that must last is on an ext4 data partition: the database, pictures, `/etc/sirtwist.conf` and the packages. The database runs with full sync. Files are written to a temporary name, synced and renamed, and then the folder is synced.
-  - The machine always starts. A damaged data partition is repaired, or else made anew. A damaged database is set aside for a new one. Settings and calibration then come back from their copy, one next to the database and two outside of any file system. The page tells the user.
+  - Everything that must last is on an ext4 data partition: the database, pictures, `/etc/sirtwist.conf`, the Wi-Fi networks and the packages. The database runs with full sync. Files are written to a temporary name, synced and renamed, and then the folder is synced.
+  - The machine always starts. A damaged data partition is repaired, or else made anew. A damaged database is set aside for a new one. Settings and calibration then come back from their copy, one next to the database and two outside of any file system. So do the networks, from the latter. The page tells the user.
   - Without a network the Pi doesn't know the time. The program goes on from the latest time it has stored, so the history stays in order.
   - The installation makes the data partition, by shrinking the root before it's mounted. That happens in a snapshot, which is checked and then merged, so a power cut at any point leaves a card that starts. A card with an unexpected layout isn't touched.
+- **Wi-Fi.** The program asks NetworkManager over D-Bus. On any computer but the machine's own Pi it uses made-up networks or none, and never touches the real ones.
+  - **Joining.** A new network is only in memory while it's tried. If it doesn't work within 30 s, it is removed, and the machine goes back to the one before. Once it works, it's saved and written to the card before an older one of the same name is deleted. So a power cut leaves the old or the new. The latest choice comes first at the next start.
+  - **Its own network.** Without any network for a minute, the machine opens its own, "Sir Twists-a-Lot". If it knows none at all, that takes 15 s. The password is random, made once, and kept with the networks. In this network every name on the internet leads to the machine, so a phone that joins shows the Wi-Fi page by itself.
+  - **Chosen on purpose,** it comes before all others. That's noted in its connection, so NetworkManager opens it at the start by itself. Then the machine doesn't look for known ones, and a cable doesn't end it.
+  - **Looking for known ones.** The radio can't listen while its own network is open. So every 4 minutes the machine closes it for a few seconds, unless somebody is using it. A phone that is in it, but hasn't asked for anything for 10 minutes, doesn't count, since phones join by themselves.
+  - **With a network cable** that gives the machine an address, it never opens its own network, unless somebody chooses it. The Wi-Fi goes on beside it.
+  - **Storage.** `/etc/NetworkManager/system-connections` leads to `network` on the data partition, for root only. The first time, the Wi-Fi from Raspberry Pi Imager is taken over. Afterwards only the data partition counts, so what was forgotten stays forgotten.
+  - **Passwords** can be sent to the program but never come back out. They aren't in the log, the bug report, the backup or the history. There is one exception: the touchscreen and the System page show the one of the machine's own network. It's made to be shown, and there is no login on a trusted network anyway.
 - **Pico.** Flashed from the Pi over the debug wires with OpenOCD.
 
 ## 12. Building it
@@ -1103,6 +1130,7 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 | Home | Home | What the machine is doing, in the ring's color, and what to do next. The time, large, and the cube. **Solve**, **Scramble** and **Solve part of it**. **Again**, once there is something to do again |
 | | Solve part of it | Six places to stop: Cross, One pair, Two pairs, Three pairs, F2L and OLL. A tap solves up to there (section 4.8), and the page says how to hold the cube and what is left |
 | | Settings | The speed profiles, how the machine is, and the web address as text and as a QR code. Calibration and pictures are there |
+| | Wi-Fi | While the machine's own network is open: its name and password as text, and a QR code that lets a phone join. Below that, why the last try failed. Otherwise the name of the network and the machine's address |
 | Practice | Practice | PLL, OLL, F2L, Cross and Last layer. A tap on one brings a cube to practice it, and **Next** another one. **Which case?** tells its name |
 | | Pick cases | Each PLL. For OLL and F2L there are groups, and the single cases are on the web page |
 | Timer | Timer | For solving by hand (section 13.7) |
@@ -1121,6 +1149,7 @@ These have no place, and cover everything:
 | Running | What it's about, the stage, the time counting, the cube, the turns done, and **Stop**, labeled as a convenience |
 | Idle | The cube as the machine last knew it, turning slowly, with the time of day and the best times of both. A fault that needs somebody shows as well. It comes up by itself |
 
+- **Wi-Fi** is under Settings. While the machine's own network is open, Settings shows its code in the place of the web address, which nobody could open then, and a message says once that it's there. It never comes up by itself, since the machine solves without any network. All of it comes from `Keeper::status` in `crates/wifi`: `now`, `failed`, `ip`, and `own` with the name, the password and `joining_code()` for the QR code. `own_open` says whether it's open, and stays true while the machine looks for known networks for a moment. `own_chosen` says whether somebody chose it, and `Keeper::use_own` does that. The page offers it with the same button as the System page.
 - **A tap shows its page at once,** also if the Pi is slow. What isn't here yet stays blank until it comes.
 - **Home speaks of health** only if something is wrong: one line, and *See why* in the place of the button for Settings. There, one line says what is worst. Below it are the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, and version. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them.
 - **One strip along the bottom** holds every short message: a refusal, or what has connected (section 13.10). It goes by itself after 4 to 8 s, or with a tap, and covers nothing. None comes up during a run or a running clock. At its right are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.

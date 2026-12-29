@@ -145,6 +145,12 @@
           </select>
         </label>
       </div>
+      <div class="set">
+        <button class="button small" aria-pressed={mock.away} onclick={() => app.mock({ kind: 'carry', away: !mock.away })}>
+          {mock.away ? 'Take it home' : 'Take it somewhere else'}
+        </button>
+      </div>
+      <p class="muted small-text">Somewhere else it knows no Wi-Fi. The password of every made-up network is <b>speedcube</b>.</p>
       {#if !tipsInReach}<p id="tips-reach" class="muted small-text">To swap the tips, take the cube out and leave everything open.</p>{/if}
     </fieldset>
 

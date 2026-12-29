@@ -20,6 +20,7 @@ twist-screen.workspace = true
 twist-smartcube.workspace = true
 twist-types.workspace = true
 twist-vision.workspace = true
+twist-wifi.workspace = true
 async-trait.workspace = true
 rand.workspace = true
 jpeg-encoder.workspace = true

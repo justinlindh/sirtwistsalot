@@ -3,6 +3,8 @@ Description=Data partition of Sir Twists-a-Lot
 Documentation=https://github.com/justinlindh/sirtwistsalot
 After=local-fs.target
 Before=sirtwist.service
+# Its networks are on the data partition.
+Before=NetworkManager.service
 
 [Service]
 Type=oneshot

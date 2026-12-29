@@ -46,6 +46,7 @@ import { deal, FIRST_CHOICE, solvedUpTo } from './practice.ts';
 import { cameraOf, faceCorners, HIDDEN, outline, STICKER_RGB } from './picture.ts';
 import { CORNER, defaults, PROFILES, schema, SCHEMA, SLACK, turnMs } from './schema.ts';
 import { between, randomCube, solve } from './solver.ts';
+import { StandInWifi } from './wifi.ts';
 
 export class Refusal extends Error {
   readonly status: number;
@@ -170,6 +171,7 @@ export class Machine {
   private photo: { cube: string; held: Held } | null = null;
   private readonly lastProfile: Record<Tips, string> = { claw: 'Careful', corner: CORNER };
   private readonly notice: Problem | null;
+  readonly wifi = new StandInWifi((ms, f) => this.later(ms, f));
   private nextId = 1;
   private sentStatus = '';
 
@@ -189,6 +191,7 @@ export class Machine {
       scenario: null,
       pi_on: true,
       start_trouble: null,
+      away: false,
       mat: { plugged: false, kind: 'start_stop', thousandths: true, noisy: false, hands: [false, false], ready: false, running: false, ms: 0 },
       smart: [],
     };
@@ -1120,6 +1123,10 @@ export class Machine {
         break;
       case 'shut_down_pi':
         this.mockState = { ...m, pi_on: false };
+        break;
+      case 'carry':
+        this.mockState = { ...m, away: action.away };
+        this.wifi.carry(action.away);
         break;
       case 'start_trouble':
         this.mockState = { ...m, start_trouble: action.trouble };

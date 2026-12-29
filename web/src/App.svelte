@@ -16,6 +16,7 @@
   import System from './pages/System.svelte';
   import Times from './pages/Times.svelte';
   import Tune from './pages/Tune.svelte';
+  import Wifi from './pages/Wifi.svelte';
 
   const page = $derived(view.at.page);
   const run = $derived(page === 'history' && view.at.rest !== null ? Number(view.at.rest) : null);
@@ -34,13 +35,20 @@
 </script>
 
 <svelte:head>
-  <title>{app.status.label} · {PAGES.find((p) => p.id === page)?.name} · Sir Twists-a-Lot</title>
+  <title>{app.status.label} · {PAGES.find((p) => p.id === page)?.name ?? 'Wi-Fi'} · Sir Twists-a-Lot</title>
 </svelte:head>
 <svelte:window onkeydowncapture={keys} onclickcapture={did} oninputcapture={did} onhashchange={() => app.clear()} />
 
 <div class="head">
   <Bar />
-  {#if lost}
+  {#if lost && app.moving}
+    <div class="lost" role="alert">
+      <p>
+        <strong>The machine is changing its Wi-Fi.</strong> Put this device on "{app.moving.to}" too{#if app.moving.password}, with the password <strong>{app.moving.password}</strong>{/if}, then open <a href={app.moving.url}>{app.moving.url}</a>.
+        {#if app.moving.back}If that doesn't work, the machine is back on "{app.moving.back}" within a minute.{/if}
+      </p>
+    </div>
+  {:else if lost && page !== 'wifi'}
     <div class="lost" role="alert">
       <p><strong>No connection to the machine.</strong> It may still be moving. If you need to stop it, press Start on the machine or lift the lid. Trying to connect again.</p>
     </div>
@@ -55,8 +63,10 @@
   {/if}
 </div>
 
-<main class={{ old: !app.live && app.state !== null }} inert={!app.live}>
-  {#if app.state === null}
+<main class={{ old: page !== 'wifi' && !app.live && app.state !== null }} inert={page !== 'wifi' && !app.live}>
+  {#if page === 'wifi'}
+    <Wifi />
+  {:else if app.state === null}
     <div class="empty">
       <h1>{lost ? "Can't reach the machine" : 'Connecting to the machine'}</h1>
       <p class="muted">{lost ? 'Check that it has power and that you are on the same network.' : 'This takes a moment.'}</p>

@@ -6,6 +6,7 @@ RUN dpkg --add-architecture arm64 \
  && apt-get update \
  && apt-get install --yes --no-install-recommends \
       systemd systemd-sysv dbus polkitd curl procps qemu-user libc6:arm64 libgcc-s1:arm64 \
+      dnsmasq-base iw network-manager wpasupplicant \
  && rm -f /usr/sbin/policy-rc.d \
  && echo 'APT::Install-Recommends "false";' > /etc/apt/apt.conf.d/small
 CMD ["/sbin/init"]

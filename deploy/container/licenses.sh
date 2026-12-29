@@ -42,4 +42,5 @@ notice "Rust's standard library. rust-library.html beside this file lists its pa
 notice "The GNU C library, in sirtwist-startup" /usr/share/doc/libc6-dev/copyright
 notice "three.js, in the web page" web/public/licenses/three-MIT.txt
 notice "Svelte, in the web page" web/public/licenses/svelte-MIT.txt
+notice "uqr, in the web page" web/public/licenses/uqr-MIT.txt
 notice "Archivo, the font of the web page" web/public/licenses/archivo-OFL.txt

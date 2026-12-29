@@ -15,12 +15,14 @@ export const PAGES = [
 /** So many of them have a place of their own on a phone. The others are behind More. */
 export const AT_HAND = 4;
 
-export type PageId = (typeof PAGES)[number]['id'];
+export type TabId = (typeof PAGES)[number]['id'];
+/** The Wi-Fi page is only for phones in the machine's own network. Everybody else finds it under System. */
+export type PageId = TabId | 'wifi';
 
 /** Reads an address such as `#/history/12`. */
 export function route(hash: string): { page: PageId; rest: string | null } {
   const [name, rest] = hash.replace(/^#\/?/, '').split('/');
-  const page = PAGES.find((p) => p.id === name)?.id ?? 'machine';
+  const page = name === 'wifi' ? name : (PAGES.find((p) => p.id === name)?.id ?? 'machine');
   return { page, rest: rest ? rest : null };
 }
 

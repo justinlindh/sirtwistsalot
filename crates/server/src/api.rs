@@ -27,7 +27,7 @@ use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
 use crate::store::times::NewTime;
 use crate::system::Order;
-use crate::{App, live, origin, play, practice, puppet, report, screen, web};
+use crate::{App, live, origin, play, practice, puppet, report, screen, web, wifi};
 
 type Ours = Shared<Arc<App>>;
 
@@ -82,6 +82,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/famous/check", post(check_solve))
         .route("/famous/{id}", get(famous_solve).delete(delete_solve))
         .route("/famous/{id}/restore", post(restore_solve))
+        .route("/wifi", get(wifi::show))
+        .route("/wifi/join", post(wifi::join))
+        .route("/wifi/own", post(wifi::use_own))
+        .route("/wifi/forget", post(wifi::forget))
         .route("/system", get(system))
         .route("/system/log", get(log))
         .route("/system/report", get(bug_report))
@@ -103,6 +107,7 @@ pub fn router(app: Arc<App>) -> Router {
         .method_not_allowed_fallback(wrong_method)
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .layer(axum::middleware::from_fn(origin::guard))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), wifi::lead))
         .with_state(app)
 }
 

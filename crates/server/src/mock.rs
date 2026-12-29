@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use tokio::sync::watch;
 use twist_api::{MockAction, MockScenario, MockState, Problem, Tips};
 use twist_machine::hardware::{CameraSource, MatPort, MotionLink};
+use twist_sim::air::MockAir;
 use twist_sim::cameras::{self, MockCameras};
 use twist_sim::machine::MockMachine;
 use twist_sim::pi::{self, Said};
@@ -22,6 +23,7 @@ pub struct Mock {
     pub cameras: Arc<dyn CameraSource>,
     pub panel: Arc<dyn Panel>,
     pub mat: Arc<dyn MatPort>,
+    pub wifi: Arc<dyn twist_wifi::Radio>,
     /// Hears the smart cubes of the mock panel.
     pub radio: Arc<dyn Radio>,
     /// What the mock touchscreen hears of its Raspberry Pi.
@@ -61,6 +63,7 @@ pub fn start(speed: f32) -> anyhow::Result<Mock> {
         panel: Arc::new(Hands(machine)),
         link,
         pi: pi::start(world.clone()),
+        wifi: Arc::new(MockAir::new(world.clone())),
         cameras: Arc::new(MockCameras::new(world)),
         vision: cameras::calibration(Tips::Claw),
         focus: config.focus,

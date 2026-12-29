@@ -33,6 +33,7 @@ twist-smartcube.workspace = true
 twist-startup.workspace = true
 twist-types.workspace = true
 twist-vision.workspace = true
+twist-wifi.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true

@@ -13,6 +13,7 @@ use twist_machine::brains::{RealPlanner, RealReader};
 use twist_machine::calibration::{CalibrationData, PROVEN, STEPS};
 use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, settings, wall_clock};
+use twist_wifi::{Keeper, Times};
 
 use crate::cubes::Cubes;
 use crate::famous::Famous;
@@ -225,7 +226,13 @@ async fn run(
     let gadgets = gadgets::follow(mats.clone(), heard, solving);
 
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
-    let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock || options.control_pi) {
+    let pi = PiControl::here().filter(|_| !any_mock || options.control_pi);
+    let wifi = match (&pi, &mock) {
+        (Some(pi), _) => Some(Keeper::start(real::wifi(pi), Times::default())),
+        (None, Some(mock)) => Some(Keeper::start(mock.wifi.clone(), Times::quick())),
+        (None, None) => None,
+    };
+    let control: Arc<dyn Control> = match pi {
         Some(pi) => Arc::new(pi),
         None => Arc::new(NoControl),
     };
@@ -235,6 +242,7 @@ async fn run(
     let vitals = Vitals::start();
     // The clock of somebody's own computer is right.
     let time_of_day = TimeOfDay::start(any_mock && !options.control_pi);
+    let url = url(listener.local_addr()?);
     let about = About {
         time_of_day: Arc::new(move || time_of_day.now()),
         gadgets,
@@ -244,7 +252,7 @@ async fn run(
         vitals,
         data: data.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
-        url: url(listener.local_addr()?),
+        url: url.clone(),
         mock: any_mock,
         programs: mock_screen.is_none().then(|| SCREEN_PROGRAMS.into()),
     };
@@ -273,6 +281,8 @@ async fn run(
         storage,
         data,
         panel: mock.map(|m| m.panel),
+        wifi,
+        url,
         mock_screen,
         cubes: cubes.clone(),
         receivers,

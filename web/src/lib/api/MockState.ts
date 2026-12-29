@@ -29,7 +29,11 @@ pi_on: boolean,
 /**
  * What goes wrong whenever it starts.
  */
-start_trouble: MockStartTrouble | null, mat: MockMat, 
+start_trouble: MockStartTrouble | null, 
+/**
+ * The machine is somewhere else, where it knows no Wi-Fi.
+ */
+away: boolean, mat: MockMat, 
 /**
  * The smart cubes that the person at the machine owns.
  */

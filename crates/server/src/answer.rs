@@ -54,8 +54,8 @@ fn status(code: &str) -> StatusCode {
         "not_found" => StatusCode::NOT_FOUND,
         "method_not_allowed" => StatusCode::METHOD_NOT_ALLOWED,
         "too_large" => StatusCode::PAYLOAD_TOO_LARGE,
-        "invalid_setting" | "bad_notation" | "bad_cube" | "impossible_cube" | "no_turns" | "too_long"
-        | "bad_solve" => StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid_setting" | "invalid_wifi" | "bad_notation" | "bad_cube" | "impossible_cube" | "no_turns"
+        | "too_long" | "bad_solve" => StatusCode::UNPROCESSABLE_ENTITY,
         "link_down" | "camera_missing" | "camera_timeout" => StatusCode::SERVICE_UNAVAILABLE,
         "storage" | "internal" | "order_failed" => StatusCode::INTERNAL_SERVER_ERROR,
         // Everything else is about the present state of the machine.
@@ -88,7 +88,10 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
             }
             unreadable(e)
         })?;
-        serde_json::from_slice(&bytes).map(Body).map_err(unreadable)
+        // Not the parser's own words, which may repeat a password.
+        serde_json::from_slice(&bytes)
+            .map(Body)
+            .map_err(|e| unreadable(format!("{:?} error in column {}", e.classify(), e.column())))
     }
 }
 

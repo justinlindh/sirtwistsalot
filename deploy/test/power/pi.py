@@ -61,8 +61,9 @@ def layer_over(base, card):
 
 
 class Pi:
-    def __init__(self, card, folder, fast=True):
-        self.card, self.folder, self.fast = Path(card), Path(folder), fast
+    def __init__(self, card, folder, less=FAST):
+        """`less` are words for the kernel that leave out what a test doesn't need."""
+        self.card, self.folder, self.less = Path(card), Path(folder), less
         self.port = 2222
         self.folder.mkdir(exist_ok=True)
         self.serial = self.folder / "serial.log"
@@ -96,7 +97,7 @@ class Pi:
         command = [
             "qemu-system-aarch64", "-M", "raspi3b", "-kernel", self.folder / "kernel8.img",
             "-initrd", self.folder / "initramfs8", "-dtb", self.folder / DTB,
-            "-append", QUIRKS + (FAST if self.fast else "") + words, "-display", "none", "-monitor", "none",
+            "-append", QUIRKS + self.less + words, "-display", "none", "-monitor", "none",
             "-no-reboot", "-serial", f"file:{self.serial}",
             "-drive", f"file={self.card},if=sd,format={kind},cache=writethrough,file.locking=off",
             "-netdev", f"user,id=n,hostfwd=tcp:127.0.0.1:{self.port}-:22,"

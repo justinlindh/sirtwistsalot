@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use twist_machine::hardware::{CameraSource, MotionLink, ScreenPort};
 use twist_smartcube::radio::Radio;
+use twist_wifi::nm::NetworkManager;
 
 use crate::screen::serial::SerialPort;
+use crate::system::PiControl;
 
 pub fn link() -> anyhow::Result<Arc<dyn MotionLink>> {
     anyhow::bail!("this build can't talk to a real Pico yet. Use --motion mock, or --mock for both halves")
@@ -36,4 +38,10 @@ pub fn screen() -> Arc<dyn ScreenPort> {
 /// The two jacks on the case, on pins 29 and 21. Either may be empty.
 pub fn mats() -> Vec<PathBuf> {
     vec!["/dev/ttyAMA2".into(), "/dev/ttyAMA3".into()]
+}
+
+/// Only with somebody who may control this Raspberry Pi. So the network settings of any other computer are
+/// never touched.
+pub fn wifi(_: &PiControl) -> Arc<dyn twist_wifi::Radio> {
+    Arc::new(NetworkManager::new())
 }

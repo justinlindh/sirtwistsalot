@@ -165,6 +165,67 @@ const SHOTS: Shot[] = [
     await page.getByText('Cases', { exact: true }).click();
     await page.waitForTimeout(300);
   }],
+  ['wifi-password', {}, async (page) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: /Neighbor's Wi-Fi/ }).click();
+    await page.getByRole('textbox', { name: 'Password' }).fill('speedcube');
+  }],
+  ['wifi-joining', {}, async (page) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: /Open Sesame/ }).click();
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.getByText('Connecting to').waitFor();
+  }],
+  ['wifi-wrong', {}, async (page) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: /Neighbor's Wi-Fi/ }).click();
+    await page.getByRole('textbox', { name: 'Password' }).fill('speedcupe');
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.getByText(/is wrong/).waitFor();
+  }],
+  ['wifi-other', {}, async (page) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: 'Another network' }).click();
+  }],
+  ['wifi-chosen', {}, async (page) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: 'Use its own network here' }).click();
+    await page.getByText(/uses its own network/).waitFor();
+  }],
+  ['wifi-chosen-lost', {}, async (page, s) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: 'Use its own network here' }).click();
+    await page.getByText('Opening').waitFor();
+    s.setDown(true);
+    await page.getByText('is changing its Wi-Fi').waitFor();
+  }],
+  ['wifi-cable', {}, async (page, s) => {
+    s.machine.wifi.state = { ...s.machine.wifi.state, cable: true, now: { kind: 'alone' } };
+    await open('#/system')(page);
+  }],
+  ['wifi-missing', {}, async (page, s) => {
+    s.machine.wifi.state = { ...s.machine.wifi.state, now: { kind: 'missing' } };
+    await open('#/system')(page);
+  }],
+  ['wifi-lost', {}, async (page, s) => {
+    await open('#/system')(page);
+    await page.getByRole('button', { name: /Open Sesame/ }).click();
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.getByText('Connecting to').waitFor();
+    s.setDown(true);
+    await page.getByText('is changing its Wi-Fi').waitFor();
+  }],
+  ['wifi-own', {}, async (page, s) => {
+    s.machine.mock({ kind: 'carry', away: true });
+    await page.waitForTimeout(1600);
+    await open('#/wifi')(page);
+  }],
+  ['wifi-own-password', {}, async (page, s) => {
+    s.machine.mock({ kind: 'carry', away: true });
+    await page.waitForTimeout(1600);
+    await open('#/wifi')(page);
+    await page.getByRole('button', { name: /Cube Shop/ }).click();
+  }],
 ];
 
 for (const [name, options, act] of SHOTS.filter(([n]) => !only || n.startsWith(only))) {

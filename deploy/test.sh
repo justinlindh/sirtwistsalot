@@ -122,6 +122,17 @@ for order in reboot power-off; do
     no may login1.$order-ignore-inhibit
 done
 no may systemd1.manage-units
+for action in settings.modify.system network-control wifi.scan wifi.share.protected enable-disable-wifi; do
+    may NetworkManager.$action
+done
+for action in enable-disable-network reload settings.modify.hostname settings.modify.global-dns checkpoint-rollback; do
+    no may NetworkManager.$action
+done
+
+step "Without a radio, the page says so and everything else works"
+# It says so only after a minute, since the program is often ready before NetworkManager is.
+timeout 90 bash -c "until podman exec '$box' curl --silent http://localhost/api/wifi |
+    grep '\"now\":{\"kind\":\"missing\"}'; do sleep 1; done"
 
 step "Update, keeping the choice of hardware"
 in_box sed -i 's/^# The two cameras.*/&, kept/' /etc/sirtwist.conf

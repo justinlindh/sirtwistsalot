@@ -214,6 +214,7 @@ api! {
     }
 
     /// Something the user should know, and what to do about it. Also the body of every API error.
+    #[derive(PartialEq)]
     pub struct Problem {
         /// Fixed name, such as `lid_open`.
         pub code: String,
@@ -1019,6 +1020,79 @@ api! {
         pub updating: Option<f32>,
     }
 
+    /// The machine's Wi-Fi. No password leaves the machine but that of its own network, which is there to be
+    /// shown.
+    pub struct Wifi {
+        pub now: WifiNow,
+        /// A network cable connects the machine.
+        pub cable: bool,
+        /// What can be heard, the strongest first, and each name once.
+        pub nearby: Vec<WifiNetwork>,
+        /// The names of the networks that the machine joins by itself, near or not. The latest one that
+        /// somebody chose comes first.
+        pub known: Vec<String>,
+        /// Why the latest try to join one didn't work. It goes with the next try.
+        pub failed: Option<WifiFailure>,
+        /// Where a browser finds the machine, in whatever network they both are.
+        pub url: String,
+        /// The machine's address in the present network.
+        pub ip: Option<String>,
+        pub own: WifiOwn,
+    }
+
+    /// The network that the machine opens itself, when it finds none that it knows or when somebody wants it.
+    pub struct WifiOwn {
+        pub name: String,
+        /// `None` until it's known, shortly after the start.
+        pub password: Option<String>,
+        /// The text of a QR code that lets a phone join.
+        pub code: Option<String>,
+        /// Somebody wants it here, so it stays until somebody chooses another one.
+        pub chosen: bool,
+    }
+
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    #[derive(PartialEq, Eq)]
+    pub enum WifiNow {
+        /// This machine's Wi-Fi doesn't answer.
+        Missing,
+        /// In no network. It looks for one that it knows.
+        Alone,
+        /// Somebody has chosen this one. After about 30 seconds without success it goes back.
+        Joining { name: String },
+        /// `strength` is 0 to 100.
+        Joined { name: String, strength: u8 },
+        /// It has opened its own network.
+        Own,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct WifiNetwork {
+        pub name: String,
+        /// 0 to 100.
+        pub strength: u8,
+        pub lock: WifiLock,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum WifiLock {
+        Open,
+        Password,
+        /// It wants something else, such as a user name, so the machine can't join it.
+        Other,
+    }
+
+    #[derive(PartialEq)]
+    pub struct WifiFailure {
+        pub name: String,
+        pub problem: Problem,
+    }
+
+    pub struct WifiForget {
+        pub name: String,
+    }
+
     pub struct LogLine {
         #[ts(type = "number")]
         pub at: i64,
@@ -1112,6 +1186,8 @@ api! {
         pub pi_on: bool,
         /// What goes wrong whenever it starts.
         pub start_trouble: Option<MockStartTrouble>,
+        /// The machine is somewhere else, where it knows no Wi-Fi.
+        pub away: bool,
         pub mat: MockMat,
         /// The smart cubes that the person at the machine owns.
         pub smart: Vec<MockSmartCube>,
@@ -1279,6 +1355,8 @@ api! {
         ShutDownPi,
         /// From the next start of the Raspberry Pi on.
         StartTrouble { trouble: Option<MockStartTrouble> },
+        /// Take the machine somewhere else, where it knows no Wi-Fi, or bring it home.
+        Carry { away: bool },
         Scenario { id: String },
         Mat { action: MockMatAction },
         /// Load a scrambled cube, close everything and press Start.
@@ -1341,5 +1419,27 @@ impl Default for PracticeChoice {
             color: Some(Face::U),
             stage: SolveStage::F2l,
         }
+    }
+}
+
+/// Asks the machine to join a network.
+#[derive(Clone, Deserialize, TS)]
+#[ts(export)]
+pub struct WifiJoin {
+    pub name: String,
+    /// Left out for a network without one, and for one that the machine knows.
+    pub password: Option<String>,
+    /// The network doesn't tell its name, so it has to be asked for.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+/// Without the password, so that it can't get into the log.
+impl std::fmt::Debug for WifiJoin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WifiJoin")
+            .field("name", &self.name)
+            .field("hidden", &self.hidden)
+            .finish_non_exhaustive()
     }
 }
