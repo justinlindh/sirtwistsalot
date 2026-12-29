@@ -3,4 +3,4 @@
 /**
  * What the Pi is doing, so that the Pico can color the ring.
  */
-export type Activity = "idle" | "waiting_for_start" | "about_to_move" | "reading" | "solved" | "failed";
+export type Activity = "idle" | "waiting_for_start" | "reading" | "solved" | "failed";

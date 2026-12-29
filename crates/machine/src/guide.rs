@@ -21,6 +21,8 @@ use crate::problem::{self, problem, side};
 use crate::settings::{Pace, accel_share};
 use crate::square::{Verdict, judge};
 
+/// The choice that a press of Start makes as well.
+pub(crate) const GO: &str = "go";
 /// A step that nobody goes on with ends by itself, so that the machine can be used again.
 const PATIENCE: Duration = Duration::from_secs(600);
 /// Lens positions to try, in dioptres.
@@ -181,22 +183,24 @@ impl Owner {
         }
     }
 
-    /// Makes sure that motors may move. Asks for a press of Start if needed.
-    pub async fn arm(&mut self, prompt: &str) -> Result<(), Halt> {
-        if self.tuning().arm_minutes == 0 {
-            return Err(failed(
-                "arm_too_short",
-                "Calibration needs one press of Start to last for several moves.",
-                "On the Tune page, set “Time for web starts” to 1 minute or more.",
-            ));
-        }
-        if !self.is_armed() {
-            self.watch_stops = false;
-            self.say(prompt, Vec::new());
+    /// Asks if the motors may move. Whoever is at the machine can press Start instead of choosing Go.
+    async fn ask_to_go(&mut self, prompt: &str) -> Result<(), Halt> {
+        self.watch_stops = false;
+        let mut why = None;
+        loop {
             self.post(ToPico::Activity(Activity::WaitingForStart));
-            self.until(Owner::is_armed).await?;
+            let prompt = why.iter().map(String::as_str).chain([prompt]).collect::<Vec<_>>().join(" ");
+            self.choose(prompt, vec![option(GO, "Go")]).await?;
+            match self.go_on().await {
+                Err(Halt::Failed(p)) if p.code == "not_ready" => why = self.blocked().map(|p| p.message),
+                result => return result,
+            }
         }
-        self.watch_stops = true;
+    }
+
+    /// Lets the motors move, now that somebody has asked for this step.
+    pub async fn go_on(&mut self) -> Result<(), Halt> {
+        self.go().await?;
         self.post(ToPico::Activity(Activity::Reading));
         Ok(())
     }
@@ -248,9 +252,11 @@ impl Owner {
     async fn guide_directions(&mut self) -> Guided {
         self.list_checks(Face::MOTORS.map(|f| capital(&format!("{} motor", side(f)))));
         let mut flipped = Vec::new();
+        self.ask_to_go("Take the cube out and close the lid. Then choose Go, or press Start on the machine.")
+            .await?;
         for (i, face) in Face::MOTORS.into_iter().enumerate() {
             loop {
-                self.arm("Take the cube out and close the lid. Then press Start on the machine.").await?;
+                self.go_on().await?;
                 self.say(format!("Watch the {} motor.", side(face)), Vec::new());
                 self.jog(face, self.microsteps(90.0)).await?;
                 let question = format!(
@@ -314,7 +320,7 @@ impl Owner {
         );
         self.say(prompt, Vec::new());
         self.until(|o| o.blocked().is_none()).await?;
-        self.arm("Press Start on the machine.").await?;
+        self.ask_to_go("Choose Go, or press Start on the machine.").await?;
         // First roughly, so that no face blocks its neighbors.
         self.jog(Face::U, 0).await?;
         for face in Face::MOTORS {
@@ -322,7 +328,7 @@ impl Owner {
             self.jog(face, self.microsteps(-tip)).await?;
         }
         for (i, face) in Face::MOTORS.into_iter().enumerate() {
-            self.arm("Press Start on the machine to go on.").await?;
+            self.go_on().await?;
             self.say(format!("Bringing the {} tip to square.", side(face)), Vec::new());
             self.center_exactly(face).await?;
             self.send(ToPico::SetSquare { face }).await?;
@@ -461,7 +467,8 @@ impl Owner {
         );
         self.say(prompt, Vec::new());
         self.until(|o| o.blocked().is_none()).await?;
-        self.arm("Press Start on the machine. The cube will turn faster and faster.").await?;
+        self.ask_to_go("The cube will turn faster and faster. Choose Go, or press Start on the machine.")
+            .await?;
         if self.status.is_some_and(|s| !s.square_known) {
             self.find_square().await?;
         }
@@ -478,7 +485,7 @@ impl Owner {
         }
         let mut good: Option<f32> = None;
         for (i, speed) in rungs.iter().copied().enumerate() {
-            self.arm("Press Start on the machine to go on.").await?;
+            self.go_on().await?;
             self.say(format!("Testing {speed:.0} °/s."), Vec::new());
             self.progress(i as f32 / rungs.len() as f32);
             let pace = Pace {

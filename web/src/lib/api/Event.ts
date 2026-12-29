@@ -9,9 +9,8 @@ import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
 import type { Settings } from "./Settings";
 import type { State } from "./State";
-import type { WaitingAction } from "./WaitingAction";
 
 /**
  * Sent over the WebSocket.
  */
-export type Event = { "event": "state", "data": State } | { "event": "machine", "data": MachineStatus } | { "event": "waiting", "data": WaitingAction | null } | { "event": "run", "data": RunProgress } | { "event": "step_done", "data": { run: number, step: number, cube: string, } } | { "event": "run_ended", "data": RunSummary } | { "event": "cube", "data": string | null } | { "event": "orientation", "data": Orientation | null } | { "event": "reading", "data": Reading } | { "event": "settings", "data": Settings } | { "event": "calibration", "data": Calibration } | { "event": "mock", "data": MockState } | { "event": "log", "data": LogLine };
+export type Event = { "event": "state", "data": State } | { "event": "machine", "data": MachineStatus } | { "event": "run", "data": RunProgress } | { "event": "step_done", "data": { run: number, step: number, cube: string, } } | { "event": "run_ended", "data": RunSummary } | { "event": "cube", "data": string | null } | { "event": "orientation", "data": Orientation | null } | { "event": "reading", "data": Reading } | { "event": "settings", "data": Settings } | { "event": "calibration", "data": Calibration } | { "event": "mock", "data": MockState } | { "event": "log", "data": LogLine };

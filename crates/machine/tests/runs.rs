@@ -5,7 +5,7 @@ mod common;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use common::{Bench, code, kind, scrambled, turns, wait};
+use common::{Bench, code, scrambled, turns, wait};
 use tokio::time::Instant;
 use twist_api::{
     Action, CameraId, Event, Outcome, Press, Ring, SafetyState, Stage, StickerCorrection, StopReason,
@@ -20,7 +20,7 @@ use twist_types::Activity;
 #[tokio::test(start_paused = true)]
 async fn solves_and_records_the_run() {
     let start = scrambled("R U2 F'");
-    let mut b = Bench::armed(start).await;
+    let mut b = Bench::ready(start).await;
     let run = b.run(Action::Solve).await;
     assert_eq!((run.outcome, run.turns, code(&run.problem)), (Outcome::Done, 3, ""));
     assert!(b.truth().is_solved());
@@ -44,7 +44,7 @@ async fn solves_and_records_the_run() {
 
 #[tokio::test(start_paused = true)]
 async fn every_goal_is_reached() {
-    let mut b = Bench::armed(scrambled("L D")).await;
+    let mut b = Bench::ready(scrambled("L D")).await;
     let run = b.run(Action::Scramble { cube: None }).await;
     let Action::Scramble { cube: Some(goal) } = &run.action else { panic!("{run:?}") };
     assert_eq!(&b.truth().to_string(), goal);
@@ -64,7 +64,7 @@ async fn every_goal_is_reached() {
 
 #[tokio::test(start_paused = true)]
 async fn literal_turns_happen_even_if_they_cancel_out() {
-    let mut b = Bench::armed(Cube::solved()).await;
+    let mut b = Bench::ready(Cube::solved()).await;
     assert_eq!(b.run(turns("R R'")).await.turns, 2);
     // Solving a solved cube needs none.
     let run = b.run(Action::Solve).await;
@@ -73,7 +73,7 @@ async fn literal_turns_happen_even_if_they_cancel_out() {
 
 #[tokio::test(start_paused = true)]
 async fn many_turns_go_in_parts() {
-    let mut b = Bench::armed(Cube::solved()).await;
+    let mut b = Bench::ready(Cube::solved()).await;
     let run = b.run(turns(&["R"; 70].join(" "))).await;
     assert_eq!((run.outcome, run.turns), (Outcome::Done, 70));
     let loads: Vec<usize> = b
@@ -98,14 +98,14 @@ fn every_way() -> impl Iterator<Item = Orientation> {
 
 #[tokio::test(start_paused = true)]
 async fn a_cube_may_be_put_in_any_way_round() {
-    let mut b = Bench::armed(Cube::solved()).await;
+    let mut b = Bench::ready(Cube::solved()).await;
     for way in every_way() {
         let start = scrambled("R U2 F'");
         b.rig.open();
         b.rig.put_cube_as(start, way);
         wait(1200).await;
         b.rig.close();
-        b.arm().await;
+        wait(100).await;
         let shown = b.machine.snapshot().orientation;
         assert_eq!(shown, Some(way.to_api()));
 
@@ -183,7 +183,7 @@ async fn caps_that_look_alike_only_bring_a_notice() {
     b.rig.truth().loading = Seen::SameCaps;
     wait(1200).await;
     b.rig.close();
-    b.arm().await;
+    wait(100).await;
     let now = b.machine.snapshot();
     assert_eq!((now.orientation, b.blocked()), (Some(way.to_api()), None));
     let notice = now.machine.notice.unwrap();
@@ -200,7 +200,7 @@ async fn caps_that_look_alike_only_bring_a_notice() {
 
 #[tokio::test(start_paused = true)]
 async fn a_wrong_result_is_repeated_at_half_speed() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().troubles.push_back(Trouble::Slip(1));
     let mut attempts = Vec::new();
     b.machine.act(Action::Solve).await.unwrap();
@@ -232,7 +232,7 @@ async fn a_wrong_result_is_repeated_at_half_speed() {
 
 #[tokio::test(start_paused = true)]
 async fn a_jam_stops_at_once_until_somebody_has_looked() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().troubles.push_back(Trouble::Jam(2));
     let run = b.run(Action::Solve).await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Failed, "jam"));
@@ -272,7 +272,6 @@ async fn new_tips_get_a_look_after_every_step_until_they_have_proven_themselves(
         }
         let mut b = Bench::open(std::mem::take(&mut store)).await;
         b.load(Cube::solved()).await;
-        b.arm().await;
         let mut starts = Vec::new();
         for _ in 0..4 {
             b.rig.truth().commands.clear();
@@ -300,7 +299,6 @@ async fn new_corner_tips(start: Cube) -> Bench {
     let b = Bench::open(store).await;
     b.rig.truth().loose = Looseness { hub: 2.0, finger: 6.0, ring: true };
     b.load(start).await;
-    b.arm().await;
     b.rig.truth().commands.clear();
     b
 }
@@ -360,7 +358,6 @@ async fn with_good_speed(good_speed: f32, start: Cube) -> Bench {
     store.memory().calibration.as_mut().unwrap().sets.claw.good_speed = good_speed;
     let b = Bench::open(store).await;
     b.load(start).await;
-    b.arm().await;
     b.rig.truth().commands.clear();
     b
 }
@@ -385,7 +382,7 @@ async fn the_first_steps_at_a_new_speed_get_a_look() {
 
 #[tokio::test(start_paused = true)]
 async fn after_a_miss_the_next_runs_are_slower_until_enough_went_well() {
-    let mut b = Bench::armed(Cube::solved()).await;
+    let mut b = Bench::ready(Cube::solved()).await;
     b.rig.truth().troubles.push_back(Trouble::Slip(5));
     assert_eq!(b.run(turns(LONG)).await.outcome, Outcome::Done);
     for n in 0..11 {
@@ -405,7 +402,7 @@ async fn after_a_miss_the_next_runs_are_slower_until_enough_went_well() {
 async fn the_colors_follow_only_what_a_run_has_proven() {
     // The pretend reader moves this number a little each time.
     let learned = |b: &Bench| b.store.memory().calibration.as_ref().unwrap().vision.references[0][0];
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     let before = learned(&b);
     b.run(Action::Solve).await;
     b.machine.flush().await;
@@ -414,7 +411,6 @@ async fn the_colors_follow_only_what_a_run_has_proven() {
 
     b.rig.truth().troubles.push_back(Trouble::Stop(1, StopReason::Requested));
     b.run(turns("R U")).await;
-    b.arm().await;
     b.machine.read().await.unwrap();
     b.rig.truth().troubles.extend([Trouble::Slip(0); 20]);
     assert_eq!(b.run(turns("R")).await.outcome, Outcome::Wrong);
@@ -444,7 +440,7 @@ async fn no_text_about_a_run_asks_for_calibration() {
 
 #[tokio::test(start_paused = true)]
 async fn the_lights_stay_on_for_the_whole_run() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().light_log.clear();
     b.run(Action::Solve).await;
     wait(60).await;
@@ -455,7 +451,7 @@ async fn the_lights_stay_on_for_the_whole_run() {
         assert!(!t.lit);
     }
     for end in ["stop", "lid"] {
-        let mut b = Bench::armed(scrambled("R U F")).await;
+        let mut b = Bench::ready(scrambled("R U F")).await;
         b.rig.truth().troubles.push_back(Trouble::Pause(1));
         b.machine.act(Action::Solve).await.unwrap();
         wait(30_000).await;
@@ -488,7 +484,7 @@ async fn the_lights_stay_on_for_the_whole_run() {
 
 #[tokio::test(start_paused = true)]
 async fn the_lights_may_rest_with_the_machine() {
-    let mut b = Bench::armed(Cube::solved()).await;
+    let mut b = Bench::ready(Cube::solved()).await;
     b.set("endurance.rest_s", 60.into()).await.unwrap();
     b.machine.act(Action::Endurance { rounds: Some(2), minutes: None }).await.unwrap();
     while b.machine.snapshot().run.is_none_or(|r| r.stage != Stage::Rest) {
@@ -503,7 +499,7 @@ async fn the_lights_may_rest_with_the_machine() {
 
 #[tokio::test(start_paused = true)]
 async fn gives_up_after_the_last_repeat() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.set("run.retries", 1.into()).await.unwrap();
     b.rig.truth().troubles.extend([Trouble::Slip(0); 20]);
     let run = b.run(Action::Solve).await;
@@ -521,7 +517,7 @@ async fn every_stop_ends_the_run_with_its_reason() {
         (StopReason::LinkLost, "link_lost"),
         (StopReason::StartPressed, "stopped"),
     ] {
-        let mut b = Bench::armed(scrambled("R U F")).await;
+        let mut b = Bench::ready(scrambled("R U F")).await;
         b.rig.truth().troubles.push_back(Trouble::Stop(1, reason));
         let run = b.run(Action::Solve).await;
         assert_eq!((run.outcome, code(&run.problem), run.turns), (Outcome::Stopped, expected, 1));
@@ -533,7 +529,7 @@ async fn every_stop_ends_the_run_with_its_reason() {
 #[tokio::test(start_paused = true)]
 async fn finds_square_after_a_stop_and_then_solves() {
     for halfway in [31.0, -31.0, 44.5, -44.5, 20.0] {
-        let mut b = Bench::armed(scrambled("R U F")).await;
+        let mut b = Bench::ready(scrambled("R U F")).await;
         b.rig.truth().troubles.push_back(Trouble::Stop(1, StopReason::Requested));
         b.run(Action::Solve).await;
         b.rig.truth().twist(Face::B, halfway);
@@ -559,7 +555,7 @@ async fn finds_square_after_a_stop_and_then_solves() {
 
 #[tokio::test(start_paused = true)]
 async fn a_crooked_tip_is_straightened_before_turning() {
-    let mut b = Bench::armed(scrambled("R")).await;
+    let mut b = Bench::ready(scrambled("R")).await;
     b.rig.truth().twist(Face::L, 9.0);
     let run = b.run(Action::Solve).await;
     assert_eq!(run.outcome, Outcome::Done);
@@ -571,7 +567,7 @@ async fn a_crooked_tip_is_straightened_before_turning() {
 
 #[tokio::test(start_paused = true)]
 async fn stop_from_the_web_goes_straight_to_the_pico() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().troubles.push_back(Trouble::Pause(1));
     b.machine.act(Action::Solve).await.unwrap();
     wait(1500).await;
@@ -586,9 +582,9 @@ async fn stop_from_the_web_goes_straight_to_the_pico() {
 
 #[tokio::test(start_paused = true)]
 async fn opening_the_lid_while_reading_ends_the_run_before_it_moves() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.machine.act(Action::Solve).await.unwrap();
-    wait(200).await;
+    wait(10).await;
     b.rig.open();
     let run = b.ended().await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Stopped, "loop_opened"));
@@ -597,12 +593,12 @@ async fn opening_the_lid_while_reading_ends_the_run_before_it_moves() {
 
 #[tokio::test(start_paused = true)]
 async fn a_silent_or_forgetful_pico_ends_the_run() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().troubles.push_back(Trouble::Vanish);
     let run = b.run(Action::Solve).await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Failed, "run_lost"));
 
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().troubles.push_back(Trouble::Pause(0));
     b.machine.act(Action::Solve).await.unwrap();
     wait(1500).await;
@@ -617,12 +613,12 @@ async fn a_silent_or_forgetful_pico_ends_the_run() {
 #[tokio::test(start_paused = true)]
 async fn a_refusal_by_the_pico_is_final() {
     for (why, expected) in [
-        (Refusal::NotArmed, "not_armed"),
+        (Refusal::NotAsked, "not_asked"),
         (Refusal::NotReady, "not_ready"),
         (Refusal::BadStep, "refused"),
         (Refusal::ProtocolMismatch, "firmware_mismatch"),
     ] {
-        let mut b = Bench::armed(scrambled("R")).await;
+        let mut b = Bench::ready(scrambled("R")).await;
         b.rig.truth().troubles.push_back(Trouble::Refuse(why));
         let run = b.run(Action::Solve).await;
         assert_eq!((run.outcome, code(&run.problem), run.turns), (Outcome::Failed, expected, 0));
@@ -631,11 +627,11 @@ async fn a_refusal_by_the_pico_is_final() {
 
 #[tokio::test(start_paused = true)]
 async fn doubtful_stickers_get_one_more_look_and_then_a_question() {
-    let mut b = Bench::armed(scrambled("R")).await;
+    let mut b = Bench::ready(scrambled("R")).await;
     b.rig.truth().unclear.push_back(vec![3]);
     assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
 
-    let mut b = Bench::armed(scrambled("R")).await;
+    let mut b = Bench::ready(scrambled("R")).await;
     b.rig.truth().unclear.extend([vec![3, 7], vec![3, 7]]);
     let run = b.run(Action::Solve).await;
     assert_eq!((run.outcome, code(&run.problem), run.turns), (Outcome::Failed, "unsure", 0));
@@ -656,7 +652,7 @@ async fn doubtful_stickers_get_one_more_look_and_then_a_question() {
 
 #[tokio::test(start_paused = true)]
 async fn an_impossible_correction_says_why() {
-    let b = Bench::armed(Cube::solved()).await;
+    let b = Bench::ready(Cube::solved()).await;
     assert_eq!(b.machine.correct(Vec::new()).await.unwrap_err().code, "no_reading");
     b.machine.read().await.unwrap();
     let wrong = vec![StickerCorrection { index: 0, color: Face::R }];
@@ -695,175 +691,84 @@ async fn tap_solves_and_hold_scrambles() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_web_action_waits_for_a_tap() {
-    let mut b = Bench::ready(Cube::solved()).await;
-    let waiting = b.machine.act(turns("R")).await.unwrap().unwrap();
-    assert_eq!(waiting.ms_left, 30_000);
-    wait(10_000).await;
-    assert_eq!(b.rig.truth().activities.last(), Some(&Activity::WaitingForStart));
-    assert!((19_000..=20_000).contains(&b.machine.snapshot().waiting.unwrap().ms_left));
-    let run = b.press(Press::Tap).await;
-    assert!(matches!(run.action, Action::Turns { .. }));
-    assert!(b.machine.snapshot().waiting.is_none());
+async fn a_choice_starts_at_once_like_a_press() {
+    let mut b = Bench::ready(scrambled("R")).await;
+    let started = Instant::now();
+    assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
+    let chosen = started.elapsed().as_millis();
+    assert!(b.truth().is_solved());
+
+    let mut b = Bench::ready(scrambled("R")).await;
+    let started = Instant::now();
+    assert_eq!(b.press(Press::Tap).await.outcome, Outcome::Done);
+    let pressed = started.elapsed().as_millis();
+    assert!(chosen < 500 && chosen.abs_diff(pressed) <= 100, "{chosen} ms and {pressed} ms");
 }
 
 #[tokio::test(start_paused = true)]
-async fn waiting_ends_after_30_seconds() {
-    let mut b = Bench::ready(scrambled("F")).await;
-    b.machine.act(turns("R")).await.unwrap();
-    wait(29_800).await;
-    assert!(b.machine.snapshot().waiting.is_some());
-    wait(400).await;
-    assert!(b.machine.snapshot().waiting.is_none());
-    assert_eq!(b.rig.truth().activities.last(), Some(&Activity::Idle));
-    // A later tap is an ordinary one.
-    assert!(matches!(b.press(Press::Tap).await.action, Action::Solve));
+async fn a_choice_goes_on_after_a_stop() {
+    for reason in [StopReason::Requested, StopReason::StartPressed, StopReason::LinkLost] {
+        let mut b = Bench::ready(scrambled("R")).await;
+        b.rig.stop(reason);
+        wait(100).await;
+        assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done, "{reason:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_hold_cancels_what_was_waiting() {
-    let mut b = Bench::ready(Cube::solved()).await;
-    b.machine.act(turns("R")).await.unwrap();
-    assert!(matches!(b.press(Press::Hold).await.action, Action::Scramble { .. }));
-    assert!(b.machine.snapshot().waiting.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn opening_the_lid_or_stop_cancels_what_was_waiting() {
-    let b = Bench::ready(Cube::solved()).await;
-    b.machine.act(turns("R")).await.unwrap();
+async fn nothing_starts_by_itself_after_a_stop() {
+    let mut b = Bench::ready(scrambled("R U F")).await;
+    b.rig.truth().troubles.push_back(Trouble::Pause(1));
+    b.machine.act(Action::Solve).await.unwrap();
+    wait(1000).await;
+    b.rig.stop(StopReason::StartPressed);
+    assert_eq!(b.ended().await.outcome, Outcome::Stopped);
+    b.rig.truth().commands.clear();
+    wait(60_000).await;
     b.rig.open();
+    wait(1000).await;
+    b.rig.close();
+    wait(5000).await;
+    let moves = |c: &ToPico| matches!(c, ToPico::Go | ToPico::StartRun { .. } | ToPico::Jog { .. });
+    assert!(!b.rig.truth().commands.iter().any(moves));
+}
+
+/// The last photo of the loading is still being looked at when the lid has just closed.
+#[tokio::test(start_paused = true)]
+async fn a_choice_right_after_closing_the_lid_goes_on() {
+    let mut b = Bench::ready(Cube::solved()).await;
+    b.rig.open();
+    b.rig.put_cube(scrambled("R U"));
+    b.rig.truth().loading = Seen::Unclear;
+    b.rig.truth().picture_ms = 300;
+    wait(500).await;
+    b.rig.truth().loading = Seen::Cube(Orientation::default());
+    b.rig.close();
     wait(60).await;
-    assert!(b.machine.snapshot().waiting.is_none());
-    let b = Bench::ready(Cube::solved()).await;
-    b.machine.act(turns("R")).await.unwrap();
-    b.machine.stop().await;
-    assert!(b.machine.snapshot().waiting.is_none());
+    assert_eq!(b.blocked().as_deref(), Some("still_looking"));
+    assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
+    assert!(b.truth().is_solved());
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_choice_from_the_touchscreen_waits_for_start_even_while_armed() {
-    let mut b = Bench::armed(scrambled("R")).await;
-    b.machine.choose(Action::Solve).await.unwrap();
+async fn a_choice_with_the_lid_open_says_so_and_is_forgotten() {
+    let b = Bench::ready(scrambled("R")).await;
+    b.rig.open();
+    wait(1000).await;
+    assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "lid_open");
+    b.rig.close();
     wait(5000).await;
     let now = b.machine.snapshot();
     assert!(now.run.is_none() && now.last_run.is_none(), "it started by itself");
-    assert!((24_000..=25_000).contains(&now.waiting.unwrap().ms_left));
-    assert_eq!(b.rig.truth().activities.last(), Some(&Activity::WaitingForStart));
-    assert!(!b.truth().is_solved());
-
-    let run = b.press(Press::Tap).await;
-    assert_eq!((kind(&run.action), run.outcome), ("solve", Outcome::Done));
-    assert!(b.truth().is_solved() && b.machine.snapshot().waiting.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_choice_from_the_touchscreen_lapses_after_30_seconds() {
-    let mut b = Bench::armed(scrambled("F")).await;
-    b.machine.choose(turns("R")).await.unwrap();
-    wait(29_800).await;
-    assert!(b.machine.snapshot().waiting.is_some());
-    wait(400).await;
-    assert!(b.machine.snapshot().waiting.is_none());
-    assert_eq!(kind(&b.press(Press::Tap).await.action), "solve");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_choice_lapses_when_the_lid_opens() {
-    let b = Bench::armed(Cube::solved()).await;
-    b.machine.choose(turns("R")).await.unwrap();
-    b.rig.open();
-    wait(60).await;
-    assert!(b.machine.snapshot().waiting.is_none());
-}
-
-/// Reading the cube without a run keeps the machine busy, but a lid is a lid.
-#[tokio::test(start_paused = true)]
-async fn a_choice_lapses_when_the_lid_opens_and_closes_during_a_reading() {
-    let b = Bench::armed(Cube::solved()).await;
-    b.machine.choose(turns("R")).await.unwrap();
-    let machine = b.machine.clone();
-    let reading = tokio::spawn(async move { machine.read().await });
-    wait(5).await;
-    assert!(b.machine.snapshot().waiting.is_some());
-    b.rig.open();
-    b.rig.close();
-    let _ = reading.await.unwrap();
-    wait(100).await;
-    assert!(b.machine.snapshot().waiting.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_choice_lapses_after_any_stop() {
-    let reasons =
-        [StopReason::LoopOpened, StopReason::PowerLost, StopReason::DriverFault, StopReason::Requested];
-    for reason in reasons {
-        let b = Bench::armed(Cube::solved()).await;
-        b.machine.choose(turns("R")).await.unwrap();
-        // Over before the next regular status, so only the stop itself shows it.
-        b.rig.stop(reason);
-        wait(100).await;
-        assert!(b.machine.snapshot().waiting.is_none(), "{reason:?}");
-    }
-    let b = Bench::armed(Cube::solved()).await;
-    b.machine.choose(turns("R")).await.unwrap();
-    b.machine.stop().await;
-    assert!(b.machine.snapshot().waiting.is_none());
-    let b = Bench::armed(Cube::solved()).await;
-    b.machine.choose(turns("R")).await.unwrap();
-    b.rig.link(false);
-    wait(100).await;
-    assert!(b.machine.snapshot().waiting.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_choice_can_wait_for_the_press_that_clears_a_stop() {
-    let mut b = Bench::armed(scrambled("R")).await;
-    b.rig.stop(StopReason::Requested);
-    wait(100).await;
-    b.machine.choose(Action::Solve).await.unwrap();
-    wait(5000).await;
-    assert!(b.machine.snapshot().waiting.is_some());
-    assert_eq!(b.press(Press::Tap).await.outcome, Outcome::Done);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_latest_choice_counts_wherever_it_was_made() {
-    let mut b = Bench::ready(scrambled("R")).await;
-    b.machine.act(turns("U")).await.unwrap();
-    b.machine.choose(Action::Solve).await.unwrap();
-    assert_eq!(kind(&b.machine.snapshot().waiting.unwrap().action), "solve");
-    b.machine.act(turns("U")).await.unwrap();
-    assert_eq!(kind(&b.machine.snapshot().waiting.unwrap().action), "turns");
-
-    // While armed, one from the web page starts at once, and nothing waits any more.
-    b.arm().await;
-    b.machine.choose(Action::Solve).await.unwrap();
-    assert_eq!(kind(&b.run(turns("U")).await.action), "turns");
-    assert!(b.machine.snapshot().waiting.is_none());
-}
-
-#[tokio::test(start_paused = true)]
-async fn cancel_drops_what_waits_and_leaves_a_run_alone() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
-    b.machine.choose(turns("R")).await.unwrap();
-    b.machine.cancel().await;
-    assert!(b.machine.snapshot().waiting.is_none());
-    assert_eq!(b.rig.truth().activities.last(), Some(&Activity::Idle));
-
-    b.machine.act(Action::Solve).await.unwrap();
-    wait(1500).await;
-    b.machine.cancel().await;
-    assert_eq!(b.ended().await.outcome, Outcome::Done);
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_result_shows_until_the_lid_opens() {
-    let mut b = Bench::armed(scrambled("R")).await;
+    let mut b = Bench::ready(scrambled("R")).await;
     b.machine.act(Action::Solve).await.unwrap();
-    wait(500).await;
+    wait(20).await;
     let during = b.machine.snapshot();
-    assert!((400..=500).contains(&during.run_ms.unwrap()) && !during.just_ended);
+    assert!((1..=20).contains(&during.run_ms.unwrap()) && !during.just_ended);
     b.ended().await;
     let after = b.machine.snapshot();
     assert!(after.run_ms.is_none() && after.just_ended);
@@ -876,7 +781,7 @@ async fn a_result_shows_until_the_lid_opens() {
 
 #[tokio::test(start_paused = true)]
 async fn one_setting_changes_only_while_nothing_goes_on() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     let set = |b: &Bench, key, value: &str| {
         let (machine, value) = (b.machine.clone(), serde_json::json!(value));
         async move { machine.set(key, value).await.map(|s| s.version).map_err(|p| p.code) }
@@ -886,7 +791,7 @@ async fn one_setting_changes_only_while_nothing_goes_on() {
     assert_eq!(set(&b, "motion.profile", "Warp").await, Err("invalid_setting".into()));
 
     b.machine.act(Action::Solve).await.unwrap();
-    wait(100).await;
+    wait(10).await;
     assert_eq!(set(&b, "motion.profile", "Careful").await, Err("busy".into()));
     assert_eq!(set(&b, "tips", "corner").await, Err("busy".into()));
     let run = b.ended().await;
@@ -895,33 +800,8 @@ async fn one_setting_changes_only_while_nothing_goes_on() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_web_start_warns_for_a_second_and_a_press_does_not() {
-    let mut b = Bench::armed(scrambled("R")).await;
-    let started = Instant::now();
-    b.run(Action::Solve).await;
-    assert!(started.elapsed().as_millis() >= 1000);
-    assert!(b.rig.truth().activities.contains(&Activity::AboutToMove));
-
-    let mut b = Bench::ready(scrambled("R")).await;
-    let started = Instant::now();
-    b.press(Press::Tap).await;
-    assert!(started.elapsed().as_millis() < 500);
-    assert!(!b.rig.truth().activities.contains(&Activity::AboutToMove));
-}
-
-#[tokio::test(start_paused = true)]
-async fn with_no_arm_time_every_web_action_waits() {
-    let mut b = Bench::armed(scrambled("R")).await;
-    b.set("safety.arm_minutes", 0.into()).await.unwrap();
-    assert!(b.machine.act(Action::Solve).await.unwrap().is_some());
-    assert_eq!(b.press(Press::Tap).await.outcome, Outcome::Done);
-    let endless = Action::Endurance { rounds: Some(2), minutes: None };
-    assert_eq!(b.machine.act(endless).await.unwrap_err().code, "arm_too_short");
-}
-
-#[tokio::test(start_paused = true)]
 async fn two_runs_never_overlap() {
-    let mut b = Bench::armed(scrambled("R U F")).await;
+    let mut b = Bench::ready(scrambled("R U F")).await;
     b.rig.truth().troubles.push_back(Trouble::Pause(1));
     b.machine.act(Action::Solve).await.unwrap();
     assert_eq!(b.machine.act(turns("R")).await.unwrap_err().code, "busy");
@@ -1033,7 +913,7 @@ async fn a_press_that_cannot_run_shows_red() {
 
 #[tokio::test(start_paused = true)]
 async fn endurance_scrambles_solves_and_rests() {
-    let mut b = Bench::armed(Cube::solved()).await;
+    let mut b = Bench::ready(Cube::solved()).await;
     let started = Instant::now();
     let run = b.run(Action::Endurance { rounds: Some(3), minutes: None }).await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Done, "heat_check"));
@@ -1048,7 +928,7 @@ async fn endurance_scrambles_solves_and_rests() {
 
 #[tokio::test(start_paused = true)]
 async fn endurance_ends_on_time_and_at_the_first_failure() {
-    let mut b = Bench::armed(Cube::solved()).await;
+    let mut b = Bench::ready(Cube::solved()).await;
     let started = Instant::now();
     let run = b.run(Action::Endurance { rounds: None, minutes: Some(1) }).await;
     assert_eq!(run.outcome, Outcome::Done);
@@ -1058,7 +938,7 @@ async fn endurance_ends_on_time_and_at_the_first_failure() {
     b.rig.truth().troubles.push_back(Trouble::Slip(0));
     let run = b.run(Action::Endurance { rounds: Some(5), minutes: None }).await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Wrong, "wrong_result"));
-    let b = Bench::armed(Cube::solved()).await;
+    let b = Bench::ready(Cube::solved()).await;
     let nothing = Action::Endurance { rounds: None, minutes: None };
     assert_eq!(b.machine.act(nothing).await.unwrap_err().code, "bad_request");
 }

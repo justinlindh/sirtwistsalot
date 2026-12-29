@@ -6,7 +6,7 @@ import { applyTurns, SOLVED } from '../src/lib/cube/cube';
 import { feed } from '../src/lib/cube3d/feed';
 import { TurnPlayer } from '../src/lib/cube3d/player';
 import { Connection, type Link, type Socket } from '../src/lib/state/connection';
-import { clock, describe as status, seconds, verdict, whyNot } from '../src/lib/state/describe';
+import { describe as status, seconds, verdict, whyNot } from '../src/lib/state/describe';
 import { changes, freeName, invalid, rebase, toConfirm, unusable } from '../src/lib/state/draft';
 import { Latest } from '../src/lib/state/latest';
 import { Once } from '../src/lib/state/once';
@@ -41,9 +41,8 @@ describe('events', () => {
     expect(reduce(null, { event: 'state', data: fresh() })).toEqual(fresh());
   });
   it('move a run along and end it', () => {
-    let s: State | null = running({ ...fresh(), waiting: { action: { kind: 'solve' }, ms_left: 5 } });
+    let s: State | null = running(fresh());
     s = reduce(s, { event: 'run', data: s.run! })!;
-    expect(s.waiting).toBeNull();
     s = reduce(s, { event: 'step_done', data: { run: 7, step: 1, cube: 'x' } })!;
     expect([s.run?.steps_done, s.cube]).toEqual([1, 'x']);
     s = reduce(s, ended(7))!;
@@ -85,7 +84,6 @@ describe('words', () => {
     expect(verdict(ended(1).data)).toBe('Solved in 6.79\u00a0s, 20 turns');
     expect(verdict(ended(1, { outcome: 'stopped' }).data)).toBe('Solve: stopped');
     expect(seconds(125_000)).toBe('2 min 5 s');
-    expect(clock(61_001)).toBe('1:02');
   });
 });
 
@@ -95,13 +93,12 @@ describe('the situation', () => {
     const same = situation(s);
     const mock = s.mock!;
     expect(situation({ ...running(s), cube: 'x', mock: { ...mock, cube: SOLVED, faults: [{ kind: 'dim_lights' }] } })).toBe(same);
-    expect(situation({ ...s, machine: { ...s.machine, armed_ms_left: 7, lights_on: true } })).toBe(same);
+    expect(situation({ ...s, machine: { ...s.machine, lights_on: true } })).toBe(same);
     const others = [
       { ...s, mock: { ...mock, lid_closed: false } },
       { ...s, mock: { ...mock, tips: 'corner' as const } },
       { ...s, mock: { ...mock, cube: null } },
       { ...s, machine: { ...s.machine, safety: 'open' as const } },
-      { ...s, waiting: { action: { kind: 'solve' as const }, ms_left: 1 } },
     ];
     for (const o of others) expect(situation(o)).not.toBe(same);
   });

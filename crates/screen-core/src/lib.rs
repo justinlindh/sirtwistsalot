@@ -191,7 +191,7 @@ impl Core {
         } else if self.hello_at.is_none_or(|at| now.saturating_sub(at) >= HELLO_MS) {
             self.hello(now);
         }
-        let busy = self.seen.as_ref().is_some_and(|s| is_waiting(s.view.mode) || is_running(s.view.mode));
+        let busy = self.seen.as_ref().is_some_and(|s| is_running(s.view.mode));
         if busy {
             self.awake = now;
         }
@@ -234,7 +234,6 @@ impl Core {
         use ScreenPage as P;
         self.awake = now;
         match (self.page(now), act) {
-            (P::Waiting, A::Cancel) => self.send(&FromScreen::Cancel),
             (P::Running, A::Stop) => self.send(&FromScreen::Stop),
             (_, A::Dismiss) => self.notice = None,
             // It covers the page.
@@ -274,7 +273,6 @@ impl Core {
         let silent = self.silent(now);
         let seen = self.seen.as_ref().filter(|_| !silent && self.link == Link::Greeted);
         match seen.map(|s| s.view.mode) {
-            Some(mode) if is_waiting(mode) => ScreenPage::Waiting,
             Some(mode) if is_running(mode) => ScreenPage::Running,
             Some(_) if self.startup.is_over() => self.open,
             None if self.startup.is_over() && self.link == Link::Mismatch && !silent => ScreenPage::Mismatch,
@@ -312,7 +310,7 @@ impl Core {
         }
         if let Some(seen) = &self.seen {
             let speed = seen.view.speed.and_then(|i| self.speeds.get(i));
-            look.fill(&seen.view, seen.time_ms(now), seen.elapsed(now), speed);
+            look.fill(&seen.view, seen.time_ms(now), speed);
         }
     }
 
@@ -447,7 +445,7 @@ impl Core {
         };
         let new_problem = view.mode == Mode::Blocked
             && old.is_some_and(|s| s.view.mode != Mode::Blocked || s.view.title != view.title);
-        let covers = (is_waiting(view.mode) || is_running(view.mode)) && !same_page(old, &view);
+        let covers = is_running(view.mode) && !same_page(old, &view);
         if covers {
             // What was asked for has happened, or no longer matters.
             self.request = None;
@@ -519,10 +517,6 @@ impl Core {
     }
 }
 
-fn is_waiting(mode: Mode) -> bool {
-    mode == Mode::Waiting
-}
-
 fn is_running(mode: Mode) -> bool {
     matches!(mode, Mode::Reading | Mode::Planning | Mode::Turning | Mode::Checking)
 }
@@ -533,9 +527,7 @@ fn can_start(mode: Mode) -> bool {
 
 /// Whether the new view leaves the same page up as the old one.
 fn same_page(old: Option<&Seen>, new: &View) -> bool {
-    old.is_some_and(|s| {
-        is_waiting(s.view.mode) == is_waiting(new.mode) && is_running(s.view.mode) == is_running(new.mode)
-    })
+    old.is_some_and(|s| is_running(s.view.mode) == is_running(new.mode))
 }
 
 /// Both texts are short enough to fit.

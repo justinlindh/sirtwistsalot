@@ -71,7 +71,7 @@ The Pi decides what to turn. The Pico decides whether it's safe, and times every
 
 Rust on the Pi and the Pico, with a Svelte web page. It starts at boot and works without a network.
 
-![Four pages of the touchscreen: home, waiting for Start, running, and patterns](docs/images/touchscreen.png)
+![Four pages of the touchscreen: home, starting up, running, and patterns](docs/images/touchscreen.png)
 
 The touchscreen has its own program, drawn with LVGL around the same Rust. The mock runs it in the browser.
 

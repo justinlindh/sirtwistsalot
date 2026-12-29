@@ -27,7 +27,6 @@ use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
 use twist_server::system::{Control, NoControl, Order, Vitals};
 use twist_server::{App, Panel, router};
-use twist_types::SafetyState;
 
 #[derive(Default)]
 struct Orders(Mutex<Vec<Order>>);
@@ -143,8 +142,8 @@ impl Site {
         Site::with(folder, Arc::new(NoControl), Some(panel)).await
     }
 
-    /// With a cube inside and Start pressed not long ago.
-    async fn armed(folder: &Path, cube: Cube) -> Site {
+    /// With a cube inside, closed.
+    async fn ready(folder: &Path, cube: Cube) -> Site {
         let site = Site::new(folder).await;
         site.load(cube).await;
         site
@@ -155,10 +154,6 @@ impl Site {
         self.rig.put_cube(cube);
         wait(1200).await;
         self.rig.close();
-        self.rig.status(|s| {
-            s.safety = SafetyState::Armed;
-            s.armed_ms_left = 300_000;
-        });
         wait(100).await;
     }
 
@@ -227,7 +222,7 @@ fn assert_problem(answer: &(StatusCode, Value), status: StatusCode, code: &str) 
 #[tokio::test(start_paused = true)]
 async fn a_solve_from_the_web_to_the_history() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), scrambled("R U2 F'")).await;
+    let site = Site::ready(folder.path(), scrambled("R U2 F'")).await;
     let mut socket = site.socket().await;
     let (status, _) = site.post("/actions", json!({"kind": "solve"})).await;
     assert_eq!(status, StatusCode::ACCEPTED);
@@ -274,7 +269,7 @@ async fn a_solve_from_the_web_to_the_history() {
 #[tokio::test(start_paused = true)]
 async fn every_action_works_through_the_api() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), scrambled("L")).await;
+    let site = Site::ready(folder.path(), scrambled("L")).await;
     let truth = || site.rig.truth().cube.unwrap();
     let scramble = site.run(json!({"kind": "scramble"})).await;
     assert_eq!(scramble["action"]["cube"], truth().to_string());
@@ -310,17 +305,12 @@ async fn every_action_works_through_the_api() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn waiting_stopping_and_pressing() {
+async fn stopping_and_pressing() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), scrambled("R")).await;
-    site.rig.status(|s| (s.safety, s.armed_ms_left) = (SafetyState::Ready, 0));
-    wait(60).await;
-    let (status, waiting) = site.post("/actions", json!({"kind": "solve"})).await;
-    assert_eq!((status, &waiting["ms_left"]), (StatusCode::ACCEPTED, &json!(30_000)));
+    let site = Site::ready(folder.path(), scrambled("R")).await;
     let mut socket = site.socket().await;
     let (status, _) = site.send(Method::POST, "/stop", None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(socket.until("waiting").await, Value::Null);
     site.rig.press(Press::Tap);
     assert_eq!(socket.until("run_ended").await["outcome"], "done");
 
@@ -401,7 +391,7 @@ async fn other_websites_are_refused() {
 #[tokio::test(start_paused = true)]
 async fn history_survives_a_restart_and_a_power_cut() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), scrambled("R U")).await;
+    let site = Site::ready(folder.path(), scrambled("R U")).await;
     let first = site.run(json!({"kind": "solve"})).await;
     let (status, saved) = {
         let mut s = site.get("/settings").await;
@@ -442,7 +432,7 @@ async fn history_survives_a_restart_and_a_power_cut() {
 #[tokio::test(start_paused = true)]
 async fn pictures_of_old_runs_are_deleted() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), Cube::solved()).await;
+    let site = Site::ready(folder.path(), Cube::solved()).await;
     let mut settings = site.get("/settings").await;
     settings["values"]["run.keep"] = json!(10);
     site.send(Method::PUT, "/settings", Some(settings)).await;
@@ -550,7 +540,7 @@ async fn calibration_through_the_api() {
 #[tokio::test(start_paused = true)]
 async fn cameras_and_corrections() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), scrambled("R")).await;
+    let site = Site::ready(folder.path(), scrambled("R")).await;
     let early = site.send(Method::GET, "/cameras/top/last/long", None).await;
     assert_problem(&early, StatusCode::NOT_FOUND, "not_found");
     site.rig.truth().unclear.push_back(vec![9]);
@@ -591,7 +581,7 @@ async fn cameras_and_corrections() {
 #[tokio::test(start_paused = true)]
 async fn system_orders_are_refused_on_a_mock_and_while_running() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), scrambled("R U")).await;
+    let site = Site::ready(folder.path(), scrambled("R U")).await;
     for order in ["restart", "reboot", "shutdown", "flash"] {
         let refused = site.send(Method::POST, &format!("/system/{order}"), None).await;
         assert_problem(&refused, StatusCode::CONFLICT, "mock_only");
@@ -616,7 +606,7 @@ async fn system_orders_are_refused_on_a_mock_and_while_running() {
 #[tokio::test(start_paused = true)]
 async fn system_page_downloads_and_restore() {
     let folder = tempfile::tempdir().unwrap();
-    let site = Site::armed(folder.path(), scrambled("R U")).await;
+    let site = Site::ready(folder.path(), scrambled("R U")).await;
     let system = site.get("/system").await;
     assert_eq!((&system["firmware"], &system["firmware_matches"]), (&json!("fake"), &json!(true)));
     assert!(system["free_bytes"].as_u64().unwrap() > 0);
@@ -713,7 +703,7 @@ async fn the_mock_screen_speaks_over_a_socket() {
     say(&mut wire, 2, FromScreen::Choose(Choice::Solve)).await;
     let answer = hear(&mut wire, &mut decoder, |m| matches!(m, ToScreen::Answer { .. })).await;
     assert_eq!(answer, ToScreen::Answer { to: 2, refused: None });
-    assert_eq!(site.get("/state").await["waiting"]["action"]["kind"], "solve");
+    assert_eq!(site.get("/state").await["run"]["action"]["kind"], "solve");
 
     // Another one takes over, and the first is told why.
     let mut second = plug_in(&site, None).await.unwrap();

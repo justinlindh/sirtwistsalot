@@ -36,7 +36,6 @@ api! {
         /// Which way round the cube is in the machine. `None` while unknown.
         pub orientation: Option<Orientation>,
         pub run: Option<RunProgress>,
-        pub waiting: Option<WaitingAction>,
         pub last_run: Option<RunSummary>,
         pub reading: Option<Reading>,
         pub settings: Settings,
@@ -69,7 +68,6 @@ api! {
         pub ring: Ring,
         pub motors_on: bool,
         pub lights_on: bool,
-        pub armed_ms_left: u32,
         pub square_known: bool,
         /// Why no run can start now. `None` when one can.
         pub blocked: Option<Problem>,
@@ -124,11 +122,6 @@ api! {
         pub name: String,
         /// The usual way.
         pub cube: String,
-    }
-
-    pub struct WaitingAction {
-        pub action: Action,
-        pub ms_left: u32,
     }
 
     #[serde(rename_all = "snake_case")]
@@ -518,7 +511,6 @@ api! {
     pub enum Event {
         State(State),
         Machine(MachineStatus),
-        Waiting(Option<WaitingAction>),
         Run(RunProgress),
         /// `step` counts the finished steps. `cube` is relative to the machine, and empty while unknown.
         StepDone { #[ts(type = "number")] run: i64, step: u32, cube: String },

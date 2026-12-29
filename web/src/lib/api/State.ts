@@ -8,7 +8,6 @@ import type { Reading } from "./Reading";
 import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
 import type { Settings } from "./Settings";
-import type { WaitingAction } from "./WaitingAction";
 
 /**
  * Everything the page needs to draw itself. Sent on connecting.
@@ -21,4 +20,4 @@ cube: string | null,
 /**
  * Which way round the cube is in the machine. `None` while unknown.
  */
-orientation: Orientation | null, run: RunProgress | null, waiting: WaitingAction | null, last_run: RunSummary | null, reading: Reading | null, settings: Settings, calibration: Calibration, mock: MockState | null, };
+orientation: Orientation | null, run: RunProgress | null, last_run: RunSummary | null, reading: Reading | null, settings: Settings, calibration: Calibration, mock: MockState | null, };

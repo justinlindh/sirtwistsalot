@@ -229,8 +229,6 @@
         {app.whyNot.message} {app.whyNot.fix ?? ''}
       {:else if action === null}
         {way === 'paint' ? 'Fix the cube first.' : way === 'pattern' ? 'Choose a pattern first.' : parsed.ok ? 'Type some turns first.' : 'Fix the marked mistake first.'}
-      {:else if app.armedLeft === 0}
-        You'll be asked to press Start on the machine.
       {/if}
     </p>
   </div>

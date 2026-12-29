@@ -59,7 +59,6 @@ impl App {
             cube: now.cube,
             orientation: now.orientation,
             run: now.run,
-            waiting: now.waiting,
             last_run: now.last_run,
             reading: now.reading,
             settings: now.settings,

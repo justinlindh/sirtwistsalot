@@ -104,7 +104,7 @@ A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12
 1. **Loading.** While the loop is open, photograph the cube about twice a second, and work out from the four side caps which way round it is. If the photos leave a doubt when the lid closes, take one more. If that doesn't help, refuse to run, and ask the user to open the lid and the lever and take their hands out for a moment.
    Some robot caps all look the same and show nothing. Then go by the setting `load_orientation`, run anyway, and show a calm notice that says which color must be on top and which in front.
 2. **Ready.** Every condition in rule S1 holds. The ring is blue. The orientation stays good while the loop stays closed, so runs can follow each other with the lid shut.
-3. **Start.** The physical button (section 5.2), or the web page while armed (section 5.3).
+3. **Start.** The physical button (section 5.2), the touchscreen or the web page (section 5.3).
 4. **Read.** Lights on and steady, then a short and a long exposure from both cameras. Turn the pictures into 54 stickers. The lights stay on until the check is done, so that people can watch the cube turn. They go out when the run ends, however it ends, and in the rests of an endurance run. The Pi renews them every few seconds, so they also go out if it hangs.
 5. **Plan.** Find a turn list from the detected state to the goal state.
 6. **Turn.** Send the whole list to the Pico, which runs it and reports each finished turn. While a set of tips is new, or after a problem, send one step at a time and look at every tip and face in between (section 4.3).
@@ -206,8 +206,8 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 
 | # | Requirement |
 |---|---|
-| S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then Start must be seen released, then pressed, and it acts when released again |
-| S2 | A stop is the loop opening, a driver fault, the motor voltage falling below 19.5 V, or Start being pressed while the ring is white or blinks white. On a stop, motors go off, every queued turn is forgotten, and a new press of Start is needed. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
+| S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then somebody has to ask: with a choice on the touchscreen or the web page, or with Start, which must be seen released, then pressed, and acts when released again |
+| S2 | A stop is the loop opening, a driver fault, the motor voltage falling below 19.5 V, or Start being pressed while the ring is white. On a stop, motors go off, every queued turn is forgotten, and nothing moves until somebody asks again. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
 | S3 | If the loop has been open for 5 s and the motor voltage is still above 19.5 V, the motor switch is stuck. Show red and refuse to start until power is removed |
 | S4 | Each motor's square position is a saved electrical phase plus a count of odd quarter turns. An odd count moves square by half a cycle |
 | S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
@@ -227,19 +227,17 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | Longer than 5 s | Nothing, since the button may be stuck |
 
 - It acts on release, except for a stop.
-- **While the ring is white, or blinks white, a press stops the machine.** The motors go off as soon as the contact has been closed for 15 ms, which keeps a spike on the wire from ending a run. That press starts nothing when it's released. The Pico does this without the Pi.
+- **While the ring is white, a press stops the machine.** The motors go off as soon as the contact has been closed for 15 ms, which keeps a spike on the wire from ending a run. That press starts nothing when it's released. The Pico does this without the Pi.
 - The Pico debounces and times the press, and reports which kind it was. The Pi chooses the turns. The two time limits are settings (`button.hold_ms`, `button.stuck_ms`).
-- If a web action is waiting, a tap runs that action. A hold cancels it and scrambles.
 
-### 5.3 Starting from the web page
+### 5.3 Starting from the touchscreen or the web page
 
-Someone could press a web button while another person's hands are in the machine. So:
+A choice there starts at once, like a press of the button. There is no second press, no countdown and no login: whoever can reach the page is trusted, and an open lid or lever keeps the motors off whatever anybody chooses.
 
-- A press of the physical button **arms** the machine.
-- While armed, web actions run without another press. The ring blinks white for 1 s before anything moves. The Pi sees to that wait, since the Pico can't tell a web start from another.
-- Arming ends on any stop, when the lid or lever opens, or after `safety.arm_minutes` without a run.
-- When not armed, a web action waits for the button. The page says "Press Start on the machine" and the ring blinks blue. It gives up after 30 s.
-- `safety.arm_minutes = 0` means every run needs a press.
+- The Pi sends `Go` for each choice. The Pico treats it like a press of Start, under the same conditions. It also ends a stop that doesn't need the lid.
+- One request covers all that belongs to it, such as the rounds of an endurance run. It ends with any stop, or after 15 minutes without a movement.
+- While the lid is open, a choice is refused and forgotten. Closing the lid never starts anything.
+- A choice made while the machine is still looking at a cube that was just loaded goes on as soon as it knows the cube.
 
 ### 5.4 Ways to stop
 
@@ -258,9 +256,8 @@ There is no emergency stop button. A run is over about as fast as anyone could r
 |---|---|
 | Dark | Lid or lever open, or no program running. After a run was cut short, red stays until the loop closes |
 | Blue | Ready |
-| Blue, blinking | A web action is waiting for Start |
+| Blue, blinking | A guided step asks if the motors may move. Start answers it as well |
 | Purple | Start has been held for 1 s, so letting go scrambles |
-| White, blinking | About to move, started from the web page |
 | White | Reading or turning |
 | Green | Solved, until the lid opens or another run starts |
 | Red | Fault, stuck switch, or a run cut short |
@@ -400,7 +397,6 @@ Every setting is defined once, in Rust, with its type, unit, range, default and 
 |---|---|---|---|
 | `load_orientation` | White up, green front | 24 | How a cube is put in whose caps all look the same. Not used for any other cube |
 | `tips` | Claw | Claw, corner | Which tips are fitted |
-| `safety.arm_minutes` | 5 | 0–30 | How long one press allows web starts |
 | `motion.profile` | First run | – | Speed profile in use. Each set of tips remembers its own |
 | `motion.pair_opposite` | Off | – | Turn opposite faces together |
 | `motion.microsteps` | 8 | 1–32 | Microsteps per full step |
@@ -469,17 +465,18 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | `Hello`, `Heartbeat` | Versions, and proof that the Pi is alive |
 | `Configure` | Tips, microsteps, directions |
 | `LoadRun` | Run number, speed profile, up to 64 steps |
-| `StartRun` | Start the loaded run. Refused unless armed |
+| `Go` | Somebody chose something on the touchscreen or the web page. Counts like a press of Start |
+| `StartRun` | Start the loaded run. Refused unless somebody has asked since the last stop |
 | `Stop` | Stop now |
 | `Jog` | Move one motor by microsteps, slowly. For calibration |
 | `SetSquare` | Store the present phase as square |
 | `Lights` | On for a limited time |
-| `Activity` | Reading, idle, waiting for start, goal reached, or failed. For the ring |
+| `Activity` | Reading, idle, asking to go on, goal reached, or failed. For the ring |
 
 | From the Pico | Purpose |
 |---|---|
 | `HelloAck` | Versions, reset reason, and whether square is known |
-| `Status` | Inputs, voltage, state and armed time. 20 times a second, and at once on a change |
+| `Status` | Inputs, voltage and state. 20 times a second, and at once on a change |
 | `StartButton` | Tap, hold reached, hold released, or stuck |
 | `StepDone` | Run number, step, and time on the Pico's clock |
 | `RunEnded` | Finished, or stopped with a reason |
@@ -668,7 +665,7 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 
 ### 13.1 Rules
 
-- **It never starts a motor.** A choice made on it waits for a press of Start, even while the machine is armed, and lapses like one from the web page: after 30 s, when the lid or lever opens, or after any stop.
+- **A choice starts at once,** as on the web page (section 5.3).
 - **Nothing depends on it.** The Pi never waits for it. Without it, solving and scrambling from Start work as before. The web page shows a missing screen on the System page, and nowhere else.
 - **It is unchecked input.** What it sends goes through the same checks as a request from the web page. A damaged or unknown message is dropped.
 - **It has no Wi-Fi.** The radio stays off. Everything comes from the Pi over the wire.
@@ -681,7 +678,6 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 |---|---|
 | Startup | The name plate, where it is on Home, and six stickers that get their colors one by one (section 13.6). It leaves by itself |
 | Home | What the machine is doing, in the ring's color, and what to do next. The cube as a flat net. The time, large. **Solve**, **Scramble** and **More** |
-| Waiting | "Press Start", the choice, the seconds left, and **Cancel** |
 | Running | The stage, the time counting, the turns done, and **Stop**, labeled as a convenience |
 | More | The way to the four pages below |
 | Patterns | The names, to scroll and pick |
@@ -689,7 +685,7 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 | Times | Last, best, average of five, and the number of solves |
 | Connect | The web address as text and as a QR code. Calibration and pictures are there |
 
-- Waiting and Running come up by themselves, whatever page is open. Home follows them. It also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- Running comes up by itself, whatever page is open. Home follows it. It also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
 - For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
 - A refusal covers the page until it is dismissed, or until a run starts.
 - Buttons are at least 12 mm on each side.
@@ -730,7 +726,7 @@ The mock's Raspberry Pi starts whenever the power comes on, in about a third of 
 It is done when:
 
 - every page can be reached and used by touch in a real browser,
-- each choice waits for Start on the mock and runs after it, and
+- each choice runs on the mock at once, and
 - unplugging the screen in the middle of a run changes nothing about the run.
 
 ### 13.6 Start and end of the machine

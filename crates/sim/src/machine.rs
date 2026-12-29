@@ -202,7 +202,7 @@ impl MockMachine {
     fn sees(&self, sight: Sight) -> bool {
         let Some(status) = self.pico.status() else { return false };
         match sight {
-            Sight::Ready => matches!(status.safety, SafetyState::Ready | SafetyState::Armed),
+            Sight::Ready => status.safety == SafetyState::Ready,
             Sight::Turning => status.motors_on && self.world.lock().turning.iter().any(|t| t.abs() > 20.0),
             Sight::ToldOfCornerTips => self.pico.board(|b| b.believed_tips()) == Tips::Corner,
             Sight::Still => status.safety != SafetyState::Moving,

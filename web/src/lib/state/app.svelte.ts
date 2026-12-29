@@ -48,11 +48,7 @@ class App {
    */
   scheme = $derived(schemeOf(this.up && this.front ? { up: this.up, front: this.front } : null));
 
-  private waitingUntil = $state(0);
-  private armedUntil = $state(0);
   private runSince = $state(0);
-  waitingLeft = $derived(Math.max(0, this.waitingUntil - this.now));
-  armedLeft = $derived(Math.max(0, this.armedUntil - this.now));
   /** Time since this page first saw the run, for a running clock. */
   runTime = $derived(this.state?.run ? Math.max(0, this.now - this.runSince) : 0);
 
@@ -84,7 +80,7 @@ class App {
     });
     setInterval(() => {
       if (document.hidden) return;
-      if (this.state?.run || this.waitingLeft > 0 || this.armedLeft > 0) this.now = performance.now();
+      if (this.state?.run) this.now = performance.now();
     }, 100);
   }
 
@@ -101,14 +97,8 @@ class App {
     if (this.notice?.about != null && this.notice.about !== this.situation) this.clear();
     if (event.event === 'state' || event.event === 'settings') void this.loadSchema(this.state?.settings.version);
     if (event.event === 'log') this.log = [...this.log.slice(1 - LOG_LINES), event.data];
-    if (event.event === 'state' || event.event === 'waiting') {
-      this.waitingUntil = this.now + (this.state?.waiting?.ms_left ?? 0);
-    }
-    if (event.event === 'state' || event.event === 'machine') {
-      this.armedUntil = this.now + (this.state?.machine.armed_ms_left ?? 0);
-    }
     if (this.state?.run && this.state.run.id !== before?.run?.id) this.runSince = this.now;
-    if (event.event === 'run' || event.event === 'run_ended' || event.event === 'waiting') this.once.reacted();
+    if (event.event === 'run' || event.event === 'run_ended') this.once.reacted();
     for (const f of this.listeners) f(event);
   }
 

@@ -191,29 +191,20 @@ impl Bench {
         }
     }
 
-    /// A tap or a click, whatever it takes to begin.
     async fn start(&mut self, action: Action) -> RunSummary {
         self.events = self.machine.subscribe().1;
-        let waits = match self.machine.act(action.clone()).await {
-            Ok(waits) => waits.is_some(),
-            Err(p) => {
-                return RunSummary {
-                    id: 0,
-                    started_at: 0,
-                    action,
-                    outcome: Outcome::Failed,
-                    turns: 0,
-                    times: Default::default(),
-                    profile: String::new(),
-                    problem: Some(p),
-                    part_of: None,
-                };
-            }
-        };
-        if waits {
-            self.world.lock().start_pressed = true;
-            sleep(Duration::from_millis(150)).await;
-            self.world.lock().start_pressed = false;
+        if let Err(p) = self.machine.act(action.clone()).await {
+            return RunSummary {
+                id: 0,
+                started_at: 0,
+                action,
+                outcome: Outcome::Failed,
+                turns: 0,
+                times: Default::default(),
+                profile: String::new(),
+                problem: Some(p),
+                part_of: None,
+            };
         }
         loop {
             match self.events.recv().await {

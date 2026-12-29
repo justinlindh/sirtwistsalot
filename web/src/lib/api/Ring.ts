@@ -3,4 +3,4 @@
 /**
  * What the ring on the Start button shows.
  */
-export type Ring = "dark" | "blue" | "blue_blink" | "purple" | "white_blink" | "white" | "green" | "red";
+export type Ring = "dark" | "blue" | "blue_blink" | "purple" | "white" | "green" | "red";

@@ -9,7 +9,6 @@ import { MIXED, PATTERNS, start } from './pi.js';
 const HOME = { solve: [180, 410], scramble: [480, 410], more: [700, 410] };
 const MORE = { patterns: [300, 160], speed: [620, 160], times: [300, 370], connect: [620, 370] };
 const BACK = [60, 60];
-const CANCEL = [180, 410];
 const STOP = [640, 410];
 const OK = [230, 410];
 const FIRST = [300, 124];
@@ -71,18 +70,6 @@ async function changes(work) {
   return !before.equals(await desk.pixels());
 }
 
-/** Waits for the beginning of the bright half of a blink. */
-async function bright() {
-  let dark = false;
-  for (let i = 0; i < 40; i++) {
-    const now = (await desk.pixels())[(110 * 800 + 20) * 4 + 2] > 200;
-    if (now && dark) return;
-    dark ||= !now;
-    await desk.settle(40);
-  }
-  assert.fail('it does not blink');
-}
-
 async function picture(name) {
   await desk.shot(name);
   await handleIsClear(name);
@@ -90,7 +77,7 @@ async function picture(name) {
 
 test('it greets the Pi and keeps in touch', async () => {
   await open();
-  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [2, 0]);
+  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [3, 0]);
   const { hellos } = desk;
   await heartbeats();
   assert.equal(desk.hellos, hellos, 'once greeted, it says no more hellos');
@@ -185,7 +172,7 @@ test('silence after the program ran, and another version', async () => {
   desk.plug(true);
   assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
-  desk.protocol = 3;
+  desk.protocol = 4;
   desk.greet();
   assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');
@@ -209,15 +196,10 @@ test('home in every state', async () => {
   await asked();
 });
 
-test('solve waits for Start, runs, and can be stopped', async () => {
+test('solve runs, and can be stopped', async () => {
   await open();
   await desk.tap(...HOME.solve);
   await asked({ Choose: 'Solve' });
-  desk.show({ mode: 'Waiting', ring: 'blue_blink', title: 'Press Start', detail: 'Solve', waiting_ms: 28_000 });
-  await desk.settle(500);
-  await bright();
-  await picture('waiting');
-  assert.ok(await changes(() => desk.settle(1100)), 'the seconds count down');
   desk.show({ mode: 'Reading', ring: 'white', title: 'Reading', detail: 'Solve', time_ms: 120, counting: true });
   await picture('running-reading');
   desk.show({ mode: 'Turning', title: 'Turning', detail: 'Solve', time_ms: 2_310, steps: 19, steps_done: 7 });
@@ -232,16 +214,10 @@ test('solve waits for Start, runs, and can be stopped', async () => {
   await picture('after-the-run');
 });
 
-test('cancel drops a choice, also at a small size', async () => {
+test('scramble works at a small size', async () => {
   await open({}, { width: 390 });
   await desk.tap(...HOME.scramble);
   await asked({ Choose: 'Scramble' });
-  desk.show({ mode: 'Waiting', ring: 'blue_blink', title: 'Press Start', detail: 'Cube in a cube in a cube', waiting_ms: 9000 });
-  await desk.settle(600);
-  await bright();
-  await picture('waiting-long-name');
-  await desk.tap(...CANCEL);
-  await asked({ Choose: 'Scramble' }, 'Cancel');
 });
 
 test('patterns scroll and can be picked', async () => {

@@ -44,7 +44,6 @@ export const SCHEMA: SettingDef[] = [
   def('load_orientation', 'Cube', 'How the cube is loaded', choice(orientations), 'white_green', 'Only matters if all the caps look alike. Otherwise the cameras see it.'),
   def('tips', 'Cube', 'Tips', choice([{ value: 'claw', label: 'Claw' }, { value: 'corner', label: 'Corner' }]), 'claw', 'The drive tips fitted to the motors.', null,
     'The wrong choice lets the motors turn faster than the fitted tips can hold. Changing it also clears the square and speed calibration.'),
-  def('safety.arm_minutes', 'Safety', 'Web starts after a press', number(0, 30, 1), 5, 'How long one press of Start lets this page start runs. With 0, every run needs a press.', 'min'),
   def('button.hold_ms', 'Safety', 'Hold to scramble', number(500, 2000, 50), 1000, 'Hold Start this long to scramble.', 'ms'),
   def('button.stuck_ms', 'Safety', 'Stuck button', number(3000, 10_000, 100), 5000, 'A press longer than this is ignored.', 'ms'),
   def('motion.profile', 'Motion', 'Speed profile', choice(PROFILES.map((p) => ({ value: p.name, label: p.name }))), 'First run', 'How fast the faces turn.'),

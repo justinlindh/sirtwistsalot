@@ -1,16 +1,14 @@
 import { SOLVED } from '../src/lib/cube/cube.ts';
 import { cubeMatches, expect, open, tapStart, test } from './fixture.ts';
 
-test('solves after a press of Start, and sends the action once', async ({ page, standIn }) => {
+test('solves at a click, and sends the action once', async ({ page, standIn }) => {
   await page.getByRole('button', { name: 'Solve', exact: true }).dblclick();
-  await expect(page.getByText('Press Start on the machine', { exact: true })).toBeVisible();
-  expect(standIn.posts.get('/api/actions')).toBe(1);
-  tapStart(standIn);
   await expect(page.getByText(/^Turning \d+ of \d+/)).toBeVisible();
   await expect(page.getByRole('list', { name: 'Turns' }).locator('[aria-current=step]')).toHaveCount(1);
   await expect(page.getByRole('status').filter({ hasText: 'Solved' })).toBeVisible();
   await expect(page.getByText(/^Solved in .* turns/)).toBeVisible();
   expect(standIn.machine.trueCube).toBe(SOLVED);
+  expect(standIn.posts.get('/api/actions')).toBe(1);
   await cubeMatches(page, standIn);
 });
 
@@ -22,14 +20,8 @@ test('sends one action even if the machine is slow to answer', async ({ page, st
   const solve = page.getByRole('button', { name: 'Solve', exact: true });
   await solve.focus();
   for (let n = 0; n < 5; n++) await page.keyboard.press('Enter');
-  await expect(page.getByText('Press Start on the machine', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Solved' })).toBeVisible();
   expect(standIn.posts.get('/api/actions')).toBe(1);
-});
-
-test('cancels an action that waits for Start', async ({ page }) => {
-  await page.getByRole('button', { name: 'Solve', exact: true }).click();
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByRole('button', { name: 'Solve', exact: true })).toBeEnabled();
 });
 
 test('makes the scramble that it showed', async ({ page, standIn }) => {
@@ -63,8 +55,6 @@ test('marks a typing mistake, then sets the cube to the corrected scramble', asy
   await box.fill("R U2 F' D");
   await expect(page.locator('mark')).toHaveCount(0);
   await page.getByRole('button', { name: 'Go', exact: true }).click();
-  await expect(page.getByText('Press Start on the machine', { exact: true })).toBeVisible();
-  tapStart(standIn);
   await expect(page.getByText(/^Done in/)).toBeVisible();
   const { applyTurns } = await import('../src/lib/cube/cube.ts');
   const { parseNotation } = await import('../src/lib/cube/notation.ts');

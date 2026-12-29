@@ -55,14 +55,7 @@ async fn program(pico: Arc<MockPico>, log: Log, mut tips: watch::Receiver<Tips>)
     });
     let greet = async |tips: Tips| {
         let _ = pico.send(ToPico::Hello { protocol: PROTOCOL_VERSION }).await;
-        let config = Config {
-            tips,
-            microsteps: 8,
-            reversed: [false; 6],
-            arm_ms: 300_000,
-            hold_ms: 1000,
-            stuck_ms: 5000,
-        };
+        let config = Config { tips, microsteps: 8, reversed: [false; 6], hold_ms: 1000, stuck_ms: 5000 };
         let _ = pico.send(ToPico::Configure(config)).await;
     };
     greet(Tips::Claw).await;
@@ -164,9 +157,9 @@ async fn every_scenario_ends_as_it_says() {
     let stopped = |reason, needs_lid| SafetyState::Stopped { reason, needs_lid };
     for (id, finished, reason, safety, known) in [
         ("first_power_up", 0, None, SafetyState::Open, false),
-        ("solve_again", 3, None, SafetyState::Armed, true),
+        ("solve_again", 3, None, SafetyState::Ready, true),
         ("lid_opened", 0, Some(StopReason::LoopOpened), SafetyState::Ready, false),
-        ("start_stops", 0, Some(StopReason::StartPressed), SafetyState::Armed, false),
+        ("start_stops", 0, Some(StopReason::StartPressed), SafetyState::Ready, false),
         ("motor_fuse", 0, Some(StopReason::PowerLost), SafetyState::Ready, false),
         ("switch_stuck", 0, None, SafetyState::Open, true),
         ("driver_fault", 0, Some(StopReason::DriverFault), SafetyState::Ready, false),

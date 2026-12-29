@@ -41,8 +41,6 @@ const STUCK: Duration = Duration::from_secs(2);
 const TAPS: u32 = 10;
 const TAP_EVERY: Duration = Duration::from_secs(2);
 const STOP_GAP: Duration = Duration::from_millis(200);
-/// A person needs longer to change their mind twice.
-const CANCEL_GAP: Duration = Duration::from_millis(100);
 /// How often the log hears of a damaged message, and of a screen that comes and goes.
 const NOTE_EVERY: Duration = Duration::from_secs(600);
 const CONNECTED_EVERY: Duration = Duration::from_secs(30);
@@ -116,7 +114,6 @@ impl Lists {
 
 enum Job {
     Choose(Action),
-    Cancel,
     Set(&'static str, Value),
 }
 
@@ -147,11 +144,7 @@ pub fn requests(machine: Machine) -> Requests {
     tokio::spawn(async move {
         while let Some(Request { job, reply }) = queue.recv().await {
             let result = match job {
-                Job::Choose(action) => machine.choose(action).await,
-                Job::Cancel => {
-                    machine.cancel().await;
-                    Ok(())
-                }
+                Job::Choose(action) => machine.act(action).await,
                 // Each save is a version of its own, so what is in use already isn't saved again.
                 Job::Set(key, value) if machine.snapshot().settings.values.get(key) == Some(&value) => Ok(()),
                 Job::Set(key, value) => machine.set(key, value).await.map(drop),
@@ -230,7 +223,6 @@ pub struct Link<'a> {
     idle: bool,
     statistics: Statistics,
     taps: Allowance,
-    cancelled_at: Option<Instant>,
     damaged: u32,
     noted_at: Option<Instant>,
     update: Option<Update>,
@@ -273,7 +265,6 @@ impl<'a> Link<'a> {
             idle: false,
             statistics: Statistics::default(),
             taps: Allowance { left: TAPS, since: now },
-            cancelled_at: None,
             damaged: 0,
             noted_at: None,
             update: None,
@@ -524,12 +515,6 @@ impl<'a> Link<'a> {
             }
             _ if !screen.matches => {}
             FromScreen::Stop => self.requests.stop.notify_one(),
-            FromScreen::Cancel => {
-                if self.cancelled_at.is_none_or(|at| now >= at + CANCEL_GAP) {
-                    self.cancelled_at = Some(now);
-                    self.ask(Job::Cancel, None);
-                }
-            }
             FromScreen::Choose(choice) => {
                 let action = match choice {
                     Choice::Solve => Ok(Action::Solve),

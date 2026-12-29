@@ -203,12 +203,12 @@ pub fn motor_slips(face: Face) -> Problem {
     )
 }
 
-pub fn wait_for_start() -> Problem {
-    problem("not_armed", "The last press of Start has run out.", "Press Start on the machine.")
+pub fn not_asked() -> Problem {
+    problem("not_asked", "Nobody has asked for anything since the last stop.", "Try again.")
 }
 
 pub fn stopped_by_user() -> Problem {
-    problem("stopped", "You stopped the machine.", "Press Start on the machine to go on.")
+    problem("stopped", "You stopped the machine.", "Press Start or choose something to go on.")
 }
 
 pub fn stopped(reason: StopReason) -> Problem {
@@ -243,7 +243,7 @@ pub fn link_error(error: &LinkError) -> Problem {
 
 fn refused(why: Refusal) -> Problem {
     match why {
-        Refusal::NotArmed => wait_for_start(),
+        Refusal::NotAsked => not_asked(),
         Refusal::NotReady => problem(
             "not_ready",
             "The machine isn't ready to move.",

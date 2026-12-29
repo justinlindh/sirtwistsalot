@@ -46,7 +46,7 @@ fn find_square(b: &mut Bench) {
 #[test]
 fn thousands_of_turns_end_at_the_exact_angle() {
     let mut rng = StdRng::seed_from_u64(10);
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     let mut expected = [0; 6];
     let mut turns = 0;
     while turns < 5000 {
@@ -73,7 +73,7 @@ fn thousands_of_turns_end_at_the_exact_angle() {
 #[test]
 fn the_lid_opening_at_any_moment_stops_everything_within_a_millisecond() {
     let mut rng = StdRng::seed_from_u64(11);
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     let mut cut = 0;
     for _ in 0..300 {
         let steps = some_steps(&mut rng, 5);
@@ -96,7 +96,7 @@ fn the_lid_opening_at_any_moment_stops_everything_within_a_millisecond() {
         b.ms(rng.random_range(0..2000));
         b.close_lid();
         b.ms(1000);
-        assert_eq!(b.start(speed, some_steps(&mut rng, 1)), Err(Refusal::NotArmed));
+        assert_eq!(b.start(speed, some_steps(&mut rng, 1)), Err(Refusal::NotAsked));
         assert_eq!(b.movements, movements, "moved without a new press");
 
         b.tap();
@@ -114,7 +114,7 @@ fn the_lid_opening_at_any_moment_stops_everything_within_a_millisecond() {
 #[test]
 fn a_power_cut_at_any_moment_never_leaves_a_wrong_square() {
     let mut rng = StdRng::seed_from_u64(12);
-    let mut b = Bench::armed();
+    let mut b = Bench::asked();
     let (mut known, mut unknown) = (0, 0);
     for _ in 0..400 {
         let steps = some_steps(&mut rng, 3);

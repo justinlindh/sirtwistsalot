@@ -108,6 +108,10 @@ pub struct Truth {
     paused: Option<(u32, u8)>,
     /// The motors have held the tips since the lid was closed.
     held: bool,
+    /// Somebody has asked for something since the last stop.
+    asked: bool,
+    /// How long the cameras take for a picture.
+    pub picture_ms: u64,
     clock_us: u64,
 }
 
@@ -194,7 +198,6 @@ impl Default for Rig {
                 ring: Ring::Dark,
                 motors_on: false,
                 lights_on: false,
-                armed_ms_left: 0,
                 square_known: true,
             },
             config: None,
@@ -204,6 +207,8 @@ impl Default for Rig {
             loaded: None,
             paused: None,
             held: false,
+            asked: false,
+            picture_ms: 1,
             clock_us: 1_000_000,
         };
         Rig {
@@ -281,7 +286,6 @@ impl Rig {
         self.status(|s| {
             s.inputs = Inputs { loop_closed: false, motor_mv: 0, fault: true, start_pressed: false };
             s.safety = SafetyState::Open;
-            s.armed_ms_left = 0;
         });
     }
 
@@ -292,22 +296,28 @@ impl Rig {
         }
         self.status(|s| {
             s.inputs.motor_mv = if blown { 0 } else { 24_000 };
-            s.armed_ms_left = 0;
             s.safety = SafetyState::Stopped { reason: StopReason::PowerLost, needs_lid: true };
         });
     }
 
-    /// Presses Start. A tap or a hold arms the machine, unless something is open.
+    /// Presses Start.
     pub fn press(&self, press: Press) {
         self.emit(FromPico::StartButton(press));
-        let arms = matches!(press, Press::Tap | Press::Hold);
-        self.status(|s| {
-            let closed = s.inputs.loop_closed && s.inputs.motor_mv > 22_000;
-            if arms && closed && !matches!(s.safety, SafetyState::Stopped { needs_lid: true, .. }) {
-                s.safety = SafetyState::Armed;
-                s.armed_ms_left = 300_000;
-            }
-        });
+        if matches!(press, Press::Tap | Press::Hold) {
+            let _ = self.asked();
+        }
+    }
+
+    /// Lets the next runs start, unless something is open.
+    fn asked(&self) -> Result<(), Refusal> {
+        let status = self.truth().status;
+        let closed = status.inputs.loop_closed && status.inputs.motor_mv > 22_000;
+        if !closed || matches!(status.safety, SafetyState::Stopped { needs_lid: true, .. }) {
+            return Err(Refusal::NotReady);
+        }
+        self.truth().asked = true;
+        self.status(|s| s.safety = SafetyState::Ready);
+        Ok(())
     }
 
     /// Stops a paused run, as the Pico does by itself.
@@ -315,6 +325,7 @@ impl Rig {
         let paused = {
             let mut t = self.truth();
             t.loaded = None;
+            t.asked = false;
             t.held &= t.paused.is_none();
             t.paused.take()
         };
@@ -322,8 +333,7 @@ impl Rig {
             self.emit(FromPico::RunStopped { run, steps_done, reason });
         }
         self.status(|s| {
-            s.armed_ms_left = 0;
-            if matches!(s.safety, SafetyState::Armed | SafetyState::Moving) {
+            if matches!(s.safety, SafetyState::Ready | SafetyState::Moving) {
                 s.safety = SafetyState::Stopped { reason, needs_lid: reason == StopReason::PowerLost };
                 s.square_known = paused.is_none() && s.square_known;
             }
@@ -349,8 +359,11 @@ impl Rig {
             if let Some(Trouble::Refuse(why)) = trouble {
                 return Err(why);
             }
-            if t.status.safety != SafetyState::Armed {
-                return Err(Refusal::NotArmed);
+            if t.status.safety != SafetyState::Ready {
+                return Err(Refusal::NotReady);
+            }
+            if !t.asked {
+                return Err(Refusal::NotAsked);
             }
             if !t.status.square_known {
                 return Err(Refusal::SquareUnknown);
@@ -387,10 +400,7 @@ impl Rig {
             };
             self.emit(FromPico::StepDone { run, step: i as u8, at_us });
         }
-        self.status(|s| {
-            s.safety = SafetyState::Armed;
-            s.armed_ms_left = 300_000;
-        });
+        self.status(|s| s.safety = SafetyState::Ready);
         if !matches!(trouble, Some(Trouble::Vanish)) {
             let at_us = self.truth().clock_us;
             self.emit(FromPico::RunFinished { run, at_us });
@@ -410,13 +420,17 @@ impl Rig {
             ToPico::LoadRun { run, speed, steps } => {
                 self.truth().loaded = Some((run, steps.to_vec(), speed));
             }
+            ToPico::Go => return self.asked(),
             ToPico::StartRun { run } => return self.start_run(run),
             ToPico::Stop => self.stop(StopReason::Requested),
             ToPico::Jog { face, microsteps } => {
                 {
                     let mut t = self.truth();
-                    if t.status.safety != SafetyState::Armed {
-                        return Err(Refusal::NotArmed);
+                    if t.status.safety != SafetyState::Ready {
+                        return Err(Refusal::NotReady);
+                    }
+                    if !t.asked {
+                        return Err(Refusal::NotAsked);
                     }
                     t.held = true;
                     let per_step = 1.8 / f32::from(t.config.as_ref().map_or(8, |c| c.microsteps));
@@ -504,7 +518,8 @@ impl CameraSource for Rig {
     }
 
     async fn read(&self) -> Result<ReadingFrames, CameraError> {
-        tokio::time::sleep(Duration::from_millis(1)).await;
+        let time = self.truth().picture_ms;
+        tokio::time::sleep(Duration::from_millis(time)).await;
         for camera in [CameraId::Top, CameraId::Lower] {
             if !*self.cameras_up[camera as usize].borrow() {
                 return Err(CameraError::Missing(camera));

@@ -8,7 +8,7 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 pub mod frame;
 
 /// Raised on any change to these messages. A mismatch refuses everything but flashing.
-pub const PROTOCOL_VERSION: u16 = 3;
+pub const PROTOCOL_VERSION: u16 = 4;
 
 /// Longest run the Pico accepts.
 pub const MAX_STEPS: usize = 64;
@@ -35,7 +35,6 @@ pub struct Config {
     pub microsteps: u8,
     /// Motors wired the other way round, in [`Face::MOTORS`] order.
     pub reversed: [bool; 6],
-    pub arm_ms: u32,
     pub hold_ms: u16,
     pub stuck_ms: u16,
 }
@@ -53,7 +52,9 @@ pub enum ToPico {
         speed: Speed,
         steps: Vec<Step, MAX_STEPS>,
     },
-    /// Refused unless armed.
+    /// Somebody chose something to do on the touchscreen or the web page. Counts like a press of Start.
+    Go,
+    /// Refused unless somebody pressed Start or chose something since the last stop.
     StartRun {
         run: u32,
     },
@@ -90,8 +91,6 @@ pub struct Status {
     pub ring: Ring,
     pub motors_on: bool,
     pub lights_on: bool,
-    /// How much longer web runs are allowed.
-    pub armed_ms_left: u32,
     /// False after a slip, until the cameras confirm square.
     pub square_known: bool,
 }
@@ -99,7 +98,8 @@ pub struct Status {
 /// Why a command was refused. Names follow the rules in the spec.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
-    NotArmed,
+    /// Nobody has pressed Start or chosen anything since the last stop.
+    NotAsked,
     NotReady,
     Busy,
     /// Only square-finding moves are allowed after a slip.
@@ -178,7 +178,6 @@ mod tests {
                 ring: Ring::Red,
                 motors_on: false,
                 lights_on: true,
-                armed_ms_left: 1234,
                 square_known: true,
             });
             let mut buffer = [0u8; 64];

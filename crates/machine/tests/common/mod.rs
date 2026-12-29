@@ -43,26 +43,11 @@ impl Bench {
 
     /// Calibrated, with this cube loaded and the lid closed.
     pub async fn ready(cube: Cube) -> Bench {
-        let b = Bench::open(MemoryStore::calibrated()).await;
+        let mut b = Bench::open(MemoryStore::calibrated()).await;
         b.load(cube).await;
         assert_eq!(b.blocked(), None);
-        b
-    }
-
-    pub async fn armed(cube: Cube) -> Bench {
-        let mut b = Bench::ready(cube).await;
-        b.arm().await;
         b.events = b.machine.subscribe().1;
         b
-    }
-
-    /// As if Start had been pressed not long ago.
-    pub async fn arm(&self) {
-        self.rig.status(|s| {
-            s.safety = twist_types::SafetyState::Armed;
-            s.armed_ms_left = 300_000;
-        });
-        wait(100).await;
     }
 
     pub async fn load(&self, cube: Cube) {
@@ -99,7 +84,7 @@ impl Bench {
     }
 
     pub async fn run(&mut self, action: Action) -> RunSummary {
-        assert!(self.machine.act(action).await.unwrap().is_none(), "should start at once");
+        self.machine.act(action).await.unwrap();
         self.ended().await
     }
 
@@ -111,16 +96,4 @@ impl Bench {
 
 pub fn code(problem: &Option<Problem>) -> &str {
     problem.as_ref().map_or("", |p| &p.code)
-}
-
-pub fn kind(action: &Action) -> &'static str {
-    match action {
-        Action::Solve => "solve",
-        Action::Scramble { .. } => "scramble",
-        Action::SetScramble { .. } => "set_scramble",
-        Action::SetState { .. } => "set_state",
-        Action::Pattern { .. } => "pattern",
-        Action::Turns { .. } => "turns",
-        Action::Endurance { .. } => "endurance",
-    }
 }

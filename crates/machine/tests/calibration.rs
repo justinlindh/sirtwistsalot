@@ -129,9 +129,8 @@ async fn directions_are_asked_and_stored() {
 async fn a_wrong_cable_ends_the_directions_step() {
     let b = Bench::open(after(&[Cutoffs])).await;
     b.rig.close();
-    b.rig.press(Press::Tap);
-    wait(100).await;
     b.machine.calibrate(Directions).await.unwrap();
+    choose(&b, Directions, "go").await;
     choose(&b, Directions, "other").await;
     assert_eq!(done(&b), [Cutoffs]);
     assert!(result(&b, Directions).contains("cable"));
@@ -224,6 +223,7 @@ async fn slack_that_cannot_be_measured_gets_the_usual_values() {
     b.load(Cube::solved()).await;
     wait(200).await;
     b.rig.press(Press::Tap);
+    wait(100).await;
     while session(&b).choices.is_empty() {
         wait(50).await;
     }
@@ -292,6 +292,29 @@ async fn speed_stops_at_the_first_miss_and_offers_a_profile() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_step_moves_only_after_go_or_a_press() {
+    for press in [false, true] {
+        let b = Bench::open(after(&[Cutoffs])).await;
+        b.machine.calibrate(Directions).await.unwrap();
+        wait(100).await;
+        // With the lid open it asks again, and says why.
+        choose(&b, Directions, "go").await;
+        wait(100).await;
+        assert!(session(&b).prompt.contains("open"), "{}", session(&b).prompt);
+        b.rig.close();
+        wait(5000).await;
+        let jogs = || b.rig.truth().commands.iter().filter(|c| matches!(c, ToPico::Jog { .. })).count();
+        assert_eq!(jogs(), 0);
+        match press {
+            true => b.rig.press(Press::Tap),
+            false => choose(&b, Directions, "go").await,
+        }
+        wait(200).await;
+        assert_eq!(jogs(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancel_stop_and_the_lid_end_a_step() {
     let b = Bench::open(after(&[Cutoffs])).await;
     b.rig.close();
@@ -309,9 +332,9 @@ async fn cancel_stop_and_the_lid_end_a_step() {
     wait(100).await;
     assert!(b.machine.snapshot().calibration.active.is_none());
 
-    b.rig.press(Press::Tap);
-    wait(100).await;
     b.machine.calibrate(Directions).await.unwrap();
+    wait(100).await;
+    b.rig.press(Press::Tap);
     wait(100).await;
     b.rig.open();
     wait(100).await;

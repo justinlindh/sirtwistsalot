@@ -31,9 +31,6 @@ const SHOTS: Shot[] = [
     s.machine.lights(30);
   }],
   ['machine-empty', { fresh: true }, async () => {}],
-  ['machine-waiting', {}, async (page) => {
-    await page.getByRole('button', { name: 'Solve', exact: true }).click();
-  }],
   ['machine-running', {}, async (page, s) => {
     press(s);
     await page.waitForTimeout(3000);

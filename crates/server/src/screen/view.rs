@@ -21,17 +21,14 @@ pub struct Extras<'a> {
 /// No run, no choice and no guided step.
 pub fn is_idle(now: &Snapshot) -> bool {
     let busy = now.machine.blocked.as_ref().is_some_and(|p| p.code == "busy");
-    now.run.is_none() && now.waiting.is_none() && now.calibration.active.is_none() && !busy
+    now.run.is_none() && now.calibration.active.is_none() && !busy
 }
 
 /// Whether the screen has to hear of `new` now. It counts time by itself.
 pub fn is_news(old: &View, new: &View) -> bool {
-    let same_time = View {
-        waiting_ms: new.waiting_ms,
-        time_ms: if old.counting && new.counting { new.time_ms } else { old.time_ms },
-        ..old.clone()
-    };
-    same_time != *new || new.waiting_ms > old.waiting_ms
+    let same_time =
+        View { time_ms: if old.counting && new.counting { new.time_ms } else { old.time_ms }, ..old.clone() };
+    same_time != *new
 }
 
 pub fn view(now: &Snapshot, extras: &Extras) -> View {
@@ -54,7 +51,6 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
         steps: short(plan.map_or(0, |p| p.steps.len())),
         time_ms,
         counting,
-        waiting_ms: now.waiting.as_ref().map_or(0, |w| w.ms_left),
         tips: extras.tips,
         speed: extras.speed,
         solves: extras.statistics.solves,
@@ -72,7 +68,7 @@ pub fn missing_parts(now: &Snapshot) -> Option<Starting> {
     let mismatch = m.blocked.as_ref().is_some_and(|p| p.code == "firmware_mismatch");
     let motors = m.link_up || mismatch;
     let cameras = m.top_camera_up && m.lower_camera_up;
-    if (motors && cameras) || now.run.is_some() || now.waiting.is_some() {
+    if (motors && cameras) || now.run.is_some() {
         return None;
     }
     let step = |there| if there { Step::Done } else { Step::UnderWay };
@@ -99,9 +95,6 @@ type Headline = (Mode, String, String);
 fn headline(now: &Snapshot, extras: &Extras) -> Headline {
     if let Some(run) = &now.run {
         return running(now, run, extras);
-    }
-    if let Some(waiting) = &now.waiting {
-        return (Mode::Waiting, "Press Start".into(), action_name(&waiting.action, extras));
     }
     if let Some(p) = &now.machine.blocked {
         return problem(Mode::Blocked, p);
@@ -204,7 +197,7 @@ fn short_title(p: &Problem) -> Option<&'static str> {
         "loose_tip" => "A tip is loose",
         "motor_slips" => "A motor keeps slipping",
         "square_not_found" | "square_unknown" => "The tips aren't square",
-        "not_armed" | "not_ready" => "Not ready to move",
+        "not_asked" | "not_ready" => "Not ready to move",
         "refused" => "The motor controller refused",
         "run_lost" => "Lost track of the run",
         "too_dark" => "Too dark to read the cube",
@@ -273,7 +266,7 @@ mod tests {
             p::look_inside(),
             p::loose_tip(Face::U),
             p::motor_slips(Face::U),
-            p::wait_for_start(),
+            p::not_asked(),
             p::stopped_by_user(),
             p::unreadable(Unreadable::TooDark, 0),
             p::unreadable(Unreadable::Unsure, 3),
