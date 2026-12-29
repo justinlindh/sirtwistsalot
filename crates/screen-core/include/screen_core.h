@@ -300,8 +300,8 @@ typedef struct ScreenLook {
   uint8_t timer_machine_name[25];
   // What there is to say about the last time, or about the next.
   uint8_t timer_words[97];
-  // Why there can't be a race now.
-  uint8_t timer_why[49];
+  // Why there can't be a race now, or nothing.
+  uint8_t timer_why[97];
   bool can_delete;
   bool can_undo;
   // The last times that were taken by hand, newest first.

@@ -210,8 +210,8 @@ impl Timer {
                 &["Your turn! The machine took ", &time, " for this scramble. Take the cube out."],
             );
         }
-        if let Some(view) = view.filter(|v| race.is_none() && !can_start(v.mode)) {
-            words::copy(&mut look.timer_why, &view.title);
+        if let Some(view) = view.filter(|v| (race.is_none() || self.solve.is_some()) && !can_start(v.mode)) {
+            words::join(&mut look.timer_why, &["No race yet. ", &view.title, "."]);
         }
     }
 }

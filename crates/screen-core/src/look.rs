@@ -253,8 +253,8 @@ pub struct Look {
     pub timer_machine_name: [u8; 25],
     /// What there is to say about the last time, or about the next.
     pub timer_words: [u8; 97],
-    /// Why there can't be a race now.
-    pub timer_why: [u8; 49],
+    /// Why there can't be a race now, or nothing.
+    pub timer_why: [u8; 97],
     pub can_delete: bool,
     pub can_undo: bool,
     /// The last times that were taken by hand, newest first.
@@ -324,7 +324,7 @@ impl Look {
         timer_machine: [0; 17],
         timer_machine_name: [0; 25],
         timer_words: [0; 97],
-        timer_why: [0; 49],
+        timer_why: [0; 97],
         can_delete: false,
         can_undo: false,
         yours: ListState { revision: 0, count: 0 },

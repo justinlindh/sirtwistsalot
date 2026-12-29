@@ -758,11 +758,15 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 | Startup | The name plate, where it is on Home, and six stickers that get their colors one by one (section 13.6). It leaves by itself |
 | Home | What the machine is doing, in the ring's color, and what to do next. The cube as a flat net. The time, large. **Solve**, **Scramble** and **More** |
 | Running | The stage, the time counting, the turns done, and **Stop**, labeled as a convenience |
-| More | The way to the four pages below |
+| More | The way to the pages below. The tiles have room for two more |
+| Timer | For solving by hand (section 13.7) |
+| Times | Last, best, average of five, and the number of solves, of the machine and of the person side by side |
+| Your times | The person's last eight, each with **Delete**. Reached from Timer and Times |
 | Patterns | The names, to scroll and pick |
 | Speed and tips | The speed profiles, and a picture of the tips that the machine sees on its motors |
-| Times | Last, best, average of five, and the number of solves |
+| Health | One line that says if all is well, or else what is worst. Below it the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, version and the web address. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them |
 | Connect | The web address as text and as a QR code. Calibration and pictures are there |
+| Idle | The cube as the machine last knew it, turning slowly, with the time of day and the best times of both. A fault that needs somebody shows as well. It comes up by itself |
 
 - Running comes up by itself, whatever page is open. Home follows it. It also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
 - For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
@@ -770,7 +774,9 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 - Buttons are at least 12 mm on each side.
 - With the lever open, its handle hangs over the top edge, right of the middle. Nothing to read or touch goes into the top 60 pixels between 400 and 640 across.
 - When a Pi whose program ran is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
-- After 5 minutes without a touch or a run it dims. A touch wakes it and does nothing else.
+- After 3 minutes without a touch or a run, Idle covers the page and the light goes down a little. After 20 minutes it dims further, and after 60 it goes dark and draws nothing. Everything on Idle wanders by a few pixels, so that nothing burns in.
+- A touch, a run, an opened lid or a new problem brings back the page that was there. The touch does nothing else.
+- The screen has no clock. The Pi sends the time of day in its own time zone, and only once a network has set its clock. Until then there is none on Idle. Hours count up to twelve where people mostly do that, judged by the country of the time zone.
 
 ### 13.3 The wire
 
@@ -779,7 +785,9 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 - `Progress` says how the machine starts or ends, about once a second. While the Pi starts, nobody there listens to the screen. So its form never changes, it needs no greeting, and it counts with any version.
 - Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
-- `Choose` and `SetSpeed` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `Yours` holds the person's times and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
+- `Choose`, `SetSpeed` and `Keep` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time.
 - `SetSpeed` is refused while anything is going on.
 - The Pi drops what comes faster than a person can tap, without an answer. It never drops `Stop`.
 - With another protocol version, only `Hello`, `Progress` and the update messages count.
@@ -789,7 +797,7 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 | Part | Language | Does |
 |---|---|---|
 | `crates/screen-core` | Rust, `no_std` | Frames, greeting, timeouts, which page is due, and what each touch sends. Offered to C as a small library |
-| `screen/ui` | C, with LVGL 9 | Draws the pages. No logic beyond that |
+| `screen/ui` | C, with LVGL 9 | Draws the pages, and the turning cube with a few filled shapes of its own. No logic beyond that |
 | `screen/board` | C, with ESP-IDF | Panel, touch, serial port, backlight and updates |
 | `screen/web` | C, with Emscripten | The same core and pages on a canvas |
 
@@ -825,6 +833,28 @@ The screen has a picture long before the Pi does. So it shows the start as six s
 - **Silence.** Without a word for 60 s after the power came on: "The Raspberry Pi isn't starting." Once the Pi has begun, after 15 s: the step at which it stopped.
 - **Who speaks.** The scripts that start the Pi leave a note about the present step in `/run/sirtwist-startup`. `sirtwist-startup speak` runs beside them and repeats it. The port may appear later than the scripts, so it keeps looking for it. `sirtwist-startup release` ends it right before `sirtwist` starts. No part of the start waits for any of this, or fails without it.
 - **Restart and shut down.** The screen says "Restarting" or "Shutting down" as soon as the web page's button has worked. "Shut down" comes from systemd's very last step. The machine can be switched off at any time all the same, so neither page asks anyone to wait.
+
+### 13.7 Timer and race
+
+It works like the timers of speedcubers:
+
+1. Hold a finger on the large area. It turns orange, and green after half a second.
+2. Let go. The time starts.
+3. Touch anywhere. The time stops, and that touch does nothing else.
+
+- The screen measures by itself, so no wire delays it. It reads the finger about every 10 ms, and between two pictures.
+- **Nothing interrupts it.** While a finger rests or the time runs, no other page, message or Idle comes up, and it works without the Pi. After an hour it ends by itself, with no result.
+- An open lid leaves this page up, since that is how the cube gets out. So does a run that ends well, so that the machine can scramble between two solves.
+- Less than a second was a slip of the finger, and doesn't count.
+- Beside the time stands the machine's: the one for the same scramble in a race, or else its average of five, or its best.
+- **Delete** takes one tap and asks nothing. **Undo** takes its place until the page closes or the next solve starts.
+- The Pi keeps the times in a table of their own, `by_hand`, apart from the machine's runs.
+
+**Race** gives both the same scramble with one tap. The machine goes first: it scrambles the cube at random, solves it, and scrambles it the same way again. Then it is the person's turn, and the result is there as soon as they are done. If the person went first, the solved cube would have to go back into the machine, and somebody would have to tap again.
+
+- These are three ordinary runs, under the same rules as any other. **Stop**, an open lid or a failure in any of them ends the race.
+- The race waits until there is a time for it. Any other run ends it. If its time is deleted, it waits again.
+- Above **Race** it says what it does, or why there can't be one now.
 
 ## 14. Later
 

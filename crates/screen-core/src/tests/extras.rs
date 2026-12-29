@@ -248,7 +248,10 @@ fn nothing_interrupts_a_running_timer() {
 fn an_open_lid_leaves_the_timer_page_up() {
     let mut desk = Desk::timer_page();
     desk.send(ToScreen::View(titled(Mode::Blocked, "Close the lever and the lid")));
-    assert_eq!((desk.page(), text(&desk.look().timer_why)), (P::Timer, "Close the lever and the lid"));
+    assert_eq!(
+        (desk.page(), text(&desk.look().timer_why)),
+        (P::Timer, "No race yet. Close the lever and the lid.")
+    );
     // So does a scramble by the machine, but not one that went wrong.
     for (end, page) in [(Mode::Done, P::Timer), (Mode::Failed, P::Home)] {
         desk.show(Mode::Turning);

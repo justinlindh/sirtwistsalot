@@ -46,6 +46,21 @@ static uint16_t blend(uint16_t under, uint16_t over, uint32_t part) {
     return (uint16_t)(mixed | mixed >> 16);
 }
 
+/* Two pixels at a time, since most of the work is here. */
+static void paint(uint16_t *from, const uint16_t *end, uint16_t color) {
+    typedef uint32_t __attribute__((may_alias)) Pair;
+    if (from < end && (uintptr_t)from % sizeof(Pair) != 0) *from++ = color;
+    Pair pair = color | (uint32_t)color << 16;
+    for (; end - from >= 8; from += 8) {
+        Pair *pairs = (Pair *)from;
+        pairs[0] = pair;
+        pairs[1] = pair;
+        pairs[2] = pair;
+        pairs[3] = pair;
+    }
+    while (from < end) *from++ = color;
+}
+
 /* Fills a shape without dents. */
 static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
     static int32_t left[LOOKS_ALL], right[LOOKS_ALL];
@@ -96,7 +111,8 @@ static void fill(uint16_t *picture, const Spot *points, int n, uint16_t color) {
         int full = (inner_left + ONE - 1) / ONE, full_end = inner_right / ONE;
         while (x < stop) {
             if (x == full && full < full_end) {
-                for (; x < full_end; x++) pixels[x] = color;
+                paint(pixels + x, pixels + full_end, color);
+                x = full_end;
                 continue;
             }
             int32_t covered = 0;
@@ -139,8 +155,7 @@ void cube_draw(uint16_t *picture, const CubeColors *colors, float turn, float ti
     static const Spot BEND[CORNER_POINTS] = {{1, 0}, {0.29f, 0.29f}, {0, 1}};
     static const Spot CORNERS[4] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
 
-    uint16_t ground = to_565(colors->ground, 1);
-    for (int i = 0; i < CUBE_SIZE * CUBE_SIZE; i++) picture[i] = ground;
+    paint(picture, picture + CUBE_SIZE * CUBE_SIZE, to_565(colors->ground, 1));
     View view = {sinf(turn), cosf(turn), sinf(tilt), cosf(tilt)};
     for (int f = 0; f < 6; f++) {
         Vec out = turned(&view, FACES[f].out);

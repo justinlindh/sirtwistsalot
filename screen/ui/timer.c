@@ -5,14 +5,14 @@
 
 /* The timer */
 
-#define PAD_H 276
+#define PAD_H 242
 #define HALF ((BODY_W - 40) / 2)
 
 static struct {
-    lv_obj_t *controls, *why;
+    lv_obj_t *controls, *about;
     lv_obj_t *ready, *zero, *invitation;
     lv_obj_t *solved, *you, *machine_name, *machine, *words;
-    lv_obj_t *race, *delete, *undo, *yours, *about;
+    lv_obj_t *race, *delete, *undo, *yours;
     /* Over all of it while a finger rests or the time runs. */
     lv_obj_t *running, *digits, *hint;
 } timer;
@@ -26,7 +26,6 @@ lv_obj_t *timer_make(void) {
     lv_obj_t *root = page();
     timer.controls = sub_page("Timer");
     lv_obj_set_parent(timer.controls, root);
-    timer.why = label(timer.controls, MARGIN, MARGIN + TOUCH + 20, TOUCH + 12, TEXT_24, MUTED, "");
 
     lv_obj_t *pad = box(timer.controls, BODY_X, BODY_Y, BODY_W, PAD_H);
     lv_obj_set_clickable(pad, true);
@@ -35,7 +34,7 @@ lv_obj_t *timer_make(void) {
     lv_obj_set_style_bg_opa(pad, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(pad, on_rest, LV_EVENT_PRESSED, NULL);
 
-    timer.ready = box(pad, 0, 0, BODY_W, PAD_H - 48);
+    timer.ready = box(pad, 0, 0, BODY_W, PAD_H - 40);
     lv_obj_set_flex_flow(timer.ready, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(timer.ready, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(timer.ready, 8, 0);
@@ -43,14 +42,14 @@ lv_obj_t *timer_make(void) {
     timer.invitation = label(timer.ready, 0, 0, BODY_W - 60, TEXT_30, INK, "");
     lv_obj_set_style_text_align(timer.invitation, LV_TEXT_ALIGN_CENTER, 0);
 
-    timer.solved = box(pad, 0, 0, BODY_W, PAD_H - 48);
-    label(timer.solved, 20, 20, 0, TEXT_26, MUTED, "You");
-    timer.you = label(timer.solved, 20, 54, HALF, WIDE_72, INK, "");
-    timer.machine_name = label(timer.solved, 20 + HALF, 20, HALF, TEXT_26, MUTED, "");
-    timer.machine = label(timer.solved, 20 + HALF, 54, HALF, WIDE_72, ACCENT, "");
-    timer.words = label(timer.solved, 20, 146, BODY_W - 40, TEXT_30, INK, "");
+    timer.solved = box(pad, 0, 0, BODY_W, PAD_H - 40);
+    label(timer.solved, 20, 12, 0, TEXT_26, MUTED, "You");
+    timer.you = label(timer.solved, 20, 44, HALF, WIDE_72, INK, "");
+    timer.machine_name = label(timer.solved, 20 + HALF, 12, HALF, TEXT_26, MUTED, "");
+    timer.machine = label(timer.solved, 20 + HALF, 44, HALF, WIDE_72, ACCENT, "");
+    timer.words = label(timer.solved, 20, 128, BODY_W - 40, TEXT_30, INK, "");
 
-    lv_obj_t *how = label(pad, 0, PAD_H - 44, BODY_W, TEXT_24, MUTED, "Hold until it turns green. Let go to start.");
+    lv_obj_t *how = label(pad, 0, PAD_H - 38, BODY_W, TEXT_24, MUTED, "Hold until it turns green. Let go to start.");
     lv_obj_set_style_text_align(how, LV_TEXT_ALIGN_CENTER, 0);
 
     int32_t y = UI_HEIGHT - MARGIN - TOUCH, w = (BODY_W - 2 * GAP) / 3;
@@ -61,8 +60,10 @@ lv_obj_t *timer_make(void) {
     x += w + GAP;
     timer.yours = text_button(timer.controls, x, y, w, TOUCH, PLAIN, SCREEN_ACT_OPEN_YOURS, TEXT_30, "Your times");
 
-    timer.about = label(timer.controls, BODY_X + w + GAP + 8, y + 20, 2 * w, TEXT_26, MUTED,
-                        "The machine goes first. Then you\nget the same scramble.");
+    /* Right above the button that it is about. */
+    timer.about = label(timer.controls, BODY_X, y - 36, BODY_W, TEXT_24, MUTED, "");
+    lv_label_set_long_mode(timer.about, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(timer.about, 32);
 
     timer.running = box(root, 0, 0, UI_WIDTH, UI_HEIGHT);
     lv_obj_set_style_bg_opa(timer.running, LV_OPA_COVER, 0);
@@ -98,7 +99,6 @@ void timer_fill(const ScreenLook *look, bool lit) {
         set_text(timer.hint, armed ? "Let go to start" : solving ? "Touch anywhere to stop" : "Keep holding");
         return;
     }
-    set_text(timer.why, str(look->timer_why));
     set_shown(timer.ready, !solved);
     set_shown(timer.solved, solved);
     if (solved) {
@@ -116,7 +116,10 @@ void timer_fill(const ScreenLook *look, bool lit) {
     set_shown(timer.delete, solved && !look->can_undo);
     set_enabled(timer.delete, look->can_delete);
     set_shown(timer.yours, look->yours.count > 0);
-    set_shown(timer.about, !solved && !look->can_undo && look->yours.count == 0 && !look->timer_words[0]);
+    bool blocked = look->timer_why[0];
+    set_text(timer.about, blocked ? str(look->timer_why) : "The machine goes first. Then you get the same scramble.");
+    /* Once it is the person's turn, there is nothing left to explain. */
+    set_shown(timer.about, blocked || solved || !look->timer_words[0]);
 }
 
 /* The last times */
