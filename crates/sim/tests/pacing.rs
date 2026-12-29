@@ -42,6 +42,15 @@ struct Bench {
 
 const CLAW_SPEEDS: [&str; 4] = ["First run", "Careful", "Fast", "Full"];
 
+/// Until the machine has seen how the cube lies, however long the pictures take.
+async fn ready(machine: &Machine) {
+    let began = Instant::now();
+    while let Some(why) = machine.snapshot().machine.blocked {
+        assert!(began.elapsed() < Duration::from_secs(30), "not ready: {why:?}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
 impl Bench {
     /// Set up, with a scrambled cube inside and everything closed.
     async fn new(tips: Tips, profile: &str, seed: u64) -> Self {
@@ -84,7 +93,7 @@ impl Bench {
             let mut w = world.lock();
             (w.lid_closed, w.lever_closed) = (true, true);
         }
-        sleep(Duration::from_millis(2000)).await;
+        ready(&machine).await;
         let motion = Arc::new(Mutex::new(Motion::default()));
         tokio::spawn(watch(world.clone(), motion.clone()));
         Bench { world, machine, motion }

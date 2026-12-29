@@ -30,6 +30,15 @@ use twist_types::Tips;
 static PLANNER: LazyLock<Arc<dyn Planner>> =
     LazyLock::new(|| Arc::new(RealPlanner::load(Path::new(env!("CARGO_TARGET_TMPDIR"))).unwrap()));
 
+/// Until the machine has seen how the cube lies, however long the pictures take.
+async fn ready(machine: &Machine) {
+    let began = Instant::now();
+    while let Some(why) = machine.snapshot().machine.blocked {
+        assert!(began.elapsed() < Duration::from_secs(30), "not ready: {why:?}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
 struct Bench {
     hands: Arc<MockMachine>,
     machine: Machine,
@@ -80,7 +89,10 @@ impl Bench {
     async fn lid(&self, closed: bool) {
         self.hands.act(MockAction::Lid { closed }).unwrap();
         self.hands.act(MockAction::Lever { closed }).unwrap();
-        sleep(Duration::from_millis(1500)).await;
+        match closed {
+            true => ready(&self.machine).await,
+            false => sleep(Duration::from_millis(1500)).await,
+        }
     }
 
     async fn other_cube(&self) {

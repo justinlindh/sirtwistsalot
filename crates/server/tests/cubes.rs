@@ -42,6 +42,15 @@ use twist_types::{Amount, Face, Turn};
 const I3: Address = Address([0xC0, 0, 0, 0, 0, 1]);
 const CARRY: Address = Address([0xC0, 0, 0, 0, 0, 2]);
 
+/// Until the machine has seen how the cube lies, however long the pictures take.
+async fn ready(machine: &Machine) {
+    let began = Instant::now();
+    while let Some(why) = machine.snapshot().machine.blocked {
+        assert!(began.elapsed() < Duration::from_secs(30), "not ready: {why:?}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
 struct Bench {
     panel: Arc<dyn Panel>,
     machine: Machine,
@@ -145,7 +154,7 @@ impl Bench {
         sleep(Duration::from_millis(1500)).await;
         self.act(MockAction::Lever { closed: true }).await;
         self.act(MockAction::Lid { closed: true }).await;
-        sleep(Duration::from_millis(1500)).await;
+        ready(&self.machine).await;
     }
 
     async fn solve(&self) {
@@ -767,7 +776,7 @@ async fn a_motor_begins_almost_at_once_after_the_packet() {
     sleep(Duration::from_millis(1500)).await;
     mock.panel.act(MockAction::Lever { closed: true }).await.unwrap();
     mock.panel.act(MockAction::Lid { closed: true }).await.unwrap();
-    sleep(Duration::from_millis(1500)).await;
+    ready(&machine).await;
     let mut pico = mock.link.events();
     puppet::start(&machine, &cubes).await.unwrap();
     while machine.snapshot().run.is_none_or(|r| r.stage != Stage::Turn) {

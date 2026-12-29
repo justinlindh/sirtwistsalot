@@ -57,6 +57,15 @@ impl Mine {
     }
 }
 
+/// Until the machine has seen how the cube lies, however long the pictures take.
+async fn ready(machine: &Machine) {
+    let began = Instant::now();
+    while let Some(why) = machine.snapshot().machine.blocked {
+        assert!(began.elapsed() < Duration::from_secs(30), "not ready: {why:?}");
+        sleep(Duration::from_millis(5)).await;
+    }
+}
+
 struct Bench {
     world: SharedWorld,
     machine: Machine,
@@ -114,6 +123,22 @@ impl Bench {
         {
             let mut w = self.world.lock();
             (w.lid_closed, w.lever_closed) = (closed, closed);
+        }
+        match closed {
+            true => ready(&self.machine).await,
+            false => sleep(Duration::from_millis(2000)).await,
+        }
+    }
+
+    /// Somebody takes the cube out, straightens its layers and puts it back. The machine can't make out a cube
+    /// with two opposite faces far into a turn.
+    async fn straighten(&self) {
+        {
+            let mut w = self.world.lock();
+            for i in 0..6 {
+                let tip = std::mem::take(&mut w.turning[i]) + w.tip_error[i];
+                w.tip_error[i] = tip - 90.0 * (tip / 90.0).round();
+            }
         }
         sleep(Duration::from_millis(2000)).await;
     }
@@ -271,6 +296,7 @@ async fn whatever_stops_the_machine_ends_it_and_no_turn_begins_it_again() {
         b.nothing_moves().await;
         b.world.lock().start_pressed = false;
         b.close(false).await;
+        b.straighten().await;
         b.close(true).await;
         turning(&mut mine);
         b.nothing_moves().await;
