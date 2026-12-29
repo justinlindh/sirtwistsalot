@@ -151,10 +151,38 @@ async fn the_machine_goes_with_the_power_and_begins_anew_with_it() {
     b.power(true).await;
     assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "starting");
     b.until("back", |b| b.machine.restarts() == 1).await;
-    sleep(Duration::from_secs(1)).await;
-    // It doesn't remember that anything was stopped, but the history does.
-    assert_ne!(b.why().as_deref(), Some("needs_lid"));
     assert_eq!(b.machine.snapshot().last_run.unwrap().problem.unwrap().code, "interrupted");
+    // It knows the cube again, whatever was done of the run, and nobody has to open anything.
+    b.until("ready", |b| b.why().is_none()).await;
+    b.machine.act(Action::Solve).await.unwrap();
+    assert_eq!(ended(&mut events).await.outcome, Outcome::Done);
+    assert!(b.world.lock().cube.unwrap().is_solved());
+}
+
+/// The motor drivers haven't surely forgotten where they were. Only the lid resets them, and that is enough.
+#[tokio::test(start_paused = true)]
+async fn after_a_short_time_without_power_the_lid_is_opened_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::new(folder.path()).await;
+    let mut events = b.machine.subscribe().1;
+    b.machine.act(Action::Solve).await.unwrap();
+    b.turns().await;
+    b.power(false).await;
+    ended(&mut events).await;
+    sleep(Duration::from_secs(3)).await;
+    b.power(true).await;
+    b.until("back", |b| b.machine.restarts() == 1).await;
+    sleep(Duration::from_secs(1)).await;
+    let why = b.machine.snapshot().machine.blocked.unwrap();
+    println!("{} {}", why.message, why.fix.unwrap());
+    assert_eq!(why.code, "off_briefly");
+    // The lever stays where it is.
+    b.act(MockAction::Lid { closed: false });
+    sleep(Duration::from_secs(1)).await;
+    b.act(MockAction::Lid { closed: true });
+    b.until("ready", |b| b.why().is_none()).await;
+    b.machine.act(Action::Solve).await.unwrap();
+    assert_eq!(ended(&mut events).await.outcome, Outcome::Done);
 }
 
 /// Nothing was turning, so the cube is the one from before, and nobody has to open anything.

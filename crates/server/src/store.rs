@@ -1090,7 +1090,8 @@ mod tests {
     #[test]
     fn the_cube_is_kept_and_forgotten() {
         let folder = tempfile::tempdir().unwrap();
-        let cube = KnownCube { cube: "U".into(), up: Face::D, front: Face::R, same_caps: false };
+        let cube =
+            KnownCube { cube: "U".into(), up: Face::D, front: Face::R, same_caps: false, run: Vec::new() };
         let open = || SqliteStore::open(folder.path(), "test").unwrap();
         assert_eq!(open().load().unwrap().cube, None);
         open().save_cube(Some(&cube)).unwrap();

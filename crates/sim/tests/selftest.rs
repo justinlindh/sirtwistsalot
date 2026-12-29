@@ -730,12 +730,9 @@ async fn after_a_run_that_the_power_cut_off_no_layer_catches_another() {
             let it = Bench::cut_after(tips, true, text, after).await.expect("still turning");
             let what = format!("{tips:?}, cut after {after:?}, first turn after {:?}", it.waited);
             println!("{what}, {} jams, {} layers between", it.jams, it.between);
-            assert_eq!(it.jams, 0, "{what}");
-            match it.run {
-                Ok(run) => assert_eq!(run.outcome, Outcome::Done, "{what}: {:?}", run.problem),
-                // Two layers at once can hide how the cube lies.
-                Err(p) => assert_eq!((it.between, &*p.code), (2, "layers_crooked"), "{what}"),
-            }
+            assert!(!it.opened, "{what}: somebody had to open the lid");
+            let run = it.run.unwrap();
+            assert_eq!((run.outcome, it.jams), (Outcome::Done, 0), "{what}: {:?}", run.problem);
             // With two sides to put right there may be too few others to go by, and then all six are measured.
             let most = if text == SINGLE { 10 } else { 30 };
             assert!(it.waited < Duration::from_secs(most), "{what}");

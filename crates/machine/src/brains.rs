@@ -7,7 +7,9 @@ use twist_api::{PracticeSet, SolveStage};
 use twist_cube::{Cube, Face, check::Impossible, notation, notation::NotationError, patterns};
 use twist_solver::{Options, Plan, SolveError, Solver, Stage};
 use twist_types::Tips;
-use twist_vision::{Cables, Calibration, Glow, Loading, LoadingWatch, Reading, ReadingFrames, Unreadable};
+use twist_vision::{
+    Cables, Calibration, Glow, Loading, LoadingWatch, Reading, ReadingFrames, Recognized, Unreadable,
+};
 
 use crate::orientation::Orientation;
 
@@ -106,16 +108,16 @@ pub trait Reader: Send + Sync {
     ) -> Reading;
     fn watch(&self) -> Box<dyn Watch>;
     fn angles(&self, frames: &ReadingFrames, calibration: &Calibration) -> Angles;
-    /// Whether this is that cube, relative to the machine and lying this way. The centers are hidden, so every
-    /// other sticker has to agree. `None` if the pictures aren't clear.
+    /// Whether this is one of these cubes, relative to the machine and lying this way. The centers are hidden, so
+    /// every other sticker has to agree. `None` if the pictures aren't clear.
     fn recognize(
         &self,
         frames: &ReadingFrames,
         calibration: &Calibration,
         way: &Orientation,
-        cube: &Cube,
+        cubes: &[Cube],
         min_confidence: f32,
-    ) -> Option<bool>;
+    ) -> Option<Recognized>;
     /// The tips alone, which is quicker.
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6];
     /// How much light there is for the top and the lower camera.
@@ -248,11 +250,11 @@ impl Reader for RealReader {
         frames: &ReadingFrames,
         calibration: &Calibration,
         way: &Orientation,
-        cube: &Cube,
+        cubes: &[Cube],
         min_confidence: f32,
-    ) -> Option<bool> {
+    ) -> Option<Recognized> {
         let twist_api::Orientation { up, front } = way.to_api();
-        twist_vision::recognize(frames, calibration, up, front, cube, min_confidence)
+        twist_vision::recognize(frames, calibration, up, front, cubes, min_confidence)
     }
 
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {
