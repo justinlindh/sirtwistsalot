@@ -38,6 +38,8 @@ enum ScreenPage
   SCREEN_PAGE_SHOWN,
   // A person against a solve of the library.
   SCREEN_PAGE_BEAT,
+  // A person against the machine.
+  SCREEN_PAGE_RACE,
   // Comes up by itself after a while without a touch or a run.
   SCREEN_PAGE_IDLE,
 };
@@ -187,6 +189,25 @@ typedef uint8_t ScreenTimer;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+// What the main button of a race does.
+enum ScreenRace
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_RACE_RACE,
+  SCREEN_RACE_AGAIN,
+  SCREEN_RACE_NEW_SCRAMBLE,
+  SCREEN_RACE_OTHER_CUBE,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenRace ScreenRace;
+#else
+typedef uint8_t ScreenRace;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
 enum ScreenHealth
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
@@ -221,6 +242,7 @@ enum ScreenAct
   SCREEN_ACT_OPEN_TIMES,
   SCREEN_ACT_OPEN_PATTERNS,
   SCREEN_ACT_OPEN_FAMOUS,
+  SCREEN_ACT_OPEN_RACE,
   SCREEN_ACT_SOLVE,
   SCREEN_ACT_SCRAMBLE,
   // An entry of the patterns.
@@ -233,6 +255,12 @@ enum ScreenAct
   // A finger has come down where it starts the timer once it lifts.
   SCREEN_ACT_REST,
   SCREEN_ACT_RACE,
+  // How fast the machine goes in a race, by its place on the page.
+  SCREEN_ACT_LEVEL,
+  // One cube or two.
+  SCREEN_ACT_CUBES,
+  SCREEN_ACT_OTHER_CUBE,
+  SCREEN_ACT_SKIP,
   // An entry of the times.
   SCREEN_ACT_DELETE,
   // Takes back the last deletion.
@@ -260,6 +288,8 @@ enum ScreenAct
   SCREEN_ACT_FAMOUS_SOLVE,
   // Says how to add one.
   SCREEN_ACT_ADD_SOLVE,
+  // Shows where the results are from, in place of the chosen solve.
+  SCREEN_ACT_NOTICE,
   SCREEN_ACT_SURPRISE,
   SCREEN_ACT_WATCH,
   SCREEN_ACT_SLOW,
@@ -369,6 +399,8 @@ typedef struct ScreenLook {
   // Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
   uint8_t cube[54];
   bool has_cube;
+  // By how many degrees each side still has to turn clockwise, until the cube looks like that. In the same order.
+  int16_t behind[6];
   uint8_t steps_done;
   uint8_t steps;
   bool has_time;
@@ -402,8 +434,30 @@ typedef struct ScreenLook {
   uint8_t start_text[97];
   ScreenTimer timer;
   uint8_t timer_digits[18];
+  // How far the machine is by now in a race, in thousandths, and what stands above that.
+  bool has_bar;
+  uint16_t bar;
+  uint8_t bar_words[97];
+  // The time of each level, and the chosen one by its place on the page.
+  uint8_t levels[4][17];
+  uint8_t level;
+  bool two_cubes;
+  ScreenRace race;
+  uint8_t race_words[97];
+  uint8_t race_hint[49];
+  // The next race can begin, even while the machine still finishes its cube.
+  bool can_race;
+  // The machine turns beside this page.
+  bool turns_beside;
+  // The last races, oldest first.
+  uint8_t races;
+  bool won[10];
+  uint8_t won_text[33];
+  bool can_skip;
   // A smart cube runs the clock, or will with its first turn.
   bool stops_by_itself;
+  // Something else does, such as a mat.
+  bool runs_elsewhere;
   bool cube_is_ready;
   // In a race, the machine's time.
   uint8_t timer_machine[17];
@@ -436,6 +490,8 @@ typedef struct ScreenLook {
   bool can_surprise;
   // How to add a solve stands where the chosen one would.
   bool adding;
+  // The same for where the results are from.
+  bool telling;
   // The chosen solve, or the one that was just shown.
   bool has_solve;
   uint8_t solve_who[41];
@@ -491,6 +547,8 @@ typedef struct ScreenRow {
   // What sets a solve apart. `is_first` if that is a record of its own.
   uint8_t tag[17];
   bool is_first;
+  // The machine can show it turn for turn.
+  bool plays;
 } ScreenRow;
 
 #ifdef __cplusplus

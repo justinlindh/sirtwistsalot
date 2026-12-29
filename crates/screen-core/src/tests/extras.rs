@@ -1,4 +1,4 @@
-//! The turning cube, the timer, races, and how the machine is.
+//! The turning cube, the timer, and how the machine is.
 
 use std::string::String;
 
@@ -330,22 +330,13 @@ fn a_timer_that_was_left_running_ends_by_itself() {
 }
 
 #[test]
-fn a_time_is_compared_with_the_machines_only_in_a_race() {
-    let race = |machine_ms| View { race: Some(Race::Yours { machine_ms }), ..view(Mode::Ready) };
-    for (ms, best_before, view, machine, words) in [
-        (24_310, 9000, race(1420), "1.42", "The machine was 17 times as fast."),
-        (3000, 2000, race(2000), "2.00", "Close! The machine was 1.5 times as fast."),
-        (2100, 2000, race(2000), "2.00", "So close! The machine was just ahead."),
-        (1500, 1000, race(2000), "2.00", "You beat the machine!"),
-        (40_000, 50_000, race(2000), "2.00", "Your best so far! The machine was 20 times as fast."),
-        (40_000, 50_000, View { best_ms: Some(1), ..view(Mode::Ready) }, "", "Your best so far!"),
-        (40_000, 30_000, view(Mode::Ready), "", ""),
-    ] {
+fn a_best_time_is_said_and_no_other() {
+    for (ms, best_before, words) in [(40_000, 50_000, "Your best so far!"), (40_000, 30_000, "")] {
         let mut desk = Desk::timer_page();
-        desk.send(ToScreen::View(view));
+        desk.send(ToScreen::View(View { best_ms: Some(1), ..view(Mode::Ready) }));
         desk.send(ToScreen::Yours(yours(&[best_before])));
         desk.solve(ms);
-        assert_eq!((text(&desk.look().timer_machine), desk.words().as_str()), (machine, words));
+        assert_eq!((text(&desk.look().timer_machine), desk.words().as_str()), ("", words));
     }
 }
 
@@ -500,41 +491,6 @@ fn the_next_scramble_makes_room_for_the_next_time() {
     desk.show(Mode::Turning);
     desk.show(Mode::Done);
     assert_eq!((desk.page(), desk.look().timer), (P::Timer, T::Ready));
-}
-
-// Races
-
-#[test]
-fn a_race_takes_one_tap_and_ends_on_the_timer_page() {
-    let mut desk = Desk::ready();
-    desk.go(&[A::GoPlay]);
-    desk.tap(A::Race);
-    desk.answer(None);
-    let race = |mode, race| View { race: Some(race), ..view(mode) };
-    for mode in [Mode::Reading, Mode::Turning, Mode::Checking, Mode::Turning] {
-        desk.pass_with(1000, &race(mode, Race::Machine));
-        assert_eq!(desk.page(), P::Running);
-    }
-    let ready = race(Mode::Done, Race::Yours { machine_ms: 1420 });
-    desk.send(ToScreen::View(ready.clone()));
-    assert_eq!(desk.page(), P::Timer);
-    assert_eq!(desk.words(), "Your turn! Take the cube out. It has the same scramble.");
-    assert_eq!(text(&desk.look().timer_machine), "1.42");
-    // The cube has to come out for this.
-    let open = View { race: ready.race, ..titled(Mode::Blocked, "Close the lever and the lid") };
-    desk.pass_with(5000, &open);
-    assert_eq!(desk.page(), P::Timer);
-    desk.solve(28_400);
-    assert_eq!(text(&desk.look().timer_machine), "1.42");
-    assert_eq!(desk.words(), "The machine was 20 times as fast.");
-}
-
-#[test]
-fn a_race_that_fails_says_why() {
-    let mut desk = Desk::timer_page();
-    desk.send(ToScreen::View(View { race: Some(Race::Machine), ..view(Mode::Turning) }));
-    desk.show(Mode::Failed);
-    assert_eq!(desk.page(), P::Home);
 }
 
 // How the machine is

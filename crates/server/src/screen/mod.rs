@@ -11,7 +11,6 @@ pub mod herald;
 mod link;
 mod lists;
 mod practice;
-mod race;
 pub mod serial;
 pub mod socket;
 #[cfg(test)]

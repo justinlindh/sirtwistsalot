@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 10;
+pub const PROTOCOL_VERSION: u16 = 11;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -211,6 +211,8 @@ pub struct Heat {
     pub rival_ms: u32,
     /// The machine can't be as fast as the level says.
     pub limited: bool,
+    /// How long the person's clock has been running, whatever clock that is.
+    pub clock_ms: Option<u32>,
     /// Such as why the machine isn't in it.
     pub note: String<96>,
     pub result: Option<HeatResult>,
@@ -331,6 +333,7 @@ pub enum AgainPage {
     /// What the run has shown.
     Shown,
     Beat,
+    Race,
 }
 
 /// A list, without what is in it.
@@ -367,6 +370,8 @@ pub struct Row {
     pub picture: Option<Picture>,
     pub mark: Mark,
     pub tag: Option<Tag>,
+    /// A solve that the machine can show turn for turn.
+    pub plays: bool,
 }
 
 /// What sets a solve apart.
@@ -377,7 +382,6 @@ pub enum Tag {
     OneHanded,
     /// Of five solves.
     Average,
-    NoTurns,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -652,6 +656,17 @@ pub enum FromScreen {
     PickSolve(Pick),
     /// Picks any solve, for a time when none can be played.
     PickAny,
+    SetRace {
+        level: Level,
+        two_cubes: bool,
+    },
+    /// Ends the machine's part of a race. It gets no answer.
+    Skip,
+    /// The screen's own clock has started or stopped so long ago. The time comes with [`FromScreen::ByHand`].
+    Clock {
+        running: bool,
+        ago_ms: u32,
+    },
     /// The rows from this one on. It gets no [`ToScreen::Answer`], but the rows, or the new table if the list
     /// has changed.
     Want {
@@ -689,8 +704,10 @@ pub enum Choice {
     Solve,
     Scramble,
     Pattern(Pick),
-    /// The machine scrambles the cube, solves it, and scrambles it the same way again for a person.
+    /// Against the machine, at the level that was chosen last.
     Race,
+    /// In a race with two cubes, the person's other cube is in the machine now.
+    OtherCube,
     /// A scramble for the timer.
     Next,
     Practice(Set),
@@ -701,15 +718,6 @@ pub enum Choice {
     /// Brings its scramble, so that a person can beat it.
     Beat(u32),
     Surprise,
-}
-
-/// The machine and a person solve the same scramble.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Race {
-    /// The machine is still at it. This takes three runs.
-    Machine,
-    /// Now the person may.
-    Yours { machine_ms: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -766,11 +774,12 @@ pub struct View {
     pub starting: bool,
     /// `None` while the Pi doesn't know the time for certain.
     pub clock: Option<Clock>,
-    pub race: Option<Race>,
     /// Large, instead of the time: 3, 2, 1, or the present turn in slow motion.
     pub word: String<8>,
     /// Below the time, such as who worked out the turns.
     pub aside: String<64>,
+    /// The person needn't wait for the machine's part of the race.
+    pub can_skip: bool,
 }
 
 #[cfg(test)]
@@ -810,9 +819,9 @@ mod tests {
             mock: true,
             starting: true,
             clock: Some(Clock { minute: u16::MAX, twelve: true }),
-            race: Some(Race::Yours { machine_ms: u32::MAX }),
             word: full(),
             aside: full(),
+            can_skip: true,
         }));
         let solve = ByHand {
             id: u32::MAX,
@@ -839,6 +848,7 @@ mod tests {
             picture: Some(Picture(u32::MAX)),
             mark: Mark::Partly,
             tag: Some(Tag::FirstUnder(u8::MAX)),
+            plays: true,
         };
         round_trip(ToScreen::Rows(Rows {
             list: List::Times,
@@ -914,6 +924,7 @@ mod tests {
                 phase: Phase::Done,
                 rival_ms: u32::MAX,
                 limited: true,
+                clock_ms: Some(u32::MAX),
                 note: full(),
                 result: Some(HeatResult { ms: u32::MAX, won: Some(true), even_ms: Some(u32::MAX) }),
             }),

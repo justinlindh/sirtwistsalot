@@ -65,6 +65,8 @@ lv_obj_t *shown_make(void);
 void shown_fill(const ScreenLook *look, bool lit);
 /* The timer's page as well, against somebody's solve. */
 lv_obj_t *beat_make(void);
+lv_obj_t *race_make(void);
+void race_fill(const ScreenLook *look, bool lit);
 lv_obj_t *idle_make(void);
 void idle_fill(const ScreenLook *look, bool lit);
 void idle_move(uint64_t now);

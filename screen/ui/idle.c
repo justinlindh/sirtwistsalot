@@ -55,6 +55,7 @@ lv_obj_t *idle_make(void) {
     idle.trouble = label(idle.side, 0, 0, SIDE_W, TEXT_26, TROUBLE, "");
     idle.colors.ground = 0x1a1917;
     idle.colors.body = 0x0b0a09;
+    idle.colors.scale = 1;
     return root;
 }
 
@@ -91,7 +92,7 @@ void idle_move(uint64_t now) {
     }
     float turn = (float)(now % TURN_MS) * 6.2831853f / TURN_MS;
     float tilt = (CUBE_TILT_LOW + CUBE_TILT_HIGH) / 2 + (CUBE_TILT_HIGH - CUBE_TILT_LOW) / 2 * swing(now, TILT_MS);
-    cube_draw(idle.picture, CUBE_SIZE, &idle.colors, turn, tilt);
+    cube_draw(idle.picture, CUBE_SIZE, &idle.colors, turn, tilt, NULL);
     int32_t x = (int32_t)(WANDER * swing(now, WANDER_X_MS)), y = (int32_t)(WANDER * swing(now, WANDER_Y_MS));
     lv_obj_set_pos(idle.cube, (idle.has_side ? CUBE_X : (UI_WIDTH - CUBE_SIZE) / 2) + x, CUBE_Y + y);
     lv_obj_set_pos(idle.side, SIDE_X + x, SIDE_Y + y);

@@ -1,15 +1,16 @@
 //! What the screen shows of the machine at one moment.
 
 use twist_api::{
-    Action, CalibrationStep, Outcome, Problem, RepeatPace, RepeatedTurn, RunProgress, Stage, Statistics,
+    Action, CalibrationStep, Outcome, Problem, Race, RacePhase, RepeatPace, RepeatedTurn, Rival, RunProgress,
+    Stage, Statistics,
 };
 use twist_machine::Snapshot;
 use twist_machine::orientation::Orientation;
-use twist_screen::{Clock, Controller, Health, Mode, Race, Starting, Step, View};
+use twist_screen::{Clock, Controller, Health, Mode, Starting, Step, View};
 use twist_types::{Face, Tips};
 
 use super::again::up_to;
-use super::race::{Round, State};
+use super::contest::level_name;
 use super::text::{name, sentences};
 
 /// What the view needs besides the state of the machine.
@@ -19,7 +20,7 @@ pub struct Extras<'a> {
     pub pattern: &'a dyn Fn(&str) -> Option<String>,
     pub mock: bool,
     pub clock: Option<Clock>,
-    pub race: Option<State>,
+    pub race: Race,
     /// Since the first turn of a solve that is repeated.
     pub turning_ms: Option<u32>,
     /// Where that solve was.
@@ -98,15 +99,12 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
         mock: extras.mock,
         starting: false,
         clock: extras.clock,
-        race: extras.race.and_then(|race| match race {
-            State::Machine(_) => Some(Race::Machine),
-            State::Yours { .. } => race.to_beat().map(|machine_ms| Race::Yours { machine_ms }),
-        }),
+        can_skip: race_phase(extras) == Some(RacePhase::Machine),
         word: heapless::String::new(),
         aside: heapless::String::new(),
     };
     match &now.run {
-        Some(run) => repeating(run, extras, new),
+        Some(run) => racing(run, extras, repeating(run, extras, new)),
         None => new,
     }
 }
@@ -246,13 +244,38 @@ fn headline(now: &Snapshot, extras: &Extras) -> Headline {
     (Mode::Ready, "Ready".into(), ready(now))
 }
 
+fn race_phase(extras: &Extras) -> Option<RacePhase> {
+    extras.race.now.as_ref().filter(|n| matches!(n.against, Rival::Machine { .. })).map(|n| n.phase)
+}
+
 /// What the machine does in its part of a race.
 fn race_name(extras: &Extras) -> Option<&'static str> {
-    match extras.race? {
-        State::Machine(Round::Scramble) => Some("Race: the scramble"),
-        State::Machine(Round::Solve) => Some("Race: the machine's turn"),
-        State::Machine(Round::Again) => Some("Race: the same scramble for you"),
-        State::Yours { .. } => None,
+    let two_cubes = extras.race.now.as_ref()?.two_cubes;
+    match race_phase(extras)? {
+        RacePhase::Scramble if two_cubes => Some("A cube for you"),
+        RacePhase::Scramble => Some("Race"),
+        RacePhase::Machine => Some("The machine goes first"),
+        RacePhase::Again => Some("The same scramble, for you"),
+        RacePhase::Other => Some("The same for the machine"),
+        RacePhase::Swap | RacePhase::Ready | RacePhase::Going | RacePhase::Done => None,
+    }
+}
+
+/// Such as `Even, 23.2 s`, and its own clock, while the machine solves its cube in a race.
+fn racing(run: &RunProgress, extras: &Extras, view: View) -> View {
+    let Some(now) = extras.race.now.as_ref().filter(|_| race_phase(extras) == Some(RacePhase::Machine))
+    else {
+        return view;
+    };
+    let Rival::Machine { level } = &now.against else { return view };
+    let tenths = (now.rival_ms + 50) / 100;
+    let about = format!("{}, {}.{}\u{a0}s", level_name(*level), tenths / 10, tenths % 10);
+    let turns = run.stage == Stage::Turn;
+    View {
+        title: if turns { sentences(&about) } else { view.title },
+        time_ms: extras.turning_ms.filter(|_| turns),
+        counting: turns && extras.turning_ms.is_some(),
+        ..view
     }
 }
 

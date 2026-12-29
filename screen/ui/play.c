@@ -10,7 +10,7 @@
 #define PLAY_CUBE 210
 
 static struct {
-    lv_obj_t *race, *patterns, *how_many;
+    lv_obj_t *patterns, *how_many;
     CubeView cube;
 } play;
 
@@ -35,7 +35,7 @@ lv_obj_t *play_make(void) {
     words(lines, 0, 0, TILE_W, WIDE_28, "Famous solves");
     label(lines, 0, 0, TILE_W - 10, TEXT_21, MUTED, "Records to watch turn for turn, and to beat");
     cube_view_make(&play.cube, famous, 2 * TILE_W + GAP - PLAY_CUBE - 6, (2 * TILE_H + GAP - PLAY_CUBE) / 2, PLAY_CUBE);
-    play.race = tile(root, 2, 0, SCREEN_ACT_RACE, "Race the machine", "The same scramble for both", NULL);
+    tile(root, 2, 0, SCREEN_ACT_OPEN_RACE, "Race the machine", "At your own level", NULL);
     play.patterns = tile(root, 0, 2, SCREEN_ACT_OPEN_PATTERNS, "Patterns", "", &play.how_many);
     return root;
 }
@@ -43,7 +43,6 @@ lv_obj_t *play_make(void) {
 void play_fill(const ScreenLook *look, bool lit) {
     (void)lit;
     cube_view_fill(&play.cube, look);
-    set_enabled(play.race, look->can_start && !look->asking);
     char text[24] = "";
     if (look->patterns.count > 0) lv_snprintf(text, sizeof text, "%u to pick from", look->patterns.count);
     set_text(play.how_many, text);

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use twist_api::TimeSource;
-use twist_screen::{AgainPage, Contest, Famous as Library, How, Phase, Shown, Solve, Tag, Way};
+use twist_screen::{AgainPage, Famous as Library, How, Phase, Shown, Solve, Tag, Way};
 
 use super::*;
 use crate::store::times::NewTime;
@@ -46,14 +46,6 @@ impl Screen {
 
     async fn shown(&mut self) -> Shown {
         self.find(|m| if let ToScreen::Shown(shown) = m { shown } else { None }).await
-    }
-
-    async fn contest(&mut self, fits: impl Fn(&Contest) -> bool) -> Contest {
-        self.find(|m| match m {
-            ToScreen::Contest(contest) if fits(&contest) => Some(contest),
-            _ => None,
-        })
-        .await
     }
 }
 

@@ -18,11 +18,11 @@ import zlib
 
 QEMU = os.environ.get("QEMU", "/opt/qemu/bin/qemu-system-riscv32")
 FLASH_SIZE = 16 * 1024 * 1024
-PROTOCOL = 10
+PROTOCOL = 11
 CHUNK = 256
 VIEW = {
     "mode": "Ready", "ring": "blue", "title": "Ready", "detail": "", "cube": None, "steps_done": 0, "steps": 0,
-    "time_ms": None, "counting": False, "tips": "claw", "best_ms": None, "mock": False, "starting": False, "clock": None, "race": None, "word": "", "aside": "",
+    "time_ms": None, "counting": False, "tips": "claw", "best_ms": None, "mock": False, "starting": False, "clock": None, "word": "", "aside": "", "can_skip": False,
 }  # fmt: skip
 
 folder, stand_in = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -190,7 +190,8 @@ def it_takes_a_new_program_and_keeps_it():
     assert taken == {"Ok": len(program)}, f"{taken}, {board.repeats} pieces repeated"
     print("  " + re.findall("Least free.*memory,", board.log.read_text())[-1])
     print(f"  {len(program)} bytes in {time.monotonic() - begun:.0f} s, {board.repeats} pieces repeated")
-    assert board.greet(30)["version"] == "new"
+    hello = board.greet(30)
+    assert hello["version"] == "new", hello
     board.hear("Heartbeat")
     time.sleep(1)
     assert "This program stays" in board.log.read_text()
@@ -270,7 +271,11 @@ TESTS = [
 ]
 for test in TESTS:
     print(test.__name__.replace("_", " "), flush=True)
-    board = test()
+    try:
+        board = test()
+    except AssertionError:
+        print(f"The board's log ends with:\n{boards[-1].log.read_text()[-16000:]}", flush=True)
+        raise
     # A crash would restart it unnoticed.
     log = board.log.read_text()
     for sign in ["Guru Meditation", "abort()", "Task watchdog", "Stack smashing"]:
