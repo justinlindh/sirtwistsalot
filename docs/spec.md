@@ -173,7 +173,7 @@ To find square after a stop, look at the tip of each face that may have been cut
 
 ### 4.4 Keeping the calibration right
 
-The guided steps in section 6.7 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
+The guided steps in section 6.8 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
 
 **A crooked tip.** Hold it with its motor, then bring the motor to square from both sides. How far the motor had to go tells the reason:
 
@@ -437,74 +437,7 @@ A person's own times, however they were measured (section 8.4).
 - **Cases** is a part of its own for practice, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
 - A change shows on every open page at once.
 
-### 6.4 Cameras
-
-For seeing what the machine sees.
-
-- Both cameras large, live, with a *Lights on for 30 s* button.
-- Overlays that can be switched on and off: the nine regions per face, the detected color, the confidence, and the hidden stickers.
-- Choice of picture: live, last short exposure, last long exposure, or both combined.
-- An unfolded cube beside them with the detected stickers. Clicking a sticker highlights its region in the picture, and lists its measured color, the distance to each reference color, and how sure the reading is.
-- *Read now* does a reading without moving anything.
-- Click a sticker to correct it. A corrected reading can be used for the next run.
-
-### 6.5 Cube
-
-For choosing a goal state.
-
-- A text box for a scramble, checked while typing, with the exact spot of any mistake marked.
-- Two choices: **Make this scramble** (the result is a solved cube with it applied, whatever the cube looks like now) and **Just do these turns**.
-- An unfolded cube to paint, with a palette. It says at once if a state is impossible, and why: wrong color count, twisted corner, flipped edge, or two swapped pieces.
-- A box to paste or copy the state as 54 letters.
-- Patterns, each with a picture.
-- Everything here is for a cube held with white on top and green in front, whichever way it lies in the machine.
-- A 3D preview of the result, the planned turns, and the estimated time. Then *Go*.
-
-### 6.6 Tune
-
-All settings, grouped as in section 7. Each has its unit, its allowed range, its default, and one line on what it does.
-
-- Named speed profiles: choose, copy, edit, rename, delete. The built-in ones can only be copied.
-- A small graph shows speed over time for a quarter and a half turn, with the resulting time, and it updates as values change.
-- *Try it* runs a short test: one face back and forth, or all six in turn, and then a camera check that every tip is square.
-- Unsaved changes are marked. Saved versions are kept, so an earlier one can be restored.
-- Settings that could damage the machine ask for confirmation, with the reason.
-
-### 6.7 Calibrate
-
-A checklist of guided steps. Each shows whether it's done, when, and its result.
-
-| Step | What it does |
-|---|---|
-| 1. Cutoffs | Walks through lid, lever and heat plug, and sees to it that each one alone cuts the motor voltage |
-| 2. Directions | Turns each motor slowly, asks which way it went, and stores a flip if needed |
-| 3. Square | With a cube inside, brings each motor to square from both sides. Then turns each face slowly by a quarter and back, and measures the overshoot from when the face starts to move, and the return that leaves the tip square in the end. If the cameras can't measure that, offers the usual values |
-| 4. Cameras | Sets focus, and lets the user drag the corners of each face over the picture |
-| 5. Colors | With a solved cube loaded any way round, stores the six reference colors and each region's brightness |
-| 6. Speed | Raises speed in small steps, checking square after each, and stops at the first miss. Suggests a profile with a margin |
-
-- Until steps 1 to 3 are done, the machine turns nothing except in these steps. That also holds after the calibration was lost.
-- Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so a swap switches to what was saved for them.
-- Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The machine does that by itself once the usual values don't fit.
-- Which tips are fitted shows in the pictures, even before step 4. So no step asks for it.
-- Once steps 4 and 5 are done, a second set of tips needs no guided step. The machine finds its square in the first run, and its slack after that.
-
-### 6.8 History
-
-- A list of runs: time, action, result, number of turns, and total time. Filter by result.
-- One run shows its pictures, detected stickers, turn list, time per stage, time per turn, settings used, and events. *Replay* plays it on the 3D cube.
-- Statistics: best, average, average of the last 5 and 12, success rate, and a chart over time.
-- *Endurance* repeats scramble and solve for a number of rounds or minutes. It rests between rounds so the motors stay cool, and stops at the first failure, and reminds the user to do the heat check afterwards.
-
-### 6.9 System
-
-- Versions, uptime, Pi temperature, power warnings, free space, and link quality to the Pico and cameras.
-- Live log with a level filter, and a download of everything needed for a bug report.
-- Flash the Pico with the program built into this version. The page warns if the versions don't match.
-- Back up and restore settings and calibration.
-- *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
-
-### 6.9 Practice
+### 6.4 Practice
 
 For getting the next cube with one tap.
 
@@ -527,8 +460,76 @@ For getting the next cube with one tap.
 - The choice stays, on every device, until somebody changes it.
 - The cube is the machine's own while it turns. Then it tips over to how it should be held, and stays in view until the next run has read a cube.
 - The page doesn't say which case it is. **Which case?** shows it. The history names it.
+- Once the cube is solved and timed, its time takes the place of how to hold it, with the average of the last five with this case, or the best while there are fewer. The case is no secret any more. This goes for a cube that was solved up to a stage as well.
 
-### 6.10 Access
+### 6.5 Cameras
+
+For seeing what the machine sees.
+
+- Both cameras large, live, with a *Lights on for 30 s* button.
+- Overlays that can be switched on and off: the nine regions per face, the detected color, the confidence, and the hidden stickers.
+- Choice of picture: live, last short exposure, last long exposure, or both combined.
+- An unfolded cube beside them with the detected stickers. Clicking a sticker highlights its region in the picture, and lists its measured color, the distance to each reference color, and how sure the reading is.
+- *Read now* does a reading without moving anything.
+- Click a sticker to correct it. A corrected reading can be used for the next run.
+
+### 6.6 Cube
+
+For choosing a goal state.
+
+- A text box for a scramble, checked while typing, with the exact spot of any mistake marked.
+- Two choices: **Make this scramble** (the result is a solved cube with it applied, whatever the cube looks like now) and **Just do these turns**.
+- An unfolded cube to paint, with a palette. It says at once if a state is impossible, and why: wrong color count, twisted corner, flipped edge, or two swapped pieces.
+- A box to paste or copy the state as 54 letters.
+- Patterns, each with a picture.
+- Everything here is for a cube held with white on top and green in front, whichever way it lies in the machine.
+- A 3D preview of the result, the planned turns, and the estimated time. Then *Go*.
+
+### 6.7 Tune
+
+All settings, grouped as in section 7. Each has its unit, its allowed range, its default, and one line on what it does.
+
+- Named speed profiles: choose, copy, edit, rename, delete. The built-in ones can only be copied.
+- A small graph shows speed over time for a quarter and a half turn, with the resulting time, and it updates as values change.
+- *Try it* runs a short test: one face back and forth, or all six in turn, and then a camera check that every tip is square.
+- Unsaved changes are marked. Saved versions are kept, so an earlier one can be restored.
+- Settings that could damage the machine ask for confirmation, with the reason.
+
+### 6.8 Calibrate
+
+A checklist of guided steps. Each shows whether it's done, when, and its result.
+
+| Step | What it does |
+|---|---|
+| 1. Cutoffs | Walks through lid, lever and heat plug, and sees to it that each one alone cuts the motor voltage |
+| 2. Directions | Turns each motor slowly, asks which way it went, and stores a flip if needed |
+| 3. Square | With a cube inside, brings each motor to square from both sides. Then turns each face slowly by a quarter and back, and measures the overshoot from when the face starts to move, and the return that leaves the tip square in the end. If the cameras can't measure that, offers the usual values |
+| 4. Cameras | Sets focus, and lets the user drag the corners of each face over the picture |
+| 5. Colors | With a solved cube loaded any way round, stores the six reference colors and each region's brightness |
+| 6. Speed | Raises speed in small steps, checking square after each, and stops at the first miss. Suggests a profile with a margin |
+
+- Until steps 1 to 3 are done, the machine turns nothing except in these steps. That also holds after the calibration was lost.
+- Steps 3 and 6, the slack and the speed profile belong to one set of tips. Each set keeps its own, so a swap switches to what was saved for them.
+- Step 3 can be done before steps 4 and 5, but then it can't measure the slack. The machine does that by itself once the usual values don't fit.
+- Which tips are fitted shows in the pictures, even before step 4. So no step asks for it.
+- Once steps 4 and 5 are done, a second set of tips needs no guided step. The machine finds its square in the first run, and its slack after that.
+
+### 6.9 History
+
+- A list of runs: time, action, result, number of turns, and total time. Filter by result.
+- One run shows its pictures, detected stickers, turn list, time per stage, time per turn, settings used, and events. *Replay* plays it on the 3D cube.
+- Statistics: best, average, average of the last 5 and 12, success rate, and a chart over time.
+- *Endurance* repeats scramble and solve for a number of rounds or minutes. It rests between rounds so the motors stay cool, and stops at the first failure, and reminds the user to do the heat check afterwards.
+
+### 6.10 System
+
+- Versions, uptime, Pi temperature, power warnings, free space, and link quality to the Pico and cameras.
+- Live log with a level filter, and a download of everything needed for a bug report.
+- Flash the Pico with the program built into this version. The page warns if the versions don't match.
+- Back up and restore settings and calibration.
+- *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
+
+### 6.11 Access
 
 There is no login. The page is plain HTTP for a trusted home network.
 

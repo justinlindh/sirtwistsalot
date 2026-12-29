@@ -959,3 +959,30 @@ async fn the_choice_of_cases_is_kept_and_a_picked_cube_can_be_sent_back() {
     let (status, problem) = site.post("/actions/preview", action(json!(["21"]))).await;
     assert_eq!((status, &problem["code"]), (StatusCode::NOT_FOUND, &json!("not_found")));
 }
+
+#[tokio::test(start_paused = true)]
+async fn practice_is_timed_by_its_case() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::ready(folder.path(), scrambled("F2 L2 R2")).await;
+    // As the page sends it back after a preview.
+    let handover =
+        json!({"case": "PLL T", "cube": scrambled("R U").to_string(), "hold": {"up": "D", "front": "F"}});
+    let practice = json!({"kind": "practice", "set": "pll", "color": "U", "handover": handover});
+    for (action, case) in [
+        (practice, "PLL T"),
+        (json!({"kind": "solve_up_to", "stage": "cross", "color": "U"}), "After the cross"),
+    ] {
+        let run = site.run(action).await;
+        assert_eq!(run["outcome"], "done", "{run}");
+        wait(500).await;
+        site.take_cube().await;
+        let time = site.time(2000);
+        assert_eq!(time.case.as_deref(), Some(case));
+        // The scramble leads to the very cube.
+        assert_eq!(run["action"]["handover"]["cube"], scrambled(&time.scramble.unwrap()).to_string());
+        site.load(scrambled("F2 L2 R2")).await;
+    }
+    let all = site.get("/times").await;
+    let cases: Vec<_> = all["practice"].as_array().unwrap().iter().map(|p| p["case"].clone()).collect();
+    assert_eq!((&all["solves"], cases), (&json!(0), vec![json!("After the cross"), json!("PLL T")]));
+}

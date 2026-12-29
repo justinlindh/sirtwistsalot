@@ -16,7 +16,7 @@ use crate::store::SqliteStore;
 pub struct Given {
     /// In ordinary notation.
     pub scramble: Option<String>,
-    /// Such as `PLL T`, for practice.
+    /// Such as `PLL T` or `After F2L`, for practice.
     pub case: Option<String>,
     /// What the machine took for the same scramble, in a race.
     pub machine_ms: Option<u32>,
@@ -95,15 +95,21 @@ impl Hands {
 
 /// What a finished action leaves in the machine for a person to solve.
 async fn made(machine: &Machine, action: Action) -> Option<Given> {
+    let mut case = None;
     let cube = match action {
         Action::SetScramble { text } => return Some(Given { scramble: Some(text), ..Given::default() }),
         Action::Scramble { cube } => cube?,
         Action::SetState { cube } => cube,
         Action::Pattern { id } => machine.patterns().into_iter().find(|p| p.id == id)?.cube,
+        Action::Practice { handover, .. } | Action::SolveUpTo { handover, .. } => {
+            let left = handover?;
+            case = Some(left.case);
+            left.cube
+        }
         Action::Solve | Action::Turns { .. } | Action::Endurance { .. } => return None,
     };
     let plan = machine.preview(Action::Scramble { cube: Some(cube) }).await.ok()?;
-    Some(Given { scramble: plan.scramble.filter(|s| !s.is_empty()), ..Given::default() })
+    Some(Given { scramble: plan.scramble.filter(|s| !s.is_empty()), case, ..Given::default() })
 }
 
 /// Keeps track of the cube for as long as the program runs.

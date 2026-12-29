@@ -5,13 +5,16 @@
   import type { PracticeChoice } from '../lib/api/PracticeChoice';
   import type { PracticeSet } from '../lib/api/PracticeSet';
   import type { SolveStage } from '../lib/api/SolveStage';
+  import type { PracticedCase } from '../lib/api/PracticedCase';
   import type { State } from '../lib/api/State';
+  import type { TimeSummary } from '../lib/api/TimeSummary';
   import { client } from '../lib/client.ts';
   import { COLOR_NAMES, COLORS } from '../lib/cube/colors.ts';
   import { FACES, OPPOSITE } from '../lib/cube/cube.ts';
   import { schemeOf, WAYS } from '../lib/cube/scheme.ts';
   import { app } from '../lib/state/app.svelte.ts';
   import { handoverOf, lasting, STAGES, verdict } from '../lib/state/describe.ts';
+  import { digits, result } from '../lib/state/times.ts';
   import CaseDrawing from '../lib/ui/CaseDrawing.svelte';
   import HeldCube from '../lib/ui/HeldCube.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
@@ -67,6 +70,20 @@
   let told = $state<number | null>(null);
   const named = $derived(made && handover && last?.action.kind === 'practice' && hasCases(last.action.set) ? handover.case : null);
 
+  /** How long the person took for the cube that the last run left, and all their times with that case. */
+  let solved = $state.raw<{ run: number; time: TimeSummary; all: PracticedCase } | null>(null);
+  $effect(() => {
+    void app.timesRevision;
+    if (!app.live || !made || !handover) return;
+    const [name, id, since] = [handover.case, made.run, last!.started_at];
+    void app.load('time', async () => {
+      const [[time], { practice }] = await Promise.all([client.timesOfCase(name, 1), client.times(1)]);
+      const all = practice.find((p) => p.case === name);
+      if (id === made?.run) solved = time && all && time.at > since ? { run: id, time, all } : null;
+    });
+  });
+  const mine = $derived(made && solved?.run === made.run ? solved : null);
+
   const STOPS: Record<SolveStage, { name: string; to: string; left: string }> = {
     cross: { name: 'Cross', to: 'the cross', left: 'The pairs and the last layer are yours.' },
     one_pair: { name: 'One pair', to: 'one pair', left: 'Three pairs and the last layer are yours.' },
@@ -95,9 +112,19 @@
   Take it out like this: <strong>{colorName(hold.up)} on top, {colorName(hold.front)} in front.</strong>
 {/snippet}
 
+{#snippet timed({ time, all }: { time: TimeSummary; all: PracticedCase })}
+  <strong class="time">{result(time)}</strong>
+  {#if all.solves > 1 && digits(time.ms) === digits(all.best_ms ?? 0)}Your best yet.{/if}
+  {#if all.average_of_5_ms !== null}
+    Average of 5: {digits(all.average_of_5_ms)}
+  {:else if all.best_ms !== null && digits(time.ms) !== digits(all.best_ms)}
+    Best: {digits(all.best_ms)}
+  {/if}
+{/snippet}
+
 {#snippet below(half: Action['kind'], first: string)}
   <p class="hold" role="status">
-    {#if doing && kind === half}{doing}{:else if made && kind === half}{@render way(made.hold)}{:else}<span class="muted">{first}</span>{/if}
+    {#if doing && kind === half}{doing}{:else if mine && kind === half}{@render timed(mine)}{:else if made && kind === half}{@render way(made.hold)}{:else}<span class="muted">{first}</span>{/if}
   </p>
 {/snippet}
 
@@ -175,9 +202,13 @@
           >
             Next
           </button>
-          <button class="button which" disabled={!named || run !== null} onclick={() => (told = told === last!.id ? null : last!.id)}>
-            {named && !run && told === last?.id ? named : 'Which case?'}
-          </button>
+          {#if named && mine && !run}
+            <strong class="case">{named}</strong>
+          {:else}
+            <button class="button which" disabled={!named || run !== null} onclick={() => (told = told === last!.id ? null : last!.id)}>
+              {named && !run && told === last?.id ? named : 'Which case?'}
+            </button>
+          {/if}
         </div>
         {@render trouble('practice', 'why-next')}
       </div>
@@ -344,8 +375,26 @@
     height: clamp(280px, 44dvh, 440px);
   }
   .hold {
-    min-height: 1.45em;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    align-content: center;
+    justify-content: center;
+    gap: 0 0.3em;
+    min-height: 2.5rem;
     text-align: center;
+  }
+  .case {
+    display: grid;
+    place-items: center;
+    font-size: 1.2rem;
+  }
+  .time {
+    margin-right: 0.3em;
+    font-variation-settings: var(--wide);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.7rem;
+    line-height: 1.3;
   }
   .go {
     display: grid;

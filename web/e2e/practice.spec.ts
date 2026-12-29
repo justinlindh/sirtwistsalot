@@ -81,3 +81,29 @@ test('solves up to a chosen stop, says what is left, and keeps the stop', async 
   await open(page, 'History');
   await expect(page.getByRole('link', { name: /After two pairs/ })).toBeVisible();
 });
+
+test('once the cube is solved, its time and the average with that case are there', async ({ page, standIn }) => {
+  await open(page, 'Practice');
+  await theCase(page, 'PLL T').click();
+  // Earlier ones, and one with another case.
+  for (const ms of [3100, 2900, 3300]) standIn.times.add({ ms, case: 'PLL T' });
+  standIn.times.add({ ms: 1500, case: 'PLL H' });
+  await next(page).click();
+  const words = page.getByRole('main').getByRole('status').first();
+  await expect(words).toContainText('Take it out like this:');
+  const time = page.getByText('3.05', { exact: true });
+  await expect(time).toHaveCount(0);
+  standIn.times.add({ ms: 3057, case: 'PLL T' });
+  await expect(time).toBeVisible();
+  await expect(words).toHaveText(/^3\.05\s+Best: 2\.90$/);
+  // It's no secret any more.
+  await expect(theCase(page, 'Which case?')).toHaveCount(0);
+  await expect(page.getByRole('strong').getByText('PLL T')).toBeVisible();
+
+  await next(page).click();
+  await expect(words).toContainText('Take it out like this:');
+  await expect(theCase(page, 'Which case?')).toBeEnabled();
+  standIn.times.add({ ms: 2500, case: 'PLL T' });
+  // Without the best and the worst: 3.10, 2.90 and 3.05.
+  await expect(words).toHaveText(/^2\.50\s+Your best yet\.\s+Average of 5: 3\.0[12]$/);
+});

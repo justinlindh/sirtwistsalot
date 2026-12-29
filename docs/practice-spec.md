@@ -17,7 +17,7 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 | Step | Contents | Ideas | Needs |
 |---|---|---|---|
 | 1 | Times: storage, sessions, averages, graph. **Built** | 1, 2 | Nothing new |
-| 2 | Practice: cases on the real cube, "solve up to here" | 7, 8 | Nothing new |
+| 2 | Practice: cases on the real cube, "solve up to here". **Built** on the web page | 7, 8 | Nothing new |
 | 3 | Speed mats. **Built**, and not yet tried with a real one | 20 | A jack, a transistor and three resistors per mat |
 | 4 | Smart cube: connection and a live cube on the screen | (groundwork) | A GAN cube |
 | 5 | A clock that runs by itself, and a solve in four bars | 11, 12 | Steps 1 and 4 |
@@ -47,36 +47,7 @@ Built. The page is in section 6.3 of the main spec, and the touchscreen's part i
 
 ## 6. Step 2: Practice
 
-### 6.1 Cases
-
-A page called *Practice*, and the same on the touchscreen:
-
-| Set | The cube comes out with | Cases |
-|---|---|---|
-| PLL | Only the last layer's places left | 21 |
-| OLL | The first two layers done | 57 |
-| Last layer | The first two layers done, anything on top | – |
-| F2L | One pair missing, anything on top | 41 |
-| Cross | Anything | – |
-
-- Pick a whole set, or tap single cases. The choice stays.
-- **Next** takes the cube in any state, solved or not, and picks a case at random from the choice. It doesn't say which one unless asked, since recognizing it is half of the practice.
-- Everything that isn't the case is random: the angle it's seen from, how the top is turned, and what comes after it.
-- The color of the cross is a setting: white at first, any single color, or a random one.
-- The screen shows how to hold the cube when it comes out, as a small picture.
-- **How long it takes** is the machine's usual time for about 20 turns or fewer.
-
-### 6.2 Solve up to here
-
-Next to **Solve**, a choice of where to stop: cross, one to three pairs, F2L, or OLL. The rest is left for the person. The last choice stays, but Solve always solves.
-
-### 6.3 Inside
-
-- New actions `Practice { set, cases, color }` and `SolveUpTo { stage, color }`. Both work out a goal and then use what exists: read, plan, turn, check, history.
-- The solver goes from one cube to one goal. Here, many goals would do. For *Solve up to here*, a search finds the quickest way to any of them. For cases, a random fitting goal is picked, since variety matters more there than speed.
-- The tables of cases are worked out from the cube's geometry by our own code, and checked by their counts, by their chances, and by each being possible.
-
-**Done when** each of the 119 single cases comes out right on the mock with the real vision code, 1 000 random picks spread as they should, and *Solve up to here* never takes more turns than a full solve.
+Built on the web page. It's in sections 4.8 and 6.4 of the main spec. The touchscreen has no page for it yet.
 
 ## 7. Step 3: Speed mats
 
