@@ -119,7 +119,7 @@ impl Now {
 
     fn phase(&self) -> Phase {
         match self.frame.sign {
-            Sign::Ready => Phase::Ready,
+            Sign::Ready if self.frame.ms == 0 => Phase::Ready,
             _ if self.lifted && self.frame.ms == 0 => Phase::Ready,
             Sign::LeftHand | Sign::RightHand | Sign::BothHands if self.frame.ms == 0 => Phase::Hands,
             _ if self.frame.ms == 0 => Phase::Reset,

@@ -13,6 +13,8 @@ use twist_mats::pretend::{BYTE, EVERY, Kind, Pretend};
 
 /// How many frames a noisy wire damages.
 const DAMAGED: f64 = 0.2;
+/// And how many in a row at most. After too many, nobody could tell what the mat did meanwhile.
+const IN_A_ROW: u32 = 3;
 /// What a serial port keeps for a program that doesn't read at once.
 const BUFFER: usize = 4096;
 
@@ -26,6 +28,8 @@ struct State {
     mat: Pretend,
     plugged: bool,
     noisy: bool,
+    /// How many frames in a row were damaged until now.
+    damaged: u32,
 }
 
 fn kind(kind: MockMatKind) -> Kind {
@@ -39,7 +43,8 @@ fn kind(kind: MockMatKind) -> Kind {
 impl MockMat {
     /// Not plugged in yet.
     pub fn new() -> Arc<Self> {
-        let state = State { mat: Pretend::new(Kind::StartStop, true), plugged: false, noisy: false };
+        let state =
+            State { mat: Pretend::new(Kind::StartStop, true), plugged: false, noisy: false, damaged: 0 };
         Arc::new_cyclic(|me| MockMat { start: Instant::now(), state: Mutex::new(state), me: me.clone() })
     }
 
@@ -88,12 +93,14 @@ impl MockMat {
 
     /// What arrives of a frame that has been on the wire until now.
     fn arrives(&self, mut bytes: Vec<u8>) -> Vec<u8> {
-        let state = self.state();
+        let mut state = self.state();
         let rng = &mut rand::rng();
         if !state.plugged {
             bytes.truncate(rng.random_range(0..bytes.len()));
         }
-        if state.noisy && rng.random_bool(DAMAGED) && !bytes.is_empty() {
+        let damage = state.noisy && state.damaged < IN_A_ROW && rng.random_bool(DAMAGED);
+        state.damaged = if damage { state.damaged + 1 } else { 0 };
+        if damage && !bytes.is_empty() {
             let at = rng.random_range(0..bytes.len());
             match rng.random_range(0..3) {
                 0 => drop(bytes.remove(at)),

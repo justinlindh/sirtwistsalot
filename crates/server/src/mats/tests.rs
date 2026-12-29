@@ -43,7 +43,8 @@ async fn solve(mat: &MockMat, takes: u64) -> u32 {
     mat.act(&MockMatAction::Touch { hands: [true; 2] });
     ms(200).await;
     mat.act(&MockMatAction::Touch { hands: [false; 2] });
-    ms(600).await;
+    // Long enough for a few frames to arrive whole.
+    ms(1500).await;
     mat.look().ms
 }
 
