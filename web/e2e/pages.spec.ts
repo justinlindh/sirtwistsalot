@@ -298,7 +298,6 @@ test('asks before shutting down', async ({ page, standIn }) => {
 });
 
 test('every page fits its width and passes the accessibility checks', async ({ page, standIn }) => {
-  test.setTimeout(40_000);
   standIn.machine.read();
   await page.getByRole('button', { name: 'MOCK' }).click();
   for (const name of ['Machine', 'Times', 'Practice', 'Cameras', 'Cube', 'Tune', 'Calibrate', 'History', 'System']) {
