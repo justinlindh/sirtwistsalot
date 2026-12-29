@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 use twist_types::{Amount, Tips};
 
 mod movement;
+mod pacing;
 
 pub use movement::{Drive, MIN_PERIOD_NS, Movement, PULSE_HIGH_NS, Pulse, Track};
+pub use pacing::{Beat, Spread, spread};
 
 /// Full steps in a quarter turn.
 pub const QUARTER_STEPS: u32 = 50;
