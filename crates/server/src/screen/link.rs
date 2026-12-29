@@ -1266,6 +1266,7 @@ mod tests {
             unsure_ms: 0,
             time: None,
             splits: Vec::new(),
+            turns: 0,
         };
         use SmartClockPhase::{Ready, Running, Stopped};
         assert_eq!(cube_clock(&[]), CubeClock::Off);

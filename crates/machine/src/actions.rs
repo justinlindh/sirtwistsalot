@@ -124,6 +124,7 @@ fn repeat(
     scramble: &str,
     turns: Option<&str>,
     ms: Option<u32>,
+    done_ms: Option<&[u32]>,
     pace: RepeatPace,
     planner: &dyn Planner,
 ) -> Result<(Repeat, Timed), Problem> {
@@ -136,7 +137,7 @@ fn repeat(
         RepeatPace::Quarter => 4.0,
         RepeatPace::Double => 0.5,
     };
-    let mut timed = Timed { total: total(ms, by)?, written: Vec::new(), countdown: true };
+    let mut timed = Timed { total: total(ms, by)?, countdown: true, ..Timed::default() };
     let turns = match turns {
         None => None,
         Some(turns) => {
@@ -146,6 +147,17 @@ fn repeat(
             // Read in one go, since the scramble may have turned the whole cube as well.
             let mut all = notation::written(&format!("{scramble}\n{turns}")).map_err(mistake)?;
             timed.written = all.split_off(notation::written(scramble).map_err(mistake)?.len());
+            if let Some(done) = done_ms {
+                let last = done.last().copied().unwrap_or(0);
+                total(Some(last.max(1)), 1.0)?;
+                if done.len() != timed.written.len() || !done.is_sorted() {
+                    let fix = "Give one for each turn, in order.";
+                    return Err(problem("bad_request", "The times of the turns can't be right.", fix));
+                }
+                // A slow repeat of a long solve is only as slow as a run may be.
+                let by = by.min(LONGEST.as_millis() as f32 / last.max(1) as f32);
+                timed.done = done.iter().map(|ms| Duration::from_millis((*ms).into()).mul_f32(by)).collect();
+            }
             Some(timed.written.iter().flat_map(|w| w.turns.iter().copied()).collect())
         }
     };
@@ -202,10 +214,11 @@ pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Resu
             timed = Some(Timed { total: total(total_ms, 1.0)?, ..Timed::default() });
             (Action::SolveIn { total_ms }, Aim::Goal(Cube::solved()))
         }
-        Action::Repeat { name, scramble, turns, turns_by, total_ms, pace } => {
-            let (aim, clock) = repeat(&scramble, turns.as_deref(), total_ms, pace, planner)?;
+        Action::Repeat { name, scramble, turns, turns_by, total_ms, done_ms, pace } => {
+            let (aim, clock) =
+                repeat(&scramble, turns.as_deref(), total_ms, done_ms.as_deref(), pace, planner)?;
             timed = Some(clock);
-            (Action::Repeat { name, scramble, turns, turns_by, total_ms, pace }, Aim::Repeat(aim))
+            (Action::Repeat { name, scramble, turns, turns_by, total_ms, done_ms, pace }, Aim::Repeat(aim))
         }
         // It begins with `Machine::follow`, which knows the hand.
         Action::Puppet => return Err(crate::problem::no_hand()),

@@ -11,7 +11,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::{Instant, sleep, timeout};
 use twist_api::{
     Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, PracticeSet, RaceLevel,
-    RacePhase, RaceStart, SmartClockPhase, Stage, TimeSource, Tips,
+    RacePhase, RaceStart, RepeatPace, SmartClockPhase, Stage, TimeSource, Tips,
 };
 use twist_cube::{Cube, notation};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
@@ -28,7 +28,7 @@ use twist_server::race::Races;
 use twist_server::receivers::Receivers;
 use twist_server::solves::Clocks;
 use twist_server::store::SqliteStore;
-use twist_server::{Panel, hands, solves};
+use twist_server::{Panel, hands, play, solves};
 use twist_smartcube::Address;
 use twist_smartcube::events::{Event, What};
 use twist_smartcube::keeper::Why;
@@ -426,7 +426,31 @@ async fn a_whole_solve_comes_in_four_parts() {
     let names: Vec<_> = clock.splits.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Cross", "F2L", "OLL", "PLL"]);
     assert_eq!(clock.splits.iter().map(|s| s.ms).sum::<u32>(), clock.ms);
-    assert_eq!(b.store.newest_times(1).unwrap()[0].splits, clock.splits);
+    let time = &b.store.newest_times(1).unwrap()[0];
+    assert_eq!((&time.splits, clock.turns), (&clock.splits, 44));
+
+    // Back in the machine, it's repeated with the same pauses.
+    b.smart(model, Act::PutIn).await;
+    b.close_up().await;
+    let again = play::again(time, RepeatPace::Quarter).unwrap();
+    let mut runs = b.machine.subscribe().1;
+    b.machine.act(again).await.unwrap();
+    let end = async {
+        loop {
+            match runs.recv().await.unwrap() {
+                Page::RunEnded(run) if run.part_of.is_none() => return run,
+                _ => {}
+            }
+        }
+    };
+    let run = timeout(Duration::from_secs(120), end).await.unwrap();
+    assert_eq!(run.outcome, twist_api::Outcome::Done, "{:?}", run.problem);
+    let took = run.times.clock.unwrap();
+    println!("{} ms, repeated in {} ms", time.ms, took.ms);
+    assert!(took.ms.abs_diff(4 * time.ms) <= 50);
+    // The mock tells how the cube is a moment later.
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(b.real(model), Cube::solved().to_string());
 }
 
 /// The turns of a scramble backwards.

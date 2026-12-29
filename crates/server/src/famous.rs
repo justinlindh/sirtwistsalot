@@ -8,11 +8,13 @@ use std::sync::{Arc, RwLock};
 use tokio::sync::watch;
 use twist_api::{
     FamousSolve, Library, Orientation, Problem, RecordKind, SolveCheck, SolveSource, SolveSummary, Time,
-    WrittenTurn,
+    TimedTurn, WrittenTurn,
 };
 use twist_cube::notation::{Hold, Written};
 use twist_famous::{BUILT_IN, Entry, Event, List, OWN, Record, Solve, Unusable, Wrong};
 use twist_machine::Clock;
+
+use crate::play::turns_made;
 use twist_machine::problem::problem;
 use twist_machine::store::Result;
 
@@ -161,12 +163,13 @@ fn plain_solve(
 }
 
 /// The time's own turns, if they solve its scramble.
-fn solve_of(time: &Time) -> Option<(&str, Solve)> {
-    let turns: Vec<&str> = time.turns.iter().map(|t| t.turn.as_str()).collect();
+fn solve_of(time: &Time) -> Option<(&str, Vec<TimedTurn>, Solve)> {
+    let made = turns_made(&time.turns);
+    let turns: Vec<&str> = made.iter().map(|t| t.turn.as_str()).collect();
     let scramble = time.scramble.as_deref()?;
     let solve = twist_famous::solve(scramble, &turns.join(" ")).ok()?;
     // Each has its time.
-    (solve.turns.len() == time.turns.len()).then_some((scramble, solve))
+    (solve.turns.len() == made.len()).then_some((scramble, made, solve))
 }
 
 impl Shelf {
@@ -345,11 +348,11 @@ impl Famous {
     fn best(&self) -> Result<Option<FamousSolve>> {
         let times = self.store.best_with_turns()?;
         Ok(times.iter().find_map(|time| {
-            let (scramble, solve) = solve_of(time)?;
+            let (scramble, made, solve) = solve_of(time)?;
             let summary =
                 plain_summary(BEST.into(), SolveSource::SmartCube, "You", time.ms, time.at, count(&solve));
             let mut best = plain_solve(summary, scramble, &solve, None);
-            for (turn, timed) in best.turns.iter_mut().zip(&time.turns) {
+            for (turn, timed) in best.turns.iter_mut().zip(&made) {
                 turn.ms = Some(timed.ms);
             }
             Some(best)

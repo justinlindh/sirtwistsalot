@@ -18,6 +18,7 @@ import type { PlayHow } from './api/PlayHow';
 import type { PlayTimes } from './api/PlayTimes';
 import type { Problem } from './api/Problem';
 import type { RaceStart } from './api/RaceStart';
+import type { RepeatPace } from './api/RepeatPace';
 import type { RunDetail } from './api/RunDetail';
 import type { RunPage } from './api/RunPage';
 import type { SettingDef } from './api/SettingDef';
@@ -163,6 +164,8 @@ export const client = {
   playSolve: (id: string, how: PlayHow) => post(`/api/famous/${encodeURIComponent(id)}/play`, { how }),
   beatSolve: (id: string) => post(`/api/famous/${encodeURIComponent(id)}/beat`),
 
+  /** The machine repeats a solve that was done with a smart cube. */
+  watchTime: (id: number, pace: RepeatPace) => post(`/api/times/${id}/watch`, { pace }),
   /** The machine does what the smart cube in the hand does. */
   puppet: () => post('/api/puppet'),
   race: (start: RaceStart) => post('/api/race', start),

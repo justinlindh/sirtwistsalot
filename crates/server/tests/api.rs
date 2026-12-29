@@ -1288,3 +1288,28 @@ async fn a_computer_whose_wifi_is_none_of_its_business() {
     let answer = site.post("/wifi/join", json!({"name": "Shop", "password": "12345678"})).await;
     assert_problem(&answer, StatusCode::NOT_FOUND, "not_found");
 }
+
+#[tokio::test]
+async fn a_smart_cubes_solve_is_repeated_and_puppet_needs_a_cube() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::ready(folder.path(), scrambled("R U")).await;
+    let watch = async |id: i64| site.post(&format!("/times/{id}/watch"), json!({"pace": "double"})).await;
+    assert_problem(&watch(99).await, StatusCode::NOT_FOUND, "not_found");
+    // A mat knows nothing of turns.
+    let id = site.time(20_334).id;
+    assert_problem(&watch(id).await, StatusCode::UNPROCESSABLE_ENTITY, "no_turns");
+    assert_problem(&site.send(Method::POST, "/puppet", None).await, StatusCode::CONFLICT, "no_smart_cube");
+    // Quarter turns, as a smart cube tells them.
+    let turns =
+        [("U'", 0), ("R", 700), ("R", 900)].map(|(turn, ms)| twist_api::TimedTurn { turn: turn.into(), ms });
+    let new = NewTime {
+        scramble: Some("R2 U".into()),
+        turns: turns.into(),
+        ..NewTime::new(TimeSource::Typed, 9_000_000, 900)
+    };
+    let id = site.store.add_time(&new).unwrap().id;
+    let mut socket = site.socket().await;
+    assert_eq!(watch(id).await.0, StatusCode::ACCEPTED);
+    let action = socket.until("run").await["action"].clone();
+    assert_eq!((&action["turns"], &action["done_ms"]), (&json!("U' R2"), &json!([0, 900])));
+}

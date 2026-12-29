@@ -23,6 +23,7 @@ use twist_smartcube::keeper::Why;
 use twist_smartcube::session::Turned;
 
 use crate::cubes::{Cubes, Watcher};
+use crate::play::turns_made;
 use crate::race::{PersonClock, Races};
 use crate::store::SqliteStore;
 use crate::store::times::{BELIEVABLE_MS, InHand, NewTime};
@@ -164,6 +165,7 @@ struct Shown {
     unsure_ms: u32,
     time: Option<i64>,
     splits: Vec<Split>,
+    turns: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -196,6 +198,7 @@ impl Clocks {
             unsure_ms: c.shown.unsure_ms,
             time: c.shown.time,
             splits: c.shown.splits.clone(),
+            turns: c.shown.turns,
         };
         self.0.borrow().iter().map(clock).collect()
     }
@@ -353,6 +356,7 @@ impl Table {
         self.phases.remove(&address);
         self.races.clock(TimeSource::SmartCube, PersonClock::Stopped);
         let Some(done) = done else { return };
+        let turns = turns_made(&done.turns).len() as u32;
         let new = NewTime {
             unsure_ms: done.unsure_ms,
             look_ms: done.look_ms,
@@ -372,7 +376,7 @@ impl Table {
         // A better clock has measured the same solve, and shows its own time.
         if kept.as_ref().is_none_or(|t| t.source == TimeSource::SmartCube) {
             let (ms, unsure_ms, time) = (done.ms, done.unsure_ms, kept.map(|t| t.id));
-            let shown = Shown { ms, unsure_ms, time, splits: done.splits };
+            let shown = Shown { ms, unsure_ms, time, splits: done.splits, turns };
             self.phases.insert(address, Phase::Stopped(shown));
         }
     }
@@ -402,7 +406,7 @@ impl Table {
     }
 
     fn clocks(&self) -> Vec<Clock> {
-        let nothing = || Shown { ms: 0, unsure_ms: 0, time: None, splits: Vec::new() };
+        let nothing = || Shown { ms: 0, unsure_ms: 0, time: None, splits: Vec::new(), turns: 0 };
         let clock = |(cube, phase): (&Address, &Phase)| {
             let (phase, began, shown) = match phase {
                 Phase::Ready(..) => (SmartClockPhase::Ready, None, nothing()),

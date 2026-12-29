@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { RepeatPace } from '../api/RepeatPace';
   import type { Time } from '../api/Time';
   import type { TimeSummary } from '../api/TimeSummary';
   import { client } from '../client.ts';
@@ -25,6 +26,11 @@
     });
   });
 
+  /** Everything that happens on the real cube is on the machine's page. */
+  async function watch(pace: RepeatPace) {
+    if (await app.act(() => client.watchTime(time.id, pace))) location.hash = '#/machine';
+  }
+
   const start = $derived.by(() => {
     if (!whole?.scramble || whole.turns.length === 0) return null;
     const parsed = parseNotation(whole.scramble);
@@ -46,7 +52,16 @@
     {#if whole.machine_ms !== null}<p>The machine took {seconds(whole.machine_ms)} for the same scramble.</p>{/if}
     {#if whole.splits.length > 0}<SplitBars splits={whole.splits} />{/if}
     {#if whole.turns.length > 0}{@render pace(turnsMade(whole.turns).length, whole.ms)}{/if}
-    {#if start}<Replay {start} scheme={USUAL} steps={whole.turns.map((t) => [t.turn])} times={whole.turns.map((t) => t.ms)} />{/if}
+    {#if start}
+      <!-- On the real cube, with the person's own pauses. -->
+      <div class="row">
+        <button class="button main" disabled={!app.canStart} onclick={() => watch('real')}>Watch yourself</button>
+        <button class="button" disabled={!app.canStart} onclick={() => watch('quarter')}>Slow motion</button>
+        <button class="button" disabled={!app.canStart} onclick={() => watch('double')}>Double speed</button>
+      </div>
+      {#if app.whyNot}<p class="muted">{app.whyNot.message} {app.whyNot.fix}</p>{/if}
+      <Replay {start} scheme={USUAL} steps={whole.turns.map((t) => [t.turn])} times={whole.turns.map((t) => t.ms)} play="Play here" />
+    {/if}
   {/if}
 </div>
 

@@ -126,7 +126,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
         const own = how === 'own';
         return {
           kind: 'repeat', name: summary.player, scramble: scramble!, turns: own ? null : solve.turns.map((t) => t.name).join(' '),
-          turns_by: own ? null : turns_by, total_ms: own ? null : summary.ms, pace: how === 'slow' ? 'quarter' : 'real',
+          turns_by: own ? null : turns_by, total_ms: own ? null : summary.ms, done_ms: null, pace: how === 'slow' ? 'quarter' : 'real',
         };
       };
       if (m[2] === 'beat') return done(res, () => races.beat({ name: summary.player, scramble: scramble!, ms: summary.ms }));
@@ -136,6 +136,15 @@ export async function serve(options: Options & { port?: number; pages?: string }
         return { ms: total_ms, limited };
       };
       return json(res, { watch: time('watch'), slow: time('slow') });
+    }
+    if ((m = at(/^\/api\/times\/(\d+)\/watch$/, 'POST'))) {
+      const time = times.one(Number(m[1]));
+      if (!time?.scramble) throw new Refusal(404, 'not_found', 'There is no such time any more.', 'Reload the page.');
+      const { scramble, turns } = time;
+      return done(res, () => machine.start({
+        kind: 'repeat', name: 'Your solve', scramble, turns: turns.map((t) => t.turn).join(' '), turns_by: null,
+        total_ms: turns.at(-1)!.ms, done_ms: turns.map((t) => t.ms), pace: body.pace,
+      }), await read(req));
     }
     if (is('POST', '/api/puppet')) return done(res, () => machine.puppet());
     if (is('POST', '/api/race')) return done(res, () => races.start(body), await read(req));

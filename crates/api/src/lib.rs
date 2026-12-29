@@ -252,6 +252,10 @@ api! {
             turns_by: Option<String>,
             /// How long the person took. Without it, as fast as it goes.
             total_ms: Option<u32>,
+            /// When the person had done each turn, measured from the first one. Without it, the turns are spread
+            /// evenly over the time.
+            #[serde(default)]
+            done_ms: Option<Vec<u32>>,
             #[serde(default)]
             pace: RepeatPace,
         },
@@ -290,6 +294,12 @@ api! {
         Quarter,
         /// In half the time.
         Double,
+    }
+
+    /// Repeats a solve that was done with a smart cube.
+    pub struct Watch {
+        #[serde(default)]
+        pub pace: RepeatPace,
     }
 
     /// When the steps of a run with a given time happen.
@@ -1129,6 +1139,9 @@ api! {
         pub time: Option<i64>,
         /// As in `Time`.
         pub splits: Vec<Split>,
+        /// How many there were, with a half turn as one. 0 if they aren't all known, so the machine can't repeat
+        /// them.
+        pub turns: u32,
     }
 
     #[serde(rename_all = "snake_case")]

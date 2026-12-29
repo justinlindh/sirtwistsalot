@@ -14,7 +14,7 @@ use twist_api::{
     FamousSolve, Library, LogLine, MockAction, MockScenario, MockState, Outcome, PageClock, Pattern, Plan,
     Play, PlayTimes, Problem, RaceStart, Reading, RunDetail, RunPage, SettingDef, Settings, SettingsVersion,
     SolveCheck, State, Statistics, StickerCorrection, SystemInfo, Time, TimeSource, TimeSummary,
-    TimesOverview,
+    TimesOverview, Watch,
 };
 use twist_machine::problem::{busy, internal, problem};
 use twist_smartcube::Address;
@@ -66,6 +66,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/times/practice", get(times_of_case))
         .route("/times/{id}", get(time).delete(delete_time))
         .route("/times/{id}/restore", post(restore_time))
+        .route("/times/{id}/watch", post(watch_again))
         .route("/sessions", post(new_session))
         .route("/sessions/{id}", put(rename_session).delete(delete_session))
         .route("/sessions/{id}/restore", post(restore_session))
@@ -405,6 +406,15 @@ async fn rename_session(Shared(app): Ours, At(id): At<i64>, Body(new): Body<NewN
 }
 
 // Races.
+
+/// The machine repeats a solve that was done with a smart cube.
+async fn watch_again(Shared(app): Ours, At(id): At<i64>, Body(watch): Body<Watch>) -> Answer<StatusCode> {
+    let store = app.store.clone();
+    let time = blocking(move || store.time(id)).await??;
+    let time = time.ok_or_else(|| Refusal::not_found("time"))?;
+    app.machine.act(play::again(&time, watch.pace)?).await?;
+    Ok(StatusCode::ACCEPTED)
+}
 
 /// The machine does what somebody's smart cube does.
 async fn follow_hand(Shared(app): Ours) -> Answer<StatusCode> {

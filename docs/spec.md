@@ -297,6 +297,9 @@ One action takes a scramble, a person's turns, their time and a name. It brings 
 - **The plan** lists the turns as they were written, in their short form such as `r'`, each with its number of steps, next to what the motors do. So a page can show both.
 - **Without turns** the machine shows its own way, as fast as it goes.
 - The result needn't be a solved cube. A preview tells how it ends.
+- **With a time for each turn** (`done_ms`), as a smart cube has them, the solve keeps its own pauses. Each turn is done at the moment when the person had done it. Turns that come closer together than the machine can turn follow each other at once, and what is late catches up in the next pause. So the solve only takes longer if there is no pause left, and then says so. All turns are as slow as they can be without being any later, which is quieter.
+- **A middle turn from a smart cube** arrives as two turns of opposite sides. Within 0.12 s they count as one, and robot tips turn both at once.
+- **Watch yourself** repeats any kept solve with a smart cube that way, in its real time, in slow motion or at double speed. It takes the same scramble, so whatever cube is inside will do. *Watch it* on one's best solve in the library does the same.
 - **Solves of the library** (section 6.12) are repeated like this. Whoever worked out their turns is named wherever the turns are played.
 
 How fast a person's turns can be repeated depends on the profile and the tips. `cargo test -p twist-sim --test pacing -- --ignored --nocapture` works it out for 30, 45 and 60 turns. With half as much time again as the least, every turn begins in its place. Only middle turns with Standard tips need twice the time for that.
@@ -537,7 +540,7 @@ A person's own times, however they were measured (section 8.4).
 - **Sessions.** What is chosen here is where new times go, on the touchscreen too. A new one is named by its date. *Edit* renames or deletes one, and there is always one left, if need be a fresh one. If the chosen one is still unused, it becomes the new one. An empty one without a name of its own leaves the list once another is chosen. The one used last comes first.
 - **Averages** as cubers count them. Of 5: without the best and the worst. Of 12: without one at each end. Of 50 and 100: without 5% at each end, rounded up. Now and best for each, once there are enough times. Times count in hundredths, cut and not rounded, and an average is rounded to the nearest hundredth. So adding up what the page shows gives the same.
 - **The graph** fits the usual times. A few that are far off stand at its edge, as small triangles, and don't squash the rest. Touching or pointing at it, or the arrow keys, read single times.
-- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube, it says how many there were and how many per second, and with the scramble it can be replayed. A time that is only nearly known looks like `~18.4`.
+- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube, it says how many there were and how many per second, and with the scramble it can be replayed on the page or, with *Watch yourself*, on the real cube (section 4.10). A time that is only nearly known looks like `~18.4`.
 - **A time can be typed in,** such as 20.33 or 1:02.45, with its scramble if somebody wants. It never gets the scramble of the cube that left the machine last, since nobody knows when it was solved.
 - **Delete** asks nothing. *Undo* stays for ten seconds, and takes back everything deleted since it appeared.
 - **Cases** is a part of its own for practice, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
@@ -833,6 +836,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `GET /api/times`, `/api/times/practice`, `/api/times/{id}` | The chosen session with its averages, the times of one case, and all of one time |
 | `POST /api/times` | Keep a typed time |
 | `DELETE /api/times/{id}`, `POST .../restore` | Delete a time, or take it back |
+| `POST /api/times/{id}/watch` | Repeat a solve with a smart cube on the machine, at a `pace` (section 4.10) |
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
 | `POST /api/puppet` | Follow the smart cube in somebody's hand (section 4.12) |
@@ -1349,7 +1353,7 @@ All cubes are the usual way and corrected. Turns never wait behind `Held`, which
 |---|---|
 | A clock that shows on its own, and four bars | Built. See section 14.7 |
 | A stored time | Splits and turns are differences of the cube's clock, counted from the first turn |
-| Watch yourself | The turns with their clocks, and the cube before the first one as the state to begin with. Two quarter turns of one side in a row make a half turn. The machine turns by color, so it doesn't matter how the cube lies |
+| Watch yourself | Built. See section 4.10. Two quarter turns of one side in a row make a half turn, done with the second |
 | Puppet | Built. See below and section 4.12 |
 
 **Puppet has two cubes:** the one in the hand is known from its events, and the one in the machine from the cameras. The second needs no Bluetooth. If it has it, its events carry another name. Section 4.12 says how the machine follows.
@@ -1371,7 +1375,7 @@ The mock has an i3 and an i Carry 4, which speak the real packets, with their pe
 
 `solves.rs` in `crates/server` runs the clock of each smart cube that the machine has mixed. No hand has to touch anything else.
 
-- **Ready** once the machine is open and the cube is still as the machine left it. **It starts** with the first turn and **stops** with the turn that solves the cube. It shows on the Machine page next to the cube, on the Times page, and for a case on the Practice page.
+- **Ready** once the machine is open and the cube is still as the machine left it. **It starts** with the first turn and **stops** with the turn that solves the cube. It shows on the Machine page next to the cube, with *Watch yourself* once it has stopped, on the Times page, and for a case on the Practice page.
 - **A slip** on taking it out, such as one turn there and back, starts nothing.
 - **A practice case** ends when it's done, also if the rest isn't: the cross, the first two layers, or the last layer facing up. It also says how long after opening the machine the first turn came, which is how long it took to recognize.
 - **A solve survives a lost connection** of up to 30 s, and turns that are lost for good. Then its turns aren't kept, and there are no bars.

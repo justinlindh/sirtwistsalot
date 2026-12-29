@@ -21,4 +21,9 @@ time: number | null,
 /**
  * As in `Time`.
  */
-splits: Array<Split>, };
+splits: Array<Split>, 
+/**
+ * How many there were, with a half turn as one. 0 if they aren't all known, so the machine can't repeat
+ * them.
+ */
+turns: number, };
