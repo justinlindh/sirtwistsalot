@@ -173,6 +173,7 @@ impl Shared {
             Event::State(_)
             | Event::Mats(_)
             | Event::SmartCubes(_)
+            | Event::SmartClocks(_)
             | Event::SmartTurn { .. }
             | Event::SmartHeld { .. }
             | Event::Mock(_)

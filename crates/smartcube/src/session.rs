@@ -16,8 +16,15 @@ const QUIET_MS: u64 = 1000;
 /// How long an answer may take before asking again.
 const ANSWER_MS: u64 = 1000;
 /// The same for turns, which hold up the picture until they are there.
-const EARLIER_MS: u64 = 300;
-const TRIES: u32 = 3;
+const EARLIER_MS: u64 = 200;
+const TRIES: u32 = 5;
+/// The same two while somebody's time depends on it: after a turn, and from then on.
+const WATCHED_QUIET_MS: u64 = 150;
+const WATCHED_MS: u64 = 400;
+/// The usual time from one turn to the next.
+const PACE_MS: u64 = 200;
+/// How far the two clocks may drift apart: one part in so many.
+const DRIFT: u64 = 10_000;
 const BATTERY_MS: u64 = 5 * 60_000;
 /// Beyond this many turns, looking at the whole cube is better than asking for each.
 const LARGEST_GAP: u8 = 32;
@@ -49,10 +56,22 @@ pub struct Turned {
     pub turn: Turn,
     /// When, on the cube's own clock in milliseconds. Its zero means nothing, but the differences are exact.
     pub clock: u64,
-    /// The turn is certain, but `clock` lies somewhere between its neighbors.
-    pub guessed: bool,
+    /// By how much `clock` may be wrong, either way. 0 if the cube itself has said when.
+    pub unsure: u32,
     /// The cube after it, as the cube itself believes.
     pub cube: Cube,
+}
+
+/// The last turn that the cube timed itself. Later ones are measured from it.
+#[derive(Clone, Copy)]
+struct Timed {
+    counter: u8,
+    /// See [`Turned::clock`].
+    clock: u64,
+    /// The same as the cube gave it, if it has such a clock.
+    raw: u32,
+    /// On our own clock.
+    heard: u64,
 }
 
 struct Waiting {
@@ -60,9 +79,12 @@ struct Waiting {
     turn: Turn,
     /// `None` for a turn that was asked for again.
     clock: Option<u32>,
+    /// On our own clock.
+    heard: u64,
 }
 
 struct Open {
+    asked: u64,
     /// When to ask again.
     due: u64,
     tries: u32,
@@ -88,13 +110,18 @@ pub struct Session {
     state: Option<Open>,
     /// The last turn on the cube's clock, counted from our own at the first one.
     clock: Option<u64>,
-    /// The same as the cube gave it, if it has such a clock.
-    raw_clock: Option<u32>,
+    timed: Option<Timed>,
+    /// How far the cube's clock is behind ours, together with the quickest way that a packet has had.
+    lag: i64,
+    /// Until then, on the cube's clock, it has surely not been turned again.
+    still: Option<u64>,
+    /// See [`Session::watch`].
+    watched: bool,
     heard_turn: u64,
     /// When to see if any turn was missed.
     check: Option<u64>,
-    /// The cube has already said once that it's different.
-    doubt: bool,
+    /// When the cube said for the first time that it's different, and how it was then.
+    doubt: Option<(u64, Cube)>,
     battery: Option<u8>,
     battery_due: u64,
     outgoing: Vec<Vec<u8>>,
@@ -116,10 +143,13 @@ impl Session {
             gap: None,
             state: None,
             clock: None,
-            raw_clock: None,
+            timed: None,
+            lag: 0,
+            still: None,
+            watched: false,
             heard_turn: 0,
             check: None,
-            doubt: false,
+            doubt: None,
             battery: None,
             battery_due: 0,
             outgoing: Vec::new(),
@@ -127,6 +157,14 @@ impl Session {
         };
         session.begin(now);
         session
+    }
+
+    /// Whether somebody's time may depend on each turn. Then the cube is asked again and again, so that even a
+    /// turn whose packet gets lost is noticed soon, and nearly when it was.
+    pub fn watch(&mut self, on: bool, now: u64) {
+        if !std::mem::replace(&mut self.watched, on) && on && self.cube.is_some() && self.state.is_none() {
+            self.check = Some(now);
+        }
     }
 
     fn begin(&mut self, now: u64) {
@@ -156,7 +194,8 @@ impl Session {
 
     fn ask_state(&mut self, now: u64, tries: u32) {
         self.check = None;
-        self.state = Some(Open { due: now + ANSWER_MS, tries: tries + 1 });
+        let due = now + if self.watched { WATCHED_MS } else { ANSWER_MS };
+        self.state = Some(Open { asked: now, due, tries: tries + 1 });
         self.send(Ask::State);
     }
 
@@ -172,7 +211,7 @@ impl Session {
         if let Some(open) = self.state.take_if(|o| o.due <= now) {
             // Without a state there is nothing to report, so never give up then. A mere check can wait for the
             // next turn.
-            if self.cube.is_none() || open.tries < TRIES {
+            if self.cube.is_none() || self.watched || open.tries < TRIES {
                 self.ask_state(now, open.tries);
             }
         }
@@ -233,23 +272,55 @@ impl Session {
 
     // ---- Turns ----
 
-    fn turned(&mut self, turn: Turn, counter: u8, clock: u64, guessed: bool) {
+    fn turned(&mut self, turn: Turn, counter: u8, clock: u64, unsure: u32) {
         self.counter = Some(counter);
         self.clock = Some(clock);
         if let Some(cube) = &mut self.cube {
             cube.turn(turn);
-            self.reports.push(Report::Turned(Turned { turn, clock, guessed, cube: *cube }));
+            self.reports.push(Report::Turned(Turned { turn, clock, unsure, cube: *cube }));
         }
     }
 
     fn turns_heard(&mut self, now: u64) {
         self.heard_turn = now;
-        self.doubt = false;
+        self.doubt = None;
         if self.cube.is_some() {
             // Whatever the state says now may be older than the turns.
             self.state = None;
-            self.check = Some(now + QUIET_MS);
+            self.check = Some(now + self.quiet());
         }
+    }
+
+    fn quiet(&self) -> u64 {
+        if self.watched { WATCHED_QUIET_MS } else { QUIET_MS }
+    }
+
+    /// What the cube's clock said at this moment of ours, or a little less.
+    fn on_its_clock(&self, ours: u64) -> u64 {
+        (ours as i64 - self.lag).max(0) as u64
+    }
+
+    /// A turn that the cube timed itself has arrived.
+    fn timed(&mut self, now: Timed) {
+        let since = now.heard.saturating_sub(self.timed.map_or(now.heard, |t| t.heard));
+        self.lag = (now.heard as i64 - now.clock as i64).min(self.lag + (since / DRIFT) as i64);
+        self.timed = Some(now);
+    }
+
+    /// The times of `count` turns that nobody has heard of in time. The next turn after them was at `until`,
+    /// or they were done by then if none has `followed`.
+    fn missed(&self, count: usize, until: u64, followed: bool) -> Vec<(u64, u32)> {
+        let still = self.still.filter(|still| self.clock.is_none_or(|clock| *still > clock));
+        let from = still.or(self.clock).unwrap_or(until).min(until);
+        let even = (until - from) / (count as u64 + 1);
+        let pace = even.min(PACE_MS);
+        let time = |n: u64| match (followed, still) {
+            (true, _) => until - pace * (count as u64 + 1 - n),
+            (false, None) => from + pace * n,
+            (false, Some(_)) => from + even * n,
+        };
+        let with_doubt = |at: u64| (at, u32::try_from((at - from).max(until - at)).unwrap_or(u32::MAX));
+        (1..=count as u64).map(|n| with_doubt(time(n))).collect()
     }
 
     /// Each packet repeats the last turns, so nothing is lost until seven in a row are.
@@ -264,22 +335,22 @@ impl Session {
             self.counter = Some(counter);
             return;
         }
-        let rest: u64 = turns[..new - 1].iter().map(|(_, since)| u64::from(*since)).sum();
+        // From this many turns ago to the newest one.
+        let since = |ago: usize| turns[..ago].iter().map(|(_, since)| u64::from(*since)).sum::<u64>();
+        let measured = self.timed.and_then(|t| {
+            let ago = usize::from(counter.wrapping_sub(t.counter));
+            let (_, last) = turns.get(ago.checked_sub(1)?)?;
+            let pause = now.saturating_sub(t.heard + since(ago - 1));
+            // After a long pause the cube says nothing useful about it.
+            let unsaid = pause >= LONGEST_PAUSE_MS || (*last == 0 && pause >= QUIET_MS);
+            (!unsaid).then(|| t.clock + since(ago))
+        });
+        let newest = measured.unwrap_or_else(|| self.on_its_clock(now)).max(self.clock.unwrap_or(0));
         for i in (0..new).rev() {
-            let (turn, since) = turns[i];
-            let since = u64::from(since);
-            let clock = match self.clock {
-                None => now.saturating_sub(rest),
-                Some(before) if i + 1 == new => {
-                    let pause = now.saturating_sub(self.heard_turn + rest);
-                    // After a long pause the cube says nothing useful about it.
-                    let unsaid = pause >= LONGEST_PAUSE_MS || (since == 0 && pause >= QUIET_MS);
-                    before + if unsaid { pause } else { since }
-                }
-                Some(before) => before + since,
-            };
-            self.turned(turn, counter.wrapping_sub(i as u8), clock, false);
+            let clock = newest.saturating_sub(since(i)).max(self.clock.unwrap_or(0));
+            self.turned(turns[i].0, counter.wrapping_sub(i as u8), clock, 0);
         }
+        self.timed(Timed { counter, clock: newest, raw: 0, heard: now });
         self.turns_heard(now);
     }
 
@@ -297,39 +368,35 @@ impl Session {
             self.counter = Some(counter);
             return;
         }
-        self.waiting.push_back(Waiting { counter, turn, clock: Some(clock) });
+        self.waiting.push_back(Waiting { counter, turn, clock: Some(clock), heard: now });
         self.turns_heard(now);
-        self.pass_on(now);
+        self.pass_on();
         if !self.waiting.is_empty() && self.gap.is_none() {
             self.ask_earlier(now);
         }
     }
 
     /// Reports whatever isn't behind a gap.
-    fn pass_on(&mut self, now: u64) {
+    fn pass_on(&mut self) {
         while let Some(first) = self.waiting.front() {
             if self.counter.is_some_and(|last| first.counter != last.wrapping_add(1)) {
                 return;
             }
-            // Turns without a time are spread evenly up to the next one that has it.
             let untimed = self.waiting.iter().take_while(|w| w.clock.is_none()).count();
-            let raw = self.waiting.get(untimed).and_then(|w| w.clock);
-            let until = match (self.clock, self.raw_clock, raw) {
-                (Some(clock), Some(before), Some(raw)) => {
-                    // A clock that runs backwards was started anew.
-                    let passed = raw.wrapping_sub(before);
-                    clock + if passed > u32::MAX / 2 { 0 } else { u64::from(passed) }
-                }
-                (Some(clock), _, _) => clock,
-                (None, _, _) => now,
+            let Some(&Waiting { counter, clock: Some(raw), heard, .. }) = self.waiting.get(untimed) else {
+                return;
             };
-            let from = self.clock.unwrap_or(until);
-            for n in 1..=untimed + 1 {
+            // A clock that runs backwards was started anew.
+            let passed = self.timed.map(|t| (t, raw.wrapping_sub(t.raw))).filter(|(_, p)| *p < u32::MAX / 2);
+            let clock = passed.map_or_else(|| self.on_its_clock(heard), |(t, p)| t.clock + u64::from(p));
+            let clock = clock.max(self.clock.unwrap_or(0));
+            let mut times = self.missed(untimed, clock, true);
+            times.push((clock, 0));
+            for (clock, unsure) in times {
                 let Some(w) = self.waiting.pop_front() else { break };
-                let clock = from + (until - from) * n as u64 / (untimed as u64 + 1);
-                self.turned(w.turn, w.counter, clock, w.clock.is_none());
+                self.turned(w.turn, w.counter, clock, unsure);
             }
-            self.raw_clock = raw.or(self.raw_clock);
+            self.timed(Timed { counter, clock, raw, heard });
         }
         self.gap = None;
     }
@@ -346,7 +413,7 @@ impl Session {
             self.counter = newest;
             return;
         }
-        self.gap = Some(Open { due: now + EARLIER_MS, tries: tries + 1 });
+        self.gap = Some(Open { asked: now, due: now + EARLIER_MS, tries: tries + 1 });
         // The cubes answer in pairs that end with an odd number, and make up turns beyond the counter's start.
         let missing = head.wrapping_sub(last).wrapping_sub(1);
         let counter = if head.is_multiple_of(2) { head.wrapping_sub(1) } else { head };
@@ -361,13 +428,13 @@ impl Session {
             let counter = counter.wrapping_sub(i as u8);
             let Some(head) = self.waiting.front().map(|w| w.counter) else { break };
             if counter == head.wrapping_sub(1) && counter != last {
-                self.waiting.push_front(Waiting { counter, turn: *turn, clock: None });
+                self.waiting.push_front(Waiting { counter, turn: *turn, clock: None, heard: now });
                 found = true;
             }
         }
         if found {
             self.gap = None;
-            self.pass_on(now);
+            self.pass_on();
             if !self.waiting.is_empty() {
                 self.ask_earlier(now);
             }
@@ -388,36 +455,45 @@ impl Session {
     fn compare(&mut self, counter: u16, cube: Cube, now: u64) {
         // Some cubes always say 0, so that tells nothing.
         let counter = (counter != 0 || self.generation == Generation::Two).then_some(counter as u8);
+        // The answer is later than the question.
+        let still = self.state.as_ref().map(|open| self.on_its_clock(open.asked));
         let Some(ours) = self.cube else {
             if self.waiting.is_empty() {
+                self.still = still;
                 (self.cube, self.state) = (Some(cube), None);
                 self.counter = counter.or(self.counter);
                 self.reports.push(Report::Is(cube));
                 // A turn heard before may or may not be part of it.
-                self.check = self.clock.map(|_| now + QUIET_MS);
+                self.check = (self.clock.is_some() || self.watched).then(|| now + self.quiet());
             }
             return;
         };
-        if self.gap.is_some() || now < self.heard_turn + QUIET_MS / 2 {
+        if self.gap.is_some() || now < self.heard_turn + self.quiet() / 2 {
             // It may be older than the last turn.
             return;
         }
         self.state = None;
         if cube == ours {
-            self.doubt = false;
+            self.doubt = None;
+            self.still = still.or(self.still);
+            self.check = self.watched.then_some(now + WATCHED_MS);
             return;
         }
-        if !std::mem::replace(&mut self.doubt, true) {
-            self.check = Some(now + EARLIER_MS);
+        let Some((first, then)) = self.doubt else {
+            self.doubt = Some((now, cube));
+            self.check = Some(now + if self.watched { WATCHED_QUIET_MS } else { EARLIER_MS });
             return;
-        }
-        self.doubt = false;
+        };
+        self.doubt = None;
+        // Where one packet got lost, the next one may as well.
+        self.check = Some(now + self.quiet());
         let missed = between(&ours, &cube).unwrap_or_default();
         let last = self.counter;
-        for (i, turn) in missed.iter().enumerate() {
-            let at = self.clock.unwrap_or(now) + 1;
-            let number = last.unwrap_or(0).wrapping_add(i as u8 + 1);
-            self.turned(*turn, number, at, true);
+        // More turns may have come since the first answer.
+        let done_by = if then == cube { first } else { now };
+        let times = self.missed(missed.len(), self.on_its_clock(done_by), false);
+        for (i, (turn, (clock, unsure))) in missed.iter().zip(times).enumerate() {
+            self.turned(*turn, last.unwrap_or(0).wrapping_add(i as u8 + 1), clock, unsure);
         }
         if missed.is_empty() {
             self.cube = Some(cube);

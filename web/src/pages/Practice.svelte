@@ -17,6 +17,7 @@
   import { digits, result } from '../lib/state/times.ts';
   import CaseDrawing from '../lib/ui/CaseDrawing.svelte';
   import HeldCube from '../lib/ui/HeldCube.svelte';
+  import RunningClock from '../lib/ui/RunningClock.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
 
   let { state: machine }: { state: State } = $props();
@@ -76,7 +77,9 @@
   const named = $derived(made && handover && last?.action.kind === 'practice' && hasCases(last.action.set) ? handover.case : null);
 
   /** How long the person took for the cube that the last run left, and all their times with that case. */
-  let solved = $state.raw<{ run: number; time: TimeSummary; all: PracticedCase } | null>(null);
+  let solved = $state.raw<{ run: number; time: TimeSummary; all: PracticedCase; look: number | null } | null>(null);
+  /** Longer than this, somebody did something else first. */
+  const LONGEST_LOOK_MS = 60_000;
   $effect(() => {
     void app.timesRevision;
     if (!app.live || !made || !handover) return;
@@ -84,10 +87,15 @@
     void app.load('time', async () => {
       const [[time], { practice }] = await Promise.all([client.timesOfCase(name, 1), client.times(1)]);
       const all = practice.find((p) => p.case === name);
-      if (id === made?.run) solved = time && all && time.at > since ? { run: id, time, all } : null;
+      const fresh = time && all && time.at > since ? { run: id, time, all } : null;
+      const look = fresh ? ((await client.time(fresh.time.id)).look_ms ?? null) : null;
+      if (id === made?.run) solved = fresh && { ...fresh, look: look !== null && look < LONGEST_LOOK_MS ? look : null };
     });
   });
   const mine = $derived(made && solved?.run === made.run ? solved : null);
+
+  /** A smart cube times by itself. */
+  const running = $derived(machine.smart_clocks.find((c) => c.phase === 'running'));
 
   const STOPS: Record<SolveStage, { name: string; to: string; left: string }> = {
     cross: { name: 'Cross', to: 'the cross', left: 'The pairs and the last layer are yours.' },
@@ -117,7 +125,7 @@
   Take it out like this: <strong>{colorName(hold.up)} on top, {colorName(hold.front)} in front.</strong>
 {/snippet}
 
-{#snippet timed({ time, all }: { time: TimeSummary; all: PracticedCase })}
+{#snippet timed({ time, all, look }: { time: TimeSummary; all: PracticedCase; look: number | null })}
   <strong class="time">{result(time)}</strong>
   {#if all.solves > 1 && digits(time.ms) === digits(all.best_ms ?? 0)}Your best yet.{/if}
   {#if all.average_of_5_ms !== null}
@@ -125,11 +133,14 @@
   {:else if all.best_ms !== null && digits(time.ms) !== digits(all.best_ms)}
     Best: {digits(all.best_ms)}
   {/if}
+  {#if look !== null}
+    <span class="look muted">First turn {digits(look).slice(0, -1)} s after you opened the machine</span>
+  {/if}
 {/snippet}
 
 {#snippet below(half: Action['kind'], first: string)}
   <p class="hold" role="status">
-    {#if doing && kind === half}{doing}{:else if mine && kind === half}{@render timed(mine)}{:else if made && kind === half}{@render way(made.hold)}{:else}<span class="muted">{first}</span>{/if}
+    {#if doing && kind === half}{doing}{:else if running && made && kind === half}<strong class="time" aria-hidden="true"><RunningClock ms={running.ms} running thousandths={false} /></strong>{:else if mine && kind === half}{@render timed(mine)}{:else if made && kind === half}{@render way(made.hold)}{:else}<span class="muted">{first}</span>{/if}
   </p>
 {/snippet}
 

@@ -102,7 +102,7 @@ fn every_turn_arrives_once_and_in_order() {
         let turned = turns(&reports);
         let names: Vec<String> = turned.iter().map(|t| t.turn.to_string()).collect();
         assert_eq!(names, capture.turns, "{name}");
-        assert!(turned.iter().all(|t| !t.guessed), "{name}");
+        assert!(turned.iter().all(|t| t.unsure == 0), "{name}");
         assert!(turned.windows(2).all(|w| w[0].clock < w[1].clock), "{name}");
         // Such as the 30 turns of two T permutations, which cancel out.
         assert!(turned.last().unwrap().cube.is_solved(), "{name}");

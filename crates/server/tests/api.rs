@@ -35,7 +35,7 @@ use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
 use twist_server::store::times::NewTime;
 use twist_server::system::{Control, NoControl, Order, Vitals};
-use twist_server::{App, Panel, hands, router};
+use twist_server::{App, Panel, hands, router, solves};
 use twist_sim::mat::MockMat;
 
 #[derive(Default)]
@@ -136,10 +136,12 @@ impl Site {
         let ports = vec!["/no/such/port".into(), "/no/such/other".into()];
         let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
         let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
+        let races = Races::start(machine.clone(), store.clone());
         let app = App {
             screen,
+            clocks: solves::follow(&cubes, store.clone(), races.clone()).0,
             mats: mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock()),
-            races: Races::start(machine.clone(), store.clone()),
+            races,
             cubes,
             machine: machine.clone(),
             store: store.clone(),

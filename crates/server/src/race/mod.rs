@@ -478,8 +478,8 @@ impl Table {
         let Some(race) = &self.race else { return };
         self.store.hands().lend(Given {
             scramble: race.now.scramble.clone(),
-            case: None,
             machine_ms: together.then_some(race.now.rival_ms),
+            ..Given::default()
         });
     }
 
@@ -604,7 +604,7 @@ impl Table {
         let age = self.machine.now() - kept.at;
         let (Some(standing), 0..=KEPT_MS) = (self.standing.clone(), age) else { return };
         let machine_ms = matches!(kept.against, Rival::Machine { .. }).then_some(kept.rival_ms);
-        let given = Given { scramble: kept.scramble.clone(), case: None, machine_ms };
+        let given = Given { scramble: kept.scramble.clone(), machine_ms, ..Given::default() };
         // As before, it counts from when the machine is opened.
         self.store.hands().made(given, None);
         self.race = Some(On {

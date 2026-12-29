@@ -34,7 +34,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/motion` | How long turns take, and when each step happens | `no_std` |
 | `crates/controller` | Safety rules, square tracking, ring colors | `no_std`. Runs on the Pico and in the mock |
 | `crates/cube`, `crates/solver` | Cube state, notation, finding turns | |
-| `crates/practice` | The cases of PLL, OLL and F2L, and random cubes that have them | The names are checked against the cube's geometry |
+| `crates/practice` | The cases of PLL, OLL and F2L, random cubes that have them, and the parts of a solve | The names are checked against the cube's geometry |
 | `crates/famous` | The library of famous solves: format and check | The file is `famous/solves.json` |
 | `crates/vision` | Pictures to stickers | Knows nothing of cameras |
 | `crates/machine` | Runs, settings, calibration, hardware traits | |

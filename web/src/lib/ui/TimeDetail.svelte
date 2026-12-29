@@ -7,7 +7,7 @@
   import { USUAL } from '../cube/scheme.ts';
   import { app } from '../state/app.svelte.ts';
   import { seconds, whenInText } from '../state/describe.ts';
-  import { SOURCES } from '../state/times.ts';
+  import { SOURCES, turnsMade } from '../state/times.ts';
   import Replay from './Replay.svelte';
   import SplitBars from './SplitBars.svelte';
 
@@ -32,12 +32,20 @@
   });
 </script>
 
+{#snippet pace(turns: number, ms: number)}
+  <p><span class="number">{turns}</span> turns, <span class="number">{(turns / (ms / 1000)).toFixed(1)}</span> per second</p>
+{/snippet}
+
 <div class="detail">
-  <p class="muted">{(time.ms / 1000).toFixed(3)} s, {SOURCES[time.source].toLowerCase()}, {whenInText(time.at)}</p>
+  <p class="muted">{(time.ms / 1000).toFixed(time.unsure_ms < 10 ? 3 : 1)} s, {SOURCES[time.source].toLowerCase()}, {whenInText(time.at)}</p>
+  {#if time.unsure_ms >= 10}
+    <p class="muted">A turn got lost on its way from the cube, so this may be off by up to {(Math.ceil(time.unsure_ms / 100) / 10).toFixed(1)} s.</p>
+  {/if}
   {#if whole}
     {#if whole.scramble}<p class="scramble"><span class="muted">Scramble</span> {whole.scramble.split(/\s+/).map(pretty).join(' ')}</p>{/if}
     {#if whole.machine_ms !== null}<p>The machine took {seconds(whole.machine_ms)} for the same scramble.</p>{/if}
     {#if whole.splits.length > 0}<SplitBars splits={whole.splits} />{/if}
+    {#if whole.turns.length > 0}{@render pace(turnsMade(whole.turns).length, whole.ms)}{/if}
     {#if start}<Replay {start} scheme={USUAL} steps={whole.turns.map((t) => [t.turn])} times={whole.turns.map((t) => t.ms)} />{/if}
   {/if}
 </div>

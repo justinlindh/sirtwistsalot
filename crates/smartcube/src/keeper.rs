@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until, timeout};
 use twist_cube::Cube;
@@ -107,6 +107,7 @@ enum Order {
 pub struct Keeper {
     orders: mpsc::Sender<Order>,
     in_use: Arc<Mutex<HashSet<Address>>>,
+    watched: watch::Sender<HashSet<Address>>,
 }
 
 impl Keeper {
@@ -121,6 +122,7 @@ impl Keeper {
             strangers: HashMap::new(),
             let_go: HashMap::new(),
             in_use: Arc::default(),
+            watched: watch::Sender::default(),
             trouble: HashMap::new(),
             links: JoinSet::new(),
             open: HashMap::new(),
@@ -128,9 +130,9 @@ impl Keeper {
             has_radio: None,
             listed: Vec::new(),
         };
-        let in_use = work.in_use.clone();
+        let (in_use, watched) = (work.in_use.clone(), work.watched.clone());
         tokio::spawn(work.run(inbox));
-        (Keeper { orders, in_use }, outbox)
+        (Keeper { orders, in_use, watched }, outbox)
     }
 
     /// Connects to one from the list, now and from now on.
@@ -146,6 +148,15 @@ impl Keeper {
     /// These are kept, even if nobody turns them.
     pub fn in_use(&self, cubes: HashSet<Address>) {
         *lock(&self.in_use) = cubes;
+    }
+
+    /// Somebody's time may depend on every turn of these. See [`Session::watch`].
+    pub fn watch(&self, cubes: HashSet<Address>) {
+        self.watched.send_if_modified(|old| {
+            let changed = *old != cubes;
+            *old = cubes;
+            changed
+        });
     }
 
     /// Ends every connection. The news ends once that is done.
@@ -186,6 +197,7 @@ struct Work {
     /// Known cubes that are free for others until somebody turns them.
     let_go: HashMap<Address, LetGo>,
     in_use: Arc<Mutex<HashSet<Address>>>,
+    watched: watch::Sender<HashSet<Address>>,
     /// Cubes that couldn't be connected to lately.
     trouble: HashMap<Address, Trouble>,
     /// Each ends with its cube, if that was let go.
@@ -402,6 +414,7 @@ impl Work {
             news: self.news.clone(),
             last_turn: self.last_turn.clone(),
             in_use: self.in_use.clone(),
+            watched: self.watched.subscribe(),
             unturned,
             known: Some(known),
         };
@@ -453,6 +466,7 @@ struct Follow {
     news: mpsc::Sender<News>,
     last_turn: Arc<Mutex<Option<Instant>>>,
     in_use: Arc<Mutex<HashSet<Address>>>,
+    watched: watch::Receiver<HashSet<Address>>,
     /// It was let go like this, and nobody is told of it before it has been turned.
     unturned: Option<Cube>,
     /// Told once the cube has said how it is. Dropped without a word if it never does.
@@ -525,8 +539,10 @@ impl Follow {
                     }
                 }
             }
+            session.watch(self.watched.borrow_and_update().contains(&self.address), ms(Instant::now()));
             let due = began + Duration::from_millis(session.due());
             tokio::select! {
+                Ok(()) = self.watched.changed() => {}
                 packet = packets.recv() => match packet {
                     Some(packet) => session.receive(&packet, ms(Instant::now())),
                     None => break,

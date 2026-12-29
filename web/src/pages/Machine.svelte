@@ -199,7 +199,7 @@
     </section>
     {#if machine.smart_cubes.connected[0]}
       {const smart = $derived(machine.smart_cubes.connected[0])}
-      <div class="smart">{#key smart.id}<SmartCube cube={smart} />{/key}</div>
+      <div class="smart">{#key smart.id}<SmartCube cube={smart} clock={machine.smart_clocks.find((c) => c.id === smart.id)} />{/key}</div>
     {/if}
 
     <section class="strip" aria-label="Turns">

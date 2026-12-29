@@ -43,6 +43,7 @@ api! {
         /// The speed mats that are plugged in. Usually none.
         pub mats: Vec<Mat>,
         pub smart_cubes: SmartCubes,
+        pub smart_clocks: Vec<SmartClock>,
         pub race: Race,
         pub mock: Option<MockState>,
     }
@@ -527,6 +528,11 @@ api! {
         pub at: i64,
         /// As it was measured, without any penalty.
         pub ms: u32,
+        /// By how much `ms` may be wrong, either way. More than 0 if a smart cube's first or last turn got lost on
+        /// its way.
+        pub unsure_ms: u32,
+        /// From opening the machine to the first turn. Only a smart cube tells.
+        pub look_ms: Option<u32>,
         /// The one that was chosen when it ended.
         #[ts(type = "number")]
         pub session: i64,
@@ -555,6 +561,8 @@ api! {
         #[ts(type = "number")]
         pub at: i64,
         pub ms: u32,
+        /// As in `Time`.
+        pub unsure_ms: u32,
         pub source: TimeSource,
         pub penalty: Option<Penalty>,
     }
@@ -1020,6 +1028,31 @@ api! {
         pub nearby: Vec<SmartCubeName>,
     }
 
+    /// The clock of a smart cube with which somebody solves what the machine has mixed. It runs by itself.
+    #[derive(PartialEq, Eq)]
+    pub struct SmartClock {
+        /// Of the cube.
+        pub id: String,
+        pub phase: SmartClockPhase,
+        pub ms: u32,
+        /// As in `Time`.
+        pub unsure_ms: u32,
+        /// The number of the time that was kept.
+        #[ts(type = "number | null")]
+        pub time: Option<i64>,
+        /// As in `Time`.
+        pub splits: Vec<Split>,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum SmartClockPhase {
+        /// The first turn starts it.
+        Ready,
+        Running,
+        Stopped,
+    }
+
     #[derive(PartialEq, Eq)]
     pub struct SmartCubeName {
         pub id: String,
@@ -1267,6 +1300,7 @@ api! {
         Calibration(Calibration),
         Mats(Vec<Mat>),
         SmartCubes(SmartCubes),
+        SmartClocks(Vec<SmartClock>),
         /// A quarter turn of a smart cube, given by its color. `cube` is the result, the usual way.
         SmartTurn { id: String, turn: String, cube: String },
         /// How a smart cube is held: the rotation x, y, z, w that takes it there. Its red side points along x,

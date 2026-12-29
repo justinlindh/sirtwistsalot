@@ -13,7 +13,7 @@ import { Once } from '../src/lib/state/once';
 import { reduce } from '../src/lib/state/reduce';
 import { situation } from '../src/lib/state/situation';
 import { correction, curve, speedAt, ticks } from '../src/lib/motion';
-import { digits, mark, readTime, result, scaleOf } from '../src/lib/state/times';
+import { digits, mark, nearly, readTime, result, scaleOf, turnsMade } from '../src/lib/state/times';
 import { neighbor } from '../src/lib/ui/net';
 import { CORNER, schema, SCHEMA } from '../dev/schema';
 
@@ -377,9 +377,19 @@ describe('drawing helpers', () => {
 describe('times by hand', () => {
   it('are cut to hundredths, as at competitions', () => {
     expect([0, 9, 9999, 59_999, 62_459, 3_600_000].map(digits)).toEqual(['0.00', '0.00', '9.99', '59.99', '1:02.45', '60:00.00']);
-    expect(result({ ms: 18_429, penalty: 'plus_two' })).toBe('20.42+');
-    expect(result({ ms: 18_429, penalty: 'dnf' })).toBe('DNF');
+    expect(result({ ms: 18_429, unsure_ms: 0, penalty: 'plus_two' })).toBe('20.42+');
+    expect(result({ ms: 18_429, unsure_ms: 0, penalty: 'dnf' })).toBe('DNF');
     expect([20_000, 20_500, 90_000].map(mark)).toEqual(['20', '20.5', '1:30']);
+  });
+  it('show only the digits that anybody can know', () => {
+    expect([0, 9, 10, 400, 1500].map((unsure) => nearly(62_459, unsure))).toEqual(['1:02.45', '1:02.45', '~1:02.4', '~1:02.4', '~1:02']);
+    expect(result({ ms: 18_429, unsure_ms: 200, penalty: 'plus_two' })).toBe('~20.4+');
+  });
+  it('count a half turn once', () => {
+    const turns = ['R', 'R', 'R', "U'", "U'", 'U', 'F'].map((turn, i) => ({ turn, ms: i * 100 }));
+    expect(turnsMade(turns).map((t) => t.turn)).toEqual(['R2', 'R', 'U2', 'U', 'F']);
+    expect(turnsMade(turns)[0]?.ms).toBe(100);
+    expect(turnsMade([])).toEqual([]);
   });
   it('can be typed in the ways people write them', () => {
     expect(['20.33', ' 20,3 ', '20', '1:02.45', '1:2.5', '0.98', '60:00', '100'].map(readTime)).toEqual([

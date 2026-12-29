@@ -10,10 +10,11 @@ import type { Reading } from "./Reading";
 import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
 import type { Settings } from "./Settings";
+import type { SmartClock } from "./SmartClock";
 import type { SmartCubes } from "./SmartCubes";
 import type { State } from "./State";
 
 /**
  * Sent over the WebSocket.
  */
-export type Event = { "event": "state", "data": State } | { "event": "machine", "data": MachineStatus } | { "event": "run", "data": RunProgress } | { "event": "step_done", "data": { run: number, step: number, cube: string, } } | { "event": "run_ended", "data": RunSummary } | { "event": "cube", "data": string | null } | { "event": "orientation", "data": Orientation | null } | { "event": "reading", "data": Reading } | { "event": "settings", "data": Settings } | { "event": "calibration", "data": Calibration } | { "event": "mats", "data": Array<Mat> } | { "event": "smart_cubes", "data": SmartCubes } | { "event": "smart_turn", "data": { id: string, turn: string, cube: string, } } | { "event": "smart_held", "data": { id: string, way: [number, number, number, number], } } | { "event": "mock", "data": MockState } | { "event": "log", "data": LogLine } | { "event": "times_changed" } | { "event": "famous_changed" } | { "event": "race", "data": Race } | { "event": "practice_changed" };
+export type Event = { "event": "state", "data": State } | { "event": "machine", "data": MachineStatus } | { "event": "run", "data": RunProgress } | { "event": "step_done", "data": { run: number, step: number, cube: string, } } | { "event": "run_ended", "data": RunSummary } | { "event": "cube", "data": string | null } | { "event": "orientation", "data": Orientation | null } | { "event": "reading", "data": Reading } | { "event": "settings", "data": Settings } | { "event": "calibration", "data": Calibration } | { "event": "mats", "data": Array<Mat> } | { "event": "smart_cubes", "data": SmartCubes } | { "event": "smart_clocks", "data": Array<SmartClock> } | { "event": "smart_turn", "data": { id: string, turn: string, cube: string, } } | { "event": "smart_held", "data": { id: string, way: [number, number, number, number], } } | { "event": "mock", "data": MockState } | { "event": "log", "data": LogLine } | { "event": "times_changed" } | { "event": "famous_changed" } | { "event": "race", "data": Race } | { "event": "practice_changed" };

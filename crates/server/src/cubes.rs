@@ -177,6 +177,19 @@ impl Cubes {
         self.inner().with(address, |f| f.is_solved(at))
     }
 
+    /// Somebody may be about to solve these, or does so.
+    pub fn watch(&self, cubes: &HashSet<Address>) {
+        for keeper in &self.0.keepers {
+            keeper.watch(cubes.clone());
+        }
+    }
+
+    /// The connected cubes, as far as anybody knows how they are.
+    pub fn now(&self) -> Vec<(Address, Cube, bool)> {
+        let inner = self.inner();
+        inner.followers.iter().filter_map(|f| Some((f.address(), f.cube()?, f.in_machine()))).collect()
+    }
+
     /// Ends the connections, so that nothing holds on to the cubes after this program.
     pub async fn close(&self) {
         for keeper in &self.0.keepers {

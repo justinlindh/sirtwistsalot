@@ -58,7 +58,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/cube` | Cube state, notation, facelets, validity, patterns | |
 | `crates/famous` | The library of famous solves: its format, and the check that turns solve a scramble | |
 | `crates/solver` | Two-phase search, tables, choice of the quickest solution | |
-| `crates/practice` | The cases of PLL, OLL and F2L, and random cubes that have them | |
+| `crates/practice` | The cases of PLL, OLL and F2L, random cubes that have them, and the parts of a solve | |
 | `crates/protocol` | Messages between Pi and Pico, and their framing | yes |
 | `crates/screen` | Messages between Pi and touchscreen | yes |
 | `crates/screen-core` | The touchscreen's logic, for the screen itself and for the mock | yes |
@@ -500,7 +500,7 @@ A person's own times, however they were measured (section 8.4).
 - **Sessions.** What is chosen here is where new times go, on the touchscreen too. A new one is named by its date. *Edit* renames or deletes one, and there is always one left, if need be a fresh one. If the chosen one is still unused, it becomes the new one. An empty one without a name of its own leaves the list once another is chosen. The one used last comes first.
 - **Averages** as cubers count them. Of 5: without the best and the worst. Of 12: without one at each end. Of 50 and 100: without 5% at each end, rounded up. Now and best for each, once there are enough times. Times count in hundredths, cut and not rounded, and an average is rounded to the nearest hundredth. So adding up what the page shows gives the same.
 - **The graph** fits the usual times. A few that are far off stand at its edge, as small triangles, and don't squash the rest. Touching or pointing at it, or the arrow keys, read single times.
-- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube and a scramble, it can be replayed.
+- **A tap on a time** shows whatever is known: the exact time, scramble, the machine's time after a race, and splits as bars, grey for looking and orange for turning. With turns from a smart cube, it says how many there were and how many per second, and with the scramble it can be replayed. A time that is only nearly known looks like `~18.4`.
 - **A time can be typed in,** such as 20.33 or 1:02.45, with its scramble if somebody wants. It never gets the scramble of the cube that left the machine last, since nobody knows when it was solved.
 - **Delete** asks nothing. *Undo* stays for ten seconds, and takes back everything deleted since it appeared.
 - **Cases** is a part of its own for practice, from all sessions, and only there once there is some. It lists each case with its best and averages, and a tap shows its times. These don't count in any session.
@@ -529,7 +529,7 @@ For getting the next cube with one tap.
 - The choice stays, on every device, until somebody changes it.
 - The cube is the machine's own while it turns. Then it tips over to how it should be held, and stays in view until the next run has read a cube.
 - The page doesn't say which case it is. **Which case?** shows it. The history names it.
-- Once the cube is solved and timed, its time takes the place of how to hold it, with the average of the last five with this case, or the best while there are fewer. The case is no secret any more. This goes for a cube that was solved up to a stage as well.
+- Once the cube is solved and timed, its time takes the place of how to hold it, with the average of the last five with this case, or the best while there are fewer. The case is no secret any more. This goes for a cube that was solved up to a stage as well. With a smart cube, its clock runs there meanwhile, and the time comes with how long the first turn took (section 14.7).
 
 ### 6.5 Cameras
 
@@ -795,7 +795,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `famous_changed`, `practice_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_clocks`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `famous_changed`, `practice_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -811,6 +811,8 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 | `scramble` | In ordinary notation, if it's certain |
 | `case` | Such as "PLL T", if it was practice |
 | `splits` | Up to eight parts with their names, and how much of each was looking. Empty if unknown |
+| `unsure_ms` | By how much the time may be wrong, if a smart cube's turn got lost (section 14.7) |
+| `look_ms` | From opening the machine to the first turn, from a smart cube |
 | `turns` | From a smart cube: each turn with its time. Empty otherwise |
 | `machine_ms` | What the machine took for the same scramble, after a race |
 | `penalty`, `player` | Nothing sets them yet |
@@ -1222,7 +1224,10 @@ A smart cube tells over Bluetooth how it's turned. The machine works with GAN's 
 - Each turn has a number. After a jump, generation 2 fills the gap from the repeats. Generation 4 is asked for the missing turns, and later ones wait for them.
 - A turn that nothing follows can't leave a gap. So 1 s after the last turn, the cube is asked for its whole state once. Up to three missing turns are worked out from the difference.
 - If that isn't enough, the whole state replaces the turns.
-- Times come from the cube's own clock, so the radio adds nothing to them. A mended turn without a time lies between its neighbors and is marked as guessed.
+- Where one packet got lost, the next one may have as well. So the cube is asked once more after each turn that was mended that way.
+- Times come from the cube's own clock, so the radio adds nothing to them.
+- **A mended turn without a time** gets the likeliest one, and says how far off that may be. It can't be earlier than the turn before it, or than the last moment when the cube still said that nothing had changed. It can't be later than the turn after it. In between, it's placed as far from the turn next to it as people usually take, 0.2 s.
+- **While somebody's time depends on it,** from the moment they can take the cube out until it's solved, the cube is asked for its state 0.15 s after each turn and every 0.4 s from then on. So a lost first turn is known to within 0.45 s even after a long look, and a lost last one is noticed within about half a second. If nobody turns it for three minutes, the asking ends.
 
 ### 14.3 What the cube believes
 
@@ -1241,7 +1246,7 @@ It's found without a word in these ways:
 | Event | Contents |
 |---|---|
 | `Connected` | The cube's name. Its state follows at once |
-| `Turned` | One quarter turn by color, the cube's clock in ms, whether that time is guessed, and the cube after it |
+| `Turned` | One quarter turn by color, the cube's clock in ms, by how much that may be wrong, and the cube after it |
 | `Is` | How the cube is now, if no turn explains it: at the beginning, after turns lost for good, and after a correction |
 | `Solved` | Right after the turn or the correction that solved it |
 | `Held` | How it's held, as a rotation |
@@ -1251,12 +1256,11 @@ It's found without a word in these ways:
 
 All cubes are the usual way and corrected. Turns never wait behind `Held`, which is left out if somebody reads too slowly.
 
-**What this has to carry.** Of these, only the time and the turns are kept so far:
+**What this has to carry:**
 
 | Wish | How the events carry it |
 |---|---|
-| A clock that shows on its own | The time of a cube that the machine has mixed is kept already (`solves.rs`). What's missing is a clock that shows it. It's ready at `InMachine(false)` after a scramble, starts with the first `Turned` and stops at `Solved`. The time is the difference of the two clocks, and `at` of the last event is when it ended. Turns by the machine come before `InMachine(false)`, so they never start it. If the first or the last time is guessed, the time is only nearly exact |
-| Four bars | Each `Turned` holds the whole cube, so a stage is done at the first turn after which it stays done. The pause before a stage's first turn is looking, and the rest is turning |
+| A clock that shows on its own, and four bars | Built. See section 14.7 |
 | A stored time | Splits and turns are differences of the cube's clock, counted from the first turn |
 | Watch yourself | The turns with their clocks, and the cube before the first one as the state to begin with. Two quarter turns of one side in a row make a half turn. The machine turns by color, so it doesn't matter how the cube lies |
 | Puppet | See below |
@@ -1277,6 +1281,23 @@ The mock has an i3 and an i Carry 4, which speak the real packets, with their pe
 ### 14.6 Trying a real cube
 
 `cargo run -p twist-smartcube --example watch` finds a cube, connects, and prints its turns, state and battery until Ctrl-C. It says nothing about other devices, doesn't pair, and leaves nothing behind on the computer. For each turn it prints how much later than the quickest one it came. The delay of the quickest one can't be seen that way.
+
+### 14.7 A clock that runs by itself
+
+`solves.rs` in `crates/server` runs the clock of each smart cube that the machine has mixed. No hand has to touch anything else.
+
+- **Ready** once the machine is open and the cube is still as the machine left it. **It starts** with the first turn and **stops** with the turn that solves the cube. It shows on the Machine page next to the cube, on the Times page, and for a case on the Practice page.
+- **A slip** on taking it out, such as one turn there and back, starts nothing.
+- **A practice case** ends when it's done, also if the rest isn't: the cross, the first two layers, or the last layer facing up. It also says how long after opening the machine the first turn came, which is how long it took to recognize.
+- **A solve survives a lost connection** of up to 30 s, and turns that are lost for good. Then its turns aren't kept, and there are no bars.
+- **How sure a time is** is kept with it, as `unsure_ms`. A time that may be off by a hundredth or more shows only what is known, as `~18.4`, and says why when it's opened. Nothing else is said about it.
+
+**The four parts** are cross, F2L, OLL and PLL, found by `stages.rs` in `crates/practice`.
+
+- The bottom is the side whose first two layers are done first. The cross is done when that side's four edges are, F2L with the fourth pair, OLL when the top has one color, and PLL when all is solved.
+- Looking is the pause before the first turn of a part, and in F2L before each pair. The rest is turning.
+- **Another way of solving has no parts,** instead of wrong ones. That is so if more than two pairs were done along with the cross, if the last layer was solved together with the first two, or if its pieces were turned where they are at the end.
+- What was done from the beginning isn't listed, and a single part isn't either.
 
 ## 15. Later
 

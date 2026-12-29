@@ -1,5 +1,6 @@
 // Words and numbers for times of solves by hand.
 import type { Penalty } from '../api/Penalty';
+import type { TimedTurn } from '../api/TimedTurn';
 import type { TimeSource } from '../api/TimeSource';
 
 export const SOURCES: Readonly<Record<TimeSource, string>> = {
@@ -27,10 +28,28 @@ export function readTime(text: string): number | null {
   return ms > 0 && ms <= 3_600_000 ? ms : null;
 }
 
+/** Such as `~18.4`, with only the digits that anybody can know. */
+export function nearly(ms: number, unsure: number): string {
+  if (unsure < 10) return digits(ms);
+  return `~${digits(ms).slice(0, unsure < 1000 ? -1 : -3)}`;
+}
+
 /** What a list shows for a time. A penalty of two seconds is in it, and marked. */
-export function result(time: { ms: number; penalty: Penalty | null }): string {
+export function result(time: { ms: number; unsure_ms: number; penalty: Penalty | null }): string {
   if (time.penalty === 'dnf') return 'DNF';
-  return time.penalty === 'plus_two' ? `${digits(time.ms + 2000)}+` : digits(time.ms);
+  return time.penalty === 'plus_two' ? `${nearly(time.ms + 2000, time.unsure_ms)}+` : nearly(time.ms, time.unsure_ms);
+}
+
+/** A smart cube tells of a half turn as two quarter turns. A person made one. */
+export function turnsMade(turns: readonly TimedTurn[]): TimedTurn[] {
+  const made: TimedTurn[] = [];
+  let half = false;
+  for (const { turn, ms } of turns) {
+    half = !half && turn === made.at(-1)?.turn;
+    if (half) made[made.length - 1] = { turn: `${turn[0]}2`, ms };
+    else made.push({ turn, ms });
+  }
+  return made;
 }
 
 export interface Scale {

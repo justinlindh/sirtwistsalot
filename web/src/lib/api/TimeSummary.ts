@@ -5,4 +5,8 @@ import type { TimeSource } from "./TimeSource";
 /**
  * One line of a list of times.
  */
-export type TimeSummary = { id: number, at: number, ms: number, source: TimeSource, penalty: Penalty | null, };
+export type TimeSummary = { id: number, at: number, ms: number, 
+/**
+ * As in `Time`.
+ */
+unsure_ms: number, source: TimeSource, penalty: Penalty | null, };

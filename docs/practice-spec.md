@@ -20,7 +20,7 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 | 2 | Practice: cases on the real cube, "solve up to here". **Built** on the web page | 7, 8 | Nothing new |
 | 3 | Speed mats. **Built**, and not yet tried with a real one | 20 | A jack, a transistor and three resistors per mat |
 | 4 | Smart cube: connection and a live cube on the screen. **Built**, and not yet tried with a real one | (groundwork) | A GAN cube |
-| 5 | A clock that runs by itself, and a solve in four bars | 11, 12 | Steps 1 and 4 |
+| 5 | A clock that runs by itself, and a solve in four bars. **Built** | 11, 12 | Steps 1 and 4 |
 | 6 | Watch yourself, then Puppet | 13, 15 | Step 4, a new message to the Pico |
 | 7 | Duel: two people, two cubes, the same scramble | 22 | Steps 1 and 3, a second mat or something that stands in for it |
 
@@ -61,12 +61,7 @@ Built. It's in section 14 of the main spec, with the events that steps 5 and 6 u
 
 ## 9. Step 5: A clock that runs by itself
 
-- After a scramble, the clock is ready as soon as the cube is lifted out. It starts with the first turn and stops when the cube is solved. No hand has to touch anything else.
-- **Four bars** show where the time went: cross, F2L, OLL, PLL. Each is split into looking and turning. Below: the number of turns, and turns per second.
-- The stages are found from the turns by our own code. A solve that isn't done this way shows its total and no bars, instead of wrong ones.
-- A practice case is timed the same way, and shows how long it took to recognize.
-
-**Done when** the parts of 50 recorded solves match what a person finds by watching them.
+Built. It's in section 14.7 of the main spec. Still to be done: the parts of 50 solves that were recorded with the owner's cube match what a person finds by watching them. So far, 50 made-up solves do.
 
 ## 10. Step 6: Watch yourself, and Puppet
 
