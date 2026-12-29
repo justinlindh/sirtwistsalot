@@ -135,6 +135,7 @@ impl Keeper {
             own_closed: false,
             opened: Instant::now(),
             searched: None,
+            own_made: false,
         };
         tokio::spawn(task.run(inbox, nudge.clone()));
         Keeper { status, orders, visits, nudge }
@@ -246,6 +247,7 @@ struct Task {
     own_closed: bool,
     opened: Instant,
     searched: Option<Instant>,
+    own_made: bool,
 }
 
 impl Task {
@@ -333,6 +335,10 @@ impl Task {
     async fn round(&mut self, nudge: &Notify) {
         let calm = match self.look().await {
             Some(look) => {
+                // Early, so that somebody without a touchscreen can look up the password at home.
+                if !self.own_made {
+                    self.own_made = self.radio.own().await.is_ok();
+                }
                 self.decide(&look).await;
                 look.cable || matches!(look.link, Link::Joined(_))
             }

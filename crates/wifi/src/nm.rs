@@ -207,6 +207,10 @@ fn why_late(state: u32) -> JoinError {
     }
 }
 
+fn own(password: Password) -> Own {
+    Own { name: OWN_NAME.into(), password, ip: Some(OWN_IP.into()) }
+}
+
 fn root() -> ObjectPath<'static> {
     ObjectPath::from_static_str_unchecked("/")
 }
@@ -431,7 +435,7 @@ impl NetworkManager {
     }
 
     /// Finds the profile of the machine's own network, or makes it, and reads its password.
-    async fn own(&self) -> Result<(OwnedObjectPath, Password), RadioError> {
+    async fn own_profile(&self) -> Result<(OwnedObjectPath, Password), RadioError> {
         const SECURITY: &str = "802-11-wireless-security";
         if let Some(path) = self.see().await?.own {
             let secrets = self.profile(&path).await?.get_secrets(SECURITY).await?;
@@ -647,13 +651,17 @@ impl Radio for NetworkManager {
         Ok(())
     }
 
+    async fn own(&self) -> Result<Own, RadioError> {
+        Ok(own(self.own_profile().await?.1))
+    }
+
     async fn open(&self) -> Result<Own, RadioError> {
-        let (profile, password) = self.own().await?;
+        let (profile, password) = self.own_profile().await?;
         let is_open = self.antenna().await?.active.is_some_and(|(_, p, s)| p == profile && s == 2);
         if !is_open {
             self.activate(&profile, ANSWER).await.map_err(|e| RadioError(e.to_string()))?;
         }
-        Ok(Own { name: OWN_NAME.into(), password, ip: Some(OWN_IP.into()) })
+        Ok(own(password))
     }
 
     async fn close(&self) -> Result<(), RadioError> {

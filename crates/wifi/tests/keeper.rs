@@ -74,6 +74,7 @@ fn secs(n: u64) -> Duration {
 async fn a_new_network_is_saved_once_it_works() {
     let p = Place::home();
     p.until_in("Twist Home").await;
+    sleep(secs(1)).await;
     p.keeper.join(wish("Neighbor's Wi-Fi", Some(PASSWORD))).unwrap();
     p.until_in("Neighbor's Wi-Fi").await;
     sleep(secs(1)).await;

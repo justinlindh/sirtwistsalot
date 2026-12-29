@@ -39,12 +39,20 @@ Just switch the machine off, at any moment. Nothing writes to the system on the 
 |---|---|---|
 | 1 | Boot files | Only by updates |
 | 2 | Raspberry Pi OS and the program | Only by updates |
-| 3 | Settings, history, pictures, the latest two packages, `/etc/sirtwist.conf` | While the machine is used |
-| 4 | Copies of the settings and calibration, in case partition 3 is lost | When they change |
+| 3 | Settings, history, pictures, Wi-Fi networks, the latest two packages, `/etc/sirtwist.conf` | While the machine is used |
+| 4 | Copies of the settings, calibration and networks, in case partition 3 is lost | When they change |
 
-If partition 3 is damaged, the Pi repairs it. If that fails, it makes the partition anew, puts the settings and calibration back, and says so on the web page.
+If partition 3 is damaged, the Pi repairs it. If that fails, it makes the partition anew, puts the settings, calibration and networks back, and says so on the web page.
 
 The installation makes partitions 3 and 4 by taking a quarter of the card from partition 2, but at most 8 GB. It needs a card that Raspberry Pi Imager has written, of 8 GB or more. On any other card it changes nothing and says why. The machine then works, but has to be shut down on the System page before it's switched off. `sudo sirtwist-card status` on the Pi tells which it is.
+
+## Another Wi-Fi
+
+Choose it on the System page. It's kept at once, and the machine goes back to the old one if the new one doesn't work.
+
+At a place where the machine knows no network, it opens its own after about a minute: "Sir Twists-a-Lot", with a password that the touchscreen shows. Join it with a phone, and the page to choose a network comes up. Without a touchscreen, read the password beforehand with `sudo nmcli --show-secrets connection show "Sir Twists-a-Lot" | grep psk:`. It stays the same. Or plug in a network cable.
+
+`nmcli` and `nmtui` on the Pi work too, and what they change lasts.
 
 ## Change something on the Pi
 
@@ -54,7 +62,7 @@ Whatever you change on the Pi is gone after the next restart, unless you open it
 sudo sirtwist-card open
 ```
 
-The Pi restarts. Now `apt`, `raspi-config` and changes to the Wi-Fi last. The next restart protects it again, or run `sudo sirtwist-card close` to do that now. Don't switch the machine off while it's open, above all not during `apt upgrade`.
+The Pi restarts. Now `apt` and `raspi-config` last. The next restart protects it again, or run `sudo sirtwist-card close` to do that now. Don't switch the machine off while it's open, above all not during `apt upgrade`.
 
 ## Go back
 
@@ -106,7 +114,8 @@ Run `sudo sirtwist-card open`, then `sudo apt purge sirtwist`. The Pi is an ordi
 | `build.sh`, `container/` | Building the package, with the notices of all that it contains |
 | `install.sh`, `on-pi.sh` | Installing it, and going back |
 | `debian/` | The package: the service, its user, and what goes where |
-| `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, switching Bluetooth on, and `sirtwist-card`, which looks after the memory card |
+| `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, switching Bluetooth on, where names lead in the machine's own Wi-Fi, and `sirtwist-card`, which looks after the memory card |
 | `initramfs/` | What runs before the system starts: making room for the data partition, once, and protecting the root |
 | `test.sh`, `test/` | Trying the package in a container |
+| `test-wifi.sh`, `test/wifi/` | Changing the Wi-Fi on the real Raspberry Pi OS, in an emulated Pi with simulated radios |
 | `test-power.sh`, `test/power/` | Power cuts on the real Raspberry Pi OS, in an emulated Pi |

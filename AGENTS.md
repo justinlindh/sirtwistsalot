@@ -19,6 +19,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `make screen-header` | Writes the C header of `crates/screen-core` anew |
 | `deploy/test-power.sh` | Takes the power away from the real Raspberry Pi OS in an emulator. Run it after changing how the card or the data is written. Takes hours |
 | `cargo run -p twist-smartcube --example watch` | Shows what a real smart cube says. Uses this computer's Bluetooth |
+| `deploy/test-wifi.sh` | Takes the real Raspberry Pi OS from one simulated Wi-Fi to another in an emulator. Run it after changing `crates/wifi/src/nm.rs` or where the networks are stored. Takes an hour or two |
 | `cd web && npm run e2e` | Browser tests of the page, against a stand-in server |
 
 ## Where things live
@@ -38,7 +39,8 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/famous` | The library of famous solves: format and check | The file is `famous/solves.json` |
 | `crates/vision` | Pictures to stickers | Knows nothing of cameras |
 | `crates/machine` | Runs, settings, calibration, hardware traits | |
-| `crates/sim` | Mock Pico, mock cameras, scenarios | |
+| `crates/sim` | Mock Pico, mock cameras, mock Wi-Fi, scenarios | |
+| `crates/wifi` | The Wi-Fi: when to join, go back, or open its own network | The real one goes through NetworkManager |
 | `crates/camera` | The real cameras, through libcamera | Left out of builds without it |
 | `crates/smartcube` | Smart cubes: packets, lost turns, connections | Pure, but for `bluez.rs`. That needs libdbus and is left out of the server without `--features bluetooth` |
 | `crates/api` | Every type the web page sees | |
@@ -72,6 +74,8 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 - `ToScreen::Hello`, `ToScreen::Progress`, `FromScreen::Hello` and the update messages keep their form in every version, and so do the enum places before and at them.
 - A quarter turn is 50 full steps, or 12.5 electrical cycles. After an odd number of them, square sits half a cycle further on.
 - The self-test after a power-up isn't a job. The machine counts as ready and free meanwhile, so whatever waits there has to go through `pump` or `during`, which end it as soon as anybody wants something.
+- Only the machine's own Pi may touch real network settings. `real::radio` asks for a `PiControl` to make sure of that. Try changes in `deploy/test-wifi.sh`, never on your own computer.
+- Raspberry Pi OS turns connections whose file name begins with `netplan-` back into files of netplan. The program's own never have such names.
 - The FAULT input also reads as a fault whenever the loop is open.
 - In the mock's `World`, a tip stands at `turning + tip_error`. Don't put the same angle in both.
 - `vision::read` takes the centers as known, so a cube loaded half a turn round looks possible. Only `check_loading` can catch it, and it needs the long exposures.

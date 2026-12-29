@@ -294,9 +294,13 @@ impl Radio for MockAir {
 
     async fn open(&self) -> Result<Own, RadioError> {
         sleep(Duration::from_millis(1500)).await;
+        self.air().link = Link::Own;
+        self.own().await
+    }
+
+    async fn own(&self) -> Result<Own, RadioError> {
         let mut air = self.air();
         let password = air.card.own_password.get_or_insert_with(|| Password::random().0).clone();
-        air.link = Link::Own;
         Ok(Own { name: twist_wifi::OWN_NAME.into(), password: Password(password), ip: air.own_ip })
     }
 

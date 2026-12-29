@@ -137,7 +137,10 @@ pub trait Radio: Send + Sync {
 
     async fn forget(&self, name: &str) -> Result<(), RadioError>;
 
-    /// Opens the machine's own network. Its password is made the first time, and stays the same.
+    /// The machine's own network. Its password is made and saved the first time, and stays the same.
+    async fn own(&self) -> Result<Own, RadioError>;
+
+    /// Opens the machine's own network.
     async fn open(&self) -> Result<Own, RadioError>;
 
     async fn close(&self) -> Result<(), RadioError>;
