@@ -6,8 +6,13 @@ use heapless::String;
 /// Copies text into a buffer that ends in a zero, and cuts it at a letter if it is too long. Signs that
 /// would upset the drawing become spaces.
 pub fn copy(into: &mut [u8], text: &str) {
+    join(into, &[text]);
+}
+
+/// The same with a text in pieces.
+pub fn join(into: &mut [u8], pieces: &[&str]) {
     let mut at = 0;
-    for c in text.chars() {
+    for c in pieces.iter().flat_map(|p| p.chars()) {
         let c = if c.is_control() { ' ' } else { c };
         // The last byte is for the zero.
         if at + c.len_utf8() >= into.len() {

@@ -2058,6 +2058,7 @@ name = "twist-screen"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "postcard",
  "serde",
  "twist-protocol",
  "twist-types",

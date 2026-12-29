@@ -90,7 +90,7 @@ async function picture(name) {
 
 test('it greets the Pi and keeps in touch', async () => {
   await open();
-  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [1, 0]);
+  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [2, 0]);
   const { hellos } = desk;
   await heartbeats();
   assert.equal(desk.hellos, hellos, 'once greeted, it says no more hellos');
@@ -98,15 +98,103 @@ test('it greets the Pi and keeps in touch', async () => {
   console.log(`# loaded in ${ms.toFixed(0)} ms`);
 });
 
-test('before the greeting, in silence, and with another version', async () => {
-  desk = await all.open({ plugged: false });
-  await picture('connecting');
+test('the start, step by step', async () => {
+  desk = await all.open({ runs: false });
+  await picture('startup-pi');
+  assert.ok(await changes(() => desk.settle(300)), 'something moves');
+  desk.progress({ card: 'UnderWay', program: 'Waiting' });
+  await desk.settle(600);
+  await picture('startup-card');
+  desk.progress({ program: 'UnderWay', about: 'Loading the solver.' });
+  await desk.settle(600);
+  await picture('startup-program');
+  desk.progress({ motors: 'UnderWay', cameras: 'UnderWay' });
+  await desk.settle(600);
+  await picture('startup-motors-and-cameras');
+  desk.runs = true;
+  desk.show({ mode: 'Blocked', starting: true });
+  desk.greet();
+  await desk.settle(300);
+  desk.progress({ motors: 'Done', cameras: 'UnderWay' });
+  await desk.settle(600);
+  await picture('startup-cameras');
+  desk.show({ mode: 'Ready', starting: false });
+  await picture('startup-home');
+  await desk.settle(500);
+  await desk.tap(...HOME.solve);
+  await asked({ Choose: 'Solve' });
+});
+
+test('a slow start, and one that goes wrong', async () => {
+  desk = await all.open({ runs: false, clock: true });
+  /** The clock of the page stands between these. */
+  const pass = async (seconds) => {
+    await desk.page.clock.runFor(seconds * 1000);
+    await desk.settle();
+    await desk.page.clock.runFor(500);
+  };
+  await pass(12);
+  await picture('startup-pi-slow');
+  await pass(48);
+  await picture('startup-pi-silent');
+  desk.progress({ card: 'UnderWay', program: 'Waiting', about: 'Repairing the data partition.' });
+  await pass(9);
+  await picture('startup-card-slow');
+  await pass(8);
+  await picture('startup-card-silent');
+  const trouble = { message: "The data partition can't be written.", fix: 'Switch off, and put another memory card in.' };
+  desk.progress({ card: 'Trouble', program: 'Waiting', trouble });
+  await pass(1);
+  await picture('startup-card-trouble');
+  desk.progress({ program: 'UnderWay' });
+  await pass(15);
+  await picture('startup-program-silent');
+  const sentence = 'Something that takes a lot of words to say has happened to the program that runs the machine now.';
+  const longest = { message: sentence.slice(0, 96), fix: sentence.slice(0, 96) };
+  desk.progress({ program: 'Trouble', trouble: longest });
+  desk.progress({ program: 'UnderWay' });
+  desk.progress({ program: 'Trouble', trouble: longest });
+  await pass(1);
+  await picture('startup-longest');
+});
+
+test('a restart and a shutdown', async () => {
+  await open();
+  desk.runs = false;
+  desk.progress('Restarting');
+  await desk.settle(600);
+  await picture('restarting');
+  desk.progress({ card: 'UnderWay', program: 'Waiting' });
+  desk.runs = true;
+  desk.greet();
+  await desk.settle(600);
+  await picture('restarted');
+  desk.runs = false;
+  desk.progress('ShuttingDown');
+  await picture('shutting-down');
+  desk.progress('SwitchOff');
+  await picture('switch-off');
+  assert.equal(await changes(() => desk.settle(5000)), false, 'silence changes nothing now');
+});
+
+test('a machine that shuts down without a last word', async () => {
+  await open({}, { clock: true });
+  desk.runs = false;
+  desk.progress('ShuttingDown');
+  await desk.settle();
+  await desk.page.clock.runFor(121_000);
+  await picture('shutting-down-slow');
+});
+
+test('silence after the program ran, and another version', async () => {
+  await open();
+  desk.plug(false);
   assert.ok(await changes(() => desk.settle(4000)));
   await picture('silent');
   desk.plug(true);
   assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
-  desk.protocol = 2;
+  desk.protocol = 3;
   desk.greet();
   assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');

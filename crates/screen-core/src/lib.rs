@@ -7,18 +7,21 @@
 use heapless::Vec;
 use twist_protocol::frame::{self, Decoder};
 use twist_screen::{
-    Choice, FromScreen, List, Mode, Name, PROTOCOL_VERSION, Pick, Refused, SILENCE_MS, ToScreen, View,
+    Choice, FromScreen, List, Mode, Name, PROTOCOL_VERSION, Pick, Progress, Refused, SILENCE_MS, Step,
+    ToScreen, View,
 };
 use twist_types::Tips;
 
 pub mod ffi;
 mod list;
 mod look;
+mod startup;
 mod update;
 mod words;
 
 use list::Names;
-pub use look::{Look, ScreenAct, ScreenList, ScreenMode, ScreenPage, ScreenRing, ScreenTips};
+pub use look::{Look, ScreenAct, ScreenList, ScreenMode, ScreenPage, ScreenRing, ScreenStep, ScreenTips};
+use startup::Startup;
 pub use update::ScreenFlash;
 use update::Updates;
 
@@ -87,6 +90,7 @@ pub struct Core {
     link: Link,
     /// When the last message that counts arrived.
     heard: u64,
+    startup: Startup,
     hello_at: Option<u64>,
     heartbeat_at: u64,
     seen: Option<Seen>,
@@ -124,6 +128,7 @@ impl Core {
             seq: 0,
             link: Link::Greeting,
             heard: 0,
+            startup: Startup::new(),
             hello_at: None,
             heartbeat_at: 0,
             seen: None,
@@ -151,6 +156,7 @@ impl Core {
         self.out.clear();
         self.forget();
         self.heard = now;
+        self.startup.begin(now);
         self.hello_at = None;
         self.awake = now;
         self.moved = None;
@@ -167,6 +173,9 @@ impl Core {
     pub fn tick(&mut self, now: u64) {
         let before = self.page(now);
         if self.silent(now) {
+            if self.seen.is_some() {
+                self.startup.end();
+            }
             self.forget();
         }
         if self.request.as_ref().is_some_and(|r| now.saturating_sub(r.at) >= ANSWER_MS) {
@@ -262,15 +271,16 @@ impl Core {
 
     /// The page to show.
     pub fn page(&self, now: u64) -> ScreenPage {
-        if self.silent(now) {
-            return ScreenPage::Silent;
-        }
-        match (self.link, &self.seen) {
-            (Link::Mismatch, _) => ScreenPage::Mismatch,
-            (Link::Greeting, _) | (_, None) => ScreenPage::Connecting,
-            (_, Some(s)) if is_waiting(s.view.mode) => ScreenPage::Waiting,
-            (_, Some(s)) if is_running(s.view.mode) => ScreenPage::Running,
-            _ => self.open,
+        let silent = self.silent(now);
+        let seen = self.seen.as_ref().filter(|_| !silent && self.link == Link::Greeted);
+        match seen.map(|s| s.view.mode) {
+            Some(mode) if is_waiting(mode) => ScreenPage::Waiting,
+            Some(mode) if is_running(mode) => ScreenPage::Running,
+            Some(_) if self.startup.is_over() => self.open,
+            None if self.startup.is_over() && self.link == Link::Mismatch && !silent => ScreenPage::Mismatch,
+            // What was last known of a program that ran is that it did.
+            None if self.startup.is_over() || self.seen.is_some() => ScreenPage::Silent,
+            _ => ScreenPage::Startup,
         }
     }
 
@@ -290,6 +300,9 @@ impl Core {
         if let Some(percent) = self.updates.progress(now) {
             look.updating = true;
             look.updated_percent = percent;
+        }
+        if look.page == ScreenPage::Startup {
+            self.startup.look(now, look);
         }
         words::copy(&mut look.address, &self.address);
         if let Some(notice) = &self.notice {
@@ -340,6 +353,7 @@ impl Core {
     fn on_message(&mut self, now: u64, message: ToScreen) {
         let next = match &message {
             ToScreen::Hello { protocol, .. } => return self.on_hello(now, *protocol),
+            ToScreen::Progress(progress) => return self.on_progress(now, progress),
             ToScreen::UpdateBegin { bytes, crc } => {
                 // The Pi sends this only to a screen that it has heard.
                 self.updates.met_the_pi();
@@ -375,17 +389,33 @@ impl Core {
                 }
             }
             ToScreen::Hello { .. }
+            | ToScreen::Progress(_)
             | ToScreen::UpdateBegin { .. }
             | ToScreen::UpdateChunk { .. }
             | ToScreen::UpdateEnd => {}
         }
     }
 
+    /// Counts whatever version sent it, and whether or not there was a greeting.
+    fn on_progress(&mut self, now: u64, progress: &Progress) {
+        // Only a program that runs has shown the machine to this screen.
+        if !matches!(progress, Progress::Starting(s) if s.program == Step::Done) {
+            self.forget();
+        } else if self.link != Link::Greeting {
+            self.heard = now;
+        }
+        if self.startup.on_progress(now, progress.clone()) {
+            self.awake = now;
+        }
+    }
+
     fn on_hello(&mut self, now: u64, protocol: u16) {
         self.heard = now;
+        self.startup.on_hello(now);
         if protocol != PROTOCOL_VERSION {
             self.forget();
             self.link = Link::Mismatch;
+            self.startup.on_mismatch();
             return;
         }
         if self.link != Link::Greeted {
@@ -406,6 +436,9 @@ impl Core {
     fn on_view(&mut self, now: u64, view: View) {
         // The Pi sends views only to a screen that it has heard.
         self.updates.met_the_pi();
+        if !view.starting {
+            self.startup.end();
+        }
         let old = self.seen.as_ref();
         let expected = old.filter(|s| s.view.counting && view.counting).and_then(|s| s.time_ms(now));
         let floor = match (expected, view.time_ms) {

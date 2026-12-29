@@ -8,11 +8,11 @@ use heapless::{String, Vec};
 use serde::{Deserialize, Serialize};
 use twist_types::{Face, Ring, Tips};
 
-/// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`] and
-/// the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
+/// [`ToScreen::Progress`] and the update messages count, so their form must never change.
+pub const PROTOCOL_VERSION: u16 = 2;
 
-/// The Pi repeats the view this often, even if nothing changed.
+/// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
 /// Either side takes the other for gone after this long without a message.
 pub const SILENCE_MS: u32 = 3500;
@@ -58,6 +58,89 @@ pub enum ToScreen {
         to: u16,
         refused: Option<Refused>,
     },
+    /// Without a greeting, since whoever sends it while the Pi starts can't hear the screen.
+    Progress(Progress),
+}
+
+/// How the machine's start or end goes on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)] // As above.
+pub enum Progress {
+    Starting(Starting),
+    /// The Pi goes down and comes back by itself.
+    Restarting,
+    ShuttingDown,
+    /// The Pi's last word: nothing is written to the memory card anymore.
+    SwitchOff,
+}
+
+/// The steps from the Pi's first word to a machine that can be used. More than one may be under way.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Starting {
+    pub card: Step,
+    pub program: Step,
+    pub motors: Step,
+    pub cameras: Step,
+    /// What is being done, if there is more to say than the name of the step.
+    pub about: String<48>,
+    /// Comes with a step that is in trouble.
+    pub trouble: Option<Trouble>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Step {
+    Waiting,
+    UnderWay,
+    Done,
+    Trouble,
+}
+
+/// What happened during the start, and what to do about it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Trouble {
+    pub message: String<96>,
+    pub fix: String<96>,
+}
+
+impl Starting {
+    /// While the Pi looks after its memory card.
+    pub fn card(about: &str) -> Self {
+        Starting {
+            card: Step::UnderWay,
+            program: Step::Waiting,
+            motors: Step::Waiting,
+            cameras: Step::Waiting,
+            about: cut(about),
+            trouble: None,
+        }
+    }
+
+    /// From then on until the program can speak for itself.
+    pub fn program(about: &str) -> Self {
+        Starting { card: Step::Done, program: Step::UnderWay, ..Starting::card(about) }
+    }
+
+    /// The step under way, or the first one if there are more, is in trouble instead.
+    pub fn failed(mut self, message: &str, fix: &str) -> Self {
+        let steps = [&mut self.card, &mut self.program, &mut self.motors, &mut self.cameras];
+        if let Some(step) = steps.into_iter().find(|s| **s == Step::UnderWay) {
+            *step = Step::Trouble;
+        }
+        self.about.clear();
+        self.trouble = Some(Trouble { message: cut(message), fix: cut(fix) });
+        self
+    }
+}
+
+/// As much of the text as there is room for.
+fn cut<const N: usize>(text: &str) -> String<N> {
+    let mut out = String::new();
+    for c in text.chars() {
+        if out.push(c).is_err() {
+            break;
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -152,10 +235,14 @@ pub struct View {
     pub average_of_5_ms: Option<u32>,
     /// Shown as a small mark, so that nobody takes the mock for the machine.
     pub mock: bool,
+    /// The program runs, but still waits for the motor controller or a camera. [`Progress`] says more.
+    pub starting: bool,
 }
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use twist_protocol::frame::{Decoder, MAX_FRAME, encode};
 
     use super::*;
@@ -191,7 +278,13 @@ mod tests {
             best_ms: Some(u32::MAX),
             average_of_5_ms: Some(u32::MAX),
             mock: true,
+            starting: true,
         }));
+        round_trip(ToScreen::Progress(Progress::Starting(Starting {
+            about: full(),
+            trouble: Some(Trouble { message: full(), fix: full() }),
+            ..Starting::card("")
+        })));
         round_trip(ToScreen::Answer {
             to: u16::MAX,
             refused: Some(Refused { message: full(), fix: full() }),
@@ -200,5 +293,31 @@ mod tests {
             offset: u32::MAX,
             bytes: core::iter::repeat_n(0, CHUNK).collect(),
         });
+    }
+
+    fn bytes(message: ToScreen) -> std::vec::Vec<u8> {
+        postcard::to_stdvec(&message).unwrap()
+    }
+
+    /// Screens and Pis of any version have to understand these.
+    #[test]
+    fn what_counts_between_all_versions_keeps_its_form() {
+        let version = || "1.2".try_into().unwrap();
+        assert_eq!(bytes(ToScreen::Hello { protocol: 300, version: version() }), b"\x00\xAC\x02\x031.2");
+        assert_eq!(bytes(ToScreen::UpdateBegin { bytes: 5, crc: 6 }), [1, 5, 6]);
+        let chunk = Vec::from_slice(&[7, 8]).unwrap();
+        assert_eq!(bytes(ToScreen::UpdateChunk { offset: 9, bytes: chunk }), [2, 9, 2, 7, 8]);
+        assert_eq!(bytes(ToScreen::UpdateEnd), [3]);
+        let hello = FromScreen::Hello { protocol: 2, version: version(), chip: 301 };
+        assert_eq!(postcard::to_stdvec(&hello).unwrap(), b"\x00\x02\x031.2\xAD\x02");
+        assert_eq!(postcard::to_stdvec(&FromScreen::Update { next: Ok(4) }).unwrap(), [1, 0, 4]);
+
+        let progress = |p| bytes(ToScreen::Progress(p));
+        assert_eq!(progress(Progress::Starting(Starting::card("ab"))), b"\x08\x00\x01\x00\x00\x00\x02ab\x00");
+        let failed = Starting::program("ab").failed("c", "de");
+        assert_eq!(progress(Progress::Starting(failed)), b"\x08\x00\x02\x03\x00\x00\x00\x01\x01c\x02de");
+        assert_eq!(progress(Progress::Restarting), [8, 1]);
+        assert_eq!(progress(Progress::ShuttingDown), [8, 2]);
+        assert_eq!(progress(Progress::SwitchOff), [8, 3]);
     }
 }

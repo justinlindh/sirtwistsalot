@@ -39,7 +39,7 @@ This is needed once per screen. After that the Pi sends updates over the wire by
 1. Build the program: `make screen-board`.
 2. Plug USB into the socket called **USB TO UART**. It's one of the two on the same edge, and the name is printed on the board beside it. The other one, called USB, won't do.
 3. Run `screen/first-load.sh`. It finds the screen, asks its chip which revision it is, and writes the program for that one.
-4. The screen says "Connecting", and after a few seconds "No answer from the machine". That is right, since there is no machine yet. Unplug USB, and connect the machine.
+4. The screen says "Starting", and after a minute "The Raspberry Pi isn't starting". That is right, since there is no machine yet. Unplug USB, and connect the machine.
 
 | If | Then |
 |---|---|

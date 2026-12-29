@@ -4,12 +4,15 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
+use twist_screen::{Starting, Trouble};
 use twist_types::{Face, Ring};
 
 use super::*;
 use crate::ScreenAct as A;
 use crate::ScreenPage as P;
 use crate::update::TRIAL_MS;
+
+mod startup;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
 const PATTERNS: [&str; 4] = ["Checkerboard", "Six spots", "Superflip", "Tetris"];
@@ -42,6 +45,7 @@ fn view(mode: Mode) -> View {
         best_ms: None,
         average_of_5_ms: None,
         mock: false,
+        starting: false,
     }
 }
 
@@ -198,7 +202,7 @@ fn it_says_hello_until_the_pi_answers() {
     // Without a view the greeting may have reached only one of the two.
     desk.pass(1000);
     assert_eq!(hellos(&desk.heard()), 1);
-    assert_eq!(desk.page(), P::Connecting);
+    assert_eq!(desk.page(), P::Startup);
     desk.show(Mode::Ready);
     assert_eq!(desk.page(), P::Home);
     desk.pass(1000);
@@ -236,7 +240,7 @@ fn nothing_counts_before_the_greeting() {
     let mut desk = Desk::alone();
     desk.show(Mode::Turning);
     desk.send_list(List::Speeds, &SPEEDS);
-    assert_eq!(desk.page(), P::Connecting);
+    assert_eq!(desk.page(), P::Startup);
     assert_eq!(desk.look().speeds.count, 0);
 }
 
@@ -282,13 +286,6 @@ fn silence_hides_all_that_was_known() {
     desk.greet();
     desk.show(Mode::Ready);
     assert_eq!(desk.page(), P::Home);
-}
-
-#[test]
-fn silence_from_the_start_is_said_too() {
-    let mut desk = Desk::alone();
-    desk.pass(u64::from(SILENCE_MS));
-    assert_eq!(desk.page(), P::Silent);
 }
 
 #[test]
@@ -1063,7 +1060,8 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         Mode::Done,
         Mode::Failed,
     ];
-    match rng.random_range(0..20) {
+    let steps = [Step::Waiting, Step::UnderWay, Step::Done, Step::Trouble];
+    match rng.random_range(0..22) {
         0 => ToScreen::Hello {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
@@ -1089,6 +1087,19 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             count: if rng.random_bool(0.9) { 2 } else { rng.random() },
             name: anything(rng),
         },
+        14..16 => ToScreen::Progress(match rng.random_range(0..10) {
+            0 => Progress::Restarting,
+            1 => Progress::ShuttingDown,
+            2 => Progress::SwitchOff,
+            _ => Progress::Starting(Starting {
+                card: *steps.choose(rng).unwrap(),
+                program: *steps.choose(rng).unwrap(),
+                motors: *steps.choose(rng).unwrap(),
+                cameras: *steps.choose(rng).unwrap(),
+                about: anything(rng),
+                trouble: rng.random_bool(0.3).then(|| Trouble { message: anything(rng), fix: anything(rng) }),
+            }),
+        }),
         _ => ToScreen::View(View {
             mode: *modes.choose(rng).unwrap(),
             ring: Ring::WhiteBlink,
@@ -1109,6 +1120,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             best_ms: rng.random_bool(0.8).then(|| rng.random()),
             average_of_5_ms: rng.random_bool(0.8).then(|| rng.random()),
             mock: rng.random(),
+            starting: rng.random(),
         }),
     }
 }
@@ -1182,7 +1194,9 @@ fn anything_can_happen() {
             assert!((0..count).all(|i| core.entry(list, i).is_some()));
         }
         assert!(look.steps_done <= look.steps && look.cube.iter().all(|c| *c < 6));
-        for bytes in [&look.title[..], &look.detail, &look.address, &look.notice_message, &look.time] {
+        let start = [&look.start_title[..], &look.start_text];
+        let others = [&look.title[..], &look.detail, &look.address, &look.notice_message, &look.time];
+        for bytes in start.into_iter().chain(others) {
             let end = bytes.iter().position(|b| *b == 0).expect("a zero at the end");
             assert!(!std::str::from_utf8(&bytes[..end]).unwrap().contains(char::is_control));
         }

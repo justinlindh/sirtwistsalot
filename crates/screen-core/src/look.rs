@@ -1,5 +1,5 @@
 //! What the pages show, in a form that C can read.
-use twist_screen::{Mode, View};
+use twist_screen::{Mode, Step, View};
 use twist_types::{Face, Ring, Tips};
 
 use crate::{can_start, words};
@@ -7,9 +7,9 @@ use crate::{can_start, words};
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenPage {
-    /// Before the first view.
-    Connecting,
-    /// Nothing heard from the Pi for a while.
+    /// Until the program on the Pi runs, and once the machine shuts down.
+    Startup,
+    /// Nothing heard for a while from a Pi whose program did run.
     Silent,
     /// The Pi and the screen need the same version.
     Mismatch,
@@ -114,6 +114,26 @@ impl From<Tips> for ScreenTips {
     }
 }
 
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenStep {
+    Waiting,
+    UnderWay,
+    Done,
+    Trouble,
+}
+
+impl From<Step> for ScreenStep {
+    fn from(step: Step) -> Self {
+        match step {
+            Step::Waiting => ScreenStep::Waiting,
+            Step::UnderWay => ScreenStep::UnderWay,
+            Step::Done => ScreenStep::Done,
+            Step::Trouble => ScreenStep::Trouble,
+        }
+    }
+}
+
 /// A list to choose from. `count` is 0 while it isn't whole.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,11 +187,21 @@ pub struct Look {
     /// A new program for the screen is coming in.
     pub updating: bool,
     pub updated_percent: u8,
+    /// Whether the startup page has its list. Without it the machine is shutting down.
+    pub start_has_steps: bool,
+    /// Power, Raspberry Pi, memory card, program, motors and cameras.
+    pub start_steps: [ScreenStep; 6],
+    /// How long each has been under way, or 0 while that isn't worth a word.
+    pub start_seconds: [u16; 6],
+    /// The two texts are what happened, and what to do about it.
+    pub start_trouble: bool,
+    pub start_title: [u8; 97],
+    pub start_text: [u8; 97],
 }
 
 impl Look {
     pub const EMPTY: Look = Look {
-        page: ScreenPage::Connecting,
+        page: ScreenPage::Startup,
         mode: ScreenMode::Blocked,
         ring: ScreenRing::Dark,
         ring_blinks: false,
@@ -203,6 +233,12 @@ impl Look {
         address: [0; 97],
         updating: false,
         updated_percent: 0,
+        start_has_steps: false,
+        start_steps: [ScreenStep::Waiting; 6],
+        start_seconds: [0; 6],
+        start_trouble: false,
+        start_title: [0; 97],
+        start_text: [0; 97],
     };
 
     /// `elapsed` is the time since the view came. `speed` is the name of the present one, if its list is here.
