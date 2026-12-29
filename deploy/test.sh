@@ -130,7 +130,9 @@ for action in enable-disable-network reload settings.modify.hostname settings.mo
 done
 
 step "Without a radio, the page says so and everything else works"
-in_box curl --silent http://localhost/api/wifi | grep '"now":{"kind":"missing"}'
+# It says so only after a minute, since the program is often ready before NetworkManager is.
+timeout 90 bash -c "until podman exec '$box' curl --silent http://localhost/api/wifi |
+    grep '\"now\":{\"kind\":\"missing\"}'; do sleep 1; done"
 
 step "Update, keeping the choice of hardware"
 in_box sed -i 's/^# The two cameras.*/&, kept/' /etc/sirtwist.conf
