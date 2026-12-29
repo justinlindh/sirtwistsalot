@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera bench – Sir Twists-a-Lot</title>
+<style>
+  :root { color-scheme: dark; --page: #1a1917; --card: #262421; --ink: #f3eee4; --soft: #b5aea2; --line: #3b3833;
+    --main: #f0752b; --on-main: #17110b; --bad: #ff6a5e; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; padding: 20px 16px 48px; max-width: 1400px; background: var(--page); color: var(--ink);
+    font: 16px/1.45 system-ui, sans-serif; }
+  h1 { margin: 0; font-size: 24px; }
+  h2 { margin: 0 0 10px; font-size: 17px; }
+  a { color: #ff8a42; }
+  .top { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; margin-bottom: 14px; }
+  .pictures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .view { position: relative; aspect-ratio: 16 / 9; background: #000; }
+  .view img, .view svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .view p { position: absolute; inset: 0; margin: auto; height: fit-content; padding: 0 16px; text-align: center; color: #fff; }
+  polygon { fill: none; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  polygon.sticker { stroke-width: 2; }
+  polygon.hidden { stroke-dasharray: 3 3; opacity: .5; }
+  figcaption { display: flex; flex-wrap: wrap; gap: 2px 18px; padding: 10px 14px; font-variant-numeric: tabular-nums; }
+  figcaption b { flex-basis: 100%; }
+  figcaption span span, .soft { color: var(--soft); }
+  .act { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 16px 0; }
+  button, input[type=text] { font: inherit; min-height: 46px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--card); color: inherit; }
+  button { font-weight: 600; cursor: pointer; }
+  button.main { background: var(--main); border-color: var(--main); color: var(--on-main); }
+  button:disabled { opacity: .5; cursor: progress; }
+  input[type=text] { flex: 1 1 220px; min-width: 0; padding: 0 14px; }
+  label.check { display: flex; gap: 8px; align-items: center; min-height: 46px; }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  li:first-child { border-top: 0; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin-top: 8px; }
+  td, th { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); text-align: left; font-weight: 400; }
+  code { font-size: 14px; overflow-wrap: anywhere; }
+  .bad { color: var(--bad); }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { .pictures, .cards { grid-template-columns: minmax(0, 1fr); } button.main { flex: 1 1 100%; } }
+</style>
+<body>
+<div class="top">
+  <h1>Camera bench</h1>
+  <a href="/cameras">Back to the Cameras page</a>
+</div>
+
+<div class="pictures" id="pictures"></div>
+
+<div class="act">
+  <input type="text" id="label" maxlength="40" placeholder="What is it? For example: GAN 356, lid open" aria-label="What is in the pictures">
+  <button class="main" id="save">Save a set of pictures</button>
+  <button id="look">Look</button>
+  <button id="light">Lights on for 2 min</button>
+  <label class="check"><input type="checkbox" id="lines" checked> Lines</label>
+</div>
+<p id="news" role="status"></p>
+<p id="by-hand" hidden>The motors are simulated, so nobody switches the real lights. Switch them by hand, and save one set
+  with them on and one with them off.</p>
+
+<div class="cards">
+  <section>
+    <h2>What the vision sees</h2>
+    <p class="soft" id="nothing">Press <i>Look</i>, or save a set.</p>
+    <ul id="seen"></ul>
+    <table id="tips" hidden><thead><tr><th>Tip</th><th>Kind</th><th>From square</th></tr></thead><tbody></tbody></table>
+  </section>
+  <section>
+    <h2>Saved sets</h2>
+    <p class="soft">A set has both exposures of both cameras, without and with the lights, as the vision gets them. It's
+      kept on the Pi in <code id="folder"></code><span id="room"></span>.</p>
+    <p id="all" hidden><a href="/api/bench/sets">Download all</a></p>
+    <ul id="sets"></ul>
+  </section>
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const names = ['Top camera', 'Lower camera'], ids = ['top', 'lower'];
+  // By the order U R F D L B, and which camera sees them.
+  const faces = ['U', 'R', 'F', 'D', 'L', 'B'], by = [0, 1, 1, 1, 0, 0];
+  const colors = { U: '#fff', R: '#ff3b30', F: '#2fd158', D: '#ffd60a', L: '#ff9500', B: '#3d8bff' };
+  const best = [0, 0];
+  let up = [null, null];
+
+  const element = (name, text, attributes = {}) => {
+    const e = document.createElement(name);
+    if (text !== undefined) e.textContent = text;
+    Object.entries(attributes).forEach(([k, v]) => e.setAttribute(k, v));
+    return e;
+  };
+  $('pictures').replaceChildren(...names.map((name, i) => {
+    const figure = element('figure'), view = element('div', undefined, { class: 'view' });
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 1 1');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    view.append(element('img', undefined, { alt: `Live picture of the ${ids[i]} camera` }), svg, element('p', 'Looking for the camera…'));
+    figure.append(view, element('figcaption'));
+    return figure;
+  }));
+  const figures = [...document.querySelectorAll('figure')];
+
+  async function ask(path, options) {
+    const answer = await fetch(path, options);
+    const body = answer.headers.get('content-type')?.includes('json') ? await answer.json() : null;
+    if (!answer.ok) throw new Error([body?.message, body?.fix].filter(Boolean).join(' ') || 'That didn\'t work.');
+    return body;
+  }
+  const post = (path, body) =>
+    ask(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+
+  function caption(i, shot) {
+    const place = figures[i].querySelector('figcaption');
+    const items = [element('b', names[i])];
+    const add = (what, value) => {
+      const item = element('span', what + ' ');
+      item.firstChild.remove();
+      item.append(element('span', what), ' ' + value);
+      items.push(item);
+    };
+    if (shot) {
+      add('Exposure', shot.exposure_ms.toFixed(1) + ' ms');
+      add('Gain', shot.gain.toFixed(1));
+      if (shot.focus) add('Focus', `${(100 / shot.focus).toFixed(0)} cm`);
+      if (shot.sharpness != null) {
+        best[i] = Math.max(best[i], shot.sharpness);
+        add('Sharpness', `${shot.sharpness.toFixed(0)}, best so far ${best[i].toFixed(0)}`);
+      }
+    }
+    place.replaceChildren(...items);
+  }
+
+  async function refresh() {
+    try {
+      const s = await ask('/api/bench');
+      s.up.forEach((there, i) => {
+        const [img, message] = [figures[i].querySelector('img'), figures[i].querySelector('p')];
+        if (there !== up[i]) {
+          if (there) img.src = `/api/cameras/${ids[i]}/stream?${Date.now()}`;
+          else img.removeAttribute('src');
+          img.hidden = !there;
+          message.hidden = there;
+          message.textContent = `The ${ids[i]} camera isn't answering. It's tried again by itself.`;
+        }
+        caption(i, s.live[i]);
+      });
+      up = s.up;
+      $('by-hand').hidden = !s.mock_lights;
+      $('light').disabled = false;
+      $('folder').textContent = s.folder;
+      $('room').textContent = `, with room for about ${s.room_for} more`;
+      $('all').hidden = s.sets.length < 2;
+      $('sets').replaceChildren(...s.sets.map((set) => {
+        const item = element('li');
+        item.append(element('a', set.name, { href: `/api/bench/sets/${encodeURIComponent(set.name)}` }),
+          element('span', ` ${(set.bytes / 1e6).toFixed(0)} MB`, { class: 'soft' }));
+        return item;
+      }));
+    } catch {
+      $('news').textContent = 'The program doesn\'t answer. This page goes on by itself once it does.';
+      up = [null, null];
+    }
+    setTimeout(refresh, 1000);
+  }
+
+  function draw(seen) {
+    figures.forEach((figure, camera) => {
+      const shape = (points, kind, color) => {
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        p.setAttribute('points', points.map((q) => q.join()).join(' '));
+        p.setAttribute('class', kind);
+        if (color) p.style.stroke = color;
+        return p;
+      };
+      const of = seen.faces.flatMap((quad, f) => (by[f] === camera ? [shape(quad, 'face')] : []));
+      const stickers = seen.stickers.flatMap((s, i) =>
+        by[Math.floor(i / 9)] === camera ? [shape(s.outline, s.hidden ? 'sticker hidden' : 'sticker', colors[s.color] ?? '#888')] : []);
+      figure.querySelector('svg').replaceChildren(...of, ...stickers);
+    });
+  }
+
+  function show(seen) {
+    draw(seen);
+    $('nothing').hidden = true;
+    const percent = (n) => `${Math.round(n * 100)} %`;
+    const lines = [seen.loading + '.'];
+    if (seen.cube) lines.push(`Read: ${seen.cube}`);
+    else if (seen.stickers.length) {
+      const sure = seen.stickers.filter((s) => !s.hidden && s.confidence >= 0.6).length;
+      const all = seen.stickers.filter((s) => !s.hidden).length;
+      lines.push(`Not a clear cube. ${sure} of ${all} stickers are clear.`);
+    }
+    lines.push(`Brightness of the long exposures: top ${percent(seen.lit[0])}, lower ${percent(seen.lit[1])}` +
+      (seen.dark ? `. Without the lights: ${percent(seen.dark[0])} and ${percent(seen.dark[1])}` : '') + '.');
+    lines.push(`The brightest sticker fills ${percent(seen.brightest)} of the short exposure. 50 to 85 % is good.`);
+    if (seen.read_ms) lines.push(`Taking the pictures took ${seen.read_ms.toFixed(0)} ms.`);
+    lines.push(seen.as_designed
+      ? 'The lines show where the faces should be by the drawings. They should lie on the cube, or close to it.'
+      : 'The lines show the corners from the calibration.');
+    $('seen').replaceChildren(...lines.map((l) => element('li', l)));
+    if (seen.lights_work === false) {
+      $('seen').prepend(element('li', 'The lights made no difference.', { class: 'bad' }));
+    }
+    $('tips').hidden = false;
+    $('tips').querySelector('tbody').replaceChildren(...seen.tips.map((t) => {
+      const row = element('tr');
+      row.append(element('td', t.side), element('td', t.kind ?? 'Not seen'),
+        element('td', t.degrees == null ? '–' : `${t.degrees.toFixed(1)}°`));
+      return row;
+    }));
+  }
+
+  async function work(button, news, job) {
+    const all = document.querySelectorAll('button');
+    all.forEach((b) => (b.disabled = true));
+    $('news').className = '';
+    $('news').textContent = news;
+    try {
+      $('news').textContent = await job();
+    } catch (e) {
+      $('news').className = 'bad';
+      $('news').textContent = e.message;
+    }
+    all.forEach((b) => (b.disabled = false));
+  }
+  $('save').onclick = () => work($('save'), 'Taking pictures…', async () => {
+    const seen = await post('/api/bench/sets', { label: $('label').value });
+    show(seen);
+    return `Saved as ${seen.saved}.`;
+  });
+  $('look').onclick = () => work($('look'), 'Looking…', async () => {
+    show(await post('/api/bench/look'));
+    return '';
+  });
+  $('light').onclick = () => work($('light'), '', async () => {
+    await post('/api/lights', { seconds: 120 });
+    return 'The lights are on for two minutes.';
+  });
+  $('lines').onchange = (e) => document.querySelectorAll('svg').forEach((s) => (s.style.display = e.target.checked ? '' : 'none'));
+  refresh();
+</script>
+</body>
+</html>

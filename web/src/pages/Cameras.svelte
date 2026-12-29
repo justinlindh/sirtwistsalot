@@ -171,6 +171,9 @@
       {/if}
     </section>
   </div>
+  <p class="muted small-text">
+    Setting the cameras up, or collecting pictures for the vision? There is a <a href="/bench">bench</a> for that.
+  </p>
 </div>
 
 <style>

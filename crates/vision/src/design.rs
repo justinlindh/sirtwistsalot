@@ -5,6 +5,11 @@
 
 use twist_types::Tips;
 
+/// Where the cameras see the corners of each face if they sit exactly as drawn, in the order U R F D L B.
+pub fn faces() -> [crate::Quad; 6] {
+    crate::map::designed_faces()
+}
+
 /// Half the width of the cube.
 pub const CUBE_HALF: f32 = 28.0;
 

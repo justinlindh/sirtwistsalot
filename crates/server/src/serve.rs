@@ -168,7 +168,7 @@ async fn run(
     };
     let source = match &mock {
         Some(m) if cameras == Half::Mock => m.cameras.clone(),
-        _ => real::cameras()?,
+        _ => real::cameras(&data),
     };
 
     let in_machine = is_raspberry_pi();

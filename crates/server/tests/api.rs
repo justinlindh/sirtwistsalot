@@ -438,6 +438,44 @@ async fn solves_with_a_clock_and_races_go_through_the_api() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sets_of_test_pictures_are_kept_and_sent() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    assert_eq!(site.get("/bench").await["sets"], json!([]));
+    assert_problem(&site.send(Method::GET, "/bench/sets", None).await, StatusCode::NOT_FOUND, "not_found");
+
+    let (status, seen) = site.post("/bench/sets", json!({ "label": "../My cube" })).await;
+    assert_eq!(status, StatusCode::OK, "{seen}");
+    let name = seen["saved"].as_str().unwrap();
+    assert!(name.ends_with("-my-cube"), "{name}");
+    // Without and with the lights, in this order.
+    let log = site.rig.truth().light_log.clone();
+    assert!(log.ends_with(&[false, true]), "{log:?}");
+    let entries = std::fs::read_dir(folder.path().join("test-pictures").join(name)).unwrap();
+    let mut files: Vec<String> = entries.map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+    files.sort();
+    assert_eq!(files.len(), 9, "{files:?}");
+    assert_eq!((files[0].as_str(), files[4].as_str()), ("dark-lower-long.png", "info.json"));
+    assert_eq!(site.get("/bench").await["sets"][0]["name"], name);
+
+    let address = |path: &str| format!("http://{}/api/bench/sets{path}", site.address);
+    for path in ["".to_string(), format!("/{name}")] {
+        let answer = site.client.get(address(&path)).send().await.unwrap();
+        assert_eq!(answer.headers()["content-type"], "application/zip");
+        assert!(answer.bytes().await.unwrap().starts_with(b"PK"));
+    }
+    let other = site.send(Method::GET, "/bench/sets/..%2F..", None).await;
+    assert_problem(&other, StatusCode::NOT_FOUND, "not_found");
+
+    let (status, seen) = site.post("/bench/look", json!({})).await;
+    assert_eq!((status, &seen["saved"]), (StatusCode::OK, &Value::Null));
+    site.rig.camera(CameraId::Lower, false);
+    wait(50).await;
+    let answer = site.post("/bench/look", json!({})).await;
+    assert_problem(&answer, StatusCode::SERVICE_UNAVAILABLE, "camera_missing");
+}
+
+#[tokio::test(start_paused = true)]
 async fn stopping_and_pressing() {
     let folder = tempfile::tempdir().unwrap();
     let site = Site::ready(folder.path(), scrambled("R")).await;

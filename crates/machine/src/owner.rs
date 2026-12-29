@@ -24,6 +24,7 @@ use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason,
 use twist_vision::{Cables, ReadingFrames, Scene};
 
 use crate::actions::{self, Aim, Prepared};
+use crate::bench::PhotoSet;
 use crate::brains::{Planner, Reader, Seen, Watch};
 use crate::cables::Watcher;
 use crate::calibration::CalibrationData;
@@ -184,6 +185,7 @@ enum Job {
         ask: bool,
     },
     Read(Reply<Reading>),
+    PhotoSet(bool, Reply<PhotoSet>),
     Calibrate(CalibrationStep),
     /// Get everything ready for a run that begins later.
     Arm(Prepared, Reply<Armed>),
@@ -627,6 +629,10 @@ impl Owner {
                 let result = self.read_only().await;
                 let _ = reply.send(result);
             }
+            Job::PhotoSet(dark, reply) => {
+                let result = self.photo_set(dark).await;
+                let _ = reply.send(result);
+            }
             Job::Calibrate(step) => {
                 self.self_test.forget_motors();
                 self.guide(step).await;
@@ -952,6 +958,18 @@ impl Owner {
                 match refusal {
                     Some(p) => drop(reply.send(Err(p))),
                     None => self.job = Some(Job::Read(reply)),
+                }
+            }
+            Command::PhotoSet(dark, reply) => {
+                let missing = self.missing_camera().map(problem::camera_missing);
+                let refusal = if self.is_occupied() {
+                    Some(self.occupied())
+                } else {
+                    (!self.is_link_up()).then(problem::link_down).or(missing)
+                };
+                match refusal {
+                    Some(p) => drop(reply.send(Err(p))),
+                    None => self.job = Some(Job::PhotoSet(dark, reply)),
                 }
             }
             Command::Correct(stickers, reply) => {

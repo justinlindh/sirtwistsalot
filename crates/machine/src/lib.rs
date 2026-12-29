@@ -1,6 +1,7 @@
 //! Runs, settings and calibration, on top of the hardware traits.
 
 mod actions;
+pub mod bench;
 pub mod brains;
 mod cables;
 pub mod calibration;

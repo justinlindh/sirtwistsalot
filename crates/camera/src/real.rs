@@ -143,6 +143,9 @@ impl RealCameras {
         let remembered = std::fs::read(setup.folder.join(MEMORY_FILE)).ok();
         let Remembered { swapped } =
             remembered.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        if let Err(e) = std::fs::create_dir_all(&setup.folder) {
+            tracing::warn!("the cameras' folder can't be made: {e}");
+        }
         let tuned = tuning::write(&setup.tuning, &setup.folder.join(TUNING_FILE));
         if let Err(e) = &tuned {
             tracing::warn!("The cameras go on with ordinary colors, which are harder to read: {e:#}");
