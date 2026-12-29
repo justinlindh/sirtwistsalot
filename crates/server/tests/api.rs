@@ -27,6 +27,7 @@ use twist_machine::store::Store;
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
 use twist_server::cubes::{Cubes, NoRadio};
+use twist_server::duel::Duels;
 use twist_server::famous::{Famous, mock};
 use twist_server::logs::Logs;
 use twist_server::mats;
@@ -129,7 +130,7 @@ impl Site {
         let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
         let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
         let races = Races::start(machine.clone(), store.clone());
-        let clocks = solves::follow(&cubes, store.clone(), races.clone()).0;
+        let clocks = solves::follow(&cubes, store.clone(), races.cubes_clock()).0;
         let mock_screen = panel.is_some().then(|| Arc::new(SocketPort::default()));
         let screen = match &mock_screen {
             Some(port) => {
@@ -153,10 +154,12 @@ impl Site {
         };
         let mat = MockMat::new();
         let logs = Logs::default();
+        let mats = mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock());
         let app = App {
             screen,
             clocks,
-            mats: mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock()),
+            duels: Duels::start(machine.clone(), store.clone(), cubes.clone(), mats.clone()),
+            mats,
             races,
             cubes,
             machine: machine.clone(),

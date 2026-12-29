@@ -16,8 +16,10 @@ use twist_machine::{Machine, Parts, settings, wall_clock};
 use twist_wifi::{Keeper, Times};
 
 use crate::cubes::Cubes;
+use crate::duel::Duels;
 use crate::famous::Famous;
 use crate::famous::updates::{self, Updates};
+use crate::hands::ClockId;
 use crate::logs::Logs;
 use crate::mats;
 use crate::mock::{self, Mock};
@@ -220,9 +222,14 @@ async fn run(
     let jacks = receivers.jacks(mock.as_ref().map(|m| m.mat.clone()));
     let races = Races::start(machine.clone(), store.clone());
     let heard = cubes.events();
-    let (clocks, solving) = solves::follow(&cubes, store.clone(), races.clone());
     let mats = mats::start(jacks, mats::keep_in(store.clone()), clock);
     races.listen_to_mats(mats.clone());
+    let duels = Duels::start(machine.clone(), store.clone(), cubes.clone(), mats.clone());
+    let (to_race, to_duel) = (races.cubes_clock(), duels.clone());
+    let (clocks, solving) = solves::follow(&cubes, store.clone(), move |address, clock| {
+        to_race(address, clock);
+        to_duel.clock(ClockId::Cube(address), clock);
+    });
     let gadgets = gadgets::follow(mats.clone(), heard, solving);
 
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
@@ -263,6 +270,7 @@ async fn run(
     let app = App {
         screen,
         races,
+        duels,
         mats,
         clocks,
         machine: machine.clone(),

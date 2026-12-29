@@ -3,6 +3,8 @@ import type { Action } from './api/Action';
 import type { CalibrationInput } from './api/CalibrationInput';
 import type { CalibrationStep } from './api/CalibrationStep';
 import type { CameraId } from './api/CameraId';
+import type { DuelClock } from './api/DuelClock';
+import type { DuelStart } from './api/DuelStart';
 import type { FamousSolve } from './api/FamousSolve';
 import type { Library } from './api/Library';
 import type { LogLine } from './api/LogLine';
@@ -168,6 +170,12 @@ export const client = {
   watchTime: (id: number, pace: RepeatPace) => post(`/api/times/${id}/watch`, { pace }),
   /** The machine does what the smart cube in the hand does. */
   puppet: () => post('/api/puppet'),
+  duel: (start: DuelStart) => post('/api/duel', start),
+  duelSwapped: () => post('/api/duel/swapped'),
+  duelClock: (clock: DuelClock) => post('/api/duel/clock', clock),
+  leaveDuel: async () => {
+    await send('DELETE', '/api/duel');
+  },
   race: (start: RaceStart) => post('/api/race', start),
   raceSwapped: () => post('/api/race/swapped'),
   raceSkip: () => post('/api/race/skip'),

@@ -4,6 +4,7 @@ mod answer;
 mod api;
 mod clock;
 pub mod cubes;
+pub mod duel;
 pub mod famous;
 pub mod hands;
 mod live;
@@ -64,6 +65,7 @@ pub struct App {
     /// The touchscreen, while one is connected.
     pub screen: watch::Receiver<Option<ScreenInfo>>,
     pub races: race::Races,
+    pub duels: duel::Duels,
     /// The speed mats that are plugged in.
     pub mats: watch::Receiver<Vec<Mat>>,
     pub clocks: solves::Clocks,
@@ -90,6 +92,7 @@ impl App {
             settings: now.settings,
             calibration: now.calibration,
             race: self.races.now(),
+            duel: self.duels.now(),
             smart_cubes: self.cubes.describe(),
             smart_clocks: self.clocks.now(),
             mats: self.mats.borrow().clone(),

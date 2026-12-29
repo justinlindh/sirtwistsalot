@@ -23,8 +23,9 @@ use twist_smartcube::keeper::Why;
 use twist_smartcube::session::Turned;
 
 use crate::cubes::{Cubes, Watcher};
+use crate::hands::ClockId;
 use crate::play::turns_made;
-use crate::race::{PersonClock, Races};
+use crate::race::PersonClock;
 use crate::store::SqliteStore;
 use crate::store::times::{BELIEVABLE_MS, InHand, NewTime};
 
@@ -234,7 +235,8 @@ fn solved_next(address: Address, waiting: &VecDeque<Event>) -> bool {
 
 struct Table {
     store: Arc<SqliteStore>,
-    races: Races,
+    /// Whoever wants to hear when somebody's clock starts and stops.
+    tell_clock: Box<dyn Fn(Address, PersonClock) + Send + Sync>,
     /// Each connected cube, and whether the machine has it.
     cubes: HashMap<Address, (Cube, bool)>,
     phases: HashMap<Address, Phase>,
@@ -337,7 +339,7 @@ impl Table {
                 return;
             };
             let ago = heard.elapsed() + behind(turned, address, waiting);
-            self.races.clock(TimeSource::SmartCube, PersonClock::Started { ago });
+            (self.tell_clock)(address, PersonClock::Started { ago });
             self.phases.insert(address, Phase::Solving(Box::new(Solve::new(mixed, turned, at, ago))));
         }
         // A whole cube says so by itself.
@@ -354,7 +356,7 @@ impl Table {
         let Some(Phase::Solving(solve)) = self.phases.get(&address) else { return };
         let done = solve.done();
         self.phases.remove(&address);
-        self.races.clock(TimeSource::SmartCube, PersonClock::Stopped);
+        (self.tell_clock)(address, PersonClock::Stopped);
         let Some(done) = done else { return };
         let turns = turns_made(&done.turns).len() as u32;
         let new = NewTime {
@@ -362,6 +364,7 @@ impl Table {
             look_ms: done.look_ms,
             turns: done.turns,
             splits: done.splits.clone(),
+            clock: Some(ClockId::Cube(address)),
             ..NewTime::new(TimeSource::SmartCube, at, done.ms)
         };
         let store = self.store.clone();
@@ -426,13 +429,14 @@ impl Table {
 pub fn follow(
     cubes: &Cubes,
     store: Arc<SqliteStore>,
-    races: Races,
+    tell_clock: impl Fn(Address, PersonClock) + Send + Sync + 'static,
 ) -> (Clocks, watch::Receiver<Vec<Address>>) {
     let (tell, told) = watch::channel(Vec::new());
     let (tell_solving, solving) = watch::channel(Vec::new());
     let (mut events, cubes) = (cubes.events(), cubes.clone());
     let mut hands = store.hands_changed();
-    let mut table = Table { store, races, cubes: HashMap::new(), phases: HashMap::new() };
+    let mut table =
+        Table { store, tell_clock: Box::new(tell_clock), cubes: HashMap::new(), phases: HashMap::new() };
     tokio::spawn(async move {
         // Heard already, but not looked at yet.
         let mut waiting = VecDeque::new();

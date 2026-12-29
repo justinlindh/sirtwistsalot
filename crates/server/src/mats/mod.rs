@@ -17,6 +17,7 @@ use twist_machine::Clock;
 use twist_machine::hardware::MatPort;
 use twist_mats::{Decoder, Mat, Phase, Shown};
 
+use crate::hands::ClockId;
 use crate::store::SqliteStore;
 use crate::store::times::{BELIEVABLE_MS, NewTime};
 
@@ -45,7 +46,9 @@ pub fn keep_in(store: Arc<SqliteStore>) -> Keep {
         }
         let store = store.clone();
         tokio::task::spawn_blocking(move || {
-            if let Err(e) = store.add_time(&NewTime::new(TimeSource::Mat, solve.at, solve.ms)) {
+            let clock = Some(ClockId::Mat(solve.jack));
+            let new = NewTime { clock, ..NewTime::new(TimeSource::Mat, solve.at, solve.ms) };
+            if let Err(e) = store.add_time(&new) {
                 tracing::error!("The time {} ms from the mat in jack {} is lost: {e}", solve.ms, solve.jack);
             }
         });

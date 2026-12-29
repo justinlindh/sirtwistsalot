@@ -47,6 +47,19 @@ fn name_for(db: &Connection, at: i64, but: Option<i64>) -> rusqlite::Result<Stri
     Ok(name)
 }
 
+/// The session that holds the times of duels, apart from anybody's own. A new one if it was deleted.
+pub(super) fn duels(db: &Connection, at: i64) -> rusqlite::Result<i64> {
+    let sql = "SELECT s.id FROM meta m JOIN sessions s ON s.id = CAST(m.value AS INTEGER)
+               WHERE m.key = 'duels' AND s.deleted = 0";
+    if let Some(id) = db.query_row(sql, [], |r| r.get(0)).optional()? {
+        return Ok(id);
+    }
+    db.execute("INSERT INTO sessions (name, renamed, created_at) VALUES ('Duels', 1, ?1)", [at])?;
+    let id = db.last_insert_rowid();
+    db.execute("INSERT OR REPLACE INTO meta VALUES ('duels', CAST(?1 AS TEXT))", [id])?;
+    Ok(id)
+}
+
 /// The chosen session, if nothing was ever done with it.
 fn unused(db: &Connection) -> rusqlite::Result<Option<i64>> {
     db.query_row(

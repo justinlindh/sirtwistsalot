@@ -31,6 +31,7 @@ import type { RunSummary } from '../src/lib/api/RunSummary';
 import type { SafetyState } from '../src/lib/api/SafetyState';
 import type { Settings } from '../src/lib/api/Settings';
 import type { SettingsVersion } from '../src/lib/api/SettingsVersion';
+import type { Duel } from '../src/lib/api/Duel';
 import type { SmartClock } from '../src/lib/api/SmartClock';
 import type { SmartCubes } from '../src/lib/api/SmartCubes';
 import type { State } from '../src/lib/api/State';
@@ -161,6 +162,7 @@ export class Machine {
   }
   /** What the server would say about smart cubes. Tests set it as they need it. */
   private smartClocks: SmartClock[] = [];
+  private duel: Duel | null = null;
   /** What the hand has done that the machine has yet to do. */
   private toFollow: Turn[] = [];
   private smartCubes: SmartCubes = { radio: true, connected: [], known: [], nearby: [] };
@@ -266,6 +268,7 @@ export class Machine {
       settings: this.settings,
       calibration: this.calibration(),
       race: this.race,
+      duel: this.duel,
       mats: this.mats,
       smart_cubes: this.smartCubes,
       smart_clocks: this.smartClocks,
@@ -1271,6 +1274,11 @@ export class Machine {
   setSmartCubes(change: Partial<SmartCubes>): void {
     this.smartCubes = { ...this.smartCubes, ...change };
     this.emit({ event: 'smart_cubes', data: this.smartCubes });
+  }
+
+  setDuel(duel: Duel | null): void {
+    this.duel = duel;
+    this.emit({ event: 'duel', data: duel });
   }
 
   setSmartClocks(clocks: SmartClock[]): void {

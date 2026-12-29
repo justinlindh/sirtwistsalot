@@ -42,6 +42,7 @@ api! {
         pub calibration: Calibration,
         /// The speed mats that are plugged in. Usually none.
         pub mats: Vec<Mat>,
+        pub duel: Option<Duel>,
         pub smart_cubes: SmartCubes,
         pub smart_clocks: Vec<SmartClock>,
         pub race: Race,
@@ -152,6 +153,65 @@ api! {
         pub name: String,
         pub scramble: String,
         pub ms: u32,
+    }
+
+    /// Two people, two cubes and the same scramble. It stays until somebody leaves.
+    #[derive(PartialEq, Eq)]
+    pub struct Duel {
+        pub sides: [DuelSide; 2],
+        /// `None` between two rounds that didn't come to an end.
+        pub phase: Option<DuelPhase>,
+        /// Only once both are done, so that nobody gets a head start.
+        pub scramble: Option<String>,
+        /// 0 or 1, once both are done. `None` for a draw.
+        pub winner: Option<u8>,
+        /// Something that both should know.
+        pub note: Option<String>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct DuelSide {
+        pub player: String,
+        pub wins: u32,
+        /// What measures this side, such as `Mat 1`, once it has begun.
+        pub clock: Option<String>,
+        /// Its clock runs since so long.
+        pub running_ms: Option<u32>,
+        /// How long this side took.
+        pub ms: Option<u32>,
+        /// As in `Time`.
+        pub unsure_ms: u32,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum DuelPhase {
+        /// The machine mixes the first cube.
+        Scramble,
+        /// The first cube is for the first player. The other one has to go in.
+        Swap,
+        /// The other cube gets the same scramble.
+        Other,
+        /// Both have theirs. Each clock starts and stops by itself.
+        Ready,
+        Done,
+    }
+
+    /// Begins a round, or the first one.
+    #[derive(Default)]
+    pub struct DuelStart {
+        /// Left out for the same two as before.
+        #[serde(default)]
+        pub players: Option<[String; 2]>,
+    }
+
+    /// A clock that the web page itself runs for one side.
+    pub struct DuelClock {
+        /// 0 or 1.
+        pub side: u8,
+        pub running: bool,
+        /// How long it ran, once it has stopped.
+        pub ms: Option<u32>,
     }
 
     /// A speed mat, and what its display shows.
@@ -571,7 +631,7 @@ api! {
         pub turns: Vec<TimedTurn>,
         /// Nothing sets it yet.
         pub penalty: Option<Penalty>,
-        /// Nothing sets it yet.
+        /// Who it was, in a duel.
         pub player: Option<String>,
         /// What the machine took for the same scramble, if this was a race.
         pub machine_ms: Option<u32>,
@@ -589,6 +649,8 @@ api! {
         pub unsure_ms: u32,
         pub source: TimeSource,
         pub penalty: Option<Penalty>,
+        /// As in `Time`.
+        pub player: Option<String>,
     }
 
     /// Times that belong together, such as those with one cube.
@@ -1403,6 +1465,8 @@ api! {
         Settings(Settings),
         Calibration(Calibration),
         Mats(Vec<Mat>),
+        /// `None` once somebody has left.
+        Duel(Option<Duel>),
         SmartCubes(SmartCubes),
         SmartClocks(Vec<SmartClock>),
         /// A quarter turn of a smart cube, given by its color. `cube` is the result, the usual way.

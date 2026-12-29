@@ -46,6 +46,7 @@
   .clock {
     display: grid;
     gap: 4px;
+    margin-bottom: 10px;
   }
   .time {
     font-variation-settings: 'wdth' 115;
@@ -70,6 +71,7 @@
     text-align: right;
   }
   .large {
+    margin-bottom: 0;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
     align-items: center;
     gap: 14px 40px;

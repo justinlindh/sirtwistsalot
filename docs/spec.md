@@ -340,6 +340,23 @@ Turn a smart cube in the hand, and the machine turns the cube inside along with 
 
 `cargo test -p twist-sim --test puppet -- --ignored --nocapture` prints how far the motors are behind the hand, for each speed and both kinds of tips.
 
+### 4.13 Duel
+
+Two people, a cube each, the same scramble, and a running score.
+
+1. **Duel** mixes the cube inside, which is for the first player. They take it out, and the other cube goes in.
+2. **The other cube is in** gives it the same scramble. It's for the second player.
+3. Each clock starts and stops by itself. Once both are done, the page says who won and by how much, and shows the scramble.
+4. **Again** begins the next round with whichever cube is inside. The score stays until somebody taps *Leave*, or the program restarts.
+
+- **Two taps move the machine,** each for one ordinary run. The clocks never move anything.
+- **Any two clocks will do:** speed mats, smart cubes, the web page, and the touchscreen through `Duels::clock`. The mat in the lower jack is the first player's. A smart cube belongs to whoever got it from the machine. A single mat goes to the side that has nothing else. The first clock of a side to start is the one that shows. If a side has two, their times become one, as in section 8.4.
+- **A slip** of less than a second doesn't count, and that clock can start again.
+- **The scramble stays secret** until both are done. The duel takes the whole Machine page, without the cubes, the pictures and the turns, and without *Solve*, which somebody could tap by accident. Other pages still would, for whoever wants to cheat.
+- **Both times are kept** with the player's name, in a session of their own called *Duels*, so they change nobody's averages. A deleted time takes its round out of the score. A better clock corrects it.
+- **Equal hundredths** are a draw.
+- **Any other run,** a stop or the first cube going back in ends nothing but the round, or only says so. The machine itself doesn't take part.
+
 ## 5. Safety
 
 ### 5.1 Rules the Pico enforces
@@ -511,6 +528,7 @@ The page for daily use.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - **Race it** has the levels with their times, one cube or two, and a clock to start and stop with a tap.
+- **Duel** asks for two names, if somebody wants to give any. From then on the page shows the score, what to do next, and a large clock for each of the two (section 4.13). If the machine is used for something else between two rounds, the page shows that.
 - **Puppet** stands beside the small cube while that is in somebody's hand. It takes one tap (section 4.12). From then on the page shows two cubes of the same size and nothing else, both with white up and green in front: the one in the hand, and the one in the machine. A small check mark says that they are alike. If the machine is behind for more than a moment, the number of turns stands there instead. On a phone one is below the other, and both are in view.
 - A repeated solve shows its turns as they were written, which motors turn, and who worked the turns out. Its cube is held as the person held it, and turns as a whole where they turned it.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
@@ -839,6 +857,8 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `POST /api/times/{id}/watch` | Repeat a solve with a smart cube on the machine, at a `pace` (section 4.10) |
 | `POST /api/sessions`, `POST /api/sessions/{id}/choose`, `PUT /api/sessions/{id}` | Make, choose and rename sessions |
 | `DELETE /api/sessions/{id}`, `POST .../restore` | Delete a session with its times, or take it back |
+| `POST`, `DELETE /api/duel` | Begin a round of a duel, or leave it (section 4.13) |
+| `POST /api/duel/{swapped,clock}` | The other cube is in, and a clock that the web page runs for one side |
 | `POST /api/puppet` | Follow the smart cube in somebody's hand (section 4.12) |
 | `POST /api/race`, `/api/race/beat` | Race the machine at a level, or beat somebody's solve |
 | `POST /api/race/{swapped,skip,clock}` | The other cube is in, leave out the machine's part, and the web page's own clock |
@@ -855,7 +875,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_clocks`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `famous_changed`, `practice_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `smart_cubes`, `smart_clocks`, `smart_turn`, `smart_held`, `log`, `times_changed`, `race`, `duel`, `famous_changed`, `practice_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -875,7 +895,8 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 | `look_ms` | From opening the machine to the first turn, from a smart cube |
 | `turns` | From a smart cube: each turn with its time. Empty otherwise |
 | `machine_ms` | What the machine took for the same scramble, after a race |
-| `penalty`, `player` | Nothing sets them yet |
+| `player` | Who it was, in a duel (section 4.13) |
+| `penalty` | Nothing sets it yet |
 
 - A source gives what it measured. The Pi adds session, scramble and case.
 - The scramble comes from the last run, and a wrong one is worse than none. So a time gets it only if the solve began after the machine was opened, and if no other cube was seen inside since. It's good for one time. If that one is deleted before the next, the cube is taken as still scrambled.

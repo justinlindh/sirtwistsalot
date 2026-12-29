@@ -52,7 +52,7 @@ fn about(version: &str, mock: bool, machine: &Machine, store: &Arc<SqliteStore>)
     let races = Races::start(machine.clone(), store.clone());
     let cubes = Cubes::start(Vec::new(), machine.clone(), store.clone());
     About {
-        clocks: solves::follow(&cubes, store.clone(), races.clone()).0,
+        clocks: solves::follow(&cubes, store.clone(), races.cubes_clock()).0,
         famous: Famous::open(store.clone(), Arc::new(move || clock.now()), made_up::lists()).unwrap(),
         races,
         version: version.into(),

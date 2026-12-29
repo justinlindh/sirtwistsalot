@@ -11,21 +11,22 @@ use axum::routing::{get, post, put};
 use serde::Deserialize;
 use twist_api::{
     Action, BeatStart, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId,
-    FamousSolve, Library, LogLine, MockAction, MockScenario, MockState, Outcome, PageClock, Pattern, Plan,
-    Play, PlayTimes, Problem, RaceStart, Reading, RunDetail, RunPage, SettingDef, Settings, SettingsVersion,
-    SolveCheck, State, Statistics, StickerCorrection, SystemInfo, Time, TimeSource, TimeSummary,
-    TimesOverview, Watch,
+    DuelClock, DuelStart, FamousSolve, Library, LogLine, MockAction, MockScenario, MockState, Outcome,
+    PageClock, Pattern, Plan, Play, PlayTimes, Problem, RaceStart, Reading, RunDetail, RunPage, SettingDef,
+    Settings, SettingsVersion, SolveCheck, State, Statistics, StickerCorrection, SystemInfo, Time,
+    TimeSource, TimeSummary, TimesOverview, Watch,
 };
 use twist_machine::problem::{busy, internal, problem};
 use twist_smartcube::Address;
 
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
 use crate::famous::Typed;
+use crate::hands::ClockId;
 use crate::pictures::{Kind, from_files, jpeg};
 use crate::race::PersonClock;
 use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
-use crate::store::times::NewTime;
+use crate::store::times::{BELIEVABLE_MS, NewTime};
 use crate::system::Order;
 use crate::{App, live, origin, play, practice, puppet, report, screen, web, wifi};
 
@@ -75,6 +76,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/famous/{id}/beat", post(beat_famous))
         .route("/race", post(race))
         .route("/puppet", post(follow_hand))
+        .route("/duel", post(duel).delete(leave_duel))
+        .route("/duel/swapped", post(duel_swapped))
+        .route("/duel/clock", post(duel_clock))
         .route("/race/beat", post(beat))
         .route("/race/swapped", post(swapped))
         .route("/race/skip", post(skip))
@@ -414,6 +418,35 @@ async fn watch_again(Shared(app): Ours, At(id): At<i64>, Body(watch): Body<Watch
     let time = time.ok_or_else(|| Refusal::not_found("time"))?;
     app.machine.act(play::again(&time, watch.pace)?).await?;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// Begins a round.
+async fn duel(Shared(app): Ours, Body(start): Body<DuelStart>) -> Answer<StatusCode> {
+    app.duels.begin(start).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn duel_swapped(Shared(app): Ours) -> Answer<StatusCode> {
+    app.duels.swapped().await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn leave_duel(Shared(app): Ours) -> StatusCode {
+    app.duels.leave();
+    StatusCode::NO_CONTENT
+}
+
+/// A clock that the web page runs for one of the two.
+async fn duel_clock(Shared(app): Ours, Body(clock): Body<DuelClock>) -> Answer<StatusCode> {
+    let id = ClockId::Page(clock.side.into());
+    let now = if clock.running { PersonClock::Started { ago: Duration::ZERO } } else { PersonClock::Stopped };
+    app.duels.clock(id, now);
+    // Less than a second was a slip of the finger.
+    if let Some(ms) = clock.ms.filter(|ms| !clock.running && BELIEVABLE_MS.contains(ms)) {
+        let new = NewTime { clock: Some(id), ..NewTime::new(TimeSource::Page, app.machine.now(), ms) };
+        blocking(move || app.store.add_time(&new)).await??;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The machine does what somebody's smart cube does.

@@ -43,7 +43,7 @@
 {/snippet}
 
 <div class="detail">
-  <p class="muted">{(time.ms / 1000).toFixed(time.unsure_ms < 10 ? 3 : 1)} s, {SOURCES[time.source].toLowerCase()}, {whenInText(time.at)}</p>
+  <p class="muted">{(time.ms / 1000).toFixed(time.unsure_ms < 10 ? 3 : 1)} s, {time.player ? `${time.player}, ` : ''}{SOURCES[time.source].toLowerCase()}, {whenInText(time.at)}</p>
   {#if time.unsure_ms >= 10}
     <p class="muted">A turn got lost on its way from the cube, so this may be off by up to {(Math.ceil(time.unsure_ms / 100) / 10).toFixed(1)} s.</p>
   {/if}
