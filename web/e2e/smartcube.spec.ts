@@ -61,3 +61,15 @@ test('the System page lists the cubes and lets somebody choose', async ({ page, 
   standIn.machine.setSmartCubes({ radio: false, nearby: [] });
   await expect(page.getByText(/no Bluetooth right now/)).toBeVisible();
 });
+
+test('only the System page tells what listens for real mats and cubes, and why it can\'t', async ({ page, standIn }) => {
+  const why = "/dev/ttyAMA3 can't be opened: No such file or directory (os error 2)";
+  standIn.receivers.push({ name: 'Mat 1', trouble: null }, { name: 'Mat 2', trouble: why }, { name: 'Bluetooth', trouble: 'there is no Bluetooth' });
+  await expect(page.getByText(/bluetooth|Mat 1/i)).toHaveCount(0);
+  await open(page, 'System');
+  const line = (name: string) => page.locator('dl > div').filter({ hasText: name });
+  await expect(line('Mat 1')).toContainText('ready');
+  await expect(line('Mat 2')).toContainText(why);
+  await expect(line('Bluetooth')).toContainText('there is no Bluetooth');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});

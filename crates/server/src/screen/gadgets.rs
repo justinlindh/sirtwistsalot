@@ -13,8 +13,16 @@ use super::text::name;
 /// So many cubes fit into the message. The ones that came last count.
 const MOST_CUBES: usize = 3;
 
+/// The screen knows the machine's two jacks. A mat elsewhere, such as the mock one beside them, takes the place
+/// of a jack that is free.
 fn mats(there: &[twist_api::Mat]) -> [Mat; 2] {
-    [1, 2].map(|jack| match there.iter().find(|m| m.jack == jack) {
+    let mut places = [1, 2].map(|jack| there.iter().find(|m| m.jack == jack));
+    for other in there.iter().filter(|m| m.jack > 2) {
+        if let Some(free) = places.iter_mut().rfind(|p| p.is_none()) {
+            *free = Some(other);
+        }
+    }
+    places.map(|mat| match mat {
         None => Mat::Absent,
         Some(mat) if mat.phase == MatPhase::Running => Mat::Running,
         Some(_) => Mat::There,
@@ -118,6 +126,11 @@ mod tests {
         let mat = |jack, phase| Shown { jack, phase, ms: 0, thousandths: true };
         mats.send_replace(vec![mat(1, MatPhase::Stopped), mat(2, MatPhase::Running)]);
         gadgets.wait_for(|g| g.mats == [Mat::There, Mat::Running]).await.unwrap();
+        // The one in the mock panel, beside a real one.
+        mats.send_replace(vec![mat(1, MatPhase::Stopped), mat(3, MatPhase::Running)]);
+        gadgets.wait_for(|g| g.mats == [Mat::There, Mat::Running]).await.unwrap();
+        mats.send_replace(vec![mat(2, MatPhase::Stopped), mat(3, MatPhase::Running)]);
+        gadgets.wait_for(|g| g.mats == [Mat::Running, Mat::There]).await.unwrap();
 
         solving.send_replace(vec![ONE]);
         gadgets.wait_for(|g| g.cubes[0].at == Whereabouts::Solving).await.unwrap();

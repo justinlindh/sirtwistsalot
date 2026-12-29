@@ -1055,6 +1055,14 @@ export class Machine {
 
   // The speed mat. It tells the page every tenth of a second, as the real program does.
   private mats: Mat[] = [];
+  private realMats: Mat[] = [];
+
+  /** What the mats in the machine's own jacks show. */
+  setRealMats(mats: Mat[]): void {
+    this.realMats = mats;
+    this.tellMats();
+  }
+
   private matSince = 0;
 
   private useMat(action: MockMatAction): void {
@@ -1122,7 +1130,8 @@ export class Machine {
     const ms = this.matMs();
     const waiting = mat.kind !== 'full' ? 'reset' : mat.ready ? 'ready' : mat.hands.some(Boolean) ? 'hands' : 'reset';
     const phase = ms === 0 ? waiting : mat.running ? 'running' : 'stopped';
-    this.mats = mat.plugged ? [{ jack: 1, phase, ms, thousandths: mat.thousandths }] : [];
+    const mock: Mat[] = mat.plugged ? [{ jack: 3, phase, ms, thousandths: mat.thousandths }] : [];
+    this.mats = [...this.realMats, ...mock];
     this.emit({ event: 'mats', data: this.mats });
   }
 

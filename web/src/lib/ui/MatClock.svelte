@@ -24,6 +24,8 @@
     const timer = setInterval(() => (now = performance.now()), 1000);
     return () => clearInterval(timer);
   });
+  /** The one of the mock panel comes after the real ones. */
+  const mock = $derived(app.state?.mock?.mat.plugged ? mats.at(-1)?.jack : undefined);
   const isOld = (mat: Mat) => {
     void app.timesRevision;
     return mat.phase === 'stopped' && app.standing.isOld(mat.jack, now);
@@ -35,7 +37,7 @@
     {#each mats as mat (mat.jack)}
       <div class={[mat.phase, { old: isOld(mat) }]} data-testid="mat">
         <p class="time number" role="timer"><RunningClock ms={mat.ms} running={mat.phase === 'running'} thousandths={mat.thousandths} /></p>
-        <p class="muted">{WORDS[mat.phase]}{#if mats.length > 1}, {mat.jack}{/if}</p>
+        <p class="muted">{WORDS[mat.phase]}{#if mats.length > 1}, {mat.jack === mock ? 'mock' : mat.jack}{/if}</p>
         <p class="sr" role="status">{mat.phase === 'stopped' ? clockText(mat.ms, mat.thousandths) : ''}</p>
       </div>
     {/each}

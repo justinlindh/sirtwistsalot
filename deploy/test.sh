@@ -166,6 +166,18 @@ in_box systemctl restart sirtwist
 updates auto
 test "$(api http://localhost/api/famous)" = 200
 
+step "Real mats and smart cubes are looked for by themselves, and missing ones hold nothing up"
+receivers() { in_box curl --silent http://localhost/api/system | grep --only-matching '"receivers":.*'; }
+again() { in_box systemctl restart sirtwist && sleep 8 && test "$(api http://localhost/api/state)" = 200; }
+in_box sed -i '/^MATS=/d; /^SMART_CUBES=/d' /etc/sirtwist.conf # A file from an earlier version.
+again
+receivers | grep 'Mat 1.*ttyAMA2.*Mat 2.*ttyAMA3.*there is no Bluetooth'
+said=$(in_box journalctl --unit sirtwist --no-pager "_PID=$(process)" | grep -c 'No speed mat\|No real smart cubes')
+test "$said" = 3
+in_box sh -c 'printf "MATS=off\nSMART_CUBES=off\n" >> /etc/sirtwist.conf'
+again
+receivers | grep '"receivers":\[\]'
+
 step "Remove, then purge"
 in_box apt-get remove --yes sirtwist > /dev/null
 no in_box test -e /usr/bin/sirtwist

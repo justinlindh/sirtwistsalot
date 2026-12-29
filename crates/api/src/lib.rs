@@ -762,6 +762,16 @@ api! {
         pub camera_restarts: u32,
         /// `None` while no touchscreen is connected. Nothing else depends on it.
         pub screen: Option<ScreenInfo>,
+        /// For real speed mats and smart cubes. Empty if they are switched off.
+        pub receivers: Vec<Receiver>,
+    }
+
+    /// Listens for things that come and go.
+    #[derive(PartialEq, Eq)]
+    pub struct Receiver {
+        pub name: String,
+        /// Why it can't listen now. Nothing else depends on it.
+        pub trouble: Option<String>,
     }
 
     pub struct ScreenInfo {

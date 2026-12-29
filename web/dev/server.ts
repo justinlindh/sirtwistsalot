@@ -7,6 +7,7 @@ import { extname, join, normalize } from 'node:path';
 import { type WebSocket, WebSocketServer } from 'ws';
 import type { CalibrationStep } from '../src/lib/api/CalibrationStep';
 import type { CameraId } from '../src/lib/api/CameraId';
+import type { Receiver } from '../src/lib/api/Receiver';
 import type { Statistics } from '../src/lib/api/Statistics';
 import { Machine, PATTERNS, Refusal, SCENARIOS, type Options } from './machine.ts';
 import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
@@ -33,6 +34,8 @@ export interface StandIn {
   famous: Famous;
   /** How often each `POST` path was called, for tests. */
   posts: Map<string, number>;
+  /** What listens for real mats and smart cubes. */
+  receivers: Receiver[];
   /** Video streams that are open now. */
   streams(): number;
   /** The wire of the mock touchscreen: whether it's plugged in, what it said, and a way to answer. */
@@ -48,6 +51,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
   const times = new Times(() => listeners.forEach((f) => f('times_changed')), options.times ?? 41);
   const famous = new Famous(() => listeners.forEach((f) => f('famous_changed')), options.famous ?? 30);
   const posts = new Map<string, number>();
+  const receivers: Receiver[] = [];
   let streams = 0;
   // The far end of the touchscreen's wire. It only carries bytes and knows none of its messages.
   let wire: WebSocket | null = null;
@@ -204,6 +208,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
         link_errors: 2,
         camera_restarts: 0,
         screen: wire ? { version: 'web', matches: true, updating: null } : null,
+        receivers,
       });
     }
     if (at(/^\/api\/system\/(restart|reboot|shutdown|flash)$/, 'POST')) return done(res, () => {});
@@ -294,6 +299,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
     times,
     famous,
     posts,
+    receivers,
     streams: () => streams,
     screen: { plugged: () => wire !== null, said, send: (bytes) => wire?.send(Uint8Array.from(bytes)) },
     setDown(now) {

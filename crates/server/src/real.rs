@@ -1,11 +1,11 @@
 //! Joins the real Pico, cameras, touchscreen, speed mats and radio to the server.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use twist_machine::hardware::{CameraSource, MatPort, MotionLink, ScreenPort};
+use twist_machine::hardware::{CameraSource, MotionLink, ScreenPort};
 use twist_smartcube::radio::Radio;
 
-use crate::mats::serial::SerialMat;
 use crate::screen::serial::SerialPort;
 
 pub fn link() -> anyhow::Result<Arc<dyn MotionLink>> {
@@ -34,6 +34,6 @@ pub fn screen() -> Arc<dyn ScreenPort> {
 }
 
 /// The two jacks on the case, on pins 29 and 21. Either may be empty.
-pub fn mats() -> Vec<Arc<dyn MatPort>> {
-    ["/dev/ttyAMA2", "/dev/ttyAMA3"].map(|path| Arc::new(SerialMat::new(path)) as _).into()
+pub fn mats() -> Vec<PathBuf> {
+    vec!["/dev/ttyAMA2".into(), "/dev/ttyAMA3".into()]
 }

@@ -18,6 +18,7 @@ use twist_machine::fakes::{FakePlanner, MemoryStore};
 use twist_machine::{Machine, Parts, wall_clock};
 use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::mock;
+use twist_server::receivers::Receivers;
 use twist_server::store::SqliteStore;
 use twist_server::{Panel, hands, solves};
 use twist_smartcube::Address;
@@ -77,7 +78,9 @@ impl Bench {
         let mock = mock::start(1.0).unwrap();
         let machine = machine(&mock, rest_s);
         let store = Arc::new(SqliteStore::open(folder, "test").unwrap());
-        let cubes = Cubes::start(mock.radio.clone(), machine.clone(), store.clone());
+        // The real radio beside it is missing, as on a computer without one.
+        let radio = Receivers::new(Vec::new(), Some(Arc::new(NoRadio))).radio(Some(mock.radio.clone()));
+        let cubes = Cubes::start(radio, machine.clone(), store.clone());
         Bench { panel: mock.panel, machine, cubes, store }
     }
 

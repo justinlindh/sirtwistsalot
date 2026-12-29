@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
@@ -19,13 +19,23 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
 pub struct SerialMat {
     path: PathBuf,
-    /// Why it couldn't be opened the last time, so that the log says so once.
-    trouble: Mutex<Option<ErrorKind>>,
+    /// Why it couldn't be opened the last time.
+    trouble: Mutex<Option<(ErrorKind, String)>>,
 }
 
 impl SerialMat {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         SerialMat { path: path.into(), trouble: Mutex::new(None) }
+    }
+
+    fn state(&self) -> MutexGuard<'_, Option<(ErrorKind, String)>> {
+        self.trouble.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `None` while the port is there, with or without a mat.
+    pub fn trouble(&self) -> Option<String> {
+        let state = self.state();
+        state.as_ref().map(|(_, why)| format!("{} can't be opened: {why}", self.path.display()))
     }
 
     fn try_open(&self) -> io::Result<Serial> {
@@ -44,16 +54,14 @@ impl MatPort for SerialMat {
         loop {
             let opened = self.try_open();
             let why = opened.as_ref().err().map(|e| (e.kind(), e.to_string()));
-            let before = {
-                let mut trouble = self.trouble.lock().unwrap_or_else(|e| e.into_inner());
-                std::mem::replace(&mut *trouble, why.as_ref().map(|w| w.0))
-            };
-            match (opened, why) {
-                (Ok(serial), _) => return Box::new(serial),
-                (_, Some((kind, why))) if before != Some(kind) => {
-                    tracing::info!("No speed mat: {} can't be opened: {why}", self.path.display());
-                }
-                _ => {}
+            let kind = why.as_ref().map(|w| w.0);
+            let before = std::mem::replace(&mut *self.state(), why).map(|w| w.0);
+            if let Ok(serial) = opened {
+                return Box::new(serial);
+            }
+            // The log says it once.
+            if let Some(trouble) = self.trouble().filter(|_| before != kind) {
+                tracing::info!("No speed mat: {trouble}");
             }
             sleep(LOOK_AGAIN).await;
         }
