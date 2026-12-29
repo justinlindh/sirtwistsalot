@@ -85,6 +85,7 @@ struct Air {
     cable: bool,
     own_ip: Option<IpAddr>,
     silent: bool,
+    lazy: bool,
 }
 
 pub struct MockAir {
@@ -116,6 +117,7 @@ impl MockAir {
             cable: false,
             own_ip: None,
             silent: false,
+            lazy: false,
         };
         MockAir { world, air: Mutex::new(air) }
     }
@@ -154,6 +156,11 @@ impl MockAir {
         self.air().silent = silent;
     }
 
+    /// Doesn't join anything by itself from now on.
+    pub fn lazy(&self) {
+        self.air().lazy = true;
+    }
+
     pub fn guests(&self, guests: usize) {
         self.air().guests = guests;
     }
@@ -183,7 +190,7 @@ impl Air {
 
     /// As NetworkManager does it, whether the program runs or not.
     fn join_by_itself(&mut self) {
-        if self.link != Link::Nothing || self.since.elapsed() < BY_ITSELF {
+        if self.lazy || self.link != Link::Nothing || self.since.elapsed() < BY_ITSELF {
             return;
         }
         let fits = |(name, password): &&(String, Option<String>)| {

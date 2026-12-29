@@ -142,7 +142,7 @@ async fn hidden_networks_are_asked_for_by_name() {
 async fn at_a_new_place_it_opens_its_own_network_after_a_minute() {
     let p = Place::elsewhere();
     let took = p.until_own().await;
-    assert!((secs(58)..secs(66)).contains(&took), "{took:?}");
+    assert!((secs(58)..secs(68)).contains(&took), "{took:?}");
     let own = p.status().own.unwrap();
     assert_eq!(own.name, "Sir Twists-a-Lot");
     // What is around was heard before, so a phone that joins can choose from it.
@@ -173,6 +173,18 @@ async fn a_router_that_starts_late_is_found() {
     p.air.networks(|all| all.push(Network::new("Twist Home", 80, WifiLock::Password)));
     let took = p.until_in("Twist Home").await;
     assert!(took < secs(5 * 60), "{took:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_looks_once_more_before_it_opens_its_own() {
+    let p = Place::home();
+    p.air.lazy();
+    p.air.networks(|all| all.retain(|n| n.name != "Twist Home"));
+    sleep(secs(55)).await;
+    p.air.networks(|all| all.push(Network::new("Twist Home", 80, WifiLock::Password)));
+    let took = p.until_in("Twist Home").await;
+    assert!(took < secs(15), "{took:?}");
+    assert!(p.status().own.is_none());
 }
 
 #[tokio::test(start_paused = true)]

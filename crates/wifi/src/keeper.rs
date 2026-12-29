@@ -392,14 +392,23 @@ impl Task {
         // A try that is under way may still end well.
         let trying = matches!(look.link, Link::Joining(_)) && since.elapsed() < patience + self.times.limit;
         if self.own_closed || (since.elapsed() >= patience && !trying) {
-            tracing::info!("No known Wi-Fi is here, so the machine opens its own.");
-            self.open().await;
+            if look.known.is_empty() {
+                self.open().await;
+            } else {
+                // NetworkManager listens less and less often, and may not have heard one yet that has just come.
+                self.look_for_known().await;
+            }
         }
     }
 
     async fn open(&mut self) {
         match self.radio.open().await {
-            Ok(own) => self.opened(own),
+            Ok(own) => {
+                if self.told.borrow().own.is_none() {
+                    tracing::info!("The machine is in no known Wi-Fi, so it has opened its own.");
+                }
+                self.opened(own);
+            }
             Err(e) => {
                 tracing::warn!("the machine's own Wi-Fi couldn't be opened: {e}");
                 // Not again at once.
@@ -433,7 +442,8 @@ impl Task {
         timeout(limit + GRACE, self.radio.join(wish, limit)).await.unwrap_or(Err(JoinError::Refused))
     }
 
-    /// Closes the machine's own network for a moment. The radio can't listen while it's open.
+    /// Joins a known network if one is near, and otherwise opens the machine's own. If that is open, it's closed
+    /// for a moment, since the radio can't listen meanwhile.
     async fn look_for_known(&mut self) {
         self.own_closed = true;
         self.close().await;
@@ -442,7 +452,6 @@ impl Task {
         let list = nearby(&look.heard);
         for name in look.known.iter().filter(|k| list.iter().any(|n| n.name == **k)) {
             if self.try_known(name).await {
-                tracing::info!("A known Wi-Fi is back.");
                 self.look().await;
                 return;
             }
