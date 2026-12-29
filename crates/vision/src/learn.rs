@@ -99,6 +99,62 @@ pub fn learn_colors(frames: &ReadingFrames, calibration: &Calibration) -> Result
     })
 }
 
+/// How far a color may move after one run, by hue and saturation. That is less than what sets clean stickers of
+/// one color apart, so a wrong picture can't do any harm.
+const MOST_AT_ONCE: f32 = 0.01;
+/// The share of the way to go at once.
+const FOLLOW: f32 = 0.3;
+/// Fewer stickers than this don't show a color well enough.
+const FEW: usize = 5;
+
+/// Moves the colors a little towards those of a cube whose stickers are known, in the order of the machine's
+/// places. Each color stays within reach of the ordinary one and apart from the others.
+pub fn follow_colors(frames: &ReadingFrames, calibration: &Calibration, known: &[Face; 54]) -> Calibration {
+    let regions = Regions::measure(frames, calibration);
+    let mut new = calibration.clone();
+    for color in Face::ALL {
+        let old = calibration.references[color.index()];
+        let own = (0..54).filter(|s| known[*s] == color && regions.windows[*s].is_some());
+        let Some(shade) = shade_of(own.map(|s| &regions.stickers[s]), old) else { continue };
+        let toward =
+            |share: f32| -> [f32; 3] { std::array::from_fn(|i| old[i] + (shade[i] - old[i]) * share) };
+        let moved = |share: f32| Look::new(toward(share)).tone_distance(&Look::new(old));
+        let shares = std::iter::successors(Some(FOLLOW), |share| Some(share * 0.8));
+        let share = shares.take(60).find(|share| moved(*share) <= MOST_AT_ONCE).unwrap_or(0.0);
+        let next = toward(share);
+        if Look::new(next).tone_distance(&Look::new(ORDINARY[color.index()])) < USUAL {
+            new.references[color.index()] = next;
+        }
+    }
+    if stay_apart(&new.references) { new } else { calibration.clone() }
+}
+
+/// Whether no two colors are too alike to be told apart.
+pub(crate) fn stay_apart(references: &[[f32; 3]; 6]) -> bool {
+    let looks = references.map(Look::new);
+    (0..6).all(|a| (0..a).all(|b| looks[a].tone_distance(&looks[b]) > DIFFERENT))
+}
+
+/// What these stickers of one color have in common, as bright as `usual`, which is about their color. `None`
+/// if there are too few.
+pub(crate) fn shade_of<'a>(stickers: impl Iterator<Item = &'a Region>, usual: [f32; 3]) -> Option<[f32; 3]> {
+    let look = Look::new(usual);
+    let clean: Vec<[f32; 3]> = stickers
+        .map(|region| without_glare(region, &look).0)
+        .map(|rgb| rgb.map(|c| c / sum(rgb).max(1e-6)))
+        .collect();
+    if clean.len() < FEW {
+        return None;
+    }
+    let tone: [f32; 3] = std::array::from_fn(|i| {
+        let mut shares: Vec<f32> = clean.iter().map(|rgb| rgb[i]).collect();
+        shares.sort_unstable_by(f32::total_cmp);
+        shares[shares.len() / 2]
+    });
+    let bright = sum(usual) / sum(tone).max(1e-6);
+    Some(tone.map(|c| c * bright))
+}
+
 /// The light of a sticker with as much glare taken off as brings it closest to its face's color, and how
 /// far it is from that color then.
 fn without_glare(region: &Region, face: &Look) -> ([f32; 3], f32) {
