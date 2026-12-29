@@ -87,7 +87,8 @@ impl MockMachine {
             MockAction::Speed { .. }
             | MockAction::StartTrouble { .. }
             | MockAction::Mat { .. }
-            | MockAction::SmartCube { .. } => {
+            | MockAction::SmartCube { .. }
+            | MockAction::Carry { .. } => {
                 self.perform(&action)?;
             }
             _ => {
@@ -179,6 +180,7 @@ impl MockMachine {
             MockAction::RestartPi => world.start_pi(),
             MockAction::ShutDownPi => world.pi_on = false,
             MockAction::StartTrouble { trouble } => world.start_trouble = *trouble,
+            MockAction::Carry { away } => world.away = *away,
             // Done above, or played by `act` and never part of a script.
             MockAction::Drain | MockAction::Mat { .. } | MockAction::Scenario { .. } | MockAction::Demo => {}
         }
@@ -337,6 +339,7 @@ fn describe(world: &World, mat: &MockMat, smart: Vec<MockSmartCube>, scenario: O
         scenario,
         pi_on: world.pi_on,
         start_trouble: world.start_trouble,
+        away: world.away,
         mat: mat.look(),
         smart,
     }
@@ -348,7 +351,7 @@ fn key(s: &MockState) -> impl PartialEq + '_ {
     // A running display changes all the time, and the page counts along by itself.
     let mat = twist_api::MockMat { ms: if s.mat.running { 0 } else { s.mat.ms }, ..s.mat.clone() };
     let cubes = (&s.cube, s.up, s.front, s.tips, s.filament, &s.smart);
-    (switches, cubes, &s.faults, s.speed, &s.scenario, s.pi_on, s.start_trouble, mat)
+    (switches, cubes, &s.faults, s.speed, &s.scenario, s.pi_on, s.start_trouble, s.away, mat)
 }
 
 fn problem(code: &str, message: &str, fix: &str) -> Problem {

@@ -188,6 +188,7 @@ impl Site {
             scenario: None,
             pi_on: true,
             start_trouble: None,
+            away: false,
             mat: no_mat(),
             smart: Vec::new(),
         };

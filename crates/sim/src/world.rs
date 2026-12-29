@@ -31,6 +31,8 @@ pub struct World {
     /// How often it was started.
     pub pi_starts: u32,
     pub start_trouble: Option<MockStartTrouble>,
+    /// Somewhere else, where the machine knows no Wi-Fi.
+    pub away: bool,
     pub start_pressed: bool,
     pub lights_on: bool,
     pub faults: Vec<MockFault>,
@@ -98,6 +100,7 @@ impl Default for World {
             pi_on: true,
             pi_starts: 1,
             start_trouble: None,
+            away: false,
             start_pressed: false,
             lights_on: false,
             faults: Vec::new(),
