@@ -8,7 +8,7 @@ import { type Scheme, schemeOf, sideOf, toUsual } from '../src/lib/cube/scheme.t
 import cases from './cases.json' with { type: 'json' };
 import { randomCube } from './solver.ts';
 
-export const FIRST_CHOICE: PracticeChoice = { set: 'pll', pll: [], oll: [], f2l: [], color: 'U' };
+export const FIRST_CHOICE: PracticeChoice = { set: 'pll', pll: [], oll: [], f2l: [], color: 'U', stage: 'f2l' };
 
 export const practice = (choice: PracticeChoice): Practice => ({ ...cases, choice });
 
@@ -20,6 +20,15 @@ const NAMES = { pll: 'PLL', oll: 'OLL', last_layer: 'Last layer', f2l: 'F2L', cr
 function tippedUp(scheme: Scheme, color: (typeof FACES)[number]) {
   const side = sideOf(scheme, color);
   return { up: color, front: scheme[side === 'F' ? 'D' : side === 'B' ? 'U' : 'F'] };
+}
+
+const AFTER = { cross: 'After the cross', one_pair: 'After one pair', two_pairs: 'After two pairs', three_pairs: 'After three pairs', f2l: 'After F2L', oll: 'After OLL' };
+
+/** A cube that fits, if not the nearest one. */
+export function solvedUpTo(action: Extract<Action, { kind: 'solve_up_to' }>, scheme: Scheme): Handover {
+  const color = action.color;
+  const left = action.stage === 'oll' ? 'pll' : action.stage === 'f2l' ? 'oll' : action.stage === 'cross' ? 'cross' : 'f2l';
+  return { ...deal({ kind: 'practice', set: left, cases: [], color, handover: null }, scheme), case: AFTER[action.stage] };
 }
 
 export function deal(action: Extract<Action, { kind: 'practice' }>, scheme: Scheme): Handover {

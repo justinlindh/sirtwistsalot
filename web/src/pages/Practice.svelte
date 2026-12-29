@@ -1,15 +1,17 @@
 <script lang="ts">
+  import type { Action } from '../lib/api/Action';
   import type { Face } from '../lib/api/Face';
   import type { Practice } from '../lib/api/Practice';
   import type { PracticeChoice } from '../lib/api/PracticeChoice';
   import type { PracticeSet } from '../lib/api/PracticeSet';
+  import type { SolveStage } from '../lib/api/SolveStage';
   import type { State } from '../lib/api/State';
   import { client } from '../lib/client.ts';
   import { COLOR_NAMES, COLORS } from '../lib/cube/colors.ts';
   import { FACES, OPPOSITE } from '../lib/cube/cube.ts';
   import { schemeOf, WAYS } from '../lib/cube/scheme.ts';
   import { app } from '../lib/state/app.svelte.ts';
-  import { lasting, STAGES, verdict } from '../lib/state/describe.ts';
+  import { handoverOf, lasting, STAGES, verdict } from '../lib/state/describe.ts';
   import CaseDrawing from '../lib/ui/CaseDrawing.svelte';
   import HeldCube from '../lib/ui/HeldCube.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
@@ -54,14 +56,33 @@
 
   const run = $derived(machine.run);
   const last = $derived(machine.last_run);
-  const handover = $derived(last?.action.kind === 'practice' ? last.action.handover : null);
+  const handover = $derived(last ? handoverOf(last.action) : null);
   const made = $derived(last && last.outcome === 'done' && handover ? { run: last.id, cube: handover.cube, hold: handover.hold } : null);
   let dismissed = $state<number | null>(null);
-  const failed = $derived(!run && last?.action.kind === 'practice' && last.outcome !== 'done' && last.id !== dismissed ? last : null);
+  const failed = $derived(!run && last && last.outcome !== 'done' && last.id !== dismissed ? last : null);
+  /** What the two halves of the page say belongs to the half that started the run. */
+  const kind = $derived((run ?? last)?.action.kind);
 
   /** The run whose case somebody asked for. */
   let told = $state<number | null>(null);
   const named = $derived(made && handover && last?.action.kind === 'practice' && hasCases(last.action.set) ? handover.case : null);
+
+  const STOPS: Record<SolveStage, { name: string; to: string; left: string }> = {
+    cross: { name: 'Cross', to: 'the cross', left: 'The pairs and the last layer are yours.' },
+    one_pair: { name: 'One pair', to: 'one pair', left: 'Three pairs and the last layer are yours.' },
+    two_pairs: { name: 'Two pairs', to: 'two pairs', left: 'Two pairs and the last layer are yours.' },
+    three_pairs: { name: 'Three pairs', to: 'three pairs', left: 'One pair and the last layer are yours.' },
+    f2l: { name: 'F2L', to: 'F2L', left: 'The last layer is yours.' },
+    oll: { name: 'OLL', to: 'OLL', left: 'Only the last places are yours.' },
+  };
+
+  /** The second cube is drawn once somebody scrolls near it. */
+  let near = $state(false);
+  function watch(node: HTMLElement) {
+    const watcher = new IntersectionObserver(([seen]) => (near ||= seen!.isIntersecting), { rootMargin: '100px' });
+    watcher.observe(node);
+    return () => watcher.disconnect();
+  }
 
   const colorName = (f: Face) => COLOR_NAMES[f].toLowerCase();
   const doing = $derived.by(() => {
@@ -72,6 +93,25 @@
 
 {#snippet way(hold: { up: Face; front: Face })}
   Take it out like this: <strong>{colorName(hold.up)} on top, {colorName(hold.front)} in front.</strong>
+{/snippet}
+
+{#snippet below(half: Action['kind'], first: string)}
+  <p class="hold" role="status">
+    {#if doing && kind === half}{doing}{:else if made && kind === half}{@render way(made.hold)}{:else}<span class="muted">{first}</span>{/if}
+  </p>
+{/snippet}
+
+{#snippet trouble(half: Action['kind'], id: string)}
+  <div {id}>
+    {#if failed?.problem && kind === half}
+      <Trouble problem={lasting(failed.problem, failed.outcome)} title={verdict(failed)} ondismiss={() => (dismissed = failed.id)} />
+    {/if}
+    {#if made && !machine.machine.inputs.loop_closed}
+      {#if kind === half}<p class="muted">Put it back in when you're done.</p>{/if}
+    {:else if app.whyNot && !run}
+      <p class="muted">{app.whyNot.message} {app.whyNot.fix ?? ''}</p>
+    {/if}
+  </div>
 {/snippet}
 
 <div class="page">
@@ -111,10 +151,12 @@
           </div>
         {/if}
         <p class="about muted">
-          {SETS[set].about}
-          {#if cases.length > 0}
-            {chosen.length > 0 ? `${chosen.length} of ${cases.length} picked.` : `All ${cases.length} cases, at random.`}
-          {/if}
+          <span>
+            {SETS[set].about}
+            {#if cases.length > 0}
+              {chosen.length > 0 ? `${chosen.length} of ${cases.length} picked.` : `All ${cases.length} cases, at random.`}
+            {/if}
+          </span>
           {#if chosen.length > 0}
             <button class="button small plain" onclick={() => hasCases(set) && choose({ [set]: [] })}>Use all</button>
           {/if}
@@ -123,9 +165,7 @@
 
       <div class="result">
         <div class="cube"><HeldCube {made} label="The cube" /></div>
-        <p class="hold" role="status">
-          {#if doing}{doing}{:else if made}{@render way(made.hold)}{:else}<span class="muted">Put the cube in and tap Next.</span>{/if}
-        </p>
+        {@render below('practice', 'Put the cube in and tap Next.')}
         <div class="go">
           <button
             class="button main next"
@@ -139,16 +179,32 @@
             {named && !run && told === last?.id ? named : 'Which case?'}
           </button>
         </div>
-        <div id="why-next">
-          {#if failed?.problem}
-            <Trouble problem={lasting(failed.problem, failed.outcome)} title={verdict(failed)} ondismiss={() => (dismissed = failed.id)} />
-          {/if}
-          {#if made && !machine.machine.inputs.loop_closed}
-            <p class="muted">Put it back in when you're done.</p>
-          {:else if app.whyNot && !run}
-            <p class="muted">{app.whyNot.message} {app.whyNot.fix ?? ''}</p>
-          {/if}
+        {@render trouble('practice', 'why-next')}
+      </div>
+    </section>
+
+    <section class="block up-to" aria-labelledby="up-to">
+      <div class="stops">
+        <h2 id="up-to">Solve up to here</h2>
+        <div class="sets" role="group" aria-label="Where to stop">
+          {#each Object.entries(STOPS) as [id, s] (id)}
+            <button class="button" aria-pressed={choice.stage === id} onclick={() => choose({ stage: id as SolveStage })}>{s.name}</button>
+          {/each}
         </div>
+        <p>{STOPS[choice.stage].left}</p>
+        <button
+          class="button main solve"
+          disabled={!app.canStart}
+          aria-describedby="why-solve"
+          onclick={() => choice && app.run({ kind: 'solve_up_to', stage: choice.stage, color: choice.color, handover: null })}
+        >
+          Solve up to {STOPS[choice.stage].to}
+        </button>
+        {@render trouble('solve_up_to', 'why-solve')}
+      </div>
+      <div class="result">
+        <div class="cube" {@attach watch}>{#if near}<HeldCube {made} label="The cube, to solve up to here" />{/if}</div>
+        {@render below('solve_up_to', 'Any cube will do, however mixed.')}
       </div>
     </section>
   {:else}
@@ -212,6 +268,35 @@
   .choice {
     grid-area: choice;
   }
+  .up-to {
+    grid-template-areas: 'stops result';
+    grid-template-rows: none;
+    padding-top: 28px;
+    border-top: 1px solid var(--line);
+  }
+  .stops {
+    grid-area: stops;
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: 18px;
+  }
+  .stops h2 {
+    font-size: 1.5rem;
+  }
+  .stops .sets {
+    grid-area: auto;
+  }
+  .solve {
+    min-height: 60px;
+    padding-inline: 28px;
+    font-variation-settings: var(--wide);
+    font-size: 1.2rem;
+    font-weight: 800;
+  }
+  .up-to .cube {
+    height: clamp(260px, 36dvh, 360px);
+  }
   .sets [aria-pressed='true'],
   .sets [aria-pressed='true']:hover,
   .cases [aria-pressed='true'] {
@@ -242,9 +327,12 @@
     border-color: var(--edge);
   }
   .about {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 10px;
     min-height: 44px;
     margin-top: 10px;
-    line-height: 44px;
   }
   .result {
     grid-area: result;
@@ -276,7 +364,11 @@
       grid-template-areas: 'sets' 'result' 'choice';
       grid-template-rows: none;
     }
-    .cube {
+    .up-to {
+      grid-template-areas: 'stops' 'result';
+    }
+    .cube,
+    .up-to .cube {
       height: 260px;
     }
     .cases {
@@ -293,6 +385,9 @@
     }
     .sets {
       gap: 5px;
+    }
+    .solve {
+      width: 100%;
     }
     .sets .button {
       flex: auto;

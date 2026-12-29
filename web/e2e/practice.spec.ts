@@ -30,7 +30,7 @@ test('one tap brings a chosen case, and its name only when asked', async ({ page
 
 test('the choice is still there after a reload', async ({ page }) => {
   await open(page, 'Practice');
-  await theCase(page, 'OLL').click();
+  await page.getByRole('group', { name: 'What to practice' }).getByRole('button', { name: 'OLL' }).click();
   await theCase(page, 'OLL 21').click();
   await theCase(page, 'OLL 57').click();
   await page.getByTitle('Green').click();
@@ -63,4 +63,21 @@ test('the cube stays in view as it should be held once it is taken out', async (
   await page.reload();
   await expect(page.getByTestId('cube').first()).toHaveAttribute('data-cube', toMachine(usual, schemeOf(hold)));
   expect(usual).not.toBe(SOLVED);
+});
+
+test('solves up to a chosen stop, says what is left, and keeps the stop', async ({ page, standIn }) => {
+  await open(page, 'Practice');
+  await expect(page.getByText('The last layer is yours.')).toBeVisible();
+  await theCase(page, 'Two pairs').click();
+  await expect(page.getByText('Two pairs and the last layer are yours.')).toBeVisible();
+  await page.getByRole('button', { name: 'Solve up to two pairs' }).click();
+  await expect(page.getByText('Take it out like this:')).toHaveCount(1);
+  const { last_run } = standIn.machine.state();
+  expect(last_run?.action).toMatchObject({ kind: 'solve_up_to', stage: 'two_pairs', handover: { case: 'After two pairs' } });
+  // There is no case to guess here.
+  await expect(theCase(page, 'Which case?')).toBeDisabled();
+  await page.reload();
+  await expect(theCase(page, 'Two pairs')).toHaveAttribute('aria-pressed', 'true');
+  await open(page, 'History');
+  await expect(page.getByRole('link', { name: /After two pairs/ })).toBeVisible();
 });
