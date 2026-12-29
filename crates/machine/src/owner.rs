@@ -151,6 +151,8 @@ struct Photo {
     light: Option<Light>,
     /// The remembered cube, if that was looked for, and whether this is it.
     compared: Option<(Expected, Option<bool>)>,
+    /// The cube, if this photo was only taken to remember it.
+    read: Option<Cube>,
 }
 
 /// Steps that the Pico is performing.
@@ -1377,9 +1379,14 @@ impl Owner {
     /// Takes one more photo after the lid was closed, if the ones before leave a doubt.
     fn finish_watching(&mut self) {
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
-        if closed && !self.photo_running && self.loaded == Seen::Unclear && !self.looked_again {
+        if !closed || self.photo_running {
+            return;
+        }
+        if self.loaded == Seen::Unclear && !self.looked_again {
             // Without a camera there is another chance when it answers.
             self.looked_again = self.take_photo();
+        } else if self.is_unread() {
+            self.memory.read_once = self.take_photo();
         }
     }
 
@@ -1405,6 +1412,8 @@ impl Owner {
         let (cameras, reader, done) = (self.cameras.clone(), self.reader.clone(), self.photo_done.clone());
         let (calibration, opening) = (self.vision(), self.opening);
         let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
+        // How it lies is known already, so this can't change that.
+        let known = (closed && self.loaded != Seen::Unclear).then(|| (self.loaded, self.way()));
         let (expected, confidence) = (self.expected().filter(|_| closed), self.tuning().min_confidence);
         self.helpers.spawn(async move {
             let dark = match compare {
@@ -1421,17 +1430,24 @@ impl Owner {
                 Ok(frames) => {
                     let reader = reader.clone();
                     let look = move || {
-                        watch.add(&frames, &calibration);
+                        if known.is_none() {
+                            watch.add(&frames, &calibration);
+                        }
+                        let read = known.and_then(|(_, way)| {
+                            reader.read(&frames, &calibration, &way, confidence).cube.ok()
+                        });
                         let light = Some(Light { dark, lit: reader.glow(&frames) });
                         let compared = expected.map(|e| {
                             (e, reader.recognize(&frames, &calibration, &e.way, &e.cube, confidence))
                         });
-                        let seen = Ok(watch.result());
-                        Photo { opening, watch, seen, light, compared }
+                        let seen = Ok(known.map_or_else(|| watch.result(), |(seen, _)| seen));
+                        Photo { opening, watch, seen, light, compared, read }
                     };
                     tokio::task::spawn_blocking(look).await.ok()
                 }
-                Err(e) => Some(Photo { opening, watch, seen: Err(e), light: None, compared: None }),
+                Err(e) => {
+                    Some(Photo { opening, watch, seen: Err(e), light: None, compared: None, read: None })
+                }
             };
             // A crash while looking says nothing about the cube.
             let nothing = || Photo {
@@ -1440,6 +1456,7 @@ impl Owner {
                 seen: Ok(Seen::Unclear),
                 light: None,
                 compared: None,
+                read: None,
             };
             let _ = done.send(photo.unwrap_or_else(nothing));
         });
@@ -1480,6 +1497,9 @@ impl Owner {
                 }
             }
             Err(e) => tracing::warn!("no loading photo: {e}"),
+        }
+        if let Some(cube) = photo.read {
+            self.remember(cube);
         }
         self.finish_watching();
         if self.status.is_some_and(|s| s.inputs.loop_closed) && !self.photo_running {

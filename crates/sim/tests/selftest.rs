@@ -459,6 +459,25 @@ async fn switched_off_and_on_with_a_cube_inside_it_solves() {
     }
 }
 
+/// Nothing has run yet.
+#[tokio::test(start_paused = true)]
+async fn a_cube_that_was_only_put_in_is_solved_after_switching_off_and_on() {
+    for tips in [Tips::Claw, Tips::Corner] {
+        let b = Bench::switched_on(tips, |w| close(w, false)).await;
+        ms(500).await;
+        let turns = [Face::R, Face::U, Face::F, Face::L].map(|f| Turn::new(f, Amount::Cw));
+        b.world.lock().cube = Some(Cube::solved().turned(turns));
+        ms(2500).await;
+        close(&mut b.world.lock(), true);
+        ms(1000).await;
+        assert!(!b.world.lock().lights_on);
+        b.off_and_on(|_| {}).await;
+        ms(100).await;
+        assert_eq!(b.run(Action::Solve).await, Outcome::Done, "{tips:?}");
+        assert!(b.is_solved());
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn start_solves_too_while_the_machine_still_looks() {
     let b = Bench::used(Tips::Claw, Cube::solved()).await;

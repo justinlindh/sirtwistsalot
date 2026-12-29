@@ -47,13 +47,15 @@ pub(crate) struct Memory {
     erase_at: Option<Instant>,
     /// Looks in vain.
     looks: u32,
+    /// The cube that was just put in has had its look.
+    pub read_once: bool,
     cameras_until: Instant,
 }
 
 impl Memory {
     pub fn new(known: Option<KnownCube>) -> Self {
         let cameras_until = Instant::now() + CAMERAS_START;
-        Memory { known, erase_at: None, looks: 0, cameras_until }
+        Memory { known, erase_at: None, looks: 0, read_once: false, cameras_until }
     }
 
     /// Whether a cube may be recognized as soon as the cameras have started.
@@ -121,7 +123,14 @@ impl Owner {
         if self.memory.known.take().is_some() {
             self.memory.erase_at = Some(Instant::now() + REALLY_OPEN);
         }
-        self.memory.looks = 0;
+        (self.memory.looks, self.memory.read_once) = (0, false);
+    }
+
+    /// The lid is closed, and it's known how the cube lies but not what it looks like. If the power goes now,
+    /// nothing could be recognized later.
+    pub fn is_unread(&self) -> bool {
+        let known = matches!(self.loaded, Seen::Cube(_) | Seen::SameCaps);
+        known && self.memory.is_empty() && !self.memory.read_once && !self.jammed && !self.is_wanted()
     }
 
     pub fn forget_cube(&mut self) {

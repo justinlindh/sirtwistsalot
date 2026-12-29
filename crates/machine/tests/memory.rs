@@ -56,6 +56,19 @@ async fn the_same_cube_is_ready_after_a_restart() {
     assert!(b.rig.truth().in_hand().unwrap().is_solved());
 }
 
+/// Somebody put it in, closed the lid and switched the machine off.
+#[tokio::test(start_paused = true)]
+async fn a_cube_that_was_only_put_in_is_ready_too() {
+    let b = Bench::ready(scrambled("R U2 F'")).await;
+    b.machine.flush().await;
+    assert!(b.store.memory().readings.is_empty(), "that was no reading that anybody asked for");
+    let mut b = start_again(b);
+    wait(300).await;
+    assert_eq!(b.blocked(), None);
+    assert_eq!(b.press(Press::Tap).await.outcome, Outcome::Done);
+    assert!(b.truth().is_solved());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_solve_or_a_press_meanwhile_waits_for_the_cube() {
     for press in [true, false] {
@@ -161,9 +174,9 @@ async fn opening_the_machine_forgets_the_cube_but_losing_power_does_not() {
 
     for wait_open in [500, 3000] {
         let b = used().await;
+        b.rig.truth().loading = Seen::Unclear;
         b.rig.open();
         wait(wait_open).await;
-        b.rig.truth().loading = Seen::Unclear;
         b.rig.close();
         wait(500).await;
         b.machine.flush().await;

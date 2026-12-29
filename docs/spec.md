@@ -221,7 +221,7 @@ When the machine starts, it checks by itself what it can. Nobody has to do anyth
 
 Whoever switches the machine on with a cube inside and the lid closed can start at once. Nobody has to open anything to show the cube again.
 
-- **What is remembered:** the last cube that was read while it was known how it lay, and that way. It's one small record, stored like the calibration, and written only when it changes.
+- **What is remembered:** the last cube that was read while it was known how it lay, and that way. It's one small record, stored like the calibration, and written only when it changes. A cube that was just put in gets one look for this when the lid closes, which takes about 0.1 s.
 - **What counts is a look.** When the power comes on or the program starts, with the lid closed all the time, the first picture has to show the very same cube, lying the same way. All 42 stickers in view must have the right color, each by itself and all of them together. Any other cube, or the same one lying another way, has at least 2 that differ. An unclear picture gets a second look.
 - **If it doesn't fit,** the user is asked to open the machine, as after any loading that wasn't seen.
 - **Whoever asks meanwhile** doesn't have to ask again. The run starts as soon as the cube is known, or is refused then. This also covers the first 5 s of a program whose cameras are still starting.
