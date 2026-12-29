@@ -607,6 +607,29 @@ WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
+### 8.4 Times of solves by hand
+
+The touchscreen, a mat and a smart cube all hand in a time through one function, `add_time` in `crates/server/src/store/times.rs`. They differ only in what they can fill in.
+
+| Field | Contents |
+|---|---|
+| `at`, `ms` | When it ended, and how long it took |
+| `session` | The one chosen at that moment |
+| `source` | Touchscreen, mat, smart cube, or typed |
+| `scramble` | In ordinary notation, if it's certain |
+| `case` | Such as "PLL T", if it was practice |
+| `splits` | Up to eight parts with their names, and how much of each was looking. Empty if unknown |
+| `turns` | From a smart cube: each turn with its time. Empty otherwise |
+| `machine_ms` | What the machine took for the same scramble, after a race |
+| `penalty`, `player` | Nothing sets them yet |
+
+- A source gives what it measured. The Pi adds session, scramble and case.
+- The scramble comes from the last run, and a wrong one is worse than none. So a time gets it only if the solve began after the machine was opened, and if no other cube was seen inside since. It's good for one time. If that one is deleted before the next, the cube is taken as still scrambled.
+- **Two sources for one solve make one time,** if they overlap by more than half of the shorter one. The mat's counts if there is one, as in competitions, then the touchscreen's. A smart cube adds its splits and turns. Two times from the same kind of source are always two solves.
+- A source that repeats a time until it gets an answer gives it a number. The repeat makes no second time.
+- A time is on disk before anything shows it.
+- These times and the machine's runs stay apart.
+
 ## 9. Mock mode
 
 `sirtwist serve --mock` runs everything on a normal computer.
@@ -848,7 +871,7 @@ It works like the timers of speedcubers:
 - Less than a second was a slip of the finger, and doesn't count.
 - Beside the time stands the machine's: the one for the same scramble in a race, or else its average of five, or its best.
 - **Delete** takes one tap and asks nothing. **Undo** takes its place until the page closes or the next solve starts.
-- The Pi keeps the times in a table of their own, `by_hand`, apart from the machine's runs.
+- The Pi keeps the times apart from the machine's runs (section 8.4).
 
 **Race** gives both the same scramble with one tap. The machine goes first: it scrambles the cube at random, solves it, and scrambles it the same way again. Then it is the person's turn, and the result is there as soon as they are done. If the person went first, the solved cube would have to go back into the machine, and somebody would have to tap again.
 

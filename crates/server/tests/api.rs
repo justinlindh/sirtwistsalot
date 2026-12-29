@@ -14,7 +14,7 @@ use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
-use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem};
+use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem, Time, TimeSource};
 use twist_cube::Cube;
 use twist_machine::Machine;
 use twist_machine::brains::Planner;
@@ -25,8 +25,9 @@ use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
 use twist_server::logs::Logs;
 use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
+use twist_server::store::times::NewTime;
 use twist_server::system::{Control, NoControl, Order, Vitals};
-use twist_server::{App, Panel, router};
+use twist_server::{App, Panel, hands, router};
 
 #[derive(Default)]
 struct Orders(Mutex<Vec<Order>>);
@@ -60,6 +61,7 @@ impl Panel for FakePanel {
 
 struct Site {
     rig: Rig,
+    store: Arc<SqliteStore>,
     /// Without a handle, the machine would end tidily, which a power cut doesn't let it.
     _machine: Machine,
     address: String,
@@ -86,6 +88,7 @@ impl Site {
         }
         let rig = Rig::default();
         let machine = rig.machine(store.clone());
+        hands::follow(machine.clone(), store.clone());
         let mock_screen = panel.is_some().then(|| Arc::new(SocketPort::default()));
         let screen = match &mock_screen {
             Some(port) => {
@@ -106,7 +109,7 @@ impl Site {
         let app = App {
             screen,
             machine: machine.clone(),
-            store,
+            store: store.clone(),
             logs: Logs::default(),
             mode: Mode {
                 mock_motion: true,
@@ -124,7 +127,7 @@ impl Site {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let server = tokio::spawn(async move { axum::serve(listener, router(Arc::new(app))).await.unwrap() });
-        Site { rig, _machine: machine, address, client: reqwest::Client::new(), server }
+        Site { rig, store, _machine: machine, address, client: reqwest::Client::new(), server }
     }
 
     async fn new(folder: &Path) -> Site {
@@ -498,6 +501,58 @@ async fn history_has_pages_filters_and_statistics() {
     assert!(statistics["average_of_5_ms"].is_u64() && statistics["average_of_12_ms"].is_null());
     let bad = site.send(Method::GET, "/runs?limit=many", None).await;
     assert_problem(&bad, StatusCode::BAD_REQUEST, "bad_request");
+}
+
+impl Site {
+    /// A mat's time that ends a minute from now by the clock of the rig, which stands still.
+    fn time(&self, ms: u32) -> Time {
+        self.store.add_time(&NewTime::new(TimeSource::Mat, self._machine.now() + 60_000, ms)).unwrap()
+    }
+
+    async fn take_cube(&self) {
+        self.rig.open();
+        self.rig.truth().cube = None;
+        wait(1200).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_time_has_its_scramble_only_if_the_cube_came_from_the_machine() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::ready(folder.path(), scrambled("L")).await;
+    site.run(json!({"kind": "set_scramble", "text": "F R"})).await;
+    wait(500).await;
+    // It's still inside, so this was another cube.
+    assert_eq!(site.time(20_000).scramble, None);
+    site.take_cube().await;
+    // This one began before the machine was opened.
+    assert_eq!(site.time(70_000).scramble, None);
+    assert_eq!(site.time(20_000).scramble.as_deref(), Some("F R"));
+    assert_eq!(site.time(20_000).scramble, None);
+
+    // Any goal has a scramble that leads to it.
+    site.load(scrambled("R")).await;
+    site.run(json!({"kind": "set_state", "cube": scrambled("B2").to_string()})).await;
+    wait(500).await;
+    site.take_cube().await;
+    let scramble = site.time(20_000).scramble.unwrap();
+    assert_eq!(scrambled(&scramble), scrambled("B2"));
+
+    // Another cube went in and came out again.
+    site.load(scrambled("R")).await;
+    site.run(json!({"kind": "set_scramble", "text": "F R"})).await;
+    wait(500).await;
+    site.load(scrambled("U")).await;
+    wait(2000).await;
+    site.take_cube().await;
+    assert_eq!(site.time(20_000).scramble, None);
+
+    // A solved cube has none.
+    site.load(scrambled("R")).await;
+    site.run(json!({"kind": "solve"})).await;
+    wait(500).await;
+    site.take_cube().await;
+    assert_eq!(site.time(20_000).scramble, None);
 }
 
 #[tokio::test(start_paused = true)]

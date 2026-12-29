@@ -223,6 +223,70 @@ api! {
         pub average_of_12_ms: Option<u32>,
     }
 
+    /// One cube solved by hand, whatever measured it.
+    #[derive(PartialEq)]
+    pub struct Time {
+        #[ts(type = "number")]
+        pub id: i64,
+        /// When it ended.
+        #[ts(type = "number")]
+        pub at: i64,
+        /// As it was measured, without any penalty.
+        pub ms: u32,
+        /// The one that was chosen when it ended.
+        #[ts(type = "number")]
+        pub session: i64,
+        pub source: TimeSource,
+        /// In ordinary notation. `None` if it isn't certain that the cube came from the machine.
+        pub scramble: Option<String>,
+        /// Such as `PLL T`, if it was practice.
+        pub case: Option<String>,
+        /// Eight at most. Empty if unknown.
+        pub splits: Vec<Split>,
+        /// Empty without a smart cube.
+        pub turns: Vec<TimedTurn>,
+        /// Nothing sets it yet.
+        pub penalty: Option<Penalty>,
+        /// Nothing sets it yet.
+        pub player: Option<String>,
+        /// What the machine took for the same scramble, if this was a race.
+        pub machine_ms: Option<u32>,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum TimeSource {
+        Touchscreen,
+        Mat,
+        SmartCube,
+        Typed,
+    }
+
+    /// A part of a solve, such as the cross.
+    #[derive(PartialEq, Eq)]
+    pub struct Split {
+        pub name: String,
+        /// How long this part took.
+        pub ms: u32,
+        /// How much of that passed before its first turn. The rest was turning.
+        pub look_ms: Option<u32>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct TimedTurn {
+        /// Such as `R'`.
+        pub turn: String,
+        /// When it was done, measured from the first turn.
+        pub ms: u32,
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum Penalty {
+        PlusTwo,
+        Dnf,
+    }
+
     pub struct Reading {
         #[ts(type = "number")]
         pub id: i64,
