@@ -22,9 +22,10 @@ use twist_vision::ReadingFrames;
 use crate::hands::Hands;
 use crate::pictures::{Kind, jpeg};
 
-mod averages;
+pub(crate) mod averages;
 pub mod cubes;
 pub mod famous;
+pub mod races;
 pub mod sessions;
 pub mod times;
 
@@ -147,6 +148,17 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX times_with_turns ON times (ms)
         WHERE deleted = 0 AND practiced IS NULL AND penalty IS NULL AND scramble IS NOT NULL AND turns <> '[]';
 ",
+    "
+    CREATE TABLE races (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        time INTEGER NOT NULL REFERENCES times (id),
+        to_beat_ms INTEGER NOT NULL,
+        won INTEGER NOT NULL,
+        -- What Even is from then on. Races at other levels have none.
+        even_ms INTEGER
+    ) STRICT;
+    CREATE INDEX races_by_time ON races (time);
+",
 ];
 
 /// Tells an entry that was damaged on the memory card from a whole one.
@@ -202,6 +214,8 @@ fn kind(action: &Action) -> &'static str {
         Action::Pattern { .. } => "pattern",
         Action::Turns { .. } => "turns",
         Action::Endurance { .. } => "endurance",
+        Action::SolveIn { .. } => "solve_in",
+        Action::Repeat { .. } => "repeat",
         Action::Practice { .. } => "practice",
         Action::SolveUpTo { .. } => "solve_up_to",
     }
@@ -648,7 +662,7 @@ impl SqliteStore {
             .query_row(
                 // An endurance run is made of others, and has their turns.
                 "SELECT count(*) FILTER (WHERE kind != 'endurance'),
-                        coalesce(sum(turns) FILTER (WHERE part_of IS NULL), 0)
+                        coalesce(sum(turns) FILTER (WHERE kind != 'endurance'), 0)
                  FROM runs WHERE outcome IS NOT NULL",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),

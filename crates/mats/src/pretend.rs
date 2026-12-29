@@ -2,14 +2,13 @@
 
 use std::time::Duration;
 
+pub use crate::frame::BYTE;
 use crate::frame::{Frame, LONGEST_MS, Sign};
 
 /// How long both hands must rest on it until it's ready.
 pub const HOLD: Duration = Duration::from_millis(550);
 /// From the beginning of one frame to the next.
 pub const EVERY: Duration = Duration::from_millis(112);
-/// How long one byte takes on the wire.
-pub const BYTE: Duration = Duration::from_micros(8_333);
 
 /// What a mat tells of itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

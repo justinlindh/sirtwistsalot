@@ -8,6 +8,8 @@
 //! A letter, the digits as text, a checksum of 64 plus all digits, and a line end. Both orders of the line
 //! end are in use.
 
+use std::time::Duration;
+
 /// What the first letter of a frame says. Many mats send only one or two of them, and not always truly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
@@ -62,6 +64,13 @@ pub const LONGEST_MS: u32 = 599_999;
 /// Bytes of the longest frame.
 pub const LONGEST: usize = 10;
 const CHECK: u8 = 64;
+/// How long one byte takes on the wire.
+pub const BYTE: Duration = Duration::from_micros(8_333);
+
+/// How long a frame takes on the wire. What it shows is that old when it has arrived.
+pub fn on_the_wire(thousandths: bool) -> Duration {
+    BYTE * (if thousandths { LONGEST } else { LONGEST - 1 }) as u32
+}
 
 impl Frame {
     /// The frame as a mat sends it. Times beyond [`LONGEST_MS`] start over.

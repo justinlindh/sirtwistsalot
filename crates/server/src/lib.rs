@@ -13,6 +13,7 @@ pub mod mock;
 mod origin;
 mod pictures;
 mod practice;
+pub mod race;
 mod real;
 pub mod receivers;
 mod report;
@@ -59,6 +60,7 @@ pub struct App {
     pub panel: Option<Arc<dyn Panel>>,
     /// The touchscreen, while one is connected.
     pub screen: watch::Receiver<Option<ScreenInfo>>,
+    pub races: race::Races,
     /// The speed mats that are plugged in.
     pub mats: watch::Receiver<Vec<Mat>>,
     /// Where the one in the mock panel plugs in.
@@ -79,6 +81,7 @@ impl App {
             reading: now.reading,
             settings: now.settings,
             calibration: now.calibration,
+            race: self.races.now(),
             smart_cubes: self.cubes.describe(),
             mats: self.mats.borrow().clone(),
             mock: self.panel.as_ref().map(|p| p.state().borrow().clone()),

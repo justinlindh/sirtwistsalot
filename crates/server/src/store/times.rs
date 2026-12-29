@@ -64,6 +64,7 @@ fn source_text(source: TimeSource) -> &'static str {
         TimeSource::Touchscreen => "touchscreen",
         TimeSource::Mat => "mat",
         TimeSource::SmartCube => "smart_cube",
+        TimeSource::Page => "page",
         TimeSource::Typed => "typed",
     }
 }
@@ -72,7 +73,7 @@ fn source_text(source: TimeSource) -> &'static str {
 fn rank(source: TimeSource) -> Option<u8> {
     match source {
         TimeSource::Mat => Some(3),
-        TimeSource::Touchscreen => Some(2),
+        TimeSource::Touchscreen | TimeSource::Page => Some(2),
         TimeSource::SmartCube => Some(1),
         TimeSource::Typed => None,
     }
@@ -150,7 +151,7 @@ fn other_half(db: &Connection, new: &NewTime) -> rusqlite::Result<Option<Time>> 
 }
 
 /// What the times of a session count, oldest first.
-fn counting(db: &Connection, session: i64) -> rusqlite::Result<Vec<u32>> {
+pub(super) fn counting(db: &Connection, session: i64) -> rusqlite::Result<Vec<u32>> {
     let mut query = db.prepare_cached(
         "SELECT ms, penalty FROM times WHERE deleted = 0 AND practiced IS NULL AND session = ?1 ORDER BY id",
     )?;
@@ -400,6 +401,11 @@ impl SqliteStore {
             db.prepare_cached(&sql)?.query_map(newest, time)?.collect::<rusqlite::Result<_>>()
         };
         read().map_err(failed)
+    }
+
+    /// The number of the time that was kept with what the machine last gave to somebody.
+    pub fn time_with_given(&self) -> Option<i64> {
+        self.hands().ended_by()
     }
 
     /// The time that ended the present race, and whether it still counts.

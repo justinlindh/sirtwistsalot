@@ -174,6 +174,7 @@ fn running(now: &Snapshot, run: &RunProgress, extras: &Extras) -> Headline {
     let (mode, title) = match run.stage {
         Stage::Read => (Mode::Reading, "Reading"),
         Stage::Plan => (Mode::Planning, "Planning"),
+        Stage::Countdown => (Mode::Planning, "Get ready"),
         Stage::Turn => (Mode::Turning, "Turning"),
         Stage::Check => (Mode::Checking, "Checking"),
         Stage::Rest => (Mode::Checking, "Resting"),
@@ -220,6 +221,8 @@ pub fn action_name(action: &Action, extras: &Extras) -> String {
         Action::Pattern { id } => (extras.pattern)(id).unwrap_or_else(|| "Pattern".into()),
         Action::Turns { .. } => "Single turns".into(),
         Action::Endurance { .. } => "Endurance".into(),
+        Action::SolveIn { .. } => "Race".into(),
+        Action::Repeat { name, .. } => name.clone(),
         Action::Practice { .. } => "Practice".into(),
         Action::SolveUpTo { .. } => "Solve up to here".into(),
     }

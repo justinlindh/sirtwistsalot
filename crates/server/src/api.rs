@@ -10,10 +10,10 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post, put};
 use serde::Deserialize;
 use twist_api::{
-    Action, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId, FamousSolve,
-    Library, LogLine, MockAction, MockScenario, MockState, Outcome, Pattern, Plan, Problem, Reading,
-    RunDetail, RunPage, SettingDef, Settings, SettingsVersion, SolveCheck, State, Statistics,
-    StickerCorrection, SystemInfo, Time, TimeSource, TimeSummary, TimesOverview,
+    Action, BeatStart, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId,
+    FamousSolve, Library, LogLine, MockAction, MockScenario, MockState, Outcome, PageClock, Pattern, Plan,
+    Problem, RaceStart, Reading, RunDetail, RunPage, SettingDef, Settings, SettingsVersion, SolveCheck,
+    State, Statistics, StickerCorrection, SystemInfo, Time, TimeSource, TimeSummary, TimesOverview,
 };
 use twist_machine::problem::{busy, internal, problem};
 use twist_smartcube::Address;
@@ -21,6 +21,7 @@ use twist_smartcube::Address;
 use crate::answer::{Answer, Asked, At, Body, Refusal, blocking};
 use crate::famous::Typed;
 use crate::pictures::{Kind, from_files, jpeg};
+use crate::race::PersonClock;
 use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
 use crate::store::times::NewTime;
@@ -68,6 +69,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sessions/{id}", put(rename_session).delete(delete_session))
         .route("/sessions/{id}/restore", post(restore_session))
         .route("/sessions/{id}/choose", post(choose_session))
+        .route("/race", post(race))
+        .route("/race/beat", post(beat))
+        .route("/race/swapped", post(swapped))
+        .route("/race/skip", post(skip))
+        .route("/race/clock", post(page_clock))
         .route("/famous", get(library).post(add_solve))
         .route("/famous/check", post(check_solve))
         .route("/famous/{id}", get(famous_solve).delete(delete_solve))
@@ -111,6 +117,11 @@ fn refuse(app: &App, action: &Action, p: Problem) -> Refusal {
     let at = match action {
         Action::SetScramble { text } | Action::Turns { text } if p.code == "bad_notation" => {
             app.machine.mistake(text)
+        }
+        // The message says which of the two it is in.
+        Action::Repeat { scramble, turns, .. } if p.code == "bad_notation" => {
+            let mistake = |text: &String| app.machine.mistake(text);
+            mistake(scramble).or_else(|| turns.as_ref().and_then(mistake))
         }
         _ => None,
     };
@@ -382,6 +393,42 @@ async fn rename_session(Shared(app): Ours, At(id): At<i64>, Body(new): Body<NewN
         return Err(problem("bad_request", "A session can't have that name.", fix).into());
     }
     changed("session", blocking(move || app.store.rename_session(id, &name)).await??)
+}
+
+// Races.
+
+async fn race(Shared(app): Ours, Body(start): Body<RaceStart>) -> Answer<StatusCode> {
+    app.races.race(start).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Gives somebody the scramble of a solve that they want to beat.
+async fn beat(Shared(app): Ours, Body(start): Body<BeatStart>) -> Answer<StatusCode> {
+    let at = app.machine.mistake(&start.scramble);
+    app.races.beat(start).await.map_err(|p| Refusal::at(p, at))?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn swapped(Shared(app): Ours) -> Answer<StatusCode> {
+    app.races.swapped().await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn skip(Shared(app): Ours) -> Answer<StatusCode> {
+    app.races.skip().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The clock on the web page, which the page itself runs.
+async fn page_clock(Shared(app): Ours, Body(clock): Body<PageClock>) -> Answer<StatusCode> {
+    let now = if clock.running { PersonClock::Started { ago: Duration::ZERO } } else { PersonClock::Stopped };
+    app.races.clock(TimeSource::Page, now);
+    // Less than a second was a slip of the finger.
+    if let Some(ms) = clock.ms.filter(|ms| !clock.running && (1000..=3_600_000).contains(ms)) {
+        let new = NewTime::new(TimeSource::Page, app.machine.now(), ms);
+        blocking(move || app.store.add_time(&new)).await??;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // The library of famous solves.

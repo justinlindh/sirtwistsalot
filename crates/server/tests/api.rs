@@ -30,6 +30,7 @@ use twist_server::famous::{Famous, mock};
 use twist_server::logs::Logs;
 use twist_server::mats;
 use twist_server::receivers::Receivers;
+use twist_server::race::Races;
 use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
 use twist_server::store::times::NewTime;
@@ -138,6 +139,7 @@ impl Site {
         let app = App {
             screen,
             mats: mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock()),
+            races: Races::start(machine.clone(), store.clone()),
             cubes,
             machine: machine.clone(),
             store: store.clone(),
@@ -351,6 +353,60 @@ async fn every_action_works_through_the_api() {
     ];
     assert_eq!(kinds, expected);
     assert_eq!(runs["runs"][0]["part_of"], endurance["id"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn solves_with_a_clock_and_races_go_through_the_api() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::ready(folder.path(), scrambled("R U")).await;
+    let solve = site.run(json!({"kind": "solve_in", "total_ms": 9000})).await;
+    assert!(solve["times"]["clock"]["ms"].as_u64().unwrap().abs_diff(9000) <= 2, "{solve}");
+    let solves = site.get("/runs/statistics").await["solves"].clone();
+    assert_eq!(solves, 0, "it's none of the machine's own times");
+
+    let repeat = |scramble, turns| json!({"kind": "repeat", "name": "Ada", "scramble": scramble, "turns": turns, "total_ms": 5000, "pace": "real"});
+    let (status, problem) = site.send(Method::POST, "/actions", Some(repeat("R U", "U' Q"))).await;
+    assert_eq!(
+        (status, &problem["code"], &problem["at"]),
+        (StatusCode::UNPROCESSABLE_ENTITY, &json!("bad_notation"), &json!(3))
+    );
+    let plan = site.send(Method::POST, "/actions/preview", Some(repeat("R U", "x2 U' R'"))).await.1;
+    assert_eq!((&plan["written"][0]["text"], &plan["written"][0]["steps"]), (&json!("x2"), &json!(0)));
+    let done = site.run(repeat("R U", "U' R'")).await;
+    assert_eq!((&done["outcome"], &done["action"]["name"]), (&json!("done"), &json!("Ada")));
+
+    let before = site.get("/state").await["race"].clone();
+    assert_eq!((&before["levels"][0]["ms"], &before["now"]), (&json!(60_000), &Value::Null));
+    let mut socket = site.socket().await;
+    let start = json!({"name": "Ada", "scramble": "R U", "ms": 5000});
+    assert_eq!(site.send(Method::POST, "/race/beat", Some(start)).await.0, StatusCode::ACCEPTED);
+    assert_eq!(socket.until("race").await["now"]["phase"], "scramble");
+    let race = async |phase: &str| {
+        for _ in 0..100 {
+            let now = site.get("/state").await["race"]["now"].clone();
+            if now["phase"] == phase {
+                return now;
+            }
+            wait(50).await;
+        }
+        panic!("the race never got to {phase}");
+    };
+    race("ready").await;
+    site.take_cube().await;
+    let clock = async |running: bool, ms: Option<u32>| {
+        let clock = json!({"running": running, "ms": ms});
+        assert_eq!(site.send(Method::POST, "/race/clock", Some(clock)).await.0, StatusCode::NO_CONTENT);
+    };
+    clock(true, None).await;
+    race("going").await;
+    clock(false, None).await;
+    site.time(4000);
+    let now = race("done").await;
+    assert_eq!((&now["result"]["won"], &now["rival_ms"]), (&json!(true), &json!(5000)));
+    // The page's own clock hands in its time like any other.
+    clock(false, Some(300_000)).await;
+    assert_eq!(site.get("/times").await["times"][0]["source"], "page");
+    assert_problem(&site.send(Method::POST, "/race/swapped", None).await, StatusCode::CONFLICT, "not_now");
 }
 
 #[tokio::test(start_paused = true)]
