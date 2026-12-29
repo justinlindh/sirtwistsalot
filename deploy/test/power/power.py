@@ -32,6 +32,12 @@ ssh_pwauth: false
 """
 
 
+# With them open, the mock draws pictures all the time, and the emulator runs out of memory over that.
+CLOSE = """(for part in lever lid; do
+until curl -sf -H 'content-type: application/json' -d "{\\"kind\\":\\"$part\\",\\"closed\\":true}" \
+http://localhost/api/mock/actions; do sleep 2; done; done) < /dev/null > /dev/null 2>&1 & """
+
+
 def say(*words):
     print(time.strftime("%H:%M:%S"), *words, flush=True)
 
@@ -118,7 +124,7 @@ def install(less=FAST):
     for number in range(5):
         pi = Pi(card, WORK / "prepare", less).start()
         pi.until_ssh()
-        text = pi.ssh(f'{command}; echo "result=$?"')
+        text = pi.ssh(f'{CLOSE} {command}; echo "result=$?"')
         result = int(re.findall(r"result=(\d+)", text)[-1])
         log = pi.ssh("sudo journalctl --boot --no-pager")
         assert "ordering cycle" not in log
