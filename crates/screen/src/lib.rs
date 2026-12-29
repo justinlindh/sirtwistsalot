@@ -120,6 +120,14 @@ impl Starting {
         Starting { card: Step::Done, program: Step::UnderWay, ..Starting::card(about) }
     }
 
+    /// A program that gives up at its start. Whoever started it tries again.
+    pub fn program_failed() -> Self {
+        Starting::program("").failed(
+            "The program on the Raspberry Pi doesn't start.",
+            "It keeps trying. If that doesn't help, install it again.",
+        )
+    }
+
     /// The step under way, or the first one if there are more, is in trouble instead.
     pub fn failed(mut self, message: &str, fix: &str) -> Self {
         let steps = [&mut self.card, &mut self.program, &mut self.motors, &mut self.cameras];

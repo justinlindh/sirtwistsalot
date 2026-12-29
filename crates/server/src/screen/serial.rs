@@ -9,14 +9,12 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use rustix::fs::{Mode, OFlags};
-use rustix::termios::{ControlModes, OptionalActions, tcgetattr, tcsetattr};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::time::sleep;
 use twist_machine::hardware::{ScreenPort, Wire};
+use twist_startup::port;
 
-const BAUD: u32 = 921_600;
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
 pub struct SerialPort {
@@ -53,15 +51,7 @@ struct Serial(AsyncFd<File>);
 
 impl Serial {
     fn open(path: &Path) -> io::Result<Self> {
-        let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let port = File::from(rustix::fs::open(path, flags, Mode::empty())?);
-        let mut settings = tcgetattr(&port)?;
-        settings.make_raw();
-        settings.control_modes &= !(ControlModes::CSTOPB | ControlModes::CRTSCTS);
-        // Nobody drives the lines of a modem.
-        settings.control_modes |= ControlModes::CLOCAL | ControlModes::CREAD;
-        settings.set_speed(BAUD)?;
-        tcsetattr(&port, OptionalActions::Flush, &settings)?;
+        let port = port::open(path)?;
         // SAFETY: A `File` keeps its descriptor open and the same until it's dropped, and nothing here
         // replaces it.
         #[allow(unsafe_code)]
@@ -104,6 +94,7 @@ impl AsyncWrite for Serial {
 #[cfg(test)]
 mod tests {
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::tcgetattr;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::time::timeout;
 
@@ -133,7 +124,7 @@ mod tests {
         wire.read_exact(&mut got).await.unwrap();
         assert_eq!(got[..], all);
         let settings = tcgetattr(&far).unwrap();
-        assert_eq!((settings.input_speed(), settings.output_speed()), (BAUD, BAUD));
+        assert_eq!((settings.input_speed(), settings.output_speed()), (port::BAUD, port::BAUD));
     }
 
     #[tokio::test]

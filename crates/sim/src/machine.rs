@@ -65,7 +65,7 @@ impl MockMachine {
         match &action {
             MockAction::Scenario { id } => self.play(id)?,
             MockAction::Demo => self.play(DEMO)?,
-            MockAction::Speed { .. } => self.perform(&action)?,
+            MockAction::Speed { .. } | MockAction::StartTrouble { .. } => self.perform(&action)?,
             _ => {
                 self.stop_script();
                 self.perform(&action)?;
@@ -81,7 +81,7 @@ impl MockMachine {
             MockAction::Lid { closed } => world.lid_closed = *closed,
             MockAction::Lever { closed } => world.lever_closed = *closed,
             MockAction::Heat { tripped } => world.heat_tripped = *tripped,
-            MockAction::Power { on } => world.power_on = *on,
+            MockAction::Power { on } => world.switch(*on),
             MockAction::Start { pressed } => world.start_pressed = *pressed,
             MockAction::TakeCube => {
                 within_reach(&world)?;
@@ -122,6 +122,13 @@ impl MockMachine {
                 }
                 world.speed = factor.clamp(0.1, 50.0);
             }
+            MockAction::RestartPi | MockAction::ShutDownPi if !world.pi_on => {
+                let message = "The Raspberry Pi is off.";
+                return Err(problem("pi_off", message, "Switch the power off and on again."));
+            }
+            MockAction::RestartPi => world.start_pi(),
+            MockAction::ShutDownPi => world.pi_on = false,
+            MockAction::StartTrouble { trouble } => world.start_trouble = *trouble,
             // Played by `act`, and never part of a script.
             MockAction::Scenario { .. } | MockAction::Demo => {}
         }
@@ -226,7 +233,12 @@ async fn follow(me: &Weak<MockMachine>, line: &Line) -> bool {
                     b.set_up_again();
                 });
             }
-            machine.world.lock().power_on = true;
+            let mut world = machine.world.lock();
+            world.power_on = true;
+            if !world.pi_on {
+                world.start_pi();
+            }
+            drop(world);
             machine.publish();
             return true;
         }
@@ -277,13 +289,15 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
         faults: world.faults.clone(),
         speed: world.speed,
         scenario,
+        pi_on: world.pi_on,
+        start_trouble: world.start_trouble,
     }
 }
 
 /// Everything in a state, to compare two of them.
 fn key(s: &MockState) -> impl PartialEq + '_ {
     let switches = (s.lid_closed, s.lever_closed, s.heat_tripped, s.power_on);
-    (switches, &s.cube, (s.up, s.front, s.tips), &s.faults, s.speed, &s.scenario)
+    (switches, &s.cube, (s.up, s.front, s.tips), &s.faults, s.speed, &s.scenario, s.pi_on, s.start_trouble)
 }
 
 fn problem(code: &str, message: &str, fix: &str) -> Problem {

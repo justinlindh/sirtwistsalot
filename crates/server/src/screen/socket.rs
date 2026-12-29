@@ -8,12 +8,16 @@ use axum::extract::State as Shared;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
-use tokio::sync::{mpsc, oneshot};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, copy_bidirectional, duplex};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{sleep, timeout};
 use twist_machine::hardware::{ScreenPort, Wire};
 use twist_machine::problem::problem;
+use twist_protocol::frame::encode;
+use twist_screen::{ToScreen, VIEW_EVERY_MS};
+use twist_sim::pi::Said;
 
+use super::herald::gone;
 use crate::App;
 use crate::answer::{Answer, Refusal};
 
@@ -34,12 +38,14 @@ pub struct SocketPort {
     plugged: tokio::sync::Mutex<mpsc::UnboundedReceiver<DuplexStream>>,
     /// Ends the present one when it's dropped.
     present: Mutex<Option<oneshot::Sender<()>>>,
+    /// The mock's Raspberry Pi, which isn't always up. `None` for one that is.
+    pi: Option<watch::Receiver<Said>>,
 }
 
 impl Default for SocketPort {
     fn default() -> Self {
         let (plug, plugged) = mpsc::unbounded_channel();
-        SocketPort { plug, plugged: tokio::sync::Mutex::new(plugged), present: Mutex::new(None) }
+        SocketPort { plug, plugged: tokio::sync::Mutex::new(plugged), present: Mutex::new(None), pi: None }
     }
 }
 
@@ -54,14 +60,60 @@ impl ScreenPort for SocketPort {
 }
 
 impl SocketPort {
+    /// The program gets a wire only while this Raspberry Pi has it running.
+    pub fn of(pi: watch::Receiver<Said>) -> Self {
+        SocketPort { pi: Some(pi), ..SocketPort::default() }
+    }
+
     /// The screen's end of a new wire. Whoever had one before is unplugged. The other part ends when
     /// that happens to this one.
     pub fn plug_in(&self) -> (DuplexStream, oneshot::Receiver<()>) {
         let (near, far) = duplex(BUFFER);
         let (present, replaced) = oneshot::channel();
         *self.present.lock().unwrap_or_else(|e| e.into_inner()) = Some(present);
-        let _ = self.plug.send(near);
+        match &self.pi {
+            Some(pi) => drop(tokio::spawn(connect_to_pi(near, self.plug.clone(), pi.clone()))),
+            None => drop(self.plug.send(near)),
+        }
         (far, replaced)
+    }
+}
+
+/// Says to the screen what its Raspberry Pi says, or lets the program do that.
+async fn connect_to_pi(
+    mut screen: DuplexStream,
+    plug: mpsc::UnboundedSender<DuplexStream>,
+    mut pi: watch::Receiver<Said>,
+) {
+    let mut seq = 0u16;
+    loop {
+        let said = pi.borrow_and_update().clone();
+        let mut again = Duration::MAX;
+        match said {
+            Said::Nothing => {}
+            Said::Words(words) => {
+                seq = seq.wrapping_add(1);
+                let Ok(frame) = encode(seq, &ToScreen::Progress(words)) else { return };
+                if !matches!(timeout(SLOWEST, screen.write_all(&frame)).await, Ok(Ok(()))) {
+                    return;
+                }
+                again = Duration::from_millis(VIEW_EVERY_MS.into());
+            }
+            Said::Program => {
+                let (near, mut far) = duplex(BUFFER);
+                let _ = plug.send(near);
+                tokio::select! {
+                    changed = pi.changed() => if changed.is_err() { return },
+                    _ = copy_bidirectional(&mut screen, &mut far) => return,
+                }
+                continue;
+            }
+        }
+        tokio::select! {
+            changed = pi.changed() => if changed.is_err() { return },
+            () = sleep(again) => {}
+            () = gone(&mut screen) => return,
+        }
     }
 }
 

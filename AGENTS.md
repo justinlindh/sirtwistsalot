@@ -27,6 +27,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/protocol` | Messages between Pi and Pico, and their framing | `no_std` |
 | `crates/screen` | Messages between Pi and touchscreen | `no_std` |
 | `crates/screen-core` | The touchscreen's logic | `no_std`. Runs on the screen and in the mock |
+| `crates/startup` | What the touchscreen hears while the Pi starts, before `sirtwist` runs | A small static program |
 | `crates/motion` | How long turns take, and when each step happens | `no_std` |
 | `crates/controller` | Safety rules, square tracking, ring colors | `no_std`. Runs on the Pico and in the mock |
 | `crates/cube`, `crates/solver` | Cube state, notation, finding turns | |
@@ -59,6 +60,7 @@ It's a toy, and the point is ease of use and fun. Whatever makes it less of a jo
 - Messages to the Pico are encoded with `postcard`, which can't read enums tagged with `#[serde(tag = ...)]`. That form is fine in `api`, but never in `types` or `protocol`.
 - `ts-rs` turns 64-bit numbers into `bigint`, but JSON delivers plain numbers. Mark such fields `#[ts(type = "number")]`.
 - There are two face orders: `Face::ALL` for stickers, and `Face::MOTORS` for pins and per-motor arrays. Use `index()` and `motor()`, never a cast.
+- `ToScreen::Hello`, `ToScreen::Progress`, `FromScreen::Hello` and the update messages keep their form in every version, and so do the enum places before and at them.
 - A quarter turn is 50 full steps, or 12.5 electrical cycles. After an odd number of them, square sits half a cycle further on.
 - The FAULT input also reads as a fault whenever the loop is open.
 - In the mock's `World`, a tip stands at `turning + tip_error`. Don't put the same angle in both.

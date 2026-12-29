@@ -56,6 +56,41 @@ test('the touchscreen talks over its wire, and can be unplugged and plugged in',
   expect(await page.evaluate('window.running')).toBe(0);
 });
 
+test('the touchscreen is dark without power, and begins afresh with it', async ({ page, standIn }) => {
+  await provide(page);
+  await plugIn(page);
+  const screen = screenOf(page);
+  const corner = () => screen.evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(5, 5, 1, 1).data].slice(0, 3).join(' '));
+  await expect.poll(() => standIn.screen.plugged()).toBe(true);
+  expect(await corner()).toBe('34 51 68');
+  await button(page, 'Cut power now').click();
+  await expect.poll(() => standIn.screen.plugged()).toBe(false);
+  await expect(page.getByText('It is dark, since the power is off.')).toBeVisible();
+  expect(await page.evaluate('window.running')).toBe(0);
+  expect(await corner()).toBe('0 0 0');
+  await expect(button(page, 'Restart Pi')).toBeDisabled();
+
+  await button(page, 'Power off').click();
+  await expect.poll(() => standIn.screen.plugged()).toBe(true);
+  expect(await page.evaluate('window.running')).toBe(1);
+  await button(page, 'Switch off and on').click();
+  await expect.poll(() => page.evaluate('window.running')).toBe(0);
+  await expect.poll(() => page.evaluate('window.running')).toBe(1);
+  await expect.poll(() => standIn.screen.plugged()).toBe(true);
+});
+
+test('a start can be made to go wrong', async ({ page }) => {
+  await provide(page);
+  await plugIn(page);
+  const next = page.getByLabel('How the next start goes');
+  await next.selectOption('Memory card fails');
+  await expect(next).toHaveValue('card_fails');
+  await next.selectOption('The next start works');
+  await expect(next).toHaveValue('');
+  await button(page, 'Shut down Pi').click();
+  await expect(button(page, 'Shut down Pi')).toBeDisabled();
+});
+
 test('the touchscreen comes back by itself after a lost connection', async ({ page, standIn }) => {
   await provide(page);
   await plugIn(page);

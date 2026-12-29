@@ -2,6 +2,8 @@
 const PROGRAM = '/screen/screen.js';
 const WIRE = '/api/mock/screen';
 const RETRY_MS = 1000;
+/** From the screen's power to its first picture. */
+const OWN_START_MS = 1500;
 /** The server's word that another page has taken the wire. */
 const REPLACED = 4000;
 
@@ -21,31 +23,71 @@ export class Touchscreen {
   private screen: Screen | null = null;
   private socket: WebSocket | null = null;
   private retry: ReturnType<typeof setTimeout> | undefined;
+  private ownStart: ReturnType<typeof setTimeout> | undefined;
+  private canvas: HTMLCanvasElement | null = null;
   private gone = false;
+  private powered: boolean;
+
+  constructor(powered: boolean) {
+    this.powered = powered;
+  }
+
+  /** The screen gets its power from the machine. With it, its program begins afresh. */
+  setPower(on: boolean): void {
+    if (on === this.powered) return;
+    this.powered = on;
+    clearTimeout(this.ownStart);
+    if (on) {
+      if (this.canvas) this.ownStart = setTimeout(() => void this.switchOn(), OWN_START_MS);
+      return;
+    }
+    this.cut();
+    this.screen?.destroy();
+    this.screen = null;
+    this.canvas?.getContext('2d')?.clearRect(0, 0, this.canvas.width, this.canvas.height);
+  }
+
+  private async switchOn(): Promise<void> {
+    if (!(await this.start())) return;
+    if (this.wire === 'in' && !this.socket) this.connect();
+  }
 
   /** The first time, this also starts the program. */
   async plugIn(canvas: HTMLCanvasElement): Promise<void> {
     if (this.wire === 'starting' || this.wire === 'in') return;
-    if (!this.screen) {
+    this.canvas = canvas;
+    if (this.powered && !this.screen) {
       this.wire = 'starting';
-      try {
-        const program = await load();
-        const screen = program && !this.gone ? await program({ canvas, send: (bytes) => this.send(bytes) }) : null;
-        if (this.gone) return screen?.destroy();
-        this.screen = screen;
-      } catch (e) {
-        console.error(e);
-        this.wire = 'broken';
-        return;
-      }
-      if (!this.screen) {
-        this.wire = 'missing';
-        return;
-      }
-      this.shown = true;
+      if (!(await this.start())) return;
     }
     this.wire = 'in';
-    this.connect();
+    if (this.powered && !this.socket) this.connect();
+  }
+
+  /** Runs the program, unless it does already. Without one, `wire` says why. */
+  private async start(): Promise<boolean> {
+    if (this.screen) return true;
+    const canvas = this.canvas!;
+    try {
+      const program = await load();
+      if (this.gone) return false;
+      if (!program) {
+        this.wire = 'missing';
+        return false;
+      }
+      const screen = await program({ canvas, send: (bytes) => this.send(bytes) });
+      if (this.gone || this.screen || !this.powered) {
+        screen.destroy();
+        return !this.gone;
+      }
+      this.screen = screen;
+    } catch (e) {
+      console.error(e);
+      this.wire = 'broken';
+      return false;
+    }
+    this.shown = true;
+    return true;
   }
 
   /** Cuts the wire. The program goes on, and notices. */
@@ -56,6 +98,7 @@ export class Touchscreen {
 
   destroy(): void {
     this.gone = true;
+    clearTimeout(this.ownStart);
     this.cut();
     this.screen?.destroy();
     this.screen = null;

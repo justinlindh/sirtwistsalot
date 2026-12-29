@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use twist_api::{Face, MockFault, Tips};
+use twist_api::{Face, MockFault, MockStartTrouble, Tips};
 use twist_cube::Cube;
 
 #[derive(Clone, Debug)]
@@ -25,6 +25,11 @@ pub struct World {
     pub lever_closed: bool,
     pub heat_tripped: bool,
     pub power_on: bool,
+    /// The Raspberry Pi hasn't been shut down since the power came on.
+    pub pi_on: bool,
+    /// How often it was started.
+    pub pi_starts: u32,
+    pub start_trouble: Option<MockStartTrouble>,
     pub start_pressed: bool,
     pub lights_on: bool,
     pub faults: Vec<MockFault>,
@@ -70,6 +75,9 @@ impl Default for World {
             lever_closed: false,
             heat_tripped: false,
             power_on: true,
+            pi_on: true,
+            pi_starts: 1,
+            start_trouble: None,
             start_pressed: false,
             lights_on: false,
             faults: Vec::new(),
@@ -88,6 +96,22 @@ impl Default for World {
 impl World {
     pub fn loop_closed(&self) -> bool {
         self.lid_closed && self.lever_closed && !self.heat_tripped
+    }
+
+    /// The machine's switch. The Pi starts whenever the power comes on.
+    pub fn switch(&mut self, on: bool) {
+        if !on {
+            (self.power_on, self.pi_on) = (false, false);
+        } else if !self.power_on {
+            self.power_on = true;
+            self.start_pi();
+        }
+    }
+
+    /// Also while it runs, which is a restart.
+    pub fn start_pi(&mut self) {
+        self.pi_on = true;
+        self.pi_starts += 1;
     }
 
     /// Puts these tips on the motors.

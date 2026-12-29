@@ -3,6 +3,7 @@
 //! All of this is a task of its own, next to the web page's. The machine never waits for it, and it never
 //! waits for the screen: what can't be sent now is made afresh later, or dropped.
 
+pub mod herald;
 mod link;
 pub mod serial;
 pub mod socket;
@@ -20,9 +21,10 @@ use tokio::sync::watch;
 use tokio::time::sleep;
 use twist_api::ScreenInfo;
 use twist_machine::Machine;
-use twist_machine::hardware::ScreenPort;
+use twist_machine::hardware::{ScreenPort, Wire};
 
 use crate::store::SqliteStore;
+use herald::{Ending, Herald};
 use link::{Link, Memory};
 
 /// A port that fails at once isn't tried again without a pause.
@@ -45,16 +47,28 @@ pub fn start(
     port: Arc<dyn ScreenPort>,
     about: About,
 ) -> watch::Receiver<Option<ScreenInfo>> {
-    let (told, info) = watch::channel(None);
-    tokio::spawn(async move {
-        let mut memory = Memory::new(&machine);
-        let requests = link::requests(machine.clone());
-        loop {
-            let wire = port.open().await;
-            Link::new(&machine, &store, &about, &told, &requests, &mut memory).talk(wire).await;
-            told.send_replace(None);
-            sleep(PAUSE).await;
-        }
-    });
-    info
+    Herald::start(port).hand_over(machine, store, about)
+}
+
+/// Goes on with `wire`, if there is one already.
+async fn look_after(
+    machine: Machine,
+    store: Arc<SqliteStore>,
+    port: Arc<dyn ScreenPort>,
+    about: About,
+    mut wire: Option<Box<dyn Wire>>,
+    ending: watch::Receiver<Ending>,
+    told: watch::Sender<Option<ScreenInfo>>,
+) {
+    let mut memory = Memory::new(&machine, ending);
+    let requests = link::requests(machine.clone());
+    loop {
+        let wire = match wire.take() {
+            Some(wire) => wire,
+            None => port.open().await,
+        };
+        Link::new(&machine, &store, &about, &told, &requests, &mut memory).talk(wire).await;
+        told.send_replace(None);
+        sleep(PAUSE).await;
+    }
 }

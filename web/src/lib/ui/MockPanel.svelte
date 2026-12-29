@@ -160,7 +160,7 @@
       </div>
     </fieldset>
 
-    {#if app.state?.mode.mock_screen}<Touchscreen />{/if}
+    {#if app.state?.mode.mock_screen}<Touchscreen {mock} />{/if}
   </div>
   <p class="sr" role="status"><Ring ring={app.state?.machine.ring ?? null} /> Ring: {(app.state?.machine.ring ?? 'unknown').replace('_', ' ')}</p>
 </section>

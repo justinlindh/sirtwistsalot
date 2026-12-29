@@ -58,6 +58,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/protocol` | Messages between Pi and Pico, and their framing | yes |
 | `crates/screen` | Messages between Pi and touchscreen | yes |
 | `crates/screen-core` | The touchscreen's logic, for the screen itself and for the mock | yes |
+| `crates/startup` | A small program that tells the touchscreen how the Pi's start goes on, before `sirtwist` runs | |
 | `crates/motion` | Speed profiles and step timing | yes |
 | `crates/controller` | The safety state machine, square tracking, ring colors | yes |
 | `crates/vision` | Regions, color reading, sticker assignment | |
@@ -545,7 +546,8 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │         [Stick motor switch] [Unplug top camera] [Dim lights]        │
 │         [Misread sticker] [Freeze Pi link] [Cut power now]           │
 │ Scenario [First power-up ▼] [Play]                                   │
-│ Touchscreen [Plug in]   (its picture)                                │
+│ Touchscreen [Plug in] [Switch off and on] [Restart Pi] [Shut down Pi]│
+│             [The next start works ▼]   (its picture)                 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -643,6 +645,7 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 
 | Page | Contents |
 |---|---|
+| Startup | The name plate, where it is on Home, and six stickers that get their colors one by one (section 13.6). It leaves by itself |
 | Home | What the machine is doing, in the ring's color, and what to do next. The cube as a flat net. The time, large. **Solve**, **Scramble** and **More** |
 | Waiting | "Press Start", the choice, the seconds left, and **Cancel** |
 | Running | The stage, the time counting, the turns done, and **Stop**, labeled as a convenience |
@@ -657,19 +660,20 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 - A refusal covers the page until it is dismissed, or until a run starts.
 - Buttons are at least 12 mm on each side.
 - With the lever open, its handle hangs over the top edge, right of the middle. Nothing to read or touch goes into the top 60 pixels between 400 and 640 across.
-- When the Pi is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
+- When a Pi whose program ran is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
 - After 5 minutes without a touch or a run it dims. A touch wakes it and does nothing else.
 
 ### 13.3 The wire
 
 Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages are in `crates/screen`, in the same frames as the Pico's, with a protocol version of their own.
 
+- `Progress` says how the machine starts or ends, about once a second. While the Pi starts, nobody there listens to the screen. So its form never changes, it needs no greeting, and it counts with any version.
 - Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
 - `Choose`, `SetTips` and `SetSpeed` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
 - `SetTips` and `SetSpeed` are refused while anything is going on.
 - The Pi drops what comes faster than a person can tap, without an answer. It never drops `Stop`.
-- With another protocol version, only `Hello` and the update messages count.
+- With another protocol version, only `Hello`, `Progress` and the update messages count.
 
 ### 13.4 Its program
 
@@ -687,11 +691,31 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 
 The mock panel has a **Touchscreen** that runs the real core and pages as WebAssembly. It talks to the program over `/api/mock/screen`, a WebSocket that carries the bytes of the wire. It can be unplugged there. There is one screen at a time, and a second one takes over. So only the board's own part stays untested without the hardware.
 
+The mock's Raspberry Pi starts whenever the power comes on, in about a third of the real time. Until its program would run, the touchscreen hears only what the real one would. The rest of the mock goes on meanwhile. The panel can make any step slow, fail or fall silent, and can restart the Pi or shut it down.
+
 It is done when:
 
 - every page can be reached and used by touch in a real browser,
 - each choice waits for Start on the mock and runs after it, and
 - unplugging the screen in the middle of a run changes nothing about the run.
+
+### 13.6 Start and end of the machine
+
+The screen has a picture long before the Pi does. So it shows the start as six stickers. The one under way moves, and shows its seconds once it takes longer than 4 s.
+
+| Step | Done when | Told by |
+|---|---|---|
+| Power | The screen runs | The screen |
+| Raspberry Pi | Its first word comes | The screen |
+| Memory card | The Pi has checked it, and repaired it if needed | `sirtwist-startup` |
+| Program | It has loaded everything | `sirtwist-startup`, then `sirtwist` |
+| Motors, Cameras | They answer | `sirtwist` |
+
+- **It holds nobody up.** Home comes the moment the last step is done. If the motor controller or a camera is still missing 3 s after the program's start, Home comes anyway and says so. A run never waits for the page, and there is nothing to dismiss.
+- **Trouble that fixes itself gets no message.** A program that fails once is started again, and only the second time is it said. A first word that comes late makes the message about it go away.
+- **Silence.** Without a word for 60 s after the power came on: "The Raspberry Pi isn't starting." Once the Pi has begun, after 15 s: the step at which it stopped.
+- **Who speaks.** The scripts that start the Pi leave a note about the present step in `/run/sirtwist-startup`. `sirtwist-startup speak` runs beside them and repeats it. The port may appear later than the scripts, so it keeps looking for it. `sirtwist-startup release` ends it right before `sirtwist` starts. No part of the start waits for any of this, or fails without it.
+- **Restart and shut down.** The screen says "Restarting" or "Shutting down" as soon as the web page's button has worked. "You can switch off now" comes from systemd's very last step, when no file system is open for writing anymore.
 
 ## 14. Later
 

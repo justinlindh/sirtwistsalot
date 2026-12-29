@@ -31,6 +31,8 @@ use crate::mock;
 use crate::serve::{Half, set_up_mock};
 use crate::store::SqliteStore;
 
+mod startup;
+
 async fn wait(ms: u64) {
     sleep(Duration::from_millis(ms)).await;
 }

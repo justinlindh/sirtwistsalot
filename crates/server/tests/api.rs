@@ -136,6 +136,8 @@ impl Site {
             faults: Vec::new(),
             speed: 1.0,
             scenario: None,
+            pi_on: true,
+            start_trouble: None,
         };
         let panel = Arc::new(FakePanel(watch::channel(blank).0));
         Site::with(folder, Arc::new(NoControl), Some(panel)).await

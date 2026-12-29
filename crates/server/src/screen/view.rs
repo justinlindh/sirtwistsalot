@@ -4,7 +4,7 @@ use heapless::Vec;
 use twist_api::{Action, CalibrationStep, Outcome, Problem, RunProgress, Stage, Statistics};
 use twist_machine::Snapshot;
 use twist_machine::orientation::Orientation;
-use twist_screen::{Mode, View};
+use twist_screen::{Mode, Starting, Step, View};
 use twist_types::{Face, Tips};
 
 use super::text::{name, sentences};
@@ -61,7 +61,27 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
         best_ms: extras.statistics.best_ms,
         average_of_5_ms: extras.statistics.average_of_5_ms,
         mock: extras.mock,
+        starting: false,
     }
+}
+
+/// The motor controller or a camera doesn't answer yet. A run needs all of them, so one that goes on has them,
+/// and a motor controller with another program is there as well.
+pub fn missing_parts(now: &Snapshot) -> Option<Starting> {
+    let m = &now.machine;
+    let mismatch = m.blocked.as_ref().is_some_and(|p| p.code == "firmware_mismatch");
+    let motors = m.link_up || mismatch;
+    let cameras = m.top_camera_up && m.lower_camera_up;
+    if (motors && cameras) || now.run.is_some() || now.waiting.is_some() {
+        return None;
+    }
+    let step = |there| if there { Step::Done } else { Step::UnderWay };
+    Some(Starting {
+        program: Step::Done,
+        motors: step(motors),
+        cameras: step(cameras),
+        ..Starting::program("")
+    })
 }
 
 /// The known cube has a letter per side of the machine. The screen draws colors.
