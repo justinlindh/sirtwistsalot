@@ -774,7 +774,7 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 - Buttons are at least 12 mm on each side.
 - With the lever open, its handle hangs over the top edge, right of the middle. Nothing to read or touch goes into the top 60 pixels between 400 and 640 across.
 - When a Pi whose program ran is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
-- After 3 minutes without a touch or a run, Idle covers the page and the light goes down a little. After 20 minutes it dims further, and after 60 it goes dark and draws nothing. Everything on Idle wanders by a few pixels, so that nothing burns in.
+- After 3 minutes without a touch or a run, Idle covers the page and the light goes down a little. After 20 minutes it dims further, and after 60 it goes dark and draws nothing. Only the startup page never goes dark, because the start may need somebody. Everything on Idle wanders by a few pixels, so that nothing burns in.
 - A touch, a run, an opened lid or a new problem brings back the page that was there. The touch does nothing else.
 - The screen has no clock. The Pi sends the time of day in its own time zone, and only once a network has set its clock. Until then there is none on Idle. Hours count up to twelve where people mostly do that, judged by the country of the time zone.
 

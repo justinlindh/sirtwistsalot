@@ -397,7 +397,8 @@ impl Core {
     /// How bright the panel is to look, in percent.
     pub fn light(&self, now: u64) -> u8 {
         match self.idle_for(now) {
-            DARK_MS.. => 0,
+            // In the dark, a start that needs somebody would look like a machine without power.
+            DARK_MS.. if !self.startup.is_under_way() => 0,
             DIM_MS.. => DIM_LIGHT,
             IDLE_MS.. => IDLE_LIGHT,
             _ => 100,

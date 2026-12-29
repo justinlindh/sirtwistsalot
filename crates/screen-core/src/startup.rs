@@ -76,6 +76,11 @@ impl Startup {
         self.phase == Phase::Running
     }
 
+    /// Before the machine can be used, whether or not something is wrong.
+    pub fn is_under_way(&self) -> bool {
+        matches!(self.phase, Phase::Starting | Phase::Restarting)
+    }
+
     /// The program has shown what the machine does.
     pub fn end(&mut self) {
         self.phase = Phase::Running;

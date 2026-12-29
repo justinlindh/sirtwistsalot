@@ -312,3 +312,45 @@ fn news_about_the_start_wakes_the_screen() {
     desk.say(card(""));
     assert!(desk.look().light == 100);
 }
+
+#[test]
+fn a_start_never_goes_dark_but_a_machine_that_is_off_does() {
+    let stuck = Starting::card("").failed("The memory card can't be written.", "Switch off and on.");
+    for (progress, light) in [
+        (card("Repairing the data partition."), DIM_LIGHT),
+        (Progress::Starting(stuck), DIM_LIGHT),
+        (Progress::Restarting, DIM_LIGHT),
+        (Progress::SwitchOff, 0),
+    ] {
+        let mut desk = Desk::alone();
+        desk.say(progress);
+        desk.pass(DARK_MS * 2);
+        assert_eq!((desk.page(), desk.look().light), (P::Startup, light));
+        assert!(!desk.core.press(desk.now));
+        assert_eq!(desk.look().light, 100);
+    }
+    // Not even one that nobody has said a word about.
+    let mut desk = Desk::alone();
+    desk.pass(DARK_MS * 2);
+    assert_eq!(desk.look().light, DIM_LIGHT);
+}
+
+#[test]
+fn the_turning_cube_and_the_timer_wait_for_the_end_of_the_start() {
+    let mut desk = Desk::alone();
+    desk.keep_saying(400, &card("Repairing the data partition."));
+    assert_eq!(desk.page(), P::Startup);
+    for act in [A::OpenMore, A::OpenTimer, A::OpenHealth, A::Rest] {
+        desk.tap(act);
+    }
+    assert_eq!((desk.page(), desk.look().timer), (P::Startup, crate::ScreenTimer::Ready));
+    // A restart that begins on the timer's page shows the start, and then Home.
+    let mut desk = Desk::ready();
+    desk.go(&[A::OpenMore, A::OpenTimer]);
+    desk.say(Progress::Restarting);
+    assert_eq!(desk.page(), P::Startup);
+    desk.pass(5000);
+    desk.greet();
+    desk.show(Mode::Ready);
+    assert_eq!(desk.page(), P::Home);
+}
