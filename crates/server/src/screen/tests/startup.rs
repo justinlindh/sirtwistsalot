@@ -373,7 +373,7 @@ async fn the_mock_restarts_and_shuts_down() {
     p.note();
     p.act(MockAction::ShutDownPi).await;
     p.watch(10_000).await;
-    assert_eq!(p.seen, [DONE, "Shutting down", "You can switch off now"]);
+    assert_eq!(p.seen, [DONE, "Shutting down", "Shut down"]);
     assert!(p.mock.act(MockAction::RestartPi).await.is_err());
     p.cut_power().await;
     p.watch(10_000).await;

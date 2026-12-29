@@ -56,7 +56,7 @@
   const JOBS: Record<Job, { button: string; ask: string; go: string; done: string }> = {
     restart: { button: 'Restart program', ask: 'The page is gone for a few seconds.', go: 'Restart', done: 'Restarting the program.' },
     reboot: { button: 'Restart Pi', ask: 'The page is gone for about a minute.', go: 'Restart the Pi', done: 'Restarting the Pi.' },
-    shutdown: { button: 'Shut down Pi', ask: 'To turn it on again, unplug the machine and plug it back in.', go: 'Shut down', done: 'Shutting down. Unplug it when the light on the Pi stays red.' },
+    shutdown: { button: 'Shut down Pi', ask: 'To start it again, switch the machine off and on.', go: 'Shut down', done: 'Shutting down.' },
     flash: { button: 'Flash the Pico', ask: "Writes this version's program to the Pico. The motors stay off meanwhile.", go: 'Flash it', done: 'Flashing the Pico. The log shows how it goes.' },
     restore: { button: 'Restore a backup', ask: 'Replaces all settings and the calibration.', go: 'Restore', done: 'Backup restored.' },
   };

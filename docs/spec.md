@@ -715,7 +715,7 @@ The screen has a picture long before the Pi does. So it shows the start as six s
 - **Trouble that fixes itself gets no message.** A program that fails once is started again, and only the second time is it said. A first word that comes late makes the message about it go away.
 - **Silence.** Without a word for 60 s after the power came on: "The Raspberry Pi isn't starting." Once the Pi has begun, after 15 s: the step at which it stopped.
 - **Who speaks.** The scripts that start the Pi leave a note about the present step in `/run/sirtwist-startup`. `sirtwist-startup speak` runs beside them and repeats it. The port may appear later than the scripts, so it keeps looking for it. `sirtwist-startup release` ends it right before `sirtwist` starts. No part of the start waits for any of this, or fails without it.
-- **Restart and shut down.** The screen says "Restarting" or "Shutting down" as soon as the web page's button has worked. "You can switch off now" comes from systemd's very last step, when no file system is open for writing anymore.
+- **Restart and shut down.** The screen says "Restarting" or "Shutting down" as soon as the web page's button has worked. "Shut down" comes from systemd's very last step. The machine can be switched off at any time all the same, so neither page asks anyone to wait.
 
 ## 14. Later
 

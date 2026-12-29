@@ -258,26 +258,21 @@ fn a_restart_leads_into_the_start() {
 }
 
 #[test]
-fn a_shutdown_says_when_to_switch_off() {
+fn a_shutdown_never_asks_anyone_to_wait() {
     let mut desk = Desk::ready();
     desk.say(Progress::ShuttingDown);
     assert_eq!(desk.title(), "Shutting down");
     assert!(!desk.look().start_has_steps);
     desk.greet();
-    desk.pass(30_000);
+    desk.pass(500_000);
     assert_eq!(desk.title(), "Shutting down");
     desk.say(Progress::SwitchOff);
-    assert_eq!(desk.title(), "You can switch off now");
+    assert_eq!(desk.title(), "Shut down");
     desk.pass(500_000);
-    assert_eq!(desk.title(), "You can switch off now");
+    assert_eq!(desk.title(), "Shut down");
     // The Pi has a button of its own.
     desk.say(card(""));
     assert_eq!(desk.title(), "Starting");
-
-    let mut desk = Desk::ready();
-    desk.say(Progress::ShuttingDown);
-    desk.pass(120_000);
-    assert_eq!(desk.title(), "The Raspberry Pi hasn't said that it's done.");
 
     // It was called off.
     let mut desk = Desk::ready();

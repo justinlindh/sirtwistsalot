@@ -16,8 +16,6 @@ const STALLED_MS: u64 = 15_000;
 /// second failure at the earliest. From then on it leaves the words up until a try has lasted this long.
 const FAILURES: u8 = 2;
 const TRYING_MS: u64 = 10_000;
-/// The Pi forces everything to end before this, whatever hangs.
-const SHUT_DOWN_MS: u64 = 120_000;
 /// A step that takes longer than this shows its seconds.
 const SLOW_MS: u64 = 4_000;
 
@@ -160,13 +158,8 @@ impl Startup {
         let (title, text) = match self.phase {
             Phase::Running => return,
             Phase::Starting | Phase::Restarting => return self.look_at_steps(now, look),
-            Phase::ShuttingDown if now.saturating_sub(self.at) < SHUT_DOWN_MS => {
-                ("Shutting down", "Leave the power on until this page says otherwise.")
-            }
-            Phase::ShuttingDown => {
-                ("The Raspberry Pi hasn't said that it's done.", "It has had enough time. Switch off now.")
-            }
-            Phase::Off => ("You can switch off now", "To start the machine again, switch it off and on."),
+            Phase::ShuttingDown => ("Shutting down", "You can switch off at any time."),
+            Phase::Off => ("Shut down", "To start the machine again, switch it off and on."),
         };
         words::copy(&mut look.start_title, title);
         words::copy(&mut look.start_text, text);

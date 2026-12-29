@@ -177,15 +177,6 @@ test('a restart and a shutdown', async () => {
   assert.equal(await changes(() => desk.settle(5000)), false, 'silence changes nothing now');
 });
 
-test('a machine that shuts down without a last word', async () => {
-  await open({}, { clock: true });
-  desk.runs = false;
-  desk.progress('ShuttingDown');
-  await desk.settle();
-  await desk.page.clock.runFor(121_000);
-  await picture('shutting-down-slow');
-});
-
 test('silence after the program ran, and another version', async () => {
   await open();
   desk.plug(false);
