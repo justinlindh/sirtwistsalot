@@ -76,6 +76,10 @@ impl MockMachine {
     }
 
     fn perform(&self, action: &MockAction) -> Result<(), Problem> {
+        if matches!(action, MockAction::Drain) {
+            self.pico.board(|b| b.drain());
+            return Ok(());
+        }
         let mut world = self.world.lock();
         match action {
             MockAction::Lid { closed } => world.lid_closed = *closed,
@@ -129,8 +133,8 @@ impl MockMachine {
             MockAction::RestartPi => world.start_pi(),
             MockAction::ShutDownPi => world.pi_on = false,
             MockAction::StartTrouble { trouble } => world.start_trouble = *trouble,
-            // Played by `act`, and never part of a script.
-            MockAction::Scenario { .. } | MockAction::Demo => {}
+            // Done above, or played by `act` and never part of a script.
+            MockAction::Drain | MockAction::Scenario { .. } | MockAction::Demo => {}
         }
         Ok(())
     }

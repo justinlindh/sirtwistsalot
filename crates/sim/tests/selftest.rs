@@ -5,12 +5,13 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use tokio::time::{Instant, sleep};
-use twist_api::{Action, CameraId, MachineStatus, MockFault, Outcome, Ring, SafetyState};
+use twist_api::{Action, CameraId, MachineStatus, MockAction, MockFault, Outcome, Ring, SafetyState};
 use twist_cube::{Cube, Face};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::fakes::MemoryStore;
 use twist_machine::{Machine, Parts};
 use twist_sim::cameras::{self, MockCameras};
+use twist_sim::machine::MockMachine;
 use twist_sim::pico::MockPico;
 use twist_sim::world::{SharedWorld, World};
 use twist_types::Tips;
@@ -313,12 +314,15 @@ async fn it_happens_once_per_power_up() {
         ms(1).await;
         assert!(!b.motors_on());
     }
-    b.world.lock().switch(false);
-    // The capacitors take their time to drain. Before that nobody knows what the drivers remember.
-    ms(20_000).await;
-    b.world.lock().switch(true);
-    b.over().await;
-    assert_eq!(b.told().1, None);
+    for n in 0..12 {
+        b.world.lock().switch(false);
+        // The capacitors take their time to drain. Before that nobody knows what the drivers remember.
+        ms(20_000 + 7 * n).await;
+        b.world.lock().switch(true);
+        let took = b.over().await;
+        assert!(took > Duration::from_millis(1200), "it was cut off after {took:?}");
+        assert_eq!(b.told().1, None);
+    }
 }
 
 /// The self-test had no chance, so the first run finds out.
@@ -344,6 +348,19 @@ async fn a_motor_that_stalls_behind_an_open_lid_is_named_by_the_first_run() {
     // Turning slower wouldn't help.
     let data = b.machine.backup().await.unwrap().calibration;
     assert!(data.set(Tips::Claw).easing.is_none());
+}
+
+/// The button of the mock panel.
+#[tokio::test(start_paused = true)]
+async fn switching_off_and_on_leads_to_it() {
+    let b = Bench::switched_on(Tips::Claw, |_| {}).await;
+    b.over().await;
+    let hands = MockMachine::start(b.world.clone(), b.pico.clone());
+    hands.act(MockAction::Power { on: false }).unwrap();
+    ms(1000).await;
+    hands.act(MockAction::Drain).unwrap();
+    hands.act(MockAction::Power { on: true }).unwrap();
+    assert!(b.over().await > Duration::from_millis(1200));
 }
 
 #[tokio::test(start_paused = true)]

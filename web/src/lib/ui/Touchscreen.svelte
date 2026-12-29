@@ -44,6 +44,8 @@
   async function offAndOn() {
     await app.mock({ kind: 'power', on: false });
     await new Promise((resolve) => setTimeout(resolve, OFF_MS));
+    // Otherwise the motors' drivers may not have noticed.
+    await app.mock({ kind: 'drain' });
     await app.mock({ kind: 'power', on: true });
   }
 

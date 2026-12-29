@@ -1152,6 +1152,7 @@ impl Owner {
     fn on_pico(&mut self, message: FromPico) {
         match message {
             FromPico::HelloAck { protocol, firmware, square_known, .. } => {
+                self.self_test.note_greeting();
                 // A new program doesn't know what the one before was doing, but the Pico does.
                 if square_known && self.suspects.is_none() {
                     self.suspects = Some(BTreeSet::new());

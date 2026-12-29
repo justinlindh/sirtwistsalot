@@ -30,6 +30,8 @@ const BLANK: f32 = 0.03;
 
 /// A tip that went this far followed its motor, in degrees. Half of what the Pico does.
 const FOLLOWED: f32 = 1.1;
+/// When the Pico starts, both sides may greet each other twice. Another greeting would end the test.
+const GREETED: Duration = Duration::from_millis(200);
 /// Longer than a nudge takes.
 const NUDGE_LATE: Duration = Duration::from_millis(500);
 
@@ -75,6 +77,7 @@ pub(crate) struct SelfTest {
     /// A motor may have been cut off on its way.
     pub cut_off: bool,
     start_down: Option<Instant>,
+    greeted_at: Option<Instant>,
 }
 
 impl SelfTest {
@@ -91,12 +94,17 @@ impl SelfTest {
             nudged: None,
             cut_off: false,
             start_down: None,
+            greeted_at: None,
         }
     }
 
     /// The power has come on again under a program that went on.
     pub fn begin_again(&mut self) {
         self.dark_until = Some(Instant::now() + DARK_WAIT);
+    }
+
+    pub fn note_greeting(&mut self) {
+        self.greeted_at = Some(Instant::now());
     }
 
     pub fn is_trying(&self) -> bool {
@@ -184,6 +192,11 @@ enum Verdict {
     Unseen,
 }
 
+/// Only for the log.
+fn cut_short() -> Problem {
+    problem::problem("cut_short", "The motor controller ended the test.", "")
+}
+
 /// Where the tip of this motor stands while others are off square.
 fn rest(looks: &[Look], face: Face) -> Option<f32> {
     let others = looks.iter().filter(|l| l.face != face);
@@ -233,6 +246,7 @@ impl Owner {
             return false;
         }
         !self.self_test.tried
+            && self.self_test.greeted_at.is_some_and(|t| t.elapsed() >= GREETED)
             && status.safety == SafetyState::Ready
             && !status.inputs.start_pressed
             && !self.is_wanted()
@@ -298,14 +312,14 @@ impl Owner {
             let since = Instant::now();
             while self.self_test.nudged != Some(face) {
                 if since.elapsed() >= NUDGE_LATE {
-                    return Err(Halt::Failed(problem::went_quiet()));
+                    return Err(Halt::Failed(cut_short()));
                 }
                 self.pump().await?;
             }
             let frames = self.photograph().await?;
             if self.status.is_none_or(|s| !s.may_nudge) {
                 // The Pico has brought it back in the meantime.
-                return Err(Halt::Failed(problem::went_quiet()));
+                return Err(Halt::Failed(cut_short()));
             }
             // The next motor moves while this picture is being measured.
             let (reader, calibration) = (self.reader.clone(), self.vision());
