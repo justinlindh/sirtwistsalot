@@ -99,7 +99,7 @@ Run `sudo sirtwist-card open`, then `sudo apt purge sirtwist`. The Pi is an ordi
 
 | Path | Contents |
 |---|---|
-| `build.sh`, `container/` | Building the package |
+| `build.sh`, `container/` | Building the package, with the notices of all that it contains |
 | `install.sh`, `on-pi.sh` | Installing it, and going back |
 | `debian/` | The package: the service, its user, and what goes where |
 | `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, switching Bluetooth on, and `sirtwist-card`, which looks after the memory card |
