@@ -18,11 +18,29 @@ const KEY: &str = "used_last";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Used {
-    Practice { set: PracticeSet },
-    Part { stage: SolveStage },
-    Pattern { id: String },
+    Practice {
+        set: PracticeSet,
+    },
+    Part {
+        stage: SolveStage,
+    },
+    Pattern {
+        id: String,
+    },
     Timer,
     Race,
+    /// A solve of the library, by its id.
+    Play {
+        id: String,
+        who: String,
+        slow: bool,
+    },
+    Beat {
+        id: String,
+        who: String,
+        ms: u32,
+    },
+    Surprise,
 }
 
 impl Used {
@@ -46,6 +64,19 @@ impl Used {
             Used::Pattern { id } => (pattern(id)?, "Pattern", AgainPage::Home),
             Used::Timer => ("Timer".into(), "The next scramble", AgainPage::Timer),
             Used::Race => ("Race the machine".into(), "The same scramble", AgainPage::Timer),
+            Used::Play { who, slow, .. } => {
+                (who.clone(), if *slow { "Slow motion" } else { "Watch it" }, AgainPage::Shown)
+            }
+            Used::Beat { who, ms, .. } => {
+                let who = if who == "Your best" { "your best" } else { who };
+                let note = format!("{}.{:02}\u{a0}s", ms / 1000, ms % 1000 / 10);
+                return Some(Again {
+                    name: sentences(&format!("Beat {who}")),
+                    note: sentences(&note),
+                    page: AgainPage::Beat,
+                });
+            }
+            Used::Surprise => ("Surprise me".into(), "A famous solve", AgainPage::Shown),
         };
         Some(Again { name: sentences(&name), note: sentences(note), page })
     }

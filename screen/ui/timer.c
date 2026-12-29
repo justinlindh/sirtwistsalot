@@ -25,14 +25,14 @@
 static struct {
     lv_obj_t *pad, *session, *averages;
     lv_obj_t *single, *digits, *words, *how;
-    lv_obj_t *sides, *you, *machine, *verdict;
+    lv_obj_t *sides, *you, *rival, *machine, *verdict;
     lv_obj_t *split, *split_time, *split_words, *key;
     struct {
         lv_obj_t *row, *name, *looking, *turning, *time;
     } bars[BARS];
-    lv_obj_t *next;
+    lv_obj_t *whole, *next, *times;
     /* While the time runs, it has the whole screen. */
-    lv_obj_t *running, *running_session, *running_digits, *running_averages;
+    lv_obj_t *running, *running_session, *running_digits, *running_averages, *touch;
 } timer;
 
 static void on_rest(lv_event_t *event) {
@@ -82,7 +82,8 @@ lv_obj_t *timer_make(void) {
     timer.sides = box(timer.pad, PAD_X, MID_Y, PAD_W, MID_H);
     for (int i = 0; i < 2; i++) {
         lv_obj_t *side = stack(timer.sides, i * SIDE_W, 0, SIDE_W, 130);
-        label(side, 0, 0, 0, TEXT_21, MUTED, i ? "The machine" : "You");
+        lv_obj_t *name = centered(label(side, 0, 0, SIDE_W - 16, TEXT_21, MUTED, "You"));
+        if (i) timer.rival = name;
         lv_obj_t *time = label(side, 0, 0, 0, WIDE_84, i ? ACCENT : INK, "");
         if (i) timer.machine = time;
         else timer.you = time;
@@ -108,7 +109,7 @@ lv_obj_t *timer_make(void) {
 
     timer.next =
         text_button(root, 0, FOOT_Y, 434, FOOT_H, MAIN, SCREEN_ACT_SCRAMBLE, WIDE_28, "Next scramble");
-    text_button(root, 446, FOOT_Y, 210, FOOT_H, PLAIN, SCREEN_ACT_OPEN_TIMES, TEXT_21, "Your times");
+    timer.times = text_button(root, 446, FOOT_Y, 210, FOOT_H, PLAIN, SCREEN_ACT_OPEN_TIMES, TEXT_21, "Your times");
 
     int32_t w = UI_WIDTH - 2 * EDGE_X;
     timer.running = box(whole, EDGE_X, PAGE_Y, w, UI_HEIGHT - 2 * PAGE_Y);
@@ -116,10 +117,12 @@ lv_obj_t *timer_make(void) {
     timer.running_session = label(timer.running, PAD_X, 14, 360, TEXT_21, MUTED, "");
     lv_obj_t *middle = stack(timer.running, 0, 70, w, 300);
     timer.running_digits = label(middle, 0, 0, 0, WIDE_160, INK, "");
-    label(middle, 0, 0, 0, TEXT_21, MUTED, "Touch to stop");
+    timer.touch = label(middle, 0, 0, 0, TEXT_21, MUTED, "");
     timer.running_averages = centered(label(timer.running, 0, UI_HEIGHT - 2 * PAGE_Y - 42, w, TEXT_21, MUTED, ""));
-    return whole;
+    return timer.whole = whole;
 }
+
+lv_obj_t *beat_make(void) { return timer.whole; }
 
 /* The width that the widest of these texts needs. */
 static int32_t widest(const ScreenLook *look, bool times) {
@@ -165,13 +168,16 @@ void timer_fill(const ScreenLook *look, bool lit) {
     static const Font DIGITS[] = {WIDE_112, WIDE_84, WIDE_58};
     static const Font SIDES[] = {WIDE_84, WIDE_58, WIDE_44};
     static const Font SPLIT[] = {WIDE_84, WIDE_58, WIDE_44, WIDE_36};
-    static const char *const HOW = "Hold until it turns green. Let go to start.";
+    const char *how = look->cube_is_ready ? "Just begin. Your cube starts the clock."
+                                          : "Hold until it turns green. Let go to start.";
     ScreenTimer now = look->timer;
+    bool beat = look->page == SCREEN_PAGE_BEAT;
     bool running = now == SCREEN_TIMER_SOLVING, solved = now == SCREEN_TIMER_SOLVED;
     bool resting = now == SCREEN_TIMER_RESTING, armed = now == SCREEN_TIMER_ARMED;
     set_shown(timer.running, running);
     if (running) {
         fit_text(timer.running_digits, str(look->timer_digits), UI_WIDTH - 60, 200, ARRAY(RUNNING));
+        set_text(timer.touch, look->stops_by_itself ? "Stops with your last turn" : "Touch to stop");
         set_text(timer.running_session, str(look->session_name));
         set_text(timer.running_averages, str(look->your_averages));
         return;
@@ -183,7 +189,9 @@ void timer_fill(const ScreenLook *look, bool lit) {
     set_color(timer.averages, quiet);
     set_color(timer.how, quiet);
     set_text(timer.session, str(look->session_name));
-    set_text(timer.averages, look->your_averages[0] ? str(look->your_averages) : "No times yet");
+    /* The hint is on the page itself otherwise. */
+    bool hint = beat && look->timer != SCREEN_TIMER_SOLVED;
+    set_text(timer.averages, hint ? how : look->your_averages[0] ? str(look->your_averages) : "No times yet");
 
     /* In a race both times stand side by side, and with a smart cube the bars are beside the time. */
     bool holding = armed || resting;
@@ -193,6 +201,7 @@ void timer_fill(const ScreenLook *look, bool lit) {
     set_shown(timer.split, split);
     set_shown(timer.single, !sides && !split);
     if (sides) {
+        set_text(timer.rival, look->rival[0] ? str(look->rival) : "The machine");
         fit_text(timer.you, str(look->timer_digits), SIDE_W - 16, 100, ARRAY(SIDES));
         fit_text(timer.machine, str(look->timer_machine), SIDE_W - 16, 100, ARRAY(SIDES));
         set_text(timer.verdict, str(look->timer_words));
@@ -204,9 +213,13 @@ void timer_fill(const ScreenLook *look, bool lit) {
         fit_text(timer.digits, str(look->timer_digits), PAD_W, 130, ARRAY(DIGITS));
         set_text(timer.words, holding ? "" : str(look->timer_words));
         set_shown(timer.words, !holding && look->timer_words[0]);
-        set_text(timer.how, armed ? "Let go to start" : resting ? "Hold" : HOW);
+        set_text(timer.how, armed ? "Let go to start" : resting ? "Hold" : beat ? "" : how);
     }
-    set_enabled(timer.next, look->can_start && !look->asking);
+    set_text(lv_obj_get_child(timer.next, 0), beat ? "Same again" : "Next scramble");
+    set_act(timer.next, beat ? SCREEN_ACT_AGAIN : SCREEN_ACT_SCRAMBLE);
+    set_enabled(timer.next, look->can_start && !look->asking && (!beat || look->can_beat_again));
+    set_text(lv_obj_get_child(timer.times, 0), beat ? "All solves" : "Your times");
+    set_act(timer.times, beat ? SCREEN_ACT_OPEN_FAMOUS : SCREEN_ACT_OPEN_TIMES);
 }
 
 /* The times */

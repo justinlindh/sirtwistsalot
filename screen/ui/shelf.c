@@ -62,6 +62,13 @@ void shelf_fill(Shelf *s, ScreenListState now, const ScreenLook *look) {
     s->look = look;
     s->shown = now;
     int32_t end = LV_MAX(lines(s) * step(s) - GAP - 1, 0);
+    if (s->tail) {
+        bool shows = now.is_known && lv_label_get_text(s->tail)[0];
+        set_shown(s->tail, shows);
+        lv_obj_set_y(s->tail, end + GAP);
+        lv_obj_update_layout(s->tail);
+        if (shows) end += GAP + lv_obj_get_height(s->tail);
+    }
     lv_obj_set_pos(s->end, s->sideways ? end : 0, s->sideways ? 0 : end);
     lv_obj_update_layout(s->area);
     /* A list that got shorter may end above what was in view. */

@@ -246,6 +246,9 @@ async fn run(
     let about = About {
         time_of_day: Arc::new(move || time_of_day.now()),
         gadgets,
+        famous: famous.clone(),
+        races: races.clone(),
+        clocks: clocks.clone(),
         vitals,
         data: data.clone(),
         version: env!("CARGO_PKG_VERSION").into(),

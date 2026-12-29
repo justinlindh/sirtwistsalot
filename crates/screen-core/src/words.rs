@@ -2,7 +2,7 @@
 use core::fmt::Write;
 
 use heapless::String;
-use twist_screen::Clock;
+use twist_screen::{Clock, Near};
 
 /// Copies text into a buffer that ends in a zero, and cuts it at a letter if it is too long. Signs that
 /// would upset the drawing become spaces.
@@ -53,6 +53,20 @@ pub fn digits(ms: u64) -> String<16> {
         0 => write!(out, "{s}.{hundredths:02}"),
         minutes => write!(out, "{minutes}:{:02}.{hundredths:02}", s % 60),
     };
+    out
+}
+
+/// The same with only as many digits as are known, such as `~18.4`.
+pub fn nearly(ms: u32, near: Near) -> String<17> {
+    let digits = digits(ms.into());
+    let cut = match near {
+        Near::Exact => 0,
+        Near::Tenths => 1,
+        Near::Seconds => 3,
+    };
+    let mut out = String::new();
+    let sign = if cut > 0 { "~" } else { "" };
+    let _ = write!(out, "{sign}{}", &digits[..digits.len() - cut]);
     out
 }
 

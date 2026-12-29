@@ -256,7 +256,7 @@ fn a_deleted_time_is_gone_from_the_timer_too() {
         average_of_12_ms: None,
         session: 1,
         name: "New cube".try_into().unwrap(),
-        newest: Some(ByHand { id, ms, machine_ms: None, case: None }),
+        newest: Some(ByHand { id, ms, near: Near::Exact, machine_ms: None, case: None }),
     };
     desk.send(ToScreen::Yours(newest(4000, 30_000)));
     desk.send(ToScreen::Yours(newest(5000, 10_000)));

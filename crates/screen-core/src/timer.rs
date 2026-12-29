@@ -1,7 +1,7 @@
 //! The timer for solving a cube by hand. It runs here from the lifted finger to the next touch, so no wire
 //! delays it. Afterwards the Pi keeps the time.
 use heapless::Vec;
-use twist_screen::{ByHand, Case, FromScreen, Race, Splits, View, Yours};
+use twist_screen::{Against, ByHand, Case, Contest, FromScreen, Near, Race, Splits, View, Yours};
 
 use crate::look::{Look, ScreenTimer, SplitRow};
 use crate::{Request, words};
@@ -27,6 +27,7 @@ enum Hand {
 /// The last solve, while its page shows it.
 struct Solve {
     ms: u32,
+    near: Near,
     /// The machine's time for the same scramble, in a race.
     machine: Option<u32>,
     is_best: bool,
@@ -41,7 +42,7 @@ impl Solve {
     /// Takes over what the Pi made of it. A mat may have measured the same solve, and its time counts.
     fn learn(&mut self, kept: &ByHand) {
         self.id = Some(kept.id);
-        self.ms = kept.ms;
+        (self.ms, self.near) = (kept.ms, kept.near);
         self.case.clone_from(&kept.case);
         // Practice has nothing to do with whole solves.
         if self.case.is_some() {
@@ -134,6 +135,7 @@ impl Timer {
         let counts = ms >= SHORTEST_MS;
         self.solve = Some(Solve {
             ms,
+            near: Near::Exact,
             machine: opponent(view.filter(|_| counts)),
             is_best: counts && beats(ms, yours),
             case: None,
@@ -207,6 +209,7 @@ impl Timer {
         let is_best = beats(new.ms, before);
         let mut solve = Solve {
             ms: new.ms,
+            near: new.near,
             machine: new.machine_ms.or(opponent(view)),
             is_best,
             case: None,
@@ -229,6 +232,9 @@ impl Timer {
         look.timer = state;
         words::copy(&mut look.timer_digits, &words::digits(ms));
         if let Some(solve) = &self.solve {
+            if state == ScreenTimer::Solved {
+                words::copy(&mut look.timer_digits, &words::nearly(solve.ms, solve.near));
+            }
             if let Some(ms) = solve.machine {
                 // Rounded like everywhere else.
                 words::copy(&mut look.timer_machine, &words::digits(u64::from(ms) + 5));
@@ -258,5 +264,33 @@ fn bars(splits: &Splits, look: &mut Look) {
         words::copy(&mut row.name, &part.name);
         words::copy(&mut row.time, &words::digits(part.ms.into()));
         (row.looking, row.turning) = (percent(looked), percent(part.ms - looked));
+    }
+}
+
+/// Against a solve that somebody did. The result comes from the Pi, whatever measured the time.
+pub(crate) fn beat(contest: Option<&Contest>, look: &mut Look) {
+    look.timer_words = [0; 97];
+    let heat = contest.and_then(|c| c.now.as_ref());
+    let Some((heat, Against::Solve(who))) = heat.map(|h| (h, &h.against)) else {
+        return words::copy(&mut look.timer_words, "Tap Same again for another try.");
+    };
+    words::copy(&mut look.rival, who);
+    words::copy(&mut look.timer_machine, &words::digits(heat.rival_ms.into()));
+    let Some(result) = heat.result else {
+        let text =
+            if heat.note.is_empty() { "Take the cube out. It has the same scramble." } else { &heat.note };
+        if look.timer != ScreenTimer::Solved {
+            words::copy(&mut look.timer_words, text);
+        }
+        return;
+    };
+    words::copy(&mut look.timer_digits, &words::digits(result.ms.into()));
+    // Times count in hundredths, so the difference does too.
+    let (mine, theirs) = (result.ms / 10, heat.rival_ms / 10);
+    let by = words::digits(u64::from(mine.abs_diff(theirs)) * 10);
+    if mine < theirs {
+        words::join(&mut look.timer_words, &["You were ", &by, "\u{a0}s faster!"]);
+    } else {
+        words::join(&mut look.timer_words, &[&by, "\u{a0}s more. Again?"]);
     }
 }

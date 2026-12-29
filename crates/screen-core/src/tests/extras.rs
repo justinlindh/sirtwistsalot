@@ -16,7 +16,13 @@ fn yours(times: &[u32]) -> Yours {
         average_of_12_ms: None,
         session: 1,
         name: "New cube".try_into().unwrap(),
-        newest: times.first().map(|ms| ByHand { id: 90, ms: *ms, machine_ms: None, case: None }),
+        newest: times.first().map(|ms| ByHand {
+            id: 90,
+            ms: *ms,
+            near: Near::Exact,
+            machine_ms: None,
+            case: None,
+        }),
     }
 }
 
@@ -348,7 +354,7 @@ fn a_time_is_compared_with_the_machines_only_in_a_race() {
 /// The same times and one more, which the Pi got from something else.
 fn one_more(before: &Yours, id: u32, ms: u32) -> Yours {
     let mut yours = before.clone();
-    yours.newest = Some(ByHand { id, ms, machine_ms: None, case: None });
+    yours.newest = Some(ByHand { id, ms, near: Near::Exact, machine_ms: None, case: None });
     yours.solves += 1;
     yours
 }

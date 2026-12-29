@@ -32,6 +32,12 @@ enum ScreenPage
   SCREEN_PAGE_TIMES,
   SCREEN_PAGE_PLAY,
   SCREEN_PAGE_PATTERNS,
+  // The library of famous solves.
+  SCREEN_PAGE_FAMOUS,
+  // What the machine has just shown.
+  SCREEN_PAGE_SHOWN,
+  // A person against a solve of the library.
+  SCREEN_PAGE_BEAT,
   // Comes up by itself after a while without a touch or a run.
   SCREEN_PAGE_IDLE,
 };
@@ -214,6 +220,7 @@ enum ScreenAct
   SCREEN_ACT_OPEN_PICK,
   SCREEN_ACT_OPEN_TIMES,
   SCREEN_ACT_OPEN_PATTERNS,
+  SCREEN_ACT_OPEN_FAMOUS,
   SCREEN_ACT_SOLVE,
   SCREEN_ACT_SCRAMBLE,
   // An entry of the patterns.
@@ -245,6 +252,22 @@ enum ScreenAct
   // An entry of the cases.
   SCREEN_ACT_CASE,
   SCREEN_ACT_CLEAR_CASES,
+  // How to look at the library, by its place on the page.
+  SCREEN_ACT_WAY,
+  // An entry of the groups.
+  SCREEN_ACT_GROUP,
+  // An entry of the solves.
+  SCREEN_ACT_FAMOUS_SOLVE,
+  // Says how to add one.
+  SCREEN_ACT_ADD_SOLVE,
+  SCREEN_ACT_SURPRISE,
+  SCREEN_ACT_WATCH,
+  SCREEN_ACT_SLOW,
+  SCREEN_ACT_BEAT,
+  // Shows the same once more.
+  SCREEN_ACT_REPEAT,
+  // The machine's way instead of the person's, or the other way round, or another surprise.
+  SCREEN_ACT_OTHER,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -264,6 +287,8 @@ enum ScreenList
   SCREEN_LIST_SESSIONS,
   SCREEN_LIST_TIMES,
   SCREEN_LIST_CASES,
+  SCREEN_LIST_GROUPS,
+  SCREEN_LIST_SOLVES,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -335,6 +360,12 @@ typedef struct ScreenLook {
   // A message at the bottom of the page, which goes by itself. `word_about` says what it is about.
   uint8_t word[194];
   ScreenWord word_about;
+  // There as long as the page is, if there is no message.
+  uint8_t aside[65];
+  bool aside_is_new;
+  // Large, instead of the time of a run, and what stands below it.
+  uint8_t big_word[9];
+  uint8_t under[65];
   // Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
   uint8_t cube[54];
   bool has_cube;
@@ -351,6 +382,8 @@ typedef struct ScreenLook {
   struct ScreenListState sessions;
   struct ScreenListState times;
   struct ScreenListState cases;
+  struct ScreenListState groups;
+  struct ScreenListState solves;
   // Changes whenever a row does, so that the pages ask for them again.
   uint32_t rows;
   uint8_t address[97];
@@ -368,9 +401,14 @@ typedef struct ScreenLook {
   uint8_t start_title[97];
   uint8_t start_text[97];
   ScreenTimer timer;
-  uint8_t timer_digits[17];
+  uint8_t timer_digits[18];
+  // A smart cube runs the clock, or will with its first turn.
+  bool stops_by_itself;
+  bool cube_is_ready;
   // In a race, the machine's time.
   uint8_t timer_machine[17];
+  // Whose time that is, if it isn't the machine's.
+  uint8_t rival[41];
   // What there is to say about the last time, or about the next. May be empty.
   uint8_t timer_words[97];
   // Where the time of the last solve went. `parts` says how many there are.
@@ -393,6 +431,27 @@ typedef struct ScreenLook {
   bool left_is_time;
   // Somebody could ask which case it is.
   bool can_tell;
+  // The way to look at the library, by its place on the page.
+  uint8_t way;
+  bool can_surprise;
+  // How to add a solve stands where the chosen one would.
+  bool adding;
+  // The chosen solve, or the one that was just shown.
+  bool has_solve;
+  uint8_t solve_who[41];
+  uint8_t solve_place[65];
+  uint8_t solve_time[17];
+  uint8_t solve_turns[49];
+  uint8_t solve_by[50];
+  uint8_t solve_sign[25];
+  bool solve_has_turns;
+  bool solve_has_scramble;
+  uint8_t notice[241];
+  // The third button after a solve was shown.
+  uint8_t other[17];
+  bool has_other;
+  // What was used last was to beat a solve.
+  bool can_beat_again;
   bool has_again;
   uint8_t again_name[33];
   uint8_t again_note[25];
@@ -418,7 +477,7 @@ typedef struct ScreenLook {
 typedef struct ScreenRow {
   uint8_t name[49];
   uint8_t note[25];
-  uint8_t time[17];
+  uint8_t time[18];
   bool has_picture;
   // Nine stickers of a cube's front, as in `Look`.
   uint8_t picture[9];
@@ -427,6 +486,11 @@ typedef struct ScreenRow {
   bool picked;
   // Some of what it stands for is picked.
   bool partly;
+  // It came since last week.
+  bool is_new;
+  // What sets a solve apart. `is_first` if that is a record of its own.
+  uint8_t tag[17];
+  bool is_first;
 } ScreenRow;
 
 #ifdef __cplusplus

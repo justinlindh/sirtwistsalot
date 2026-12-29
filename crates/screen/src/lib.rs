@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 9;
+pub const PROTOCOL_VERSION: u16 = 10;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -73,6 +73,182 @@ pub enum ToScreen {
     Practice(Practice),
     /// What was used last, to use it again. `None` while there is nothing.
     Again(Option<Again>),
+    /// The library of famous solves, where somebody looks at it now.
+    Famous(Famous),
+    /// What the World Cube Association asks to be shown with its results.
+    Notice(String<240>),
+    /// What the last run has shown. `None` once something else has happened to the cube.
+    Shown(Option<Shown>),
+    /// Races against the machine, and against a solve that somebody did.
+    Contest(Contest),
+    /// The clock of a smart cube that the machine has mixed.
+    CubeClock(CubeClock),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CubeClock {
+    #[default]
+    Off,
+    /// It starts with the first turn.
+    Ready,
+    /// For so long. The screen counts on by itself.
+    Running { ms: u32 },
+}
+
+/// How well a time is known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Near {
+    #[default]
+    Exact,
+    /// It may be off by some hundredths, such as after a turn that got lost on its way from a smart cube.
+    Tenths,
+    Seconds,
+}
+
+/// The ways to look at the library.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Way {
+    Records,
+    Players,
+    Competitions,
+    Years,
+    /// Those that people added here, and the best one with a smart cube.
+    Yours,
+}
+
+/// [`List::Groups`] and [`List::Solves`] have the rest.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Famous {
+    pub way: Way,
+    /// How many solves came since last week.
+    pub new: u16,
+    /// There is one with turns, so a surprise can be played.
+    pub can_surprise: bool,
+    /// The chosen one.
+    pub solve: Option<Solve>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Solve {
+    /// Tells it from every other one, for a tap on its buttons.
+    pub number: u32,
+    pub who: String<40>,
+    /// The competition and the year.
+    pub place: String<64>,
+    pub ms: u32,
+    /// As cubers count them. `None` while nobody has written them down.
+    pub turns: Option<u16>,
+    /// Who did. It has to stand wherever the turns are shown.
+    pub by: String<40>,
+    /// Such as `First under 5`.
+    pub sign: String<24>,
+    /// There is a scramble, so it can be beaten.
+    pub has_scramble: bool,
+    /// After the scramble.
+    pub cube: Option<Vec<Face, 54>>,
+    /// What the machine needs for it, if that's more than the person did.
+    pub takes_ms: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum How {
+    /// In the time that it took.
+    Watch,
+    /// At a quarter of that speed.
+    Slow,
+    /// The machine's own turns.
+    Own,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    /// The [`Solve::number`] that it's about.
+    pub number: u32,
+    pub how: How,
+    /// The machine has picked it.
+    pub surprise: bool,
+    pub who: String<40>,
+    /// What the solve took, and what the machine took to show it if that is longer.
+    pub ms: u32,
+    pub real_ms: Option<u32>,
+    pub turns: u16,
+    pub by: String<40>,
+    /// The machine's own turns and their time.
+    pub own: Option<(u16, u32)>,
+    pub has_turns: bool,
+}
+
+/// How fast the machine goes in a race.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Level {
+    Even,
+    Easy,
+    Hard,
+    Full,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contest {
+    /// What the machine would take now, in the order of [`Level`].
+    pub levels_ms: [u32; 4],
+    /// Even is about this person already.
+    pub knows_you: bool,
+    /// The last ten races. True where the person has won, and the newest last.
+    pub won: Vec<bool, 10>,
+    /// What was chosen last.
+    pub level: Level,
+    pub two_cubes: bool,
+    pub now: Option<Heat>,
+}
+
+/// The race that is on, or just over.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Heat {
+    pub against: Against,
+    pub two_cubes: bool,
+    pub phase: Phase,
+    /// The time to beat.
+    pub rival_ms: u32,
+    /// The machine can't be as fast as the level says.
+    pub limited: bool,
+    /// Such as why the machine isn't in it.
+    pub note: String<96>,
+    pub result: Option<HeatResult>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Against {
+    Machine(Level),
+    /// Whose solve it is.
+    Solve(String<40>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phase {
+    /// The machine scrambles the cube.
+    Scramble,
+    /// With one cube, the machine solves it. The person may skip this.
+    Machine,
+    /// With one cube, the person gets the same scramble.
+    Again,
+    /// With two cubes, the person takes this one, and puts in the other.
+    Swap,
+    /// The other cube gets the same scramble.
+    Other,
+    /// It starts with the person's clock.
+    Ready,
+    /// The person's clock runs.
+    Going,
+    Done,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeatResult {
+    pub ms: u32,
+    /// `None` if the person was alone.
+    pub won: Option<bool>,
+    /// What Even is from now on, if this race has changed it.
+    pub even_ms: Option<u32>,
 }
 
 /// What there is to practice, and what the machine has left to a person.
@@ -131,6 +307,7 @@ pub struct Left {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Solved {
     pub ms: u32,
+    pub near: Near,
     /// Of all with this case.
     pub solves: u32,
     pub best_ms: Option<u32>,
@@ -151,6 +328,9 @@ pub enum AgainPage {
     Practice,
     Part,
     Timer,
+    /// What the run has shown.
+    Shown,
+    Beat,
 }
 
 /// A list, without what is in it.
@@ -183,8 +363,21 @@ pub struct Row {
     pub name: String<48>,
     pub note: String<24>,
     pub ms: Option<u32>,
+    pub near: Near,
     pub picture: Option<Picture>,
     pub mark: Mark,
+    pub tag: Option<Tag>,
+}
+
+/// What sets a solve apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Tag {
+    /// The first one under so many seconds.
+    FirstUnder(u8),
+    OneHanded,
+    /// Of five solves.
+    Average,
+    NoTurns,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,6 +387,8 @@ pub enum Mark {
     Picked,
     /// Some of what it stands for is picked.
     Partly,
+    /// It came since last week.
+    New,
 }
 
 /// The front of a cube.
@@ -232,6 +427,7 @@ pub struct Yours {
 pub struct ByHand {
     pub id: u32,
     pub ms: u32,
+    pub near: Near,
     /// What the machine took for the same scramble, if this was a race.
     pub machine_ms: Option<u32>,
     /// Such as `PLL T`. Practice doesn't count for the best and the averages.
@@ -449,6 +645,13 @@ pub enum FromScreen {
     PickCase(Pick),
     /// Picks none, which means all.
     ClearCases,
+    LookBy(Way),
+    /// An entry of [`List::Groups`].
+    PickGroup(Pick),
+    /// An entry of [`List::Solves`].
+    PickSolve(Pick),
+    /// Picks any solve, for a time when none can be played.
+    PickAny,
     /// The rows from this one on. It gets no [`ToScreen::Answer`], but the rows, or the new table if the list
     /// has changed.
     Want {
@@ -475,6 +678,10 @@ pub enum List {
     Times,
     /// Of the chosen set, or groups of them where there are many.
     Cases,
+    /// Of the present way to look at the library. Empty if that has none.
+    Groups,
+    /// Of the chosen group.
+    Solves,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +696,11 @@ pub enum Choice {
     Practice(Set),
     SolveUpTo(Stop),
     Again,
+    /// The solve with this [`Solve::number`].
+    Play(How, u32),
+    /// Brings its scramble, so that a person can beat it.
+    Beat(u32),
+    Surprise,
 }
 
 /// The machine and a person solve the same scramble.
@@ -555,6 +767,10 @@ pub struct View {
     /// `None` while the Pi doesn't know the time for certain.
     pub clock: Option<Clock>,
     pub race: Option<Race>,
+    /// Large, instead of the time: 3, 2, 1, or the present turn in slow motion.
+    pub word: String<8>,
+    /// Below the time, such as who worked out the turns.
+    pub aside: String<64>,
 }
 
 #[cfg(test)]
@@ -595,8 +811,16 @@ mod tests {
             starting: true,
             clock: Some(Clock { minute: u16::MAX, twelve: true }),
             race: Some(Race::Yours { machine_ms: u32::MAX }),
+            word: full(),
+            aside: full(),
         }));
-        let solve = ByHand { id: u32::MAX, ms: u32::MAX, machine_ms: Some(u32::MAX), case: Some(full()) };
+        let solve = ByHand {
+            id: u32::MAX,
+            ms: u32::MAX,
+            near: Near::Seconds,
+            machine_ms: Some(u32::MAX),
+            case: Some(full()),
+        };
         round_trip(ToScreen::Yours(Yours {
             solves: u32::MAX,
             best_ms: Some(u32::MAX),
@@ -611,8 +835,10 @@ mod tests {
             name: full(),
             note: full(),
             ms: Some(u32::MAX),
+            near: Near::Seconds,
             picture: Some(Picture(u32::MAX)),
             mark: Mark::Partly,
+            tag: Some(Tag::FirstUnder(u8::MAX)),
         };
         round_trip(ToScreen::Rows(Rows {
             list: List::Times,
@@ -637,6 +863,7 @@ mod tests {
                 cube: core::iter::repeat_n(Face::B, 54).collect(),
                 solved: Some(Solved {
                     ms: u32::MAX,
+                    near: Near::Seconds,
                     solves: u32::MAX,
                     best_ms: Some(u32::MAX),
                     average_of_5_ms: Some(u32::MAX),
@@ -644,6 +871,53 @@ mod tests {
             }),
         }));
         round_trip(ToScreen::Again(Some(Again { name: full(), note: full(), page: AgainPage::Timer })));
+        round_trip(ToScreen::Famous(Famous {
+            way: Way::Yours,
+            new: u16::MAX,
+            can_surprise: true,
+            solve: Some(Solve {
+                number: u32::MAX,
+                who: full(),
+                place: full(),
+                ms: u32::MAX,
+                turns: Some(u16::MAX),
+                by: full(),
+                sign: full(),
+                has_scramble: true,
+                cube: Some(core::iter::repeat_n(Face::B, 54).collect()),
+                takes_ms: Some(u32::MAX),
+            }),
+        }));
+        round_trip(ToScreen::CubeClock(CubeClock::Running { ms: u32::MAX }));
+        round_trip(ToScreen::Notice(full()));
+        round_trip(ToScreen::Shown(Some(Shown {
+            number: u32::MAX,
+            how: How::Own,
+            surprise: true,
+            who: full(),
+            ms: u32::MAX,
+            real_ms: Some(u32::MAX),
+            turns: u16::MAX,
+            by: full(),
+            own: Some((u16::MAX, u32::MAX)),
+            has_turns: true,
+        })));
+        round_trip(ToScreen::Contest(Contest {
+            levels_ms: [u32::MAX; 4],
+            knows_you: true,
+            won: core::iter::repeat_n(true, 10).collect(),
+            level: Level::Full,
+            two_cubes: true,
+            now: Some(Heat {
+                against: Against::Solve(full()),
+                two_cubes: true,
+                phase: Phase::Done,
+                rival_ms: u32::MAX,
+                limited: true,
+                note: full(),
+                result: Some(HeatResult { ms: u32::MAX, won: Some(true), even_ms: Some(u32::MAX) }),
+            }),
+        }));
         let split = Split { name: full(), ms: u32::MAX, look_ms: Some(u32::MAX) };
         round_trip(ToScreen::Splits(Splits {
             id: u32::MAX,

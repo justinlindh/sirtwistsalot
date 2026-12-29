@@ -7,9 +7,11 @@
 
 #define TILE_W ((PAGE_W - 2 * GAP) / 3)
 #define TILE_H ((PAGE_H - 2 * GAP) / 3)
+#define PLAY_CUBE 210
 
 static struct {
     lv_obj_t *race, *patterns, *how_many;
+    CubeView cube;
 } play;
 
 /* A name with what there is to say about it, at this place of three by three. */
@@ -26,6 +28,13 @@ static lv_obj_t *tile(lv_obj_t *root, int32_t x, int32_t y, ScreenAct act, const
 
 lv_obj_t *play_make(void) {
     lv_obj_t *root = page();
+    /* Four tiles large. */
+    lv_obj_t *famous = button(root, 0, 0, 2 * TILE_W + GAP, 2 * TILE_H + GAP, PLAIN, SCREEN_ACT_OPEN_FAMOUS);
+    lv_obj_t *lines = column(famous, 0, 0, TILE_W, 8);
+    lv_obj_align(lines, LV_ALIGN_LEFT_MID, 18, 0);
+    words(lines, 0, 0, TILE_W, WIDE_28, "Famous solves");
+    label(lines, 0, 0, TILE_W - 10, TEXT_21, MUTED, "Records to watch turn for turn, and to beat");
+    cube_view_make(&play.cube, famous, 2 * TILE_W + GAP - PLAY_CUBE - 6, (2 * TILE_H + GAP - PLAY_CUBE) / 2, PLAY_CUBE);
     play.race = tile(root, 2, 0, SCREEN_ACT_RACE, "Race the machine", "The same scramble for both", NULL);
     play.patterns = tile(root, 0, 2, SCREEN_ACT_OPEN_PATTERNS, "Patterns", "", &play.how_many);
     return root;
@@ -33,6 +42,7 @@ lv_obj_t *play_make(void) {
 
 void play_fill(const ScreenLook *look, bool lit) {
     (void)lit;
+    cube_view_fill(&play.cube, look);
     set_enabled(play.race, look->can_start && !look->asking);
     char text[24] = "";
     if (look->patterns.count > 0) lv_snprintf(text, sizeof text, "%u to pick from", look->patterns.count);

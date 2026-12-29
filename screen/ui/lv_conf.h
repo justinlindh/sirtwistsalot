@@ -88,4 +88,7 @@
 #define LV_BUILD_EXAMPLES 0
 #define LV_BUILD_DEMOS 0
 
+/* Never inside a time such as 4.11. */
+#define LV_TXT_BREAK_CHARS " -"
+
 #endif
