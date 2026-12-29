@@ -1,6 +1,7 @@
 """A disk for the virtual machine, over the NBD protocol. Like a memory card, it may lose what it was given but
 not yet told to keep, when the power goes."""
 
+import errno
 import os
 import random
 import socket
@@ -19,6 +20,7 @@ class Disk:
         self.size = os.fstat(self.file).st_size
         self.cut_at, self.random = cut_at, random.Random(seed)
         self.writes, self.lost, self.is_cut = 0, 0, threading.Event()
+        self.trouble = None  # Of this computer, such as a full disk
         self.recent, self.waiting = [], 0
         self.lock = threading.Lock()
         if os.path.exists(address):
@@ -28,12 +30,16 @@ class Disk:
         self.server.listen(1)
         threading.Thread(target=self.serve, daemon=True).start()
 
+    def put(self, data, at):
+        if os.pwrite(self.file, data, at) != len(data):
+            raise OSError(errno.ENOSPC, "this computer's disk is full")
+
     def write(self, at, data):
         with self.lock:
             if self.is_cut.is_set():
                 return False
             self.recent.append((at, os.pread(self.file, len(data), at), data))
-            os.pwrite(self.file, data, at)
+            self.put(data, at)
             self.waiting += len(data)
             while self.waiting > CACHE:
                 self.waiting -= len(self.recent.pop(0)[2])
@@ -50,13 +56,13 @@ class Disk:
     def lose(self):
         """Keeps some of what wasn't settled yet, in any order, and a part of some."""
         for at, before, _ in reversed(self.recent):
-            os.pwrite(self.file, before, at)
+            self.put(before, at)
         for at, _, data in self.recent:
             luck = self.random.random()
             if luck < 0.4:
-                os.pwrite(self.file, data, at)
+                self.put(data, at)
             elif luck < 0.6:
-                os.pwrite(self.file, data[:512 * self.random.randrange(len(data) // 512 + 1)], at)
+                self.put(data[:512 * self.random.randrange(len(data) // 512 + 1)], at)
             else:
                 self.lost += 1
         self.is_cut.set()
@@ -72,8 +78,10 @@ class Disk:
             link, _ = self.server.accept()
             self.greet(link)
             self.answer(link)
-        except (OSError, ConnectionError):
+        except ConnectionError:
             pass
+        except OSError as error:
+            self.trouble = error
 
     @staticmethod
     def read(link, count):

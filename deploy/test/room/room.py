@@ -1,6 +1,7 @@
 """Makes room for the data partition on cards of many kinds, and takes the power away meanwhile. See
 test-room.sh."""
 
+import errno
 import json
 import os
 import random
@@ -190,6 +191,7 @@ def make_room(kernel, image, cuts=(), seed=0):
         writes.append(disk.writes)
         lost += disk.lost
         disk.close()
+        assert not disk.trouble or disk.trouble.errno not in (errno.ENOSPC, errno.EDQUOT), disk.trouble
         log += text
         if not disk.is_cut.is_set() and "RIG " in text:
             return said(text, "sirtwist-room"), writes, lost, log
@@ -204,6 +206,41 @@ def check(image, before, kernel):
     assert result.returncode == 0, result.stdout.decode()[-1500:]
     after = total(kernel, image)
     assert after == before, f"the files changed: {before} became {after}"
+
+
+def refusals(kernel, gigabytes):
+    """What must end with a card as it was, and with a system that starts."""
+    image = WORK / "refused.img"
+    for name, spoil, why in [
+        # The first free places, which is where the files move to
+        ("nothing holds the room to work in", """rm -rf /sirtwist-room; sync -f /
+         dumpe2fs /dev/vda2 2> /dev/null | awk '/^  Free blocks: / {{ gsub(/,/, "")
+             for (i = 3; i <= NF; i++) if (split($i, e, "-") == 2 && e[2] - e[1] > 500 && sum < 400000) {{
+                 print e[1] * 8, (e[2] - e[1] + 1) * 8; sum += e[2] - e[1] + 1 }} }}' > /run/x
+         {{ head -c 512 {room}; cat /run/x; echo end; }} > /run/y; cat /run/y > {room}""", "didn't stay where it was"),
+        ("the list was cut off", "head -c 700 {room} > /run/x; cat /run/x > {room}", "couldn't be made"),
+        ("the room is too small", "{{ head -c 512 {room}; tail -c +513 {room} | head -n 1; echo end; }} > /run/x; cat /run/x > {room}",
+         "enough room to work in"),
+    ]:
+        make_card(kernel, gigabytes, "scattered", 512, image)
+        setup(kernel, image)
+        job(kernel, image, spoil.format(room="/boot/firmware/sirtwist-room.img"))
+        before = total(kernel, image)
+        state, _, _, log = make_room(kernel, image)
+        assert state.startswith("failed") and why in state, f"{name}: {state}\n{log[-1500:]}"
+        assert total(kernel, image) == before
+        partition = json.loads(output("sfdisk", "-J", image))["partitiontable"]["partitions"]
+        assert len(partition) == 2
+        subprocess.run(["e2fsck", "-fn", f"{image}?offset={START * 512}"], check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        say(f"If {name}: {' '.join(state.split()[7:])}. The card is as it was")
+        # And the next try works.
+        setup(kernel, image)
+        before = total(kernel, image)
+        state, *_ = make_room(kernel, image)
+        assert state.startswith("done"), state
+        check(image, before, kernel)
+    image.unlink()
 
 
 def trial(kernel, gigabytes, use, swap, cuts):
@@ -226,7 +263,11 @@ def trial(kernel, gigabytes, use, swap, cuts):
         moments = [random.randrange(1, writes[0] + 1) for _ in range(random.choice([1, 1, 2, 3, 5]))]
         state, done, lost, log = make_room(kernel, image, moments, number)
         assert state.startswith("done"), f"{name}, cut after {moments}: {state}\n{log[-1500:]}"
-        check(image, before, kernel)
+        try:
+            check(image, before, kernel)
+        except AssertionError:
+            say(f"{name}: cut after {moments} writes, seed {number}. The cards are in {folder.name}\n{log[-6000:]}")
+            raise
         say(f"{name}: cut after {moments} writes, {lost} of them lost. All is there after {len(done)} starts")
     shutil.rmtree(folder)
 
@@ -236,6 +277,9 @@ def main():
     if not (WORK / "stock.img").exists():
         with open(WORK / "stock.img", "wb") as image:
             run("xz", "-dc", "/image.img.xz", stdout=image)
+    if sys.argv[1] == "refusals":
+        refusals(kernel, 16)
+        return
     sizes = [int(s) for s in sys.argv[1].split(",")]
     uses = sys.argv[2].split(",")
     for gigabytes in sizes:
