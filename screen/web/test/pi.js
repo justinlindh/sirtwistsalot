@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-export const PROTOCOL = 11;
+export const PROTOCOL = 12;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -178,7 +178,7 @@ export class Desk {
       }, this.slow);
     } else {
       this.asked.push(message);
-      const wants = ['NewSession', 'ClearCases', 'PickAny'].includes(message) || ['Choose', 'SetPractice', 'PickCase', 'LookBy', 'PickGroup', 'PickSolve', 'SetRace', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
+      const wants = ['NewSession', 'ClearCases', 'PickAny', 'UseOwnNet', 'LeaveDuel'].includes(message) || ['Choose', 'SetPractice', 'PickCase', 'LookBy', 'PickGroup', 'PickSolve', 'SetRace', 'SetSpeed', 'SetSession', 'ByHand', 'Keep', 'PickTime'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }
@@ -230,7 +230,7 @@ export class Desk {
     const best_ms = solves.length > 0 ? Math.min(...solves.map(([ms]) => ms)) : null;
     this.yours = { ...this.yours, solves: solves.length, best_ms, average_of_5_ms, newest: all[0] ?? null, ...more };
     const note = (ms) => (ms === null ? '' : `The machine: ${(ms / 1000).toFixed(2)}`);
-    const rows = all.map((t) => row({ id: t.id, ms: t.ms, name: t.case ?? (t.id % 3 ? 'Mat' : 'Touchscreen'), note: note(t.machine_ms) }));
+    const rows = all.map((t) => row({ plays: t.id % 3 === 2, id: t.id, ms: t.ms, name: t.case ?? (t.id % 3 ? 'Mat' : 'Touchscreen'), note: note(t.machine_ms) }));
     this.change('Times', { rows, about: this.yours.session });
     this.say({ Yours: this.yours });
   }
@@ -254,6 +254,28 @@ export class Desk {
     const result = ms === null ? null : { ms, won: ms < SOLVE.ms, even_ms: null };
     const now = { against: { Solve: SOLVE.who }, two_cubes: false, phase: result ? 'Done' : 'Ready', rival_ms: SOLVE.ms, limited: false, clock_ms: null, note, result };
     this.say({ Contest: { ...this.contest, now } });
+  }
+  /** Which Wi-Fi the machine is in. */
+  showWifi(change) {
+    const own = { name: 'Sir Twists-a-Lot', password: 'krabbe7plu', code: 'WIFI:T:WPA;S:Sir Twists-a-Lot;P:krabbe7plu;;' };
+    this.say({ Wifi: { now: 'Joined', name: 'Home at last', ip: '192.168.1.20', own, own_open: false, own_chosen: false, failed: '', ...change } });
+  }
+  /** The solve that the machine can repeat. */
+  showYourself(change) {
+    const parts = [['Cross', 2210, 500], ['F2L', 9580, 4000], ['OLL', 2950, 800], ['PLL', 3680, 1100]];
+    const splits = parts.map(([name, ms, look_ms]) => ({ name, ms, look_ms }));
+    this.say({ Yourself: { id: 3, ms: 18_420, near: 'Exact', turns: 48, is_best: true, parts: splits, took_ms: null, ...change } });
+  }
+  /** A duel, with what is different for each of the two. */
+  showDuel(change, first = {}, second = {}) {
+    const side = { player: 'Player 1', wins: 0, clock: '', running_ms: null, ms: null, near: 'Exact' };
+    const sides = [{ ...side, ...first }, { ...side, player: 'Player 2', ...second }];
+    this.say({ Duel: { sides, phase: 'Ready', scramble: '', winner: null, note: '', ...change } });
+  }
+  /** The smart cube in the hand, and the one that copies it. */
+  showPuppet(change) {
+    this.puppet = { is_on: false, hand: MIXED, inside: null, behind: null, ...change };
+    this.say({ Puppet: this.puppet });
   }
   /** Races, with what is different in the one that is on. */
   showRace(change, now) {
@@ -304,6 +326,21 @@ export class Desk {
     const [px, py] = await this.#at(x, y);
     await this.page.mouse.move(px, py);
     await (down ? this.page.mouse.down() : this.page.mouse.up());
+    await this.settle(50);
+  }
+  /** Has these fingers on the screen from now on, as `[number, x, y]`. */
+  async fingers(...points) {
+    this.touches ??= await this.page.context().newCDPSession(this.page);
+    const at = async ([id, x, y]) => {
+      const [px, py] = await this.#at(x, y);
+      return { id, x: px, y: py };
+    };
+    const touchPoints = await Promise.all(points.map(at));
+    const lifted = (this.down ?? []).filter((old) => !touchPoints.some((p) => p.id === old.id));
+    const came = touchPoints.length > (this.down ?? []).length;
+    this.down = touchPoints;
+    // The end of a touch names the fingers that have lifted.
+    await this.touches.send('Input.dispatchTouchEvent', came ? { type: 'touchStart', touchPoints } : { type: 'touchEnd', touchPoints: lifted });
     await this.settle(50);
   }
   async drag([x1, y1], [x2, y2]) {

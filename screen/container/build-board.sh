@@ -12,6 +12,8 @@ source screen/container/common.sh
 
 cc -Wall -Wextra -Werror -o /work/turn_test screen/board/test/turn_test.c
 /work/turn_test
+cc -Wall -Wextra -Werror -o /work/fingers_test screen/board/test/fingers_test.c screen/board/main/fingers.c
+/work/fingers_test
 
 set +u
 source "$IDF_PATH/export.sh" > /dev/null

@@ -9,12 +9,13 @@ use core::fmt::Write;
 use heapless::Vec;
 use twist_protocol::frame::{self, Decoder};
 use twist_screen::{
-    Again, AgainPage, Against, Choice, Contest, CubeClock, Famous, FromScreen, Health, How, List, Mark, Mode,
-    Name, PROTOCOL_VERSION, Phase, Pick, Practice, Progress, Refused, SILENCE_MS, Shown, Splits, Step, Table,
-    Tag, ToScreen, View, Yours,
+    Again, AgainPage, Against, Choice, Contest, CubeClock, Duel, DuelPhase, Famous, FromScreen, Health, How,
+    List, Mark, Mode, Name, PROTOCOL_VERSION, Pace, Phase, Pick, Practice, Progress, Refused, SILENCE_MS,
+    Shown, Splits, Step, Table, Tag, ToScreen, View, Wifi, Yours, Yourself,
 };
 use twist_types::Ring;
 
+mod duel;
 mod famous;
 pub mod ffi;
 mod gadgets;
@@ -22,17 +23,21 @@ mod health;
 mod list;
 mod look;
 mod practice;
+mod puppet;
 mod race;
 mod startup;
 mod timer;
 mod twist;
 mod update;
+mod wifi;
 mod words;
+mod yourself;
 
 use list::Shelf;
 pub use look::{
-    HealthRow, Look, RowLook, ScreenAct, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenPlace,
-    ScreenRace, ScreenRing, ScreenStep, ScreenTimer, ScreenTips, ScreenWord, SplitRow,
+    DuelLook, HealthRow, Look, RowLook, ScreenAct, ScreenDuel, ScreenHealth, ScreenList, ScreenMode,
+    ScreenPage, ScreenPlace, ScreenRace, ScreenRing, ScreenStep, ScreenTimer, ScreenTips, ScreenWord,
+    SplitRow,
 };
 use startup::Startup;
 use timer::Timer;
@@ -206,6 +211,20 @@ pub struct Core {
     /// As the machine last knew it, however long ago.
     cube: [u8; 54],
     twister: twist::Twister,
+    puppet: puppet::Pair,
+    duel: duel::Table,
+    /// The Pi has told of it since its greeting.
+    duel_heard: bool,
+    /// Somebody has tapped Stop on the page of what still turns.
+    stopped_here: bool,
+    yourself: Option<Yourself>,
+    /// Another one that was picked, and isn't here yet.
+    picked_time: Option<u32>,
+    wifi: Option<Wifi>,
+    /// Since when the word about the machine's own network has been up.
+    wifi_word: Option<u64>,
+    /// It was said already that this one is open.
+    wifi_told: bool,
     /// The last touch or run.
     awake: u64,
     /// When a page last came up by itself.
@@ -265,7 +284,16 @@ impl Core {
             health: None,
             gadgets: gadgets::Watch::new(),
             cube: SOLVED,
-            twister: twist::Twister::new(),
+            twister: twist::Twister::new(twist::TURN_MS),
+            puppet: puppet::Pair::new(),
+            duel: duel::Table::new(),
+            duel_heard: false,
+            stopped_here: false,
+            yourself: None,
+            picked_time: None,
+            wifi: None,
+            wifi_word: None,
+            wifi_told: false,
             awake: 0,
             moved: None,
             updates: Updates::new(),
@@ -282,6 +310,7 @@ impl Core {
         self.forget();
         self.open = ScreenPage::Home;
         self.timer = Timer::new();
+        self.duel = duel::Table::new();
         self.cube = SOLVED;
         self.heard = now;
         self.startup.begin(now);
@@ -326,7 +355,11 @@ impl Core {
         }
         let busy = self.seen.as_ref().is_some_and(|s| is_running(s.view.mode));
         self.timer.give_up(now);
-        let solving = self.timer.is_busy() || self.other_time(now).is_some();
+        self.duel.give_up(now);
+        let solving = self.timer.is_busy()
+            || self.duel.is_busy()
+            || self.duel.is_solving(now)
+            || self.other_time(now).is_some();
         if busy || solving {
             self.awake = now;
         }
@@ -334,7 +367,11 @@ impl Core {
         if self.refusal.as_ref().is_some_and(|(r, at)| now.saturating_sub(*at) >= lasts(r)) {
             self.refusal = None;
         }
-        let covered = busy || solving || self.refusal.is_some() || !self.is_in_use(now);
+        if self.wifi_word.is_some_and(|at| now.saturating_sub(at) >= LONG_REFUSAL_MS) {
+            self.wifi_word = None;
+        }
+        let covered =
+            busy || self.wifi_word.is_some() || solving || self.refusal.is_some() || !self.is_in_use(now);
         if self.gadgets.tick(now, covered) {
             self.awake = now;
         }
@@ -395,13 +432,48 @@ impl Core {
     fn tell_clock(&mut self, running: bool) {
         let heat = self.contest.as_ref().and_then(|c| c.now.as_ref());
         if heat.is_some_and(|h| race::waits(h) || h.phase == Phase::Going) {
-            self.send(&FromScreen::Clock { running, ago_ms: 0 });
+            self.send(&FromScreen::Clock { running, ago_ms: 0, side: None });
         }
     }
 
-    /// The finger is gone, but nobody has lifted it.
+    /// One of two fingers came down on the page of a duel, in this half of it. `on_clock` if it's on the large
+    /// area with the time. True if it was for a clock, so the pages must not hear of it until it lifts.
+    pub fn press_half(&mut self, now: u64, finger: usize, half: usize, on_clock: bool) -> bool {
+        if finger >= duel::FINGERS || half >= duel::SIDES || self.page(now) != ScreenPage::Duel {
+            return false;
+        }
+        if let Some(event) = self.duel.stop(now, half) {
+            self.awake = now;
+            self.tell_duel(now, half, event);
+            return true;
+        }
+        let guarded = self.moved.is_some_and(|at| now.saturating_sub(at) < GUARD_MS);
+        if !on_clock || guarded || self.light(now) < 100 || !self.duel.rest(now, half, finger) {
+            return false;
+        }
+        self.awake = now;
+        true
+    }
+
+    /// A finger for which [`Core::press_half`] was true has lifted.
+    pub fn lift_half(&mut self, now: u64, finger: usize) {
+        if let Some(half) = self.duel.lift(now, finger) {
+            self.tell_duel(now, half, duel::Event::Started);
+        }
+    }
+
+    fn tell_duel(&mut self, now: u64, half: usize, event: duel::Event) {
+        let side = Some(half as u8);
+        self.send(&FromScreen::Clock { running: event == duel::Event::Started, ago_ms: 0, side });
+        if let duel::Event::Stopped(Some(ms)) = event {
+            self.timer.keep(now, ms, side);
+        }
+    }
+
+    /// The fingers are gone, but nobody has lifted them.
     pub fn lose_finger(&mut self) {
         self.timer.lose();
+        self.duel.lose();
     }
 
     /// Something on the page was tapped. `revision` and `index` name the entry of a list as it was drawn.
@@ -422,11 +494,19 @@ impl Core {
             (_, A::GoTimer) => self.go(P::Timer),
             (_, A::GoPlay) => self.go(P::Play),
             (_, A::Word) => {
-                if self.refusal.take().is_none() && self.gadgets.tapped() {
-                    self.go(P::Timer);
+                if self.refusal.take().is_none() {
+                    if self.wifi_word.take().is_some() {
+                        self.go(P::Wifi);
+                    } else if self.gadgets.tapped() {
+                        self.go(P::Timer);
+                    }
                 }
             }
             (P::Home, A::OpenSettings) => self.go(P::Settings),
+            (P::Settings, A::OpenWifi) if self.wifi.is_some() => self.go(P::Wifi),
+            (P::Wifi, A::UseOwnNet) => {
+                self.ask(now, &FromScreen::UseOwnNet);
+            }
             (P::Home, A::OpenPart) => self.go(P::Part),
             (P::Practice, A::OpenPick) => self.go(P::Pick),
             (P::Timer, A::OpenTimes) => self.go(P::Times),
@@ -478,6 +558,37 @@ impl Core {
                 self.ask(now, &FromScreen::ClearCases);
             }
             (P::Play, A::OpenRace) => self.go(P::Race),
+            (P::Play, A::OpenDuel) => self.go(P::Duel),
+            (P::Duel, A::Duel) => self.show(now, Choice::Duel, P::Duel),
+            (P::Duel, A::SecondCube) => self.show(now, Choice::SecondCube, P::Duel),
+            (P::Duel, A::LeaveDuel) if self.ask(now, &FromScreen::LeaveDuel) => self.go(P::Play),
+            (P::Puppet | P::Duel, A::Stop) => {
+                self.stopped_here = self.is_turning();
+                self.send(&FromScreen::Stop);
+            }
+            (P::Play, A::OpenYourself) => {
+                self.picked_time = None;
+                self.go(P::Yourself);
+            }
+            (P::Times, A::OpenTime) => {
+                let Some(id) = self.time_at(revision, index) else { return };
+                if self.ask(now, &FromScreen::PickTime(id)) {
+                    self.picked_time = Some(id);
+                    self.go(P::Yourself);
+                }
+            }
+            (P::Yourself, A::Watch | A::Slow | A::Fast) => {
+                let pace = match act {
+                    A::Slow => Pace::Slow,
+                    A::Fast => Pace::Double,
+                    _ => Pace::Real,
+                };
+                if let Some(id) = self.own_solve().map(|s| s.id) {
+                    self.show(now, Choice::Yourself(pace, id), P::Yourself);
+                }
+            }
+            (P::Play, A::OpenPuppet) => self.go(P::Puppet),
+            (P::Puppet, A::Puppet) => self.show(now, Choice::Puppet, P::Puppet),
             (P::Race, A::OpenTimes) => self.go(P::Times),
             (P::Race, A::Race) if self.can_race() => {
                 if self.ask(now, &FromScreen::Choose(Choice::Race)) {
@@ -589,6 +700,9 @@ impl Core {
         if page != ScreenPage::Times {
             self.left_out = None;
         }
+        if page == ScreenPage::Wifi {
+            self.wifi_word = None;
+        }
         self.aside = Aside::Solve;
         self.open = page;
     }
@@ -607,6 +721,9 @@ impl Core {
             // The running clock looks the same everywhere.
             return if self.timer.is_solving() { P::Timer } else { self.open };
         }
+        if self.duel.is_busy() {
+            return P::Duel;
+        }
         if self.other_time(now).is_some() {
             return P::Timer;
         }
@@ -623,6 +740,9 @@ impl Core {
         let silent = self.silent(now);
         let seen = self.seen.as_ref().filter(|_| !silent && self.link == Link::Greeted);
         match seen.map(|s| s.view.mode) {
+            Some(mode) if is_running(mode) && self.puppet.is_on() => ScreenPage::Puppet,
+            // The scramble stays a secret.
+            Some(mode) if is_running(mode) && self.duel.is_mixing() => ScreenPage::Duel,
             Some(mode) if is_running(mode) && !self.is_beside() => ScreenPage::Running,
             Some(_) if self.startup.is_over() => self.open,
             None if self.startup.is_over() && self.link == Link::Mismatch && !silent => ScreenPage::Mismatch,
@@ -695,6 +815,9 @@ impl Core {
             self.startup.look(now, look);
         }
         words::copy(&mut look.address, &self.address);
+        if let Some(wifi) = &self.wifi {
+            wifi::look(wifi, look);
+        }
         let asleep = look.page == ScreenPage::Idle;
         if let Some(seen) = &self.seen {
             look.fill(&seen.view, seen.time_ms(now));
@@ -710,12 +833,15 @@ impl Core {
         }
         if asleep {
             look.has_cube = true;
-            look.cube = self.cube;
+            look.cube = if self.duel.is_on() { SOLVED } else { self.cube };
         }
         if look.page == ScreenPage::Running
             && let Some(pose) = self.twister.pose(now)
         {
             (look.cube, look.behind) = (pose.cube, pose.behind);
+        }
+        if matches!(look.page, ScreenPage::Puppet | ScreenPage::Play) {
+            self.puppet.look(now, look);
         }
         if let Some(practice) = &self.practice
             && matches!(look.page, ScreenPage::Practice | ScreenPage::Pick | ScreenPage::Part)
@@ -726,6 +852,14 @@ impl Core {
             famous::look(famous, self.aside, look);
         }
         words::copy(&mut look.notice, &self.notice);
+        if look.page == ScreenPage::Duel {
+            self.duel.look(now, look);
+        }
+        if matches!(look.page, ScreenPage::Yourself | ScreenPage::Play)
+            && let Some(solve) = self.own_solve()
+        {
+            yourself::look(solve, look);
+        }
         if look.page == ScreenPage::Shown
             && let Some(shown) = &self.shown
         {
@@ -747,9 +881,14 @@ impl Core {
             }
             words::averages(&mut look.your_averages, numbers[1], numbers[2], numbers[0]);
         }
-        if look.place != ScreenPlace::Nowhere && !self.timer.is_busy() && self.other_time(now).is_none() {
+        let solving = self.timer.is_busy() || self.duel.is_busy() || self.duel.is_solving(now);
+        if look.place != ScreenPlace::Nowhere && !solving && self.other_time(now).is_none() {
             self.gadgets.look(look);
             look.signs = true;
+            if self.wifi_word.is_some() {
+                look.word_about = ScreenWord::Wifi;
+                words::copy(&mut look.word, "The machine has opened its own Wi-Fi. Tap here to join it.");
+            }
             if let Some((refusal, _)) = &self.refusal {
                 look.word_about = ScreenWord::Refusal;
                 words::join(&mut look.word, &[&refusal.message, " ", &refusal.fix]);
@@ -860,6 +999,14 @@ impl Core {
         self.link = Link::Greeting;
         self.seen = None;
         self.twister.forget();
+        self.puppet.forget();
+        self.duel.forget();
+        self.duel_heard = false;
+        self.stopped_here = false;
+        self.yourself = None;
+        self.picked_time = None;
+        self.wifi = None;
+        self.wifi_word = None;
         self.clear_lists();
         self.address.clear();
         self.request = None;
@@ -894,7 +1041,13 @@ impl Core {
             ScreenPage::Practice | ScreenPage::Pick => ScreenPage::Practice,
             ScreenPage::Part => ScreenPage::Part,
             // Somebody may choose first, and then put the cube in.
-            page @ (ScreenPage::Famous | ScreenPage::Shown | ScreenPage::Beat | ScreenPage::Race)
+            page @ (ScreenPage::Famous
+            | ScreenPage::Shown
+            | ScreenPage::Beat
+            | ScreenPage::Race
+            | ScreenPage::Puppet
+            | ScreenPage::Yourself
+            | ScreenPage::Duel)
                 if !for_a_run =>
             {
                 page
@@ -960,11 +1113,24 @@ impl Core {
                 self.shown = shown;
             }
             ToScreen::Contest(contest) => self.on_contest(now, contest),
+            ToScreen::Wifi(wifi) => self.on_wifi(now, wifi),
+            ToScreen::Duel(duel) => self.on_duel(now, duel),
+            ToScreen::Yourself(solve) => {
+                self.picked_time.take_if(|id| solve.as_ref().is_some_and(|s| s.id == *id));
+                self.yourself = solve;
+            }
+            ToScreen::Puppet(puppet) => self.puppet.hear(now, puppet),
             ToScreen::CubeClock(clock) => self.on_cube_clock(now, clock),
             ToScreen::Health(health) => self.health = Some(health),
-            ToScreen::Gadgets(gadgets) => self.gadgets.hear(now, &gadgets, self.timer.is_solving()),
+            ToScreen::Gadgets(gadgets) => {
+                let solving = self.timer.is_solving() || self.duel.is_solving(now);
+                self.gadgets.hear(now, &gadgets, solving);
+            }
             ToScreen::Answer { to, refused } => {
                 if self.timer.answered(to) {
+                    if refused.is_some() {
+                        self.duel.refused();
+                    }
                     self.answered(now, refused);
                     // What the Pi made of it may have come first.
                     if let Some(yours) = self.yours.clone() {
@@ -1053,9 +1219,11 @@ impl Core {
         if new_problem && view.ring == Ring::Red && self.open != ScreenPage::Timer {
             self.open = ScreenPage::Home;
         }
-        if failed {
+        // Whoever has ended it on its own page needn't read that on Home.
+        if failed && !self.stopped_here {
             self.open = ScreenPage::Home;
         }
+        self.stopped_here &= is_running(view.mode);
         match look::cube_of(&view) {
             Some(cube) => {
                 self.twister.stands(now, &cube);
@@ -1064,6 +1232,17 @@ impl Core {
             None => self.twister.forget(),
         }
         self.seen = Some(Seen { view, at: now, floor });
+    }
+
+    fn on_wifi(&mut self, now: u64, wifi: Option<Wifi>) {
+        let open = wifi.as_ref().is_some_and(|w| w.own_open && w.own.is_some());
+        if !open {
+            (self.wifi_told, self.wifi_word) = (false, None);
+        } else if !self.wifi_told {
+            // Its own page says it already.
+            (self.wifi_told, self.wifi_word) = (true, (self.open != ScreenPage::Wifi).then_some(now));
+        }
+        self.wifi = wifi;
     }
 
     fn on_cube_clock(&mut self, now: u64, clock: CubeClock) {
@@ -1092,7 +1271,7 @@ impl Core {
     fn cube_time(&self, now: u64) -> Option<u64> {
         let CubeClock::Running { ms } = self.cube_clock else { return None };
         let time = u64::from(ms) + now.saturating_sub(self.clock_at);
-        let free = !self.clock_away && !self.timer.is_busy() && self.is_in_use(now);
+        let free = !self.clock_away && !self.timer.is_busy() && !self.duel.is_on() && self.is_in_use(now);
         (free && !self.is_turning() && time < FORGOTTEN_MS).then_some(time)
     }
 
@@ -1131,11 +1310,41 @@ impl Core {
         (self.contest, self.contest_at) = (Some(contest), now);
     }
 
+    fn on_duel(&mut self, now: u64, duel: Option<Duel>) {
+        let is_turn = |phase| matches!(phase, Some(DuelPhase::Swap | DuelPhase::Ready));
+        let (before, after) = (self.duel.phase(), duel.as_ref().and_then(|d| d.phase));
+        // Wherever it was asked for, both need this page now. At the first word, it may be long under way.
+        if after != before && is_turn(after) && self.duel_heard && !self.timer.is_busy() {
+            self.open = ScreenPage::Duel;
+            (self.next, self.left_out) = (None, None);
+            self.awake = now;
+        }
+        if after != before && after == Some(DuelPhase::Done) {
+            self.awake = now;
+        }
+        self.duel_heard = true;
+        self.duel.hear(now, duel);
+    }
+
     fn on_yours(&mut self, now: u64, yours: Yours) {
         if self.timer.on_yours(&yours, self.yours.as_ref()) {
             self.awake = now;
         }
         self.yours = Some(yours);
+    }
+
+    /// The solve that the machine can repeat, once it's the one that was picked.
+    fn own_solve(&self) -> Option<&Yourself> {
+        self.yourself.as_ref().filter(|_| self.picked_time.is_none())
+    }
+
+    /// The number of the time that was drawn there, if its turns are known.
+    fn time_at(&mut self, revision: u16, index: u16) -> Option<u32> {
+        let table = self.times.table().copied()?;
+        // The one that was deleted last may still take up a row.
+        let before = self.left_out.as_ref().filter(|l| l.is_missing_in(&table)).map(|l| l.index);
+        let index = if before.is_some_and(|b| index > b) { index - 1 } else { index };
+        self.times.picked(revision, index).filter(|row| row.plays).map(|row| row.id)
     }
 
     fn leave_out(&mut self, now: u64, revision: u16, index: u16) {
@@ -1179,6 +1388,7 @@ impl Core {
             // It wasn't deleted after all.
             self.left_out = None;
             self.next = None;
+            self.picked_time = None;
             self.refuse(now, why);
         }
     }

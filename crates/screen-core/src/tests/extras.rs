@@ -229,7 +229,7 @@ fn the_timer_starts_when_a_finger_that_has_rested_lifts() {
     assert!(!desk.core.press(desk.now));
     desk.pass(1000);
     assert_eq!((desk.look().timer, text(&desk.look().timer_digits)), (T::Solved, "12.34"));
-    assert_eq!(desk.heard(), [FromScreen::ByHand { number: 1, ms: 12_340, ago_ms: 50 }]);
+    assert_eq!(desk.heard(), [FromScreen::ByHand { number: 1, ms: 12_340, ago_ms: 50, side: None }]);
 }
 
 #[test]
@@ -290,7 +290,7 @@ fn a_time_reaches_the_pi_even_after_a_silence() {
     desk.show(Mode::Ready);
     desk.pass(100);
     let first = desk.heard();
-    let [FromScreen::ByHand { number: 1, ms: 20_000, ago_ms }] = first[..] else { panic!("{first:?}") };
+    let [FromScreen::ByHand { number: 1, ms: 20_000, ago_ms, .. }] = first[..] else { panic!("{first:?}") };
     // The second solve took 30 s, and a finger rested before that.
     assert!((30_000 + ARM_MS as u32..31_000).contains(&ago_ms), "{ago_ms}");
     // Without an answer it asks again, and doesn't bother anybody with that.

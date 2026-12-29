@@ -33,6 +33,29 @@ static void on_scroll(lv_event_t *event) {
     if (s->look) place(s);
 }
 
+/* One line that comes into view, one that leaves it, and one more that is fetched ahead. */
+static int needed(const Shelf *s, int most) {
+    int32_t seen = s->room / step(s) + 1;
+    return (int)LV_MIN((seen + 2) * s->lanes, most / s->lanes * s->lanes);
+}
+
+static void clear(Shelf *s) {
+    for (int i = 0; i < s->made; i++) lv_obj_set_hidden(s->item[i], true);
+    s->look = NULL;
+    s->shown = (ScreenListState){.chosen = -1};
+}
+
+void shelf_arrange(Shelf *s, int32_t lanes, int32_t w, int32_t y, int32_t h) {
+    s->lanes = lanes;
+    s->w = w;
+    s->room = h;
+    lv_obj_set_y(s->area, y);
+    lv_obj_set_height(s->area, h);
+    lv_obj_scroll_to_y(s->area, 0, LV_ANIM_OFF);
+    s->items = needed(s, s->made);
+    clear(s);
+}
+
 void shelf_make(Shelf *s, lv_obj_t *root, int32_t x, int32_t y, int32_t w, int32_t h) {
     s->area = box(root, x, y, w, h);
     s->room = s->sideways ? w : h;
@@ -43,16 +66,9 @@ void shelf_make(Shelf *s, lv_obj_t *root, int32_t x, int32_t y, int32_t w, int32
     lv_obj_set_scroll_elastic(s->area, false);
     /* Keeps the area as long as the list. */
     s->end = box(s->area, 0, 0, 1, 1);
-    /* One line that comes into view, one that leaves it, and one more that is fetched ahead. */
-    int32_t seen = s->room / step(s) + 1;
-    s->items = (int)LV_MIN((seen + 2) * s->lanes, MOST_ITEMS / s->lanes * s->lanes);
-    for (int i = 0; i < s->items; i++) {
-        s->item[i] = s->make(s->area);
-        lv_obj_set_hidden(s->item[i], true);
-    }
-    s->shown.revision = 0;
-    s->shown.count = 0;
-    s->shown.chosen = -1;
+    s->items = s->made = needed(s, MOST_ITEMS);
+    for (int i = 0; i < s->made; i++) s->item[i] = s->make(s->area);
+    clear(s);
     lv_obj_add_event_cb(s->area, on_scroll, LV_EVENT_SCROLL, s);
 }
 

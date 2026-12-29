@@ -24,11 +24,13 @@ use twist_screen::{
     Again, Choice, Clock, Contest, Controller, FromScreen, Gadgets, Health, List, Mode, PROTOCOL_VERSION,
     Pick, Refused, Row, Table, ToScreen, View, Yours,
 };
+use twist_smartcube::radio::Radio;
 
 use super::About;
 use super::socket::SocketPort;
 use super::update::tests::file;
 use crate::cubes::Cubes;
+use crate::duel::Duels;
 use crate::famous::{Famous, mock as made_up};
 use crate::logs::Logs;
 use crate::mock;
@@ -38,22 +40,40 @@ use crate::solves;
 use crate::store::SqliteStore;
 use crate::system::Vitals;
 
+type Radios = Vec<Arc<dyn Radio>>;
+
+mod duel;
 mod extras;
 mod famous;
 mod practice;
+mod puppet;
 mod race;
 mod startup;
+mod yourself;
 
 async fn wait(ms: u64) {
     sleep(Duration::from_millis(ms)).await;
 }
 
 fn about(version: &str, mock: bool, machine: &Machine, store: &Arc<SqliteStore>) -> About {
+    about_with(Vec::new(), version, mock, machine, store)
+}
+
+fn about_with(
+    radios: Radios,
+    version: &str,
+    mock: bool,
+    machine: &Machine,
+    store: &Arc<SqliteStore>,
+) -> About {
     let clock = machine.clone();
     let races = Races::start(machine.clone(), store.clone());
-    let cubes = Cubes::start(Vec::new(), machine.clone(), store.clone());
+    let cubes = Cubes::start(radios, machine.clone(), store.clone());
     About {
         clocks: solves::follow(&cubes, store.clone(), races.cubes_clock()).0,
+        cubes: cubes.clone(),
+        duels: Duels::start(machine.clone(), store.clone(), cubes, watch::channel(Vec::new()).1),
+        wifi: None,
         famous: Famous::open(store.clone(), Arc::new(move || clock.now()), made_up::lists()).unwrap(),
         races,
         version: version.into(),
@@ -79,14 +99,14 @@ struct Common {
 }
 
 impl Common {
-    fn new(folder: TempDir, store: Arc<SqliteStore>, machine: Machine) -> Self {
+    fn new(folder: TempDir, store: Arc<SqliteStore>, machine: Machine, radios: Radios) -> Self {
         let port = Arc::new(SocketPort::default());
         let (gadgets, heard) = watch::channel(Gadgets::default());
         let about = About {
             gadgets: heard,
             data: folder.path().into(),
             programs: Some(folder.path().join("programs")),
-            ..about("1.2.3", true, &machine, &store)
+            ..about_with(radios, "1.2.3", true, &machine, &store)
         };
         let famous = about.famous.clone();
         let info = super::start(machine.clone(), store.clone(), port.clone(), about);
@@ -164,7 +184,7 @@ impl Bench {
         }
         let rig = Rig::default();
         let machine = rig.machine(store.clone());
-        let b = Bench { rig, common: Common::new(folder, store, machine) };
+        let b = Bench { rig, common: Common::new(folder, store, machine, Vec::new()) };
         b.load(Cube::solved().turned(FakePlanner.parse(text).unwrap().turns), Orientation::default()).await;
         b
     }
@@ -211,7 +231,10 @@ impl Mocked {
             store: store.clone(),
             clock: Arc::new(move || noon + began.elapsed().as_millis() as i64),
         });
-        let m = Mocked { panel: mock.panel, common: Common::new(folder, store, machine.unwrap()) };
+        let m = Mocked {
+            panel: mock.panel,
+            common: Common::new(folder, store, machine.unwrap(), vec![mock.radio]),
+        };
         m.lid(false).await;
         m.hand(MockAction::PutCube { scrambled: false, up: Some(Face::U), front: Some(Face::F) }).await;
         m.hand(MockAction::TurnByHand { text: text.into() }).await;

@@ -18,7 +18,7 @@ import zlib
 
 QEMU = os.environ.get("QEMU", "/opt/qemu/bin/qemu-system-riscv32")
 FLASH_SIZE = 16 * 1024 * 1024
-PROTOCOL = 11
+PROTOCOL = 12
 CHUNK = 256
 VIEW = {
     "mode": "Ready", "ring": "blue", "title": "Ready", "detail": "", "cube": None, "steps_done": 0, "steps": 0,
@@ -188,7 +188,10 @@ def it_takes_a_new_program_and_keeps_it():
     begun = time.monotonic()
     taken = board.update(program)
     assert taken == {"Ok": len(program)}, f"{taken}, {board.repeats} pieces repeated"
-    print("  " + re.findall("Least free.*memory,", board.log.read_text())[-1])
+    least = re.findall(r"Least free.* (\d+) KB of internal memory", board.log.read_text())[-1]
+    print(f"  At least {least} KB of internal memory were always free")
+    # Drawing large letters needs it, and so does the check of an update.
+    assert int(least) >= 40, f"only {least} KB of internal memory were left"
     print(f"  {len(program)} bytes in {time.monotonic() - begun:.0f} s, {board.repeats} pieces repeated")
     hello = board.greet(30)
     assert hello["version"] == "new", hello

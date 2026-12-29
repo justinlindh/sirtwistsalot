@@ -12,25 +12,18 @@
 #define FOOT_H 102
 /* The middle of the large area, between the session above and the averages below. */
 #define MID_Y 58
-#define MID_H 186
+#define MID_H BARS_H
 #define SIDE_W (PAD_W / 2)
 
-#define BARS (int)(sizeof((ScreenLook *)0)->splits / sizeof *((ScreenLook *)0)->splits)
 #define BARS_X 250
 #define BARS_W (PAD_W - BARS_X)
-#define BAR_GAP 10
-#define BAR_NAME_W 130
-#define KEY_H 26
 #define RACE_H 30
 
 static struct {
     lv_obj_t *pad, *session, *averages;
     lv_obj_t *single, *digits, *words, *how;
     lv_obj_t *sides, *you, *rival, *machine, *verdict;
-    lv_obj_t *split, *split_time, *split_words, *key;
-    struct {
-        lv_obj_t *row, *name, *looking, *turning, *time;
-    } bars[BARS];
+    lv_obj_t *split, *split_time, *split_words;
     lv_obj_t *whole, *next, *times;
     /* While the time runs, it has the whole screen. */
     lv_obj_t *running, *running_session, *running_digits, *running_averages, *touch;
@@ -45,12 +38,6 @@ static void on_rest(lv_event_t *event) {
 
 static lv_obj_t *centered(lv_obj_t *obj) {
     lv_obj_set_style_text_align(obj, LV_TEXT_ALIGN_CENTER, 0);
-    return obj;
-}
-
-static lv_obj_t *bar(lv_obj_t *parent, lv_color_t color) {
-    lv_obj_t *obj = box(parent, 0, 0, 0, 0);
-    paint(obj, color, 3);
     return obj;
 }
 
@@ -97,18 +84,6 @@ lv_obj_t *timer_make(void) {
     lv_obj_t *left = stack(timer.split, 0, 0, BARS_X - 20, MID_H);
     timer.split_time = label(left, 0, 0, 0, WIDE_84, INK, "");
     timer.split_words = centered(label(left, 0, 0, BARS_X - 24, TEXT_SMALL, MUTED, ""));
-    for (int i = 0; i < BARS; i++) {
-        lv_obj_t *row = box(timer.split, BARS_X, 0, BARS_W, 0);
-        timer.bars[i].row = row;
-        timer.bars[i].name = label(row, 0, 0, 0, TEXT_21, INK, "");
-        timer.bars[i].looking = bar(row, EDGE);
-        timer.bars[i].turning = bar(row, ACCENT);
-        timer.bars[i].time = label(row, 0, 0, 0, TEXT_21, INK, "");
-        lv_obj_align(timer.bars[i].time, LV_ALIGN_RIGHT_MID, 0, 0);
-        lv_obj_align(timer.bars[i].name, LV_ALIGN_LEFT_MID, 0, 0);
-        lv_label_set_long_mode(timer.bars[i].name, LV_LABEL_LONG_MODE_CLIP);
-    }
-    timer.key = label(timer.split, BARS_X, 0, 0, TEXT_SMALL, MUTED, "Grey is looking, orange is turning");
 
     timer.next =
         text_button(root, 0, FOOT_Y, 434, FOOT_H, MAIN, SCREEN_ACT_SCRAMBLE, WIDE_28, "Next scramble");
@@ -133,44 +108,6 @@ lv_obj_t *timer_make(void) {
 }
 
 lv_obj_t *beat_make(void) { return timer.whole; }
-
-/* The width that the widest of these texts needs. */
-static int32_t widest(const ScreenLook *look, bool times) {
-    const lv_font_t *font = lv_obj_get_style_text_font(timer.bars[0].name, LV_PART_MAIN);
-    int32_t most = 0;
-    for (int i = 0; i < look->parts; i++) {
-        lv_point_t size;
-        const char *text = str(times ? look->splits[i].time : look->splits[i].name);
-        lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        most = LV_MAX(most, size.x);
-    }
-    return most;
-}
-
-/* As many as there are share the height. */
-static void bars_fill(const ScreenLook *look) {
-    int parts = look->parts;
-    int32_t step = LV_MIN((MID_H - KEY_H) / LV_MAX(parts, 1), 36);
-    int32_t top = (MID_H - KEY_H - step * parts) / 2, thick = LV_MIN(step - 6, 22);
-    int32_t name_w = LV_MIN(widest(look, false), BAR_NAME_W), x = name_w + BAR_GAP;
-    int32_t w = LV_MAX(BARS_W - x - BAR_GAP - widest(look, true), 0);
-    for (int i = 0; i < BARS; i++) {
-        set_shown(timer.bars[i].row, i < parts);
-        if (i >= parts) continue;
-        const ScreenSplitRow *part = &look->splits[i];
-        int32_t looking = w * part->looking / 100, turning = w * part->turning / 100;
-        lv_obj_set_y(timer.bars[i].row, top + i * step);
-        lv_obj_set_height(timer.bars[i].row, step);
-        set_text(timer.bars[i].name, str(part->name));
-        lv_obj_set_width(timer.bars[i].name, name_w);
-        set_text(timer.bars[i].time, str(part->time));
-        lv_obj_set_pos(timer.bars[i].looking, x, (step - thick) / 2);
-        lv_obj_set_size(timer.bars[i].looking, LV_MAX(looking - 2, 0), thick);
-        lv_obj_set_pos(timer.bars[i].turning, x + looking, (step - thick) / 2);
-        lv_obj_set_size(timer.bars[i].turning, turning, thick);
-    }
-    lv_obj_set_y(timer.key, top + step * parts + 2);
-}
 
 void timer_fill(const ScreenLook *look, bool lit) {
     (void)lit;
@@ -224,7 +161,7 @@ void timer_fill(const ScreenLook *look, bool lit) {
     } else if (split) {
         fit_text(timer.split_time, str(look->timer_digits), BARS_X - 24, 100, ARRAY(SPLIT));
         set_text(timer.split_words, str(look->timer_words));
-        bars_fill(look);
+        bars_fill(look, timer.split, BARS_X, BARS_W);
     } else {
         fit_text(timer.digits, str(look->timer_digits), PAD_W, 130, ARRAY(DIGITS));
         set_text(timer.words, holding ? "" : str(look->timer_words));
@@ -245,6 +182,7 @@ void timer_fill(const ScreenLook *look, bool lit) {
 #define LIST_Y 176
 #define TIME_H 98
 #define DELETE_W 130
+#define ABOUT_W (PAGE_W - DELETE_W - TOUCH - 2 * GAP)
 
 static lv_obj_t *session_make(lv_obj_t *parent) {
     lv_obj_t *obj = button(parent, 0, 0, SESSION_W, TOUCH, PLAIN, SCREEN_ACT_SESSION);
@@ -277,7 +215,7 @@ static lv_obj_t *time_make(lv_obj_t *parent) {
     lv_obj_set_style_border_width(obj, 1, 0);
     lv_obj_set_style_border_color(obj, LINE, 0);
     lv_obj_set_style_border_side(obj, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_t *line = box(obj, 2, 0, PAGE_W - DELETE_W - 20, TIME_H + GAP);
+    lv_obj_t *line = box(obj, 2, 0, ABOUT_W, TIME_H + GAP);
     lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(line, 12, 0);
@@ -286,6 +224,8 @@ static lv_obj_t *time_make(lv_obj_t *parent) {
     label(about, 0, 0, 0, TEXT_21, MUTED, "");
     label(about, 0, 0, 0, TEXT_SMALL, MUTED, "");
     text_button(obj, PAGE_W - DELETE_W, 4, DELETE_W, TOUCH, PLAIN, SCREEN_ACT_DELETE, TEXT_21, "Delete");
+    lv_obj_t *watch = button(obj, ABOUT_W + GAP, 4, TOUCH, TOUCH, PLAIN, SCREEN_ACT_OPEN_TIME);
+    lv_obj_center(icon(watch, 0, 0, 28, ICON_SHOWS));
     return obj;
 }
 
@@ -295,6 +235,9 @@ static void time_fill(lv_obj_t *item, const ScreenRow *row, uint16_t index, cons
     lv_obj_t *name = lv_obj_get_child(about, 0), *note = lv_obj_get_child(about, 1);
     bool deleted = row && row->deleted;
     set_shown(act, row);
+    lv_obj_t *watch = lv_obj_get_child(item, 2);
+    set_shown(watch, row && row->plays && !deleted);
+    set_entry(watch, look->times.revision, index);
     set_text(time, row ? str(row->time) : "");
     set_color(time, deleted ? MUTED : INK);
     set_text(name, deleted ? "is deleted" : row ? str(row->name) : "");

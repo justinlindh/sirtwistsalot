@@ -1172,11 +1172,14 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 | Practice | Practice | PLL, OLL, F2L, Cross and Last layer. A tap on one brings a cube to practice it, and **Next** another one. **Which case?** tells its name |
 | | Pick cases | Each PLL. For OLL and F2L there are groups, and the single cases are on the web page |
 | Timer | Timer | For solving by hand (section 13.7) |
-| | Your times | The sessions, with **New session** at the end. The best time and the averages of the chosen one, and all of its times, each with **Delete**. Practice shows its case |
-| Play | Play | What there is besides solving: Famous solves, Race the machine, and Patterns |
+| | Your times | The sessions, with **New session** at the end. The best time and the averages of the chosen one, and all of its times, each with **Delete**, and with a play sign if the machine can repeat it. Practice shows its case |
+| Play | Play | What there is besides solving: Famous solves, Race the machine, Duel, Watch yourself, Patterns and Puppet |
 | | Famous solves | The library of section 8.6, by Records, Players, Competitions, Years and Yours. **Watch it**, **Beat it** and **Slow motion** for the chosen solve, and **Surprise me** |
 | | After a solve was shown | **Beat it**, **Again**, **Machine's way** and **All solves** |
 | | Beat it | The timer, with the person's time beside the one to beat |
+| | Watch yourself | The last solve with a smart cube, or the one that was picked from the times: its time, its turns and where the time went. **Watch**, **Slow motion** and **Twice as fast** (section 4.10) |
+| | Duel | Both players' times and wins side by side, and the next step (section 13.11) |
+| | Puppet | The smart cube in the hand, and the one in the machine that copies it (section 4.12) |
 | | Race the machine | The levels with their times, one cube or two, and both times side by side (section 13.7) |
 | | Patterns | Each with its front, to pick |
 
@@ -1188,12 +1191,12 @@ These have no place, and cover everything:
 | Running | What it's about, the stage, the time counting, the cube, the turns done, and **Stop**, labeled as a convenience |
 | Idle | The cube as the machine last knew it, turning slowly, with the time of day and the best times of both. A fault that needs somebody shows as well. It comes up by itself |
 
-- **Wi-Fi** is under Settings. While the machine's own network is open, Settings shows its code in the place of the web address, which nobody could open then, and a message says once that it's there. It never comes up by itself, since the machine solves without any network. All of it comes from `Keeper::status` in `crates/wifi`: `now`, `failed`, `ip`, and `own` with the name, the password and `joining_code()` for the QR code. `own_open` says whether it's open, and stays true while the machine looks for known networks for a moment. `own_chosen` says whether somebody chose it, and `Keeper::use_own` does that. The page offers it with the same button as the System page.
+- **Wi-Fi** is under Settings, behind the QR code. While the machine's own network is open, Settings shows its code in the place of the web address, which nobody could open then, and a message says once that it's there. It never comes up by itself, since the machine solves without any network. All of it comes from `Keeper::status` in `crates/wifi`: `now`, `failed`, `ip`, and `own` with the name, the password and `joining_code()` for the QR code. `own_open` says whether it's open, and stays true while the machine looks for known networks for a moment. `own_chosen` says whether somebody chose it, and `Keeper::use_own` does that. The page offers it with the same button as the System page.
 - **A tap shows its page at once,** also if the Pi is slow. What isn't here yet stays blank until it comes.
 - **Home speaks of health** only if something is wrong: one line, and *See why* in the place of the button for Settings. There, one line says what is worst. Below it are the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, and version. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them.
-- **One strip along the bottom** holds every short message: a refusal, or what has connected (section 13.10). It goes by itself after 4 to 8 s, or with a tap, and covers nothing. None comes up during a run or a running clock. At its right are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
+- **One strip along the bottom** holds every short message: a refusal, or what has connected (section 13.12). It goes by itself after 4 to 8 s, or with a tap, and covers nothing. None comes up during a run or a running clock. At its right are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
 - On Running the cube turns its sides. The Pi only sends how it stands, and `screen-core` finds the turn by comparing. If it's more than two turns at once, the cube jumps.
-- Running comes up by itself, whatever page is open. Afterwards comes Home, or the page that the cube is for: the timer, Practice, Solve part of it, one of the two after a famous solve, or the race. Home also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- Running comes up by itself, whatever page is open. Afterwards comes Home, or the page that the cube is for: the timer, Practice, Solve part of it, one of the two after a famous solve, one's own solve, the race or the duel. Home also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
 - An open lid or lever leaves the pages up that a cube comes out for. A fault brings up Home instead of them, and only the timer stays even then.
 - For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
 - Buttons are just under 12 mm on each side, or more.
@@ -1212,7 +1215,7 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 - **Lists have any length.** A `Table` says how long a list is now, which entry is the present one, and its revision. The Pi sends it on a change, and every 5 s in case one got lost. The screen asks for the rows that it shows, and a few around them, with `Want`. It gets four of them in a message, `Rows`. It keeps the 32 rows of each list that it used last, so its memory doesn't grow with the list. Lost rows are asked for again after half a second. So it is with the patterns, the speeds, the sessions, the times, the cases, and the groups and solves of the library.
 - **Nothing old is picked.** A touch names the revision that was drawn. An older one counts only as long as every row has stood for the same thing since, so that several cases can be tapped quickly. Until new rows are here the old ones may still show, but can't be tapped.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
-- `Yours` holds the person's newest time, the averages and the session, `Splits` where the newest of them went, `Practice` what there is to practice and the cube that was left to a person, `Again` what was used last, `Famous` the chosen solve of the library, `Shown` what the last run has shown, `Contest` the race that is on, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
+- `Yours` holds the person's newest time, the averages and the session, `Splits` where the newest of them went, `Practice` what there is to practice and the cube that was left to a person, `Again` what was used last, `Famous` the chosen solve of the library, `Shown` what the last run has shown, `Contest` the race that is on, `Puppet` the cube in somebody's hand, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
 - `Gadgets` says which mats and smart cubes there are, and why a cube has gone. The Pi sends it on a change and every 5 s. It says nothing about notices: the screen decides on those.
 - `Choose`, `SetSpeed`, `SetSession`, `NewSession`, `Keep`, `SetPractice`, `PickCase`, `ClearCases`, `LookBy`, `PickGroup`, `PickSolve`, `PickAny` and `SetRace` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
 - `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time, and it says how long ago the solve ended.
@@ -1317,7 +1320,27 @@ It works like the timers of speedcubers:
 - **A play sign** marks the solves that have turns.
 - The notice of the World Cube Association stands in full at the end of Records. The narrow lists end with *Where the results are from*, and a tap shows it beside them.
 
-### 13.10 What connects
+### 13.10 Puppet
+
+- Both cubes are drawn with white on top and green in front, whatever way they really are, so that they can be compared.
+- **Each turn of the hand** goes to the screen as soon as the Pi hears of it, without waiting for the next `View`.
+- **While it's on,** its page stays instead of Running, with **Let go** as the way out. It comes up by itself if it was begun on the web page.
+- "3 turns behind" is only said after a third of a second. A turn or two that is done at once is no news.
+- **Let go** is a stop, but leads to no other page. A fault does, as everywhere.
+- Without a smart cube the page says what it needs.
+
+### 13.11 Duel
+
+The rules are in section 4.13. The names come from the web page, or are Player 1 and Player 2.
+
+- **Each half of the screen is a clock,** for whoever has no other. As on the timer, a finger rests until its half turns green, and letting go starts it. A touch anywhere in one's own half stops it.
+- **Two fingers count at the same time,** so two people without any mat or smart cube can use it. On all other pages only the first finger counts.
+- **A time goes to the Pi like those of the timer:** the screen sends it until there is an answer. `side` tells whose it is.
+- **The scramble stays secret.** While the machine mixes the cubes, the duel's page stays instead of Running, with **STOP**, and also after that. If Idle comes up before both are done, it shows a solved cube.
+- **It comes up by itself** when a cube has to be changed and when both can begin, wherever that was asked for.
+- While any clock runs, the page has no buttons.
+
+### 13.12 What connects
 
 `gadgets.rs` in `screen-core` decides what is worth a notice.
 

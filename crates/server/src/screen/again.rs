@@ -5,7 +5,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
-use twist_api::{Action, Event, PracticeSet, Race, SolveStage};
+use twist_api::{Action, Event, PracticeSet, Race, RepeatPace, SolveStage};
 use twist_machine::Machine;
 use twist_screen::{Again, AgainPage};
 
@@ -42,6 +42,14 @@ pub enum Used {
         ms: u32,
     },
     Surprise,
+    Puppet,
+    Duel,
+    /// One's own solve, by its number.
+    Yourself {
+        id: i64,
+        ms: u32,
+        pace: RepeatPace,
+    },
 }
 
 impl Used {
@@ -50,6 +58,7 @@ impl Used {
         match action {
             Action::Practice { set, .. } => Some(Used::Practice { set: *set }),
             Action::SolveUpTo { stage, .. } => Some(Used::Part { stage: *stage }),
+            Action::Puppet => Some(Used::Puppet),
             Action::Pattern { id } => Some(Used::Pattern { id: id.clone() }),
             _ => None,
         }
@@ -95,6 +104,21 @@ impl Used {
                     page: AgainPage::Beat,
                 });
             }
+            Used::Yourself { ms, pace, .. } => {
+                let how = match pace {
+                    RepeatPace::Real => "",
+                    RepeatPace::Quarter => ", slow motion",
+                    RepeatPace::Double => ", twice as fast",
+                };
+                let note = format!("{}.{:02}\u{a0}s{how}", ms / 1000, ms % 1000 / 10);
+                return Some(Again {
+                    name: sentences("Watch yourself"),
+                    note: sentences(&note),
+                    page: AgainPage::Yourself,
+                });
+            }
+            Used::Duel => ("Duel".into(), "The next round", AgainPage::Duel),
+            Used::Puppet => ("Puppet".into(), "Copies your hands", AgainPage::Puppet),
             Used::Surprise => ("Surprise me".into(), "A famous solve", AgainPage::Shown),
         };
         Some(Again { name: sentences(&name), note: sentences(note), page })

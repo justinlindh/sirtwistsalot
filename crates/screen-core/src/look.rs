@@ -17,6 +17,8 @@ pub enum ScreenPage {
     Running,
     /// Speed, how the machine is, and its web address.
     Settings,
+    /// The network that the machine is in, or its own.
+    Wifi,
     /// Where to stop solving.
     Part,
     Practice,
@@ -35,6 +37,12 @@ pub enum ScreenPage {
     Beat,
     /// A person against the machine.
     Race,
+    /// The machine copies a smart cube.
+    Puppet,
+    /// The machine repeats a solve that somebody did with a smart cube.
+    Yourself,
+    /// Two people, a cube each, the same scramble.
+    Duel,
     /// Comes up by itself after a while without a touch or a run.
     Idle,
 }
@@ -55,10 +63,18 @@ impl ScreenPage {
     pub(crate) fn place(self) -> ScreenPlace {
         use ScreenPage as P;
         match self {
-            P::Home | P::Settings | P::Part => ScreenPlace::Home,
+            P::Home | P::Settings | P::Wifi | P::Part => ScreenPlace::Home,
             P::Practice | P::Pick => ScreenPlace::Practice,
             P::Timer | P::Times => ScreenPlace::Timer,
-            P::Play | P::Patterns | P::Famous | P::Shown | P::Beat | P::Race => ScreenPlace::Play,
+            P::Play
+            | P::Patterns
+            | P::Famous
+            | P::Shown
+            | P::Beat
+            | P::Race
+            | P::Puppet
+            | P::Yourself
+            | P::Duel => ScreenPlace::Play,
             P::Startup | P::Silent | P::Mismatch | P::Running | P::Idle => ScreenPlace::Nowhere,
         }
     }
@@ -78,12 +94,18 @@ pub enum ScreenAct {
     GoTimer,
     GoPlay,
     OpenSettings,
+    OpenWifi,
     OpenPart,
     OpenPick,
     OpenTimes,
     OpenPatterns,
     OpenFamous,
     OpenRace,
+    OpenPuppet,
+    OpenYourself,
+    OpenDuel,
+    /// An entry of the times that has its turns.
+    OpenTime,
     Solve,
     Scramble,
     /// An entry of the patterns.
@@ -102,6 +124,11 @@ pub enum ScreenAct {
     Cubes,
     OtherCube,
     Skip,
+    Puppet,
+    /// The next round of a duel.
+    Duel,
+    SecondCube,
+    LeaveDuel,
     /// An entry of the times.
     Delete,
     /// Takes back the last deletion.
@@ -121,6 +148,8 @@ pub enum ScreenAct {
     /// An entry of the cases.
     Case,
     ClearCases,
+    /// Opens the machine's own Wi-Fi.
+    UseOwnNet,
     /// How to look at the library, by its place on the page.
     Way,
     /// An entry of the groups.
@@ -134,6 +163,8 @@ pub enum ScreenAct {
     Surprise,
     Watch,
     Slow,
+    /// Twice as fast.
+    Fast,
     Beat,
     /// Shows the same once more.
     Repeat,
@@ -150,6 +181,42 @@ pub enum ScreenWord {
     Refusal,
     Mat,
     SmartCube,
+    /// The machine's own Wi-Fi is open.
+    Wifi,
+}
+
+/// What the buttons of a duel do.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenDuel {
+    /// There is none yet.
+    Begin,
+    /// The machine turns for it.
+    Turning,
+    SecondCube,
+    /// The clocks are the two players' own.
+    Ready,
+    /// At least one of them runs.
+    Running,
+    /// This round is over.
+    Again,
+}
+
+/// One player.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DuelLook {
+    pub name: [u8; 33],
+    pub time: [u8; 18],
+    /// What to do, or what measures this side.
+    pub hint: [u8; 33],
+    pub clock: ScreenTimer,
+    pub has_won: bool,
+}
+
+impl DuelLook {
+    pub const EMPTY: DuelLook =
+        DuelLook { name: [0; 33], time: [0; 18], hint: [0; 33], clock: ScreenTimer::Ready, has_won: false };
 }
 
 /// What the main button of a race does.
@@ -404,6 +471,33 @@ pub struct Look {
     /// Changes whenever a row does, so that the pages ask for them again.
     pub rows: u32,
     pub address: [u8; 97],
+    pub duel: ScreenDuel,
+    /// Such as `2 : 1`.
+    pub duel_score: [u8; 17],
+    pub duel_words: [u8; 145],
+    /// Once both are done.
+    pub duel_scramble: [u8; 97],
+    pub duelists: [DuelLook; 2],
+    /// The solve that the machine can repeat. Its bars are in `splits`.
+    pub has_yourself: bool,
+    pub yourself_time: [u8; 18],
+    pub yourself_words: [u8; 49],
+    /// Why it took the machine longer.
+    pub yourself_took: [u8; 97],
+    pub has_wifi: bool,
+    /// Its own network is open, so the address leads nowhere for whoever isn't in it.
+    pub own_net_open: bool,
+    pub can_open_own_net: bool,
+    /// It has an address, so its page can be opened from another device.
+    pub is_reachable: bool,
+    pub wifi_title: [u8; 65],
+    pub wifi_text: [u8; 145],
+    /// Why the latest try didn't work.
+    pub wifi_failed: [u8; 97],
+    pub own_net: [u8; 33],
+    pub own_password: [u8; 64],
+    /// The text of a QR code that lets a phone join.
+    pub own_code: [u8; 161],
     /// A new program for the screen is coming in.
     pub updating: bool,
     pub updated_percent: u8,
@@ -488,6 +582,17 @@ pub struct Look {
     pub solve_has_turns: bool,
     pub solve_has_scramble: bool,
     pub notice: [u8; 241],
+    /// The smart cube in the hand, and the one in the machine. The rest is as with `cube` and `behind`.
+    pub has_hand: bool,
+    pub hand: [u8; 54],
+    pub hand_behind: [i16; 6],
+    pub has_inside: bool,
+    pub inside: [u8; 54],
+    pub inside_behind: [i16; 6],
+    pub puppet_is_on: bool,
+    pub puppet_words: [u8; 97],
+    /// How far the one in the machine is behind.
+    pub puppet_state: [u8; 25],
     /// The third button after a solve was shown.
     pub other: [u8; 17],
     pub has_other: bool,
@@ -563,6 +668,25 @@ impl Look {
         solves: ListState::NONE,
         rows: 0,
         address: [0; 97],
+        duel: ScreenDuel::Begin,
+        duel_score: [0; 17],
+        duel_words: [0; 145],
+        duel_scramble: [0; 97],
+        duelists: [DuelLook::EMPTY; 2],
+        has_yourself: false,
+        yourself_time: [0; 18],
+        yourself_words: [0; 49],
+        yourself_took: [0; 97],
+        has_wifi: false,
+        own_net_open: false,
+        can_open_own_net: false,
+        is_reachable: false,
+        wifi_title: [0; 65],
+        wifi_text: [0; 145],
+        wifi_failed: [0; 97],
+        own_net: [0; 33],
+        own_password: [0; 64],
+        own_code: [0; 161],
         updating: false,
         updated_percent: 0,
         start_has_steps: false,
@@ -621,6 +745,15 @@ impl Look {
         solve_has_turns: false,
         solve_has_scramble: false,
         notice: [0; 241],
+        has_hand: false,
+        hand: [0; 54],
+        hand_behind: [0; 6],
+        has_inside: false,
+        inside: [0; 54],
+        inside_behind: [0; 6],
+        puppet_is_on: false,
+        puppet_words: [0; 97],
+        puppet_state: [0; 25],
         other: [0; 17],
         has_other: false,
         can_beat_again: false,
