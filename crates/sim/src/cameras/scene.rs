@@ -98,7 +98,7 @@ impl Make {
                 Tips::Claw => Caps::Robot,
                 Tips::Corner => Caps::Ordinary,
             },
-            shades: if world.stickerless { COLORED_PLASTIC } else { STICKERS },
+            shades: world.shades.unwrap_or(if world.stickerless { COLORED_PLASTIC } else { STICKERS }),
             stickerless: world.stickerless,
         }
     }
@@ -151,8 +151,8 @@ const LAMPS: [Lamp; 3] = [
 ];
 
 pub struct Light {
-    /// Share of full light.
-    pub level: f32,
+    /// Share of full light, in each channel.
+    pub level: [f32; 3],
     /// The tips, which shade and tint what is next to them.
     pub tip: TipShape,
 }
@@ -318,7 +318,7 @@ impl Light {
                 self.surface(scale(MOTOR_BLACK, 1.0 - 0.8 * groove), 0.05, point, frame.out, to_camera)
             }
         };
-        scale(color, self.level)
+        std::array::from_fn(|i| color[i] * self.level[i])
     }
 }
 
@@ -377,7 +377,7 @@ impl Scene {
             (true, true) => LIGHTS_DIM,
             (true, false) => 1.0,
         };
-        Scene { shapes, light: Light { level, tip: design::tip(world.tips) } }
+        Scene { shapes, light: Light { level: world.light.map(|c| c * level), tip: design::tip(world.tips) } }
     }
 }
 
