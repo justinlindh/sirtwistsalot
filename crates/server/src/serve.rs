@@ -190,7 +190,7 @@ async fn run(
         planner: Arc::new(planner),
         reader: Arc::new(RealReader),
         store: store.clone(),
-        clock,
+        clock: clock.clone(),
     })?;
     hands::follow(machine.clone(), store.clone());
 
@@ -220,7 +220,7 @@ async fn run(
     };
     let app = App {
         screen,
-        mats: mats::start(jacks, mats::keep_in(store.clone())),
+        mats: mats::start(jacks, mats::keep_in(store.clone()), clock),
         machine: machine.clone(),
         store,
         logs,

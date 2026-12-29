@@ -13,12 +13,12 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 use twist_api::{MatPhase, TimeSource};
+use twist_machine::Clock;
 use twist_machine::hardware::MatPort;
-use twist_machine::wall_clock;
 use twist_mats::{Decoder, Mat, Phase, Shown};
 
 use crate::store::SqliteStore;
-use crate::store::times::NewTime;
+use crate::store::times::{BELIEVABLE_MS, NewTime};
 
 /// How often a silent wire is checked for a mat that has gone.
 const LOOK: Duration = Duration::from_millis(100);
@@ -37,9 +37,12 @@ pub struct Solve {
     pub at: i64,
 }
 
-/// Puts every time into the database. That may take a moment, and the mats don't wait for it.
+/// Puts every time that can be right into the database. That may take a moment, and the mats don't wait for it.
 pub fn keep_in(store: Arc<SqliteStore>) -> Keep {
     Arc::new(move |solve| {
+        if !BELIEVABLE_MS.contains(&solve.ms) {
+            return;
+        }
         let store = store.clone();
         tokio::task::spawn_blocking(move || {
             if let Err(e) = store.add_time(&NewTime::new(TimeSource::Mat, solve.at, solve.ms)) {
@@ -49,17 +52,24 @@ pub fn keep_in(store: Arc<SqliteStore>) -> Keep {
     })
 }
 
-/// Listens to these jacks from now on. The answer has the mats that are plugged in, in the jacks' order.
-pub fn start(jacks: Vec<Arc<dyn MatPort>>, keep: Keep) -> watch::Receiver<Vec<twist_api::Mat>> {
+/// Listens to these jacks from now on. `clock` is the machine's, since a solve is compared with when it was
+/// opened. The answer has the mats that are plugged in, in the jacks' order.
+pub fn start(jacks: Vec<Arc<dyn MatPort>>, keep: Keep, clock: Clock) -> watch::Receiver<Vec<twist_api::Mat>> {
     let told = Arc::new(watch::channel(Vec::new()).0);
     for (jack, port) in (1..).zip(jacks) {
-        tokio::spawn(listen(jack, port, keep.clone(), told.clone()));
+        tokio::spawn(listen(jack, port, keep.clone(), clock.clone(), told.clone()));
     }
     told.subscribe()
 }
 
-async fn listen(jack: u8, port: Arc<dyn MatPort>, keep: Keep, told: Arc<watch::Sender<Vec<twist_api::Mat>>>) {
-    let (start, clock) = (Instant::now(), wall_clock());
+async fn listen(
+    jack: u8,
+    port: Arc<dyn MatPort>,
+    keep: Keep,
+    clock: Clock,
+    told: Arc<watch::Sender<Vec<twist_api::Mat>>>,
+) {
+    let start = Instant::now();
     // These outlive the wire, so a loose plug in an adapter costs no time.
     let (mut decoder, mut mat) = (Decoder::new(), Mat::new());
     loop {

@@ -25,7 +25,7 @@ use super::update::{Outcome, Program, Update};
 use super::view::{Extras, Facts, entry, health, is_idle, is_news, missing_parts, refusal, view};
 use super::yours::{self, Session};
 use crate::store::SqliteStore;
-use crate::store::times::NewTime;
+use crate::store::times::{BELIEVABLE_MS, NewTime};
 
 /// The motor controller and the cameras are there within this time after the program's start, or something is
 /// wrong with them. Then Home says what, instead of keeping people waiting.
@@ -46,8 +46,6 @@ const TAP_EVERY: Duration = Duration::from_secs(2);
 const STOP_GAP: Duration = Duration::from_millis(200);
 /// How often everything outside of the view is sent again, in case it got lost, and the computer is measured.
 const REPEAT: Duration = Duration::from_secs(5);
-/// No solve by hand is shorter or longer, so another time is a mistake.
-const BY_HAND_MS: std::ops::RangeInclusive<u32> = 1000..=3_600_000;
 /// How often the log hears of a damaged message, and of a screen that comes and goes.
 const NOTE_EVERY: Duration = Duration::from_secs(600);
 const CONNECTED_EVERY: Duration = Duration::from_secs(30);
@@ -711,7 +709,7 @@ impl<'a> Link<'a> {
                 self.on_tap(now, seq, job);
             }
             FromScreen::ByHand { number, ms, ago_ms } => {
-                let job = if BY_HAND_MS.contains(&ms) {
+                let job = if BELIEVABLE_MS.contains(&ms) {
                     Ok(Job::ByHand { number, ms, ago_ms })
                 } else {
                     Err(problem("bad_request", "That time can't be right.", "Solve the cube once more."))

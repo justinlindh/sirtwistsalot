@@ -15,8 +15,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use twist_api::{
-    CameraId, MockAction, MockMatAction, MockMatKind, MockScenario, MockState, Mode, Press, Problem,
-    Time, TimeSource,
+    CameraId, MockAction, MockMatAction, MockMatKind, MockScenario, MockState, Mode, Press, Problem, Time,
+    TimeSource,
 };
 use twist_cube::Cube;
 use twist_machine::Machine;
@@ -129,7 +129,7 @@ impl Site {
         let mat = MockMat::new();
         let app = App {
             screen,
-            mats: mats::start(vec![mat.clone()], mats::keep_in(store.clone())),
+            mats: mats::start(vec![mat.clone()], mats::keep_in(store.clone()), rig.clock()),
             machine: machine.clone(),
             store: store.clone(),
             logs: Logs::default(),

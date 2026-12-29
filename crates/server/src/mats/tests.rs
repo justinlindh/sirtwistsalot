@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use tokio::time::timeout;
 use twist_api::{MockMatAction, MockMatKind};
+use twist_machine::wall_clock;
 use twist_mats::{Frame, Sign};
 use twist_sim::mat::MockMat;
 
@@ -51,7 +52,7 @@ const KINDS: [MockMatKind; 3] = [MockMatKind::Full, MockMatKind::StartStop, Mock
 #[tokio::test(start_paused = true)]
 async fn every_time_of_the_mock_mat_is_kept_once() {
     let (mat, kept) = (MockMat::new(), Kept::default());
-    let mats = start(vec![mat.clone()], kept.keep());
+    let mats = start(vec![mat.clone()], kept.keep(), wall_clock());
     mat.act(&MockMatAction::Plug { plugged: true });
     let mut shown = Vec::new();
     for noisy in [false, true] {
@@ -76,7 +77,7 @@ async fn every_time_of_the_mock_mat_is_kept_once() {
 #[tokio::test(start_paused = true)]
 async fn a_mat_comes_and_goes_with_its_plug() {
     let (mat, kept) = (MockMat::new(), Kept::default());
-    let mats = start(vec![mat.clone()], kept.keep());
+    let mats = start(vec![mat.clone()], kept.keep(), wall_clock());
     ms(5000).await;
     assert_eq!(*mats.borrow(), []);
     for i in 1..=3 {
@@ -96,7 +97,7 @@ async fn a_mat_comes_and_goes_with_its_plug() {
 #[tokio::test(start_paused = true)]
 async fn two_mats_run_side_by_side() {
     let (left, right, kept) = (MockMat::new(), MockMat::new(), Kept::default());
-    let mats = start(vec![left.clone(), right.clone()], kept.keep());
+    let mats = start(vec![left.clone(), right.clone()], kept.keep(), wall_clock());
     right.act(&MockMatAction::Plug { plugged: true });
     ms(500).await;
     assert_eq!(mats.borrow().iter().map(|m| m.jack).collect::<Vec<_>>(), [2]);
@@ -119,7 +120,7 @@ fn pretend() -> (File, PathBuf) {
 async fn a_serial_port_may_come_late_and_be_pulled_out_and_come_back() {
     let folder = tempfile::tempdir().unwrap();
     let link = folder.path().join("port");
-    let mut mats = start(vec![Arc::new(SerialMat::new(&link))], Kept::default().keep());
+    let mut mats = start(vec![Arc::new(SerialMat::new(&link))], Kept::default().keep(), wall_clock());
     ms(50).await;
     for time in [1230, 4560] {
         let (mut far, path) = pretend();

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { Mat } from '../src/lib/api/Mat';
 import { clockText, Follower } from '../src/lib/state/clock';
+import { Standing } from '../src/lib/state/standing';
 
 describe('a clock that follows another', () => {
   it('counts on between two messages, and never goes back', () => {
@@ -42,4 +44,33 @@ it('writes times as a mat shows them', () => {
   expect(clockText(62_045, true)).toBe('1:02.045');
   expect(clockText(599_990, false)).toBe('9:59.99');
   for (let ms = 0; ms < 60_000; ms++) expect(clockText(ms, true)).toBe((ms / 1000).toFixed(3));
+});
+
+describe('a time that stays on a mat', () => {
+  const mat = (ms: number, phase: Mat['phase'] = 'stopped'): Mat => ({ jack: 1, phase, ms, thousandths: true });
+  it('is news for a minute', () => {
+    const s = new Standing();
+    s.hear([mat(900, 'running')], 0, false);
+    s.hear([mat(3000)], 1000, false);
+    expect([s.isOld(1, 1000), s.isOld(1, 60_000), s.isOld(1, 61_000)]).toEqual([false, false, true]);
+    s.hear([mat(0, 'reset')], 62_000, false);
+    s.hear([mat(4000)], 70_000, false);
+    expect(s.isOld(1, 70_000)).toBe(false);
+  });
+  it('makes room for a newer one, but not for itself', () => {
+    const s = new Standing();
+    s.hear([mat(3000)], 0, false);
+    s.timesChanged(400);
+    expect(s.isOld(1, 500)).toBe(false);
+    s.timesChanged(9000);
+    expect(s.isOld(1, 9000)).toBe(true);
+    // The mat goes on telling the same.
+    s.hear([mat(3000)], 9100, false);
+    expect(s.isOld(1, 9100)).toBe(true);
+  });
+  it('is old if it was there before the page', () => {
+    const s = new Standing();
+    s.hear([mat(3000)], 0, true);
+    expect([s.isOld(1, 0), s.isOld(2, 0)]).toEqual([true, false]);
+  });
 });

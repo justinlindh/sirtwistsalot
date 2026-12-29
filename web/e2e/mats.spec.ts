@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, test } from './fixture.ts';
+import { expect, open, test } from './fixture.ts';
 
 const clock = (page: Page) => page.getByTestId('mat');
 const mat = (page: Page) => page.getByRole('button', { name: 'Both hands on the mat' });
@@ -68,4 +68,27 @@ test('pulling the plug takes the clock away', async ({ page }) => {
   await plugIn(page);
   await box(page).getByRole('button', { name: 'Unplug mat' }).click();
   await expect(clock(page)).toHaveCount(0);
+});
+
+test('the clock is on Times as well, and shrinks once a newer time has come', async ({ page, standIn }) => {
+  await plugIn(page);
+  await open(page, 'Times');
+  await mat(page).focus();
+  await page.keyboard.down('Space');
+  await expect.poll(() => standIn.machine.state().mock!.mat.ready).toBe(true);
+  await page.keyboard.up('Space');
+  await expect(clock(page)).toContainText('Touch to stop');
+  await page.waitForTimeout(1100);
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await expect(clock(page)).toContainText('On the mat');
+  const height = async () => (await clock(page).boundingBox())!.height;
+  const large = await height();
+  // Its own time comes in, and later one from elsewhere.
+  standIn.times.add({ ms: 1100 });
+  await page.waitForTimeout(3200);
+  expect(await height()).toBe(large);
+  standIn.times.add({ ms: 20_000, source: 'touchscreen' });
+  await expect.poll(height).toBeLessThan(large / 1.8);
+  await expect(clock(page)).toContainText('On the mat');
 });

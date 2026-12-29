@@ -386,7 +386,7 @@ The page for daily use.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
-- While a speed mat is plugged in, its clock stands above all this (section 8.5). Without one, there is no trace of it.
+- While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it.
 
 ### 6.3 Times
 
@@ -717,6 +717,8 @@ The signal rests low, so it's upside down for the Pi's serial port. One transist
 
 - The clock on the page runs by itself and is corrected with every frame. It appears within about 0.3 s after the hands leave the mat, since that's how long the mat takes to say so. The time that counts is always the mat's own, to its last digit.
 - A time counts once it came twice from a mat that said that it stopped, or three times from any other. That takes up to 0.4 s, and keeps out a frame that was damaged without spoiling its checksum.
+- Less than a second was a slip of the hand, and doesn't count.
+- Once a newer time has come from elsewhere, or after a minute, the time on the mat shrinks to a small line.
 - It counts once, and only after it was seen rising. So an old time still on the display adds nothing, and neither does leafing through old times.
 - A frame that doesn't go with the ones before counts only if the next one goes with it.
 - It goes into the chosen session through `add_time` (section 8.4), with the moment when the mat first showed it.

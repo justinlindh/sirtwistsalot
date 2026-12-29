@@ -19,6 +19,9 @@ const MOST_SPLITS: usize = 8;
 /// How many of the latest times may be the same solve, measured by something else.
 const LOOK_BACK: i64 = 8;
 
+/// Nobody solves a cube faster or slower, so any other time from a clock is a mistake.
+pub const BELIEVABLE_MS: std::ops::RangeInclusive<u32> = 1000..=3_600_000;
+
 /// What a source knows of one solve. The session, the scramble and the case are found here.
 #[derive(Clone, Debug)]
 pub struct NewTime {
