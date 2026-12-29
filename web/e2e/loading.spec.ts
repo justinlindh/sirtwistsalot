@@ -57,7 +57,7 @@ test.describe('a cube with yellow up and red in front', () => {
   });
 
   test('gets the scramble that was shown, and the one that was typed', async ({ page, standIn }) => {
-    await page.getByRole('button', { name: 'Scramble' }).click();
+    await page.getByRole('button', { name: 'Scramble', exact: true }).click();
     const list = page.getByRole('list', { name: 'Scramble' });
     await expect(list).toBeVisible();
     const shown = (await list.locator('li').allInnerTexts()).join(' ');

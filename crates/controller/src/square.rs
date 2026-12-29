@@ -11,6 +11,8 @@ use twist_protocol::frame::checksum;
 use twist_types::Tips;
 
 const HALF_CYCLE: i32 = CYCLE_UNITS / 2;
+/// Halfway between the two phases that can hold a tip square.
+const BETWEEN: i32 = HALF_CYCLE / 2;
 
 /// What must survive a power cut. The firmware keeps the bytes in flash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,11 +97,15 @@ pub struct Square {
 }
 
 impl Square {
+    /// If the power went in the middle of something, nobody knows which counts were odd by then. A motor that is
+    /// sent to the wrong one of its two phases jumps by 3.6°, which is more than the slack of a claw and takes a
+    /// finger of a corner tip into the next layer. From halfway between them it's never more than 1.8°.
     pub fn new(saved: Option<Saved>) -> Self {
         let mut motors = [Motor::default(); 6];
         if let Some(s) = saved {
             for (i, m) in motors.iter_mut().enumerate() {
                 (m.phase, m.stored, m.odd) = (i32::from(s.phase[i]), s.stored[i], s.odd[i]);
+                m.off = if s.square { 0 } else { BETWEEN };
             }
         }
         Square {

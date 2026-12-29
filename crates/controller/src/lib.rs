@@ -13,7 +13,9 @@
 //!    with [`Controller::movement_cut`] when the motors went off before that. It calls `update` with fresh
 //!    inputs just before, since the next movement may start right away.
 //! 5. Writes [`Controller::next_save`] to flash and reports with [`Controller::saved`]. The motors are
-//!    always off meanwhile, and stay off until the report.
+//!    always off meanwhile, and stay off until the report. If the power goes in the middle of a write, what
+//!    was there before has to be found at the next start. So it writes to two places in turn, and never
+//!    erases the only good copy.
 //! 6. Sends everything from [`Controller::next_event`] to the Pi.
 //! 7. Feeds the hardware watchdog only after `update` has returned, never from an interrupt or a timer.
 //!

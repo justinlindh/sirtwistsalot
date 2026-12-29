@@ -6,9 +6,13 @@ use std::time::Duration;
 
 use tokio::sync::broadcast::Receiver;
 use tokio::time::{Instant, sleep};
-use twist_api::{Action, CameraId, Event, MachineStatus, MockAction, MockFault, Outcome, Ring, SafetyState};
+use twist_api::{
+    Action, CameraId, Event, MachineStatus, MockAction, MockFault, Outcome, Problem, Ring, RunSummary,
+    SafetyState, Stage,
+};
 use twist_cube::{Amount, Cube, Face, Turn};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
+use twist_machine::calibration::Slack;
 use twist_machine::fakes::MemoryStore;
 use twist_machine::orientation::Orientation;
 use twist_machine::{Machine, Parts};
@@ -625,4 +629,212 @@ async fn tips_swapped_while_the_power_was_off_are_seen_before_anything_else() {
             assert_eq!(b.world.lock().jams, 0);
         }
     }
+}
+
+// Power that goes at a bad moment, or a Pico that knows nothing.
+
+impl Bench {
+    /// Has a cube inside and does these turns until the motors have gone on, and longer if asked to. The pairs are
+    /// planned, since typed turns are done one by one.
+    async fn turning(tips: Tips, ring: bool, text: &str) -> (Self, Receiver<Event>) {
+        let b = Bench::switched_on(tips, |w| {
+            close(w, false);
+            w.cube = Some(Cube::solved());
+            w.ring_carries = ring;
+        })
+        .await;
+        if !ring {
+            // As the Square step finds it.
+            let mut data = b.machine.backup().await.unwrap();
+            let set = data.calibration.set_mut(tips);
+            set.slack = Some(Slack { overshoot_deg: 8.0, return_deg: 10.0 });
+            set.carried = Some(false);
+            b.machine.restore(data).await.unwrap();
+        }
+        ms(2500).await;
+        close(&mut b.world.lock(), true);
+        ms(1000).await;
+        let events = b.machine.subscribe().1;
+        if PAIRS.contains(&text) {
+            let mut data = b.machine.backup().await.unwrap();
+            data.settings.values.insert("motion.pair_opposite".into(), true.into());
+            b.machine.restore(data).await.unwrap();
+        }
+        let text = text.to_string();
+        let planned = PAIRS.contains(&&*text);
+        let action = if planned { Action::SetScramble { text } } else { Action::Turns { text } };
+        b.machine.act(action).await.unwrap();
+        b.begun().await;
+        (b, events)
+    }
+
+    /// The power goes now, and comes back later. Somebody shows the cube, and has it solved. Says how far from
+    /// square the motors took the tips when they went on.
+    async fn cut_and_solve(&mut self, what: &str) -> f32 {
+        self.world.lock().switch(false);
+        ms(20_000).await;
+        close(&mut self.world.lock(), false);
+        self.world.lock().switch(true);
+        self.machine = Bench::program(&self.world, &self.pico, &self.store);
+        ms(3500).await;
+        close(&mut self.world.lock(), true);
+        ms(1500).await;
+        let mut events = self.machine.subscribe().1;
+        self.machine.act(Action::Solve).await.unwrap();
+        self.begun().await;
+        ms(3).await;
+        let jump = Face::MOTORS.into_iter().map(|f| self.tip(f).abs()).fold(0.0, f32::max);
+        assert_eq!(Bench::ended(&mut events).await, Outcome::Done, "{what}");
+        assert!(self.is_solved(), "{what}");
+        assert_eq!(self.world.lock().jams, 0, "{what}");
+        jump
+    }
+}
+
+/// The run is over, and the Pico is storing where the motors stand.
+#[tokio::test(start_paused = true)]
+async fn power_that_goes_while_the_pico_saves_costs_no_square() {
+    for text in ["D B", "R U F L D B"] {
+        let (mut b, _events) = Bench::turning(Tips::Corner, true, text).await;
+        while b.motors_on() {
+            sleep(Duration::from_micros(500)).await;
+        }
+        let jump = b.cut_and_solve(text).await;
+        println!("{text}: the tips jumped by up to {jump}°");
+        assert!(jump < 2.0, "{text}: {jump}");
+    }
+}
+
+/// The switch may be flipped at any moment: before the first turn, at rest, and early, halfway and late in one.
+#[tokio::test(start_paused = true)]
+async fn after_a_run_that_the_power_cut_off_no_layer_catches_another() {
+    let moments = [
+        (Tips::Claw, SINGLE, [0, 1250, 1790, 4500].as_slice()),
+        (Tips::Claw, PAIRS[0], [100, 300, 500].as_slice()),
+        (Tips::Corner, SINGLE, [1450, 2900, 5800, 14_740].as_slice()),
+    ];
+    for (tips, text, moments) in moments {
+        for after in moments {
+            let after = Duration::from_millis(*after);
+            let it = Bench::cut_after(tips, true, text, after).await.expect("still turning");
+            let what = format!("{tips:?}, cut after {after:?}, first turn after {:?}", it.waited);
+            println!("{what}, {} jams, {} layers between", it.jams, it.between);
+            assert_eq!(it.jams, 0, "{what}");
+            match it.run {
+                Ok(run) => assert_eq!(run.outcome, Outcome::Done, "{what}: {:?}", run.problem),
+                // Two layers at once can hide how the cube lies.
+                Err(p) => assert_eq!((it.between, &*p.code), (2, "loading_not_seen"), "{what}"),
+            }
+            // With two sides to put right there may be too few others to go by, and then all six are measured.
+            let most = if text == SINGLE { 10 } else { 30 };
+            assert!(it.waited < Duration::from_secs(most), "{what}");
+        }
+    }
+}
+
+/// Every motor jumps to a place that has nothing to do with its tip.
+#[tokio::test(start_paused = true)]
+async fn a_new_pico_finds_square_without_pushing_a_finger_into_a_layer() {
+    let (mut b, mut events) = Bench::turning(Tips::Corner, true, "U D' B2 L F").await;
+    assert_eq!(Bench::ended(&mut events).await, Outcome::Done);
+    b.pico.replace();
+    b.cut_and_solve("a new Pico").await;
+}
+
+/// One side after the other, as typed turns are done.
+const SINGLE: &str = "R U' F2 D B' L2 U R2 F D' B2 L U2 R' D2 F' L' B U R";
+/// Patterns whose quickest way is all opposite pairs, which robot tips turn at once: quarter turns, and half turns.
+const PAIRS: [&str; 2] = ["U D' R L' F B' U D'", "R2 L2 U2 D2 F2 B2"];
+
+/// What came of a run after the power had been cut.
+struct After {
+    /// Or what the machine asks for, if it can't see how the cube lies.
+    run: Result<RunSummary, Problem>,
+    jams: u32,
+    /// From the request to the first turn.
+    waited: Duration,
+    /// The machine asked for the lid to be opened first.
+    opened: bool,
+    /// Layers that stood between two positions after the cut.
+    between: usize,
+}
+
+impl Bench {
+    /// Cuts the power this long after somebody asked for these turns. `None` if they were over by then.
+    /// Whoever switches it on again leaves the lid closed unless the machine asks for it, and has the cube solved.
+    async fn cut_after(tips: Tips, ring: bool, text: &str, after: Duration) -> Option<After> {
+        let (b, _events) = Bench::turning(tips, ring, text).await;
+        sleep(after).await;
+        if !b.motors_on() {
+            return None;
+        }
+        let mut between = 0;
+        b.off_and_on(|w| between = w.turning.iter().filter(|t| t.abs() > 10.0).count()).await;
+        ms(5500).await;
+        let opened = b.status().blocked.is_some();
+        if opened {
+            close(&mut b.world.lock(), false);
+            ms(3000).await;
+            close(&mut b.world.lock(), true);
+            ms(1500).await;
+        }
+        let since = Instant::now();
+        let mut events = b.machine.subscribe().1;
+        let after = |run, waited| Some(After { run, jams: b.world.lock().jams, waited, opened, between });
+        if let Err(problem) = b.machine.act(Action::Solve).await {
+            return after(Err(problem), Duration::ZERO);
+        }
+        let mut waited = None;
+        loop {
+            match events.recv().await.unwrap() {
+                Event::Run(progress) if progress.stage == Stage::Turn => {
+                    waited.get_or_insert(since.elapsed());
+                }
+                Event::RunEnded(run) => {
+                    assert_eq!(run.outcome == Outcome::Done, b.is_solved());
+                    return after(Ok(run), waited.unwrap_or_default());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `TIPS=corner` for those, `RING=0` without rubber rings, and `PAIRS=1` with opposite sides. `PARTS` programs can share the `CUTS`, each with its own `PART`.
+#[tokio::test(start_paused = true)]
+#[ignore = "takes minutes: cargo test -p twist-sim --test selftest -- --ignored --nocapture cut_off_at_any_moment"]
+async fn a_run_cut_off_at_any_moment_is_put_right_without_a_jam() {
+    let from_env = |name: &str, usual: u32| {
+        std::env::var(name).ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(usual)
+    };
+    let (tips, lasts) = match std::env::var("TIPS").as_deref() {
+        Ok("corner") => (Tips::Corner, Duration::from_secs(29)),
+        _ if from_env("PAIRS", 0) == 1 => (Tips::Claw, Duration::from_millis(1200)),
+        _ => (Tips::Claw, Duration::from_secs(5)),
+    };
+    let (cuts, part, parts) = (from_env("CUTS", 120), from_env("PART", 0), from_env("PARTS", 1));
+    let ring = from_env("RING", 1) == 1;
+    let pairs = from_env("PAIRS", 0) == 1;
+    let (mut bad, mut seen) = (0, 0);
+    for n in (part..cuts).step_by(parts as usize) {
+        let after = lasts * n / cuts;
+        let text = if pairs { PAIRS[n as usize / parts as usize % 2] } else { SINGLE };
+        let Some(it) = Bench::cut_after(tips, ring, text, after).await else { continue };
+        let (done, problem) = match &it.run {
+            Ok(run) => (format!("{:?}", run.outcome), run.problem.as_ref()),
+            Err(problem) => ("Asked".into(), Some(problem)),
+        };
+        println!(
+            "{tips:?}, cut after {after:?}: {done}, {} jams, {:?} until the first turn, opened {}, {:?}, {} between",
+            it.jams,
+            it.waited,
+            it.opened,
+            problem.map(|p| &*p.message),
+            it.between
+        );
+        seen += 1;
+        bad += u32::from(it.jams > 0 || done == "Failed");
+    }
+    println!("{tips:?}: {bad} of {seen} went wrong");
+    assert_eq!(bad, 0);
 }

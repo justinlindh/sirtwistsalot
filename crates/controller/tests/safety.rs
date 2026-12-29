@@ -593,6 +593,23 @@ fn s5_each_motor_is_at_its_phase_within_300_us() {
 }
 
 #[test]
+fn s5_no_motor_jumps_far_when_its_count_was_lost() {
+    // The power goes in the second turn of the run, so flash doesn't know of the first.
+    let mut b = Bench::asked();
+    b.start(FAST, vec![turn(Face::R, Amount::Cw), turn(Face::U, Amount::Cw)]).unwrap();
+    b.until("the second turn", |b| b.motors[Face::U.motor()].tip > 400);
+    assert_eq!((b.off_square(Face::R), b.off_square(Face::L)), (0, 0));
+    b.power_cut();
+    b.cycle_lid();
+    b.tap();
+    b.jog(Face::F, 0);
+    // An odd count and an even one: a full step each, where half a cycle would be two.
+    for face in [Face::R, Face::L] {
+        assert_eq!(b.off_square(face).abs(), 32, "{face:?}");
+    }
+}
+
+#[test]
 fn s5_drivers_that_remember_are_left_alone() {
     let mut b = Bench::asked();
     for _ in 0..3 {
