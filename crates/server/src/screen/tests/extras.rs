@@ -52,8 +52,8 @@ fn cube(m: &Mocked) -> String {
 
 #[tokio::test(start_paused = true)]
 async fn a_race_scrambles_solves_and_scrambles_the_same_way_again() {
-    // Four turns, which no random scramble of this planner has. One like it would be over at once.
-    let m = Mocked::used("R U2 F' D").await;
+    // Two turns, since a random scramble of this planner has three. One like the cube inside would be over at once.
+    let m = Mocked::used("R U2").await;
     let mut s = m.screen().await;
     let before = m.machine.snapshot().last_run.unwrap().id;
     assert_eq!(s.ask(FromScreen::Choose(Choice::Race)).await, None);
