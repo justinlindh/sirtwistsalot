@@ -1,7 +1,8 @@
 //! What the screen shows of the machine at one moment.
 
-use heapless::Vec;
-use twist_api::{Action, CalibrationStep, Outcome, Problem, RunProgress, Stage, Statistics};
+use twist_api::{
+    Action, CalibrationStep, Outcome, Problem, RepeatPace, RepeatedTurn, RunProgress, Stage, Statistics,
+};
 use twist_machine::Snapshot;
 use twist_machine::orientation::Orientation;
 use twist_screen::{Clock, Controller, Health, Mode, Race, Starting, Step, View};
@@ -19,6 +20,10 @@ pub struct Extras<'a> {
     pub mock: bool,
     pub clock: Option<Clock>,
     pub race: Option<State>,
+    /// Since the first turn of a solve that is repeated.
+    pub turning_ms: Option<u32>,
+    /// Where that solve was.
+    pub place: Option<String>,
 }
 
 /// What is known of the computer and of the past, for the page about the machine's health.
@@ -78,7 +83,7 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
         None => (last, false),
     };
     let short = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
-    View {
+    let new = View {
         mode,
         ring: now.machine.ring,
         title: sentences(&title),
@@ -97,7 +102,78 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
             State::Machine(_) => Some(Race::Machine),
             State::Yours { .. } => race.to_beat().map(|machine_ms| Race::Yours { machine_ms }),
         }),
+        word: heapless::String::new(),
+        aside: heapless::String::new(),
+    };
+    match &now.run {
+        Some(run) => repeating(run, extras, new),
+        None => new,
     }
+}
+
+/// The turns as the person wrote them: how many there are, how many are done, and the present one.
+fn written(run: &RunProgress) -> Option<(usize, usize, String, &[String])> {
+    let plan = run.plan.as_ref().filter(|p| !p.written.is_empty())?;
+    let turns = |all: &[RepeatedTurn]| all.iter().filter(|t| t.steps > 0).count();
+    let mut end = 0;
+    let now = plan.written.iter().position(|t| {
+        end += t.steps;
+        t.steps > 0 && end > run.steps_done
+    });
+    let Some(now) = now else {
+        return Some((turns(&plan.written), turns(&plan.written), String::new(), &[]));
+    };
+    // Turning the whole cube moves nothing here, so it's said along with the turn that follows.
+    let first = plan.written[..now].iter().rposition(|t| t.steps > 0).map_or(0, |before| before + 1);
+    let words: Vec<_> = plan.written[first..=now].iter().map(|t| &*t.text).collect();
+    let step = (end - plan.written[now].steps) as usize;
+    let motors = plan.steps.get(step).map(Vec::as_slice).unwrap_or_default();
+    Some((turns(&plan.written), turns(&plan.written[..now]), words.join(" "), motors))
+}
+
+/// A solve that is repeated has a clock of its own, and other turns than the motors.
+fn repeating(run: &RunProgress, extras: &Extras, view: View) -> View {
+    let Action::Repeat { turns, turns_by, pace, .. } = &run.action else { return view };
+    let slow = *pace == RepeatPace::Quarter;
+    let mut new = View { time_ms: None, counting: false, ..view };
+    if run.preparing {
+        return new;
+    }
+    let short = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
+    let mut aside = turns_by.as_ref().map(|by| format!("Turns by {by}")).unwrap_or_default();
+    let mut present = String::new();
+    if let Some((all, done, word, motors)) = written(run) {
+        (new.steps, new.steps_done) = (short(all), short(done));
+        if slow && run.stage == Stage::Turn {
+            present = word;
+            if !motors.is_empty() {
+                let many = if motors.len() > 1 { "Motors" } else { "Motor" };
+                let what = format!("{many}: {}", motors.join(" and "));
+                aside = if aside.is_empty() { what } else { format!("{what}. {aside}") };
+            }
+        }
+    }
+    match run.stage {
+        Stage::Countdown => {
+            new.title = sentences("The same scramble is on the cube");
+            new.word = run.countdown.map(|n| name(&n.to_string())).unwrap_or_default();
+        }
+        Stage::Turn => {
+            let about = match (turns, &extras.place) {
+                (None, _) => "Its own turns",
+                _ if slow => "A quarter of the speed",
+                (_, Some(place)) => place,
+                _ => "Turning",
+            };
+            new.title = sentences(about);
+            new.word = name(&present);
+            (new.time_ms, new.counting) = (extras.turning_ms, extras.turning_ms.is_some());
+        }
+        Stage::Check => new.time_ms = run.times.clock.map(|c| c.ms).or(extras.turning_ms),
+        Stage::Read | Stage::Plan | Stage::Rest => {}
+    }
+    new.aside = sentences(&aside);
+    new
 }
 
 /// The motor controller or a camera doesn't answer yet. A run needs all of them, so one that goes on has them,
@@ -120,12 +196,12 @@ pub fn missing_parts(now: &Snapshot) -> Option<Starting> {
 }
 
 /// The known cube has a letter per side of the machine. The screen draws colors.
-fn cube(now: &Snapshot) -> Option<Vec<Face, 54>> {
+fn cube(now: &Snapshot) -> Option<heapless::Vec<Face, 54>> {
     colors(now.cube.as_ref()?, &Orientation::from_api(now.orientation?)?)
 }
 
-pub fn colors(cube: &str, way: &Orientation) -> Option<Vec<Face, 54>> {
-    let mut colors = Vec::new();
+pub fn colors(cube: &str, way: &Orientation) -> Option<heapless::Vec<Face, 54>> {
+    let mut colors = heapless::Vec::new();
     for side in cube.chars() {
         colors.push(way.color_at(Face::from_letter(side)?)).ok()?;
     }

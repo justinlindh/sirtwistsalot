@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
 
-import { HEALTH, MIXED, named, PATTERNS, pictured, PROTOCOL, READY, start } from './pi.js';
+import { HEALTH, MIXED, named, PATTERNS, pictured, PROTOCOL, READY, SHOWN, SOLVE, start } from './pi.js';
 
 /** Where to touch, in the screen's pixels. */
 const PLACE = { home: [66, 60], practice: [66, 164], timer: [66, 268], play: [66, 372] };
@@ -11,7 +11,12 @@ const HOME = { solve: [268, 360], scramble: [506, 360], settings: [732, 60], par
 const PART = { onePair: [460, 262], f2l: [460, 372] };
 const PRACTICE = { pll: [193, 262], f2l: [459, 262], cross: [592, 262], next: [288, 372], which: [537, 372], pick: [707, 372] };
 const PICK = { first: [182, 146], next: [350, 372], clear: [682, 372] };
-const PLAY = { race: [682, 75], patterns: [238, 355] };
+const PLAY = { famous: [340, 150], race: [682, 75], patterns: [238, 355] };
+const FAMOUS = {
+  records: [182, 60], players: [288, 60], competitions: [407, 60], years: [526, 60], yours: [632, 60], surprise: [738, 60],
+  second: [280, 280], watch: [502, 372], beat: [618, 372], slow: [734, 372],
+};
+const AFTER = { beat: [210, 372], again: [377, 372], other: [543, 372], all: [709, 372] };
 const TIMER = { pad: [460, 150], next: [340, 370], times: [690, 370] };
 /** On the page with the times. */
 const SESSION = [210, 60];
@@ -80,7 +85,7 @@ async function changes(work) {
 async function picture(name) {
   await desk.shot(name);
   // The cube comes out while this page is up.
-  if (['timer', 'race', 'practice', 'pick', 'part'].some((page) => name.startsWith(page))) await handleIsClear(name);
+  if (['timer', 'race', 'practice', 'pick', 'part', 'beat'].some((page) => name.startsWith(page))) await handleIsClear(name);
 }
 
 test('it greets the Pi and keeps in touch', async () => {
@@ -346,10 +351,10 @@ test('practice: one tap for the next case, and its name only for whoever asks', 
   assert.deepEqual(desk.asked.at(-1), { SetPractice: 'F2l' });
   desk.showPractice({ set: 'F2l', picked: 12 });
   await picture('practice-another-kind');
-  const solved = { ms: 2840, solves: 12, best_ms: 2840, average_of_5_ms: 3080 };
+  const solved = { ms: 2840, near: 'Exact', solves: 12, best_ms: 2840, average_of_5_ms: 3080 };
   desk.showPractice({ set: 'Pll', picked: 0, left: { ...CASE, solved } });
   await picture('practice-solved');
-  const longest = { ms: 4_294_967_295, solves: 12, best_ms: 4_294_967_295, average_of_5_ms: 4_294_967_295 };
+  const longest = { ms: 4_294_967_295, near: 'Exact', solves: 12, best_ms: 4_294_967_295, average_of_5_ms: 4_294_967_295 };
   desk.showPractice({ left: { ...CASE, by: { Set: 'LastLayer' }, case: 'W'.repeat(8), solved: longest } });
   await picture('practice-worst');
 });
@@ -414,6 +419,117 @@ test('what was used last is one tap away on home', async () => {
   await asked({ Choose: 'Again' });
 });
 
+const PLAYERS = ['Archibald Wigglesworth-Spoon', 'Captain Fumblethumbs', 'Dizzy Pretzel', 'Nightshift Nelly', 'Pip Squeakley'];
+const YEARS = ['2026', '2025', '2024', '2021', '2019'];
+const groups = (names) => names.map((name, i) => ({ ...named([name])[0], note: i ? `${i + 1} solves` : '1 solve', mark: i === 3 ? 'New' : 'Plain' }));
+
+test('the library, in all of its ways', async () => {
+  await open();
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.famous);
+  await picture('famous-records');
+  await desk.tap(...FAMOUS.second);
+  await asked({ PickSolve: { revision: 40, index: 1 } });
+  await desk.drag([280, 400], [280, 130]);
+  await desk.drag([280, 400], [280, 130]);
+  await picture('famous-notice');
+  await desk.tap(...FAMOUS.players);
+  assert.deepEqual(desk.asked.at(-1), { LookBy: 'Players' });
+  desk.change('Groups', { rows: groups(PLAYERS), chosen: 3, about: 1 });
+  desk.showFamous({ way: 'Players' });
+  await picture('famous-players');
+  await desk.tap(205, 170);
+  assert.deepEqual(Object.keys(desk.asked.at(-1)), ['PickGroup']);
+  desk.change('Groups', { rows: groups(YEARS), chosen: 0, about: 2 });
+  desk.showFamous({ way: 'Years', solve: { ...SOLVE, turns: null, by: '', sign: 'First under 5' } });
+  await picture('famous-years-without-turns');
+  const before = desk.asked.length;
+  await desk.tap(...FAMOUS.watch);
+  assert.equal(desk.asked.length, before);
+  desk.showFamous({ way: 'Records', solve: { ...SOLVE, who: 'W'.repeat(40), place: 'W'.repeat(64), by: 'W'.repeat(40), sign: 'W'.repeat(24), ms: 4_294_967_295, turns: 65_535, takes_ms: 4_294_967_295 } });
+  await picture('famous-worst');
+  desk.change('Solves', { rows: [], chosen: null, about: 5 });
+  desk.showFamous({ way: 'Yours', solve: null, new: 0 });
+  await picture('famous-yours-empty');
+  await desk.tap(280, 170);
+  await picture('famous-add-one');
+});
+
+test('a solve is watched, shown slowly, and beaten', async () => {
+  await open();
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.famous);
+  desk.showFamous({ solve: { ...SOLVE, takes_ms: 42_000 } });
+  await picture('famous-takes-longer');
+  await desk.tap(...FAMOUS.watch);
+  await asked({ Choose: { Play: ['Watch', 7] } });
+  const run = { mode: 'Turning', ring: 'white', detail: SOLVE.who, cube: MIXED };
+  desk.show({ ...run, title: 'The same scramble is on the cube', word: '3', aside: 'Turns by Slow-Mo Sven' });
+  await picture('running-countdown');
+  desk.show({ ...run, title: SOLVE.place, word: '', time_ms: 1250, counting: true, steps: 38, steps_done: 12 });
+  await picture('running-a-solve');
+  desk.say({ Shown: SHOWN });
+  desk.show({ mode: 'Done', ring: 'green', title: 'Done', detail: SOLVE.who, time_ms: 4110, counting: false, steps: 0, aside: '' });
+  await desk.settle(600);
+  await picture('shown');
+  await desk.tap(...AFTER.other);
+  await asked({ Choose: { Play: ['Watch', 7] } }, { Choose: { Play: ['Own', 7] } });
+  desk.show({ ...run, title: 'A quarter of the speed', word: "y' R2", aside: 'Motors: R and L. Turns by Slow-Mo Sven', time_ms: null, steps: 38, steps_done: 5 });
+  await picture('running-slowly');
+  desk.say({ Shown: { ...SHOWN, how: 'Own', own: [18, 1900] } });
+  desk.show({ mode: 'Done', word: '', aside: '', steps: 0 });
+  await desk.settle(600);
+  await picture('shown-the-machines-way');
+  desk.say({ Shown: { ...SHOWN, who: 'W'.repeat(40), by: 'W'.repeat(40), ms: 4_294_967_295, real_ms: 4_294_967_295, surprise: true } });
+  await picture('shown-worst');
+
+  await desk.tap(...AFTER.beat);
+  assert.deepEqual(desk.asked.at(-1), { Choose: { Beat: 7 } });
+  desk.show({ ...run, detail: 'Scramble', title: 'Turning' });
+  desk.showBeat();
+  desk.showAgain(['Beat Nightshift Nelly', '4.11', 'Beat']);
+  desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid', detail: '' });
+  await desk.settle(600);
+  await picture('beat-your-turn');
+  await desk.finger(true, TIMER.pad);
+  await desk.settle(700);
+  await picture('beat-armed');
+  await desk.finger(false, TIMER.pad);
+  await desk.settle(1500);
+  await desk.tap(...TIMER.pad);
+  desk.showBeat(3850);
+  await picture('beat-won');
+  desk.showBeat(12_850);
+  await picture('beat-lost');
+  desk.show({ mode: 'Ready' });
+  await desk.settle(600);
+  await desk.tap(...TIMER.next);
+  assert.deepEqual(desk.asked.at(-1), { Choose: 'Again' });
+});
+
+test('a smart cube runs the clock by itself', async () => {
+  await open();
+  await desk.tap(...PLACE.timer);
+  desk.say({ CubeClock: 'Ready' });
+  await picture('timer-cube-is-ready');
+  desk.say({ CubeClock: { Running: { ms: 8300 } } });
+  await picture('timer-cube-runs');
+  assert.ok(await changes(() => desk.settle(100)));
+  desk.say({ CubeClock: 'Off' });
+  desk.showYours([[18_427], [24_310]], null);
+  desk.yours.newest.near = 'Tenths';
+  desk.lists.Times.rows[0].near = 'Tenths';
+  desk.say({ Yours: desk.yours });
+  desk.showSplits([['Cross', 2300, 600], ['F2L', 9800, 3900], ['OLL', 2900, 900], ['PLL', 3400, 1100]]);
+  await picture('timer-nearly-known');
+  await desk.tap(...PLACE.home);
+  desk.say({ CubeClock: { Running: { ms: 0 } } });
+  await desk.settle(600);
+  assert.ok(await changes(() => desk.tap(...TIMER.pad)), 'a touch puts it away');
+  assert.equal(await changes(() => desk.settle(100)), false);
+  await asked();
+});
+
 for (const small of [18, 20, 22]) {
   test(`no page gets too tight with the smallest letters at ${small} pixels`, async () => {
     await open({}, { small });
@@ -441,7 +557,7 @@ for (const small of [18, 20, 22]) {
     desk.showPractice({ left: { ...CASE, by: { Stop: 'ThreePairs' }, case: null } });
     await check('part');
     await desk.tap(...PLACE.practice);
-    const solved = { ms: 12_840, solves: 12, best_ms: 12_840, average_of_5_ms: 13_080 };
+    const solved = { ms: 12_840, near: 'Tenths', solves: 12, best_ms: 12_840, average_of_5_ms: 13_080 };
     desk.showPractice({ set: 'Oll', picked: 57, left: { ...CASE, by: { Set: 'Oll' }, case: '57', solved } });
     await check('practice');
     await desk.tap(...PRACTICE.pick);
@@ -457,6 +573,17 @@ for (const small of [18, 20, 22]) {
     await check('play');
     await desk.tap(...PLAY.patterns);
     await check('patterns');
+    await desk.tap(...PLACE.play);
+    await desk.tap(...PLAY.famous);
+    await check('famous');
+    desk.change('Groups', { rows: groups(PLAYERS), chosen: 3, about: 1 });
+    desk.showFamous({ way: 'Players', solve: { ...SOLVE, place: 'Guangzhou Grand Open and Winter Games 2026', takes_ms: 42_000 } });
+    await check('famous-players');
+    desk.change('Solves', { rows: [], chosen: null, about: 5 });
+    desk.showFamous({ way: 'Yours', solve: null });
+    await check('famous-yours');
+    await desk.tap(280, 170);
+    await check('famous-add-one');
     desk.show({ mode: 'Turning', title: 'Turning', detail: 'Solve up to three pairs', steps: 19, steps_done: 7, time_ms: 2310, mock: true });
     await check('running');
     assert.deepEqual(tight, []);

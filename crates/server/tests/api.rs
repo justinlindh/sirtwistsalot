@@ -113,11 +113,21 @@ impl Site {
         let rig = Rig::default();
         let machine = rig.machine(store.clone());
         hands::follow(machine.clone(), store.clone());
+        let famous = Famous::open(store.clone(), Arc::new(|| 1_000_000), mock::lists()).unwrap();
+        // As on a machine where nothing of the kind is there. That may never disturb anything else.
+        let ports = vec!["/no/such/port".into(), "/no/such/other".into()];
+        let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
+        let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
+        let races = Races::start(machine.clone(), store.clone());
+        let clocks = solves::follow(&cubes, store.clone(), races.clone()).0;
         let mock_screen = panel.is_some().then(|| Arc::new(SocketPort::default()));
         let screen = match &mock_screen {
             Some(port) => {
                 let url = "http://127.0.0.1".into();
                 let about = About {
+                    famous: famous.clone(),
+                    races: races.clone(),
+                    clocks: clocks.clone(),
                     version: "1.2.3".into(),
                     url,
                     mock: true,
@@ -132,20 +142,15 @@ impl Site {
             None => watch::channel(None).1,
         };
         let mat = MockMat::new();
-        // As on a machine where nothing of the kind is there. That may never disturb anything else.
-        let ports = vec!["/no/such/port".into(), "/no/such/other".into()];
-        let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
-        let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
-        let races = Races::start(machine.clone(), store.clone());
         let app = App {
             screen,
-            clocks: solves::follow(&cubes, store.clone(), races.clone()).0,
+            clocks,
             mats: mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock()),
             races,
             cubes,
             machine: machine.clone(),
             store: store.clone(),
-            famous: Famous::open(store.clone(), Arc::new(|| 1_000_000), mock::lists()).unwrap(),
+            famous,
             logs: Logs::default(),
             mode: Mode {
                 mock_motion: true,

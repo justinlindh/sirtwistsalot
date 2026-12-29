@@ -21,7 +21,7 @@ fn practice(set: Set, left: Option<Left>) -> ToScreen {
 }
 
 fn solved(ms: u32, solves: u32, best_ms: u32, average_of_5_ms: Option<u32>) -> Option<Solved> {
-    Some(Solved { ms, solves, best_ms: Some(best_ms), average_of_5_ms })
+    Some(Solved { ms, near: Near::Exact, solves, best_ms: Some(best_ms), average_of_5_ms })
 }
 
 impl Desk {

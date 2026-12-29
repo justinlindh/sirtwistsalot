@@ -5,8 +5,9 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
 use twist_screen::{
-    AgainPage, ByHand, Clock, Controller, Gadgets, Left, LeftBy, Mat, Picture, ROWS, Row, Rows, Set,
-    SmartCube, Solved, Split, Starting, Stop, Trouble, Whereabouts as W,
+    Against, ByHand, Clock, Controller, Gadgets, Heat, HeatResult, Left, LeftBy, Level, Mat, Near, Phase,
+    Picture, ROWS, Row, Rows, Set, SmartCube, Solve, Solved, Split, Starting, Stop, Trouble, Way,
+    Whereabouts as W,
 };
 use twist_types::{Face, Ring, Tips};
 
@@ -15,7 +16,9 @@ use crate::ScreenAct as A;
 use crate::ScreenPage as P;
 use crate::update::TRIAL_MS;
 
+mod cube_clock;
 mod extras;
+mod famous;
 mod gadgets;
 mod lists;
 mod practice;
@@ -57,6 +60,8 @@ fn view(mode: Mode) -> View {
         starting: false,
         clock: None,
         race: None,
+        word: heapless::String::new(),
+        aside: heapless::String::new(),
     }
 }
 
@@ -135,6 +140,8 @@ impl Desk {
             List::Sessions => desk.look().sessions.count,
             List::Times => desk.look().times.count,
             List::Cases => desk.look().cases.count,
+            List::Groups => desk.look().groups.count,
+            List::Solves => desk.look().solves.count,
         };
         // Each look asks for what is missing.
         for _ in 0..count(self) {
@@ -384,12 +391,21 @@ fn no_page_is_more_than_two_taps_from_home() {
         assert!(way.len() <= 2, "{page:?} takes {way:?}");
     }
     let pages: StdVec<_> = ways.into_iter().map(|(page, _)| page).collect();
-    for page in
-        [P::Home, P::Settings, P::Part, P::Practice, P::Pick, P::Timer, P::Times, P::Play, P::Patterns]
-    {
+    for page in [
+        P::Home,
+        P::Settings,
+        P::Part,
+        P::Practice,
+        P::Pick,
+        P::Timer,
+        P::Times,
+        P::Play,
+        P::Patterns,
+        P::Famous,
+    ] {
         assert!(pages.contains(&page), "nothing leads to {page:?}");
     }
-    assert_eq!(pages.len(), 9);
+    assert_eq!(pages.len(), 10);
 }
 
 #[test]
@@ -1062,7 +1078,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         Mode::Failed,
     ];
     let steps = [Step::Waiting, Step::UnderWay, Step::Done, Step::Trouble];
-    match rng.random_range(0..36) {
+    match rng.random_range(0..44) {
         0 => ToScreen::Hello {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
@@ -1094,11 +1110,13 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             from: if rng.random_bool(0.9) { rng.random_range(0..3) * 4 } else { rng.random() },
             rows: (0..rng.random_range(0..=4))
                 .map(|_| Row {
+                    near: *[Near::Exact, Near::Tenths, Near::Seconds].choose(rng).unwrap(),
                     id: rng.random_range(0..9),
                     name: anything(rng),
                     note: anything(rng),
                     ms: rng.random_bool(0.8).then(|| rng.random()),
-                    mark: *[Mark::Plain, Mark::Picked, Mark::Partly].choose(rng).unwrap(),
+                    mark: *[Mark::Plain, Mark::Picked, Mark::Partly, Mark::New].choose(rng).unwrap(),
+                    tag: *[None, Some(Tag::FirstUnder(200)), Some(Tag::NoTurns)].choose(rng).unwrap(),
                     picture: rng
                         .random_bool(0.3)
                         .then(|| Picture::new([(); 9].map(|()| *Face::ALL.choose(rng).unwrap()))),
@@ -1126,6 +1144,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             session: rng.random_range(0..2),
             name: anything(rng),
             newest: rng.random_bool(0.8).then(|| ByHand {
+                near: *[Near::Exact, Near::Tenths, Near::Seconds].choose(rng).unwrap(),
                 id: rng.random_range(0..9),
                 ms: rng.random(),
                 machine_ms: rng.random_bool(0.3).then(|| rng.random()),
@@ -1143,6 +1162,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
                 front: Face::F,
                 cube: (0..if rng.random() { 54 } else { 7 }).map(|_| Face::B).collect(),
                 solved: rng.random_bool(0.5).then(|| Solved {
+                    near: *[Near::Exact, Near::Tenths, Near::Seconds].choose(rng).unwrap(),
                     ms: rng.random(),
                     solves: rng.random(),
                     best_ms: rng.random_bool(0.8).then(|| rng.random()),
@@ -1150,13 +1170,39 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
                 }),
             }),
         }),
+        36..38 => ToScreen::Famous(Famous {
+            way: *[Way::Records, Way::Years, Way::Yours].choose(rng).unwrap(),
+            new: rng.random(),
+            can_surprise: rng.random(),
+            solve: rng.random_bool(0.8).then(|| famous::solve(rng.random())),
+        }),
+        42..44 => ToScreen::CubeClock(
+            *[CubeClock::Off, CubeClock::Ready, CubeClock::Running { ms: 1500 }].choose(rng).unwrap(),
+        ),
+        38 => ToScreen::Notice(anything(rng)),
+        39 => ToScreen::Shown(rng.random_bool(0.8).then(|| Shown {
+            surprise: rng.random(),
+            ms: rng.random(),
+            turns: rng.random(),
+            real_ms: rng.random_bool(0.5).then(|| rng.random()),
+            ..famous::shown(*[How::Watch, How::Slow, How::Own].choose(rng).unwrap())
+        })),
+        40..42 => {
+            ToScreen::Contest(famous::contest(rng.random(), rng.random_bool(0.5).then(|| rng.random())))
+        }
         35 => ToScreen::Again(rng.random_bool(0.8).then(|| {
             Again {
                 name: anything(rng),
                 note: anything(rng),
-                page: *[AgainPage::Home, AgainPage::Practice, AgainPage::Part, AgainPage::Timer]
-                    .choose(rng)
-                    .unwrap(),
+                page: *[
+                    AgainPage::Home,
+                    AgainPage::Practice,
+                    AgainPage::Timer,
+                    AgainPage::Shown,
+                    AgainPage::Beat,
+                ]
+                .choose(rng)
+                .unwrap(),
             }
         })),
         28..32 => ToScreen::Gadgets(Gadgets {
@@ -1197,6 +1243,8 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         }),
         _ => ToScreen::View(View {
             mode: *modes.choose(rng).unwrap(),
+            word: anything(rng),
+            aside: anything(rng),
             ring: Ring::BlueBlink,
             title: anything(rng),
             detail: anything(rng),
@@ -1222,9 +1270,18 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
     }
 }
 
-const ALL_LISTS: [List; 5] = [List::Patterns, List::Speeds, List::Sessions, List::Times, List::Cases];
-
-const ALL_ACTS: [A; 28] = [
+const ALL_ACTS: [A; 39] = [
+    A::OpenFamous,
+    A::Way,
+    A::Group,
+    A::FamousSolve,
+    A::AddSolve,
+    A::Surprise,
+    A::Watch,
+    A::Slow,
+    A::Beat,
+    A::Repeat,
+    A::Other,
     A::GoHome,
     A::GoPractice,
     A::OpenPart,
@@ -1320,6 +1377,16 @@ fn anything_can_happen() {
             &look.left_text,
             &look.again_name,
             &look.again_note,
+            &look.aside,
+            &look.big_word,
+            &look.under,
+            &look.rival,
+            &look.solve_who,
+            &look.solve_place,
+            &look.solve_time,
+            &look.solve_turns,
+            &look.solve_by,
+            &look.notice,
         ];
         assert!(look.parts <= 8 && look.splits.iter().all(|s| s.looking <= 100 && s.turning <= 100));
         let rows: StdVec<_> = ALL_LISTS
@@ -1346,6 +1413,10 @@ fn anything_can_happen() {
                     | FromScreen::SetPractice(_)
                     | FromScreen::PickCase(_)
                     | FromScreen::ClearCases
+                    | FromScreen::LookBy(_)
+                    | FromScreen::PickGroup(_)
+                    | FromScreen::PickSolve(_)
+                    | FromScreen::PickAny
                     | FromScreen::Keep { .. }
             ) {
                 assert_ne!(last_request.replace(seq), Some(seq));

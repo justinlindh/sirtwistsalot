@@ -149,9 +149,11 @@ pub fn made(now: &Snapshot) -> Option<Made> {
 pub fn solved(store: &SqliteStore, made: &Made, all: &[PracticedCase]) -> Result<Option<Solved>> {
     let case = &made.handover.case;
     let newest = store.times_of_case(case, 1)?.pop().filter(|time| time.at > made.since);
+    let near = newest.as_ref().map(|time| super::yours::near(time.unsure_ms)).unwrap_or_default();
     let ms = newest.and_then(|time| to_ms(counted(time.ms, time.penalty)));
     Ok(ms.zip(all.iter().find(|p| p.case == *case)).map(|(ms, all)| Solved {
         ms,
+        near,
         solves: all.solves,
         best_ms: all.best_ms,
         average_of_5_ms: all.average_of_5_ms,

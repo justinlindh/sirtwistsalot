@@ -51,12 +51,14 @@ pub(crate) fn open(page: AgainPage) -> ScreenPage {
         AgainPage::Practice => ScreenPage::Practice,
         AgainPage::Part => ScreenPage::Part,
         AgainPage::Timer => ScreenPage::Timer,
+        AgainPage::Shown => ScreenPage::Shown,
+        AgainPage::Beat => ScreenPage::Beat,
     }
 }
 
 /// What the person has done with the cube, instead of how to hold it.
 fn result(solved: &Solved, case: &str, look: &mut Look) {
-    words::copy(&mut look.left_title, &words::digits(solved.ms.into()));
+    words::copy(&mut look.left_title, &words::nearly(solved.ms, solved.near));
     look.left_is_time = true;
     let digits = |ms: u32| words::digits(ms.into());
     let is_best = solved.best_ms.is_some_and(|best| digits(best) == digits(solved.ms));
@@ -94,9 +96,8 @@ pub(crate) fn look(practice: &Practice, told: Option<u32>, look: &mut Look) {
         words::copy(&mut look.left_text, "Tap a kind. The machine turns your cube into a case.");
     }
     let Some(left) = left else { return };
-    if let Ok(cube) = <&[Face; 54]>::try_from(left.cube.as_slice()) {
-        look.has_cube = true;
-        look.cube = cube.map(|f| f.index() as u8);
+    if let Some(cube) = crate::look::whole(&left.cube) {
+        (look.has_cube, look.cube) = (true, cube);
     }
     match left.by {
         LeftBy::Stop(at) => {
@@ -139,6 +140,7 @@ pub(crate) fn look(practice: &Practice, told: Option<u32>, look: &mut Look) {
 
 pub(crate) fn again(again: &Again, look: &mut Look) {
     look.has_again = true;
+    look.can_beat_again = again.page == AgainPage::Beat;
     words::copy(&mut look.again_name, &again.name);
     words::copy(&mut look.again_note, &again.note);
 }

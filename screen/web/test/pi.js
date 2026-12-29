@@ -11,10 +11,14 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-export const PROTOCOL = 9;
+export const PROTOCOL = 10;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
+
+const SOLVED = [...'URFDLB'].flatMap((face) => Array(9).fill(face));
+/** A cube with every color on most sides. */
+export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i * 23 + 7) % 54]);
 
 export const PATTERNS = [
   'Checkerboard', 'Six spots', 'Four spots', 'Cube in a cube', 'Cube in a cube in a cube', 'Six crosses',
@@ -23,16 +27,11 @@ export const PATTERNS = [
 export const SPEEDS = ['First run', 'Careful', 'Normal', 'Fast', 'Größe Zwölf, my own fast one!'];
 export const CASES = ['Aa', 'Ab', 'E', 'F', 'Ga', 'Gb', 'Gc', 'Gd', 'H', 'Ja', 'Jb', 'Na', 'Nb', 'Ra', 'Rb', 'T', 'Ua', 'Ub', 'V', 'Y', 'Z'];
 export const SESSIONS = ['New cube', 'One-handed'];
-const ROWS = 4;
-const SOLVED = [...'URFDLB'].flatMap((face) => Array(9).fill(face));
-/** A cube with every color on most sides. */
-export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i * 23 + 7) % 54]);
-
 export const READY = {
   mode: 'Ready', ring: 'blue', title: 'Ready', detail: 'Tap Start on the machine, or choose here.',
   cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, tips: 'claw',
   best_ms: null, mock: false, starting: false,
-  clock: null, race: null,
+  clock: null, race: null, word: '', aside: '',
 };
 
 export const HEALTH = {
@@ -40,10 +39,24 @@ export const HEALTH = {
   lower_camera: true, runs: 128, turns: 2345, free_mb: 45_800, version: '0.1.0',
 };
 
-const row = (more) => ({ id: 0, name: '', note: '', ms: null, picture: null, mark: 'Plain', ...more });
+const row = (more) => ({ id: 0, name: '', note: '', ms: null, near: 'Exact', picture: null, mark: 'Plain', tag: null, ...more });
 export const named = (names) => names.map((name) => row({ name }));
 /** Nine stickers, by the numbers of their colors. */
 const picture = (stickers) => stickers.reduceRight((all, color) => all * 8 + color, 0);
+const ROWS = 4;
+const solved = ([ms, name, note, tag = null, mark = 'Plain']) => row({ ms, name, note, tag, mark });
+export const SOLVES = [
+  [4110, 'Nightshift Nelly', '2026', null, 'New'], [4460, 'Pip Squeakley', '2025', { FirstUnder: 5 }], [5020, 'Archibald Wigglesworth-Spoon', '2024', 'NoTurns'],
+  [6540, 'Tymon Kolasiński-Nguyễn', '2021', 'OneHanded'], [7880, 'Captain Fumblethumbs', '2019', 'Average'], [9860, 'Dizzy Pretzel', '2012', { FirstUnder: 10 }],
+].map(solved);
+export const SOLVE = {
+  number: 7, who: 'Nightshift Nelly', place: 'Fogbottom Winter Games, 2026', ms: 4110, turns: 38, by: 'Slow-Mo Sven',
+  sign: 'World record', has_scramble: true, cube: MIXED, takes_ms: null,
+};
+export const NOTICE = 'This information is based on competition results owned and maintained by the World Cube Association, published at https://worldcubeassociation.org/results as of December 28, 2026.';
+export const SHOWN = {
+  number: 7, how: 'Watch', surprise: false, who: 'Nightshift Nelly', ms: 4110, real_ms: null, turns: 38, by: 'Slow-Mo Sven', own: null, has_turns: true,
+};
 export const pictured = (names) => names.map((name, i) => row({ name, picture: picture([0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n * (i + 1)) % 6)) }));
 
 /** Speaks the wire's language with the project's own code. */
@@ -86,6 +99,8 @@ export class Desk {
     Sessions: { rows: named(SESSIONS).map((r, i) => ({ ...r, note: `${34 - i * 20} times` })), chosen: 0, about: 0 },
     Times: { rows: [], chosen: null, about: 1 },
     Cases: { rows: named(CASES), chosen: null, about: 0 },
+    Groups: { rows: [], chosen: null, about: 0 },
+    Solves: { rows: SOLVES, chosen: 0, about: 0 },
   };
   revision = 40;
   /** How long the Pi takes to find rows. */
@@ -97,6 +112,8 @@ export class Desk {
   health = HEALTH;
   practice = { set: 'Pll', picked: 0, left: null };
   again = null;
+  famous = { way: 'Records', new: 3, can_surprise: true, solve: SOLVE };
+  contest = { levels_ms: [23_200, 27_800, 18_600, 1900], knows_you: true, won: [], level: 'Even', two_cubes: false, now: null };
   gadgets = { mats: ['Absent', 'Absent'], cubes: [] };
   protocol = PROTOCOL;
   /** Whether the program runs that answers a greeting. Before that, only `progress` is said. */
@@ -161,7 +178,7 @@ export class Desk {
       }, this.slow);
     } else {
       this.asked.push(message);
-      const wants = ['NewSession', 'ClearCases'].includes(message) || ['Choose', 'SetPractice', 'PickCase', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
+      const wants = ['NewSession', 'ClearCases', 'PickAny'].includes(message) || ['Choose', 'SetPractice', 'PickCase', 'LookBy', 'PickGroup', 'PickSolve', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }
@@ -177,6 +194,9 @@ export class Desk {
     this.say({ Gadgets: this.gadgets });
     this.showPractice({});
     this.showAgain(this.again);
+    this.showFamous({});
+    this.say({ Notice: NOTICE });
+    this.say({ Contest: this.contest });
     this.show({});
   }
   sendList(list) {
@@ -206,7 +226,7 @@ export class Desk {
   }
   /** What a person has done by hand, from `[ms, the machine's, the case]`, newest first. */
   showYours(solves, average_of_5_ms = null, more = {}) {
-    const all = solves.map(([ms, machine_ms = null, name = null], i) => ({ id: solves.length - i, ms, machine_ms, case: name }));
+    const all = solves.map(([ms, machine_ms = null, name = null], i) => ({ id: solves.length - i, ms, near: 'Exact', machine_ms, case: name }));
     const best_ms = solves.length > 0 ? Math.min(...solves.map(([ms]) => ms)) : null;
     this.yours = { ...this.yours, solves: solves.length, best_ms, average_of_5_ms, newest: all[0] ?? null, ...more };
     const note = (ms) => (ms === null ? '' : `The machine: ${(ms / 1000).toFixed(2)}`);
@@ -223,6 +243,17 @@ export class Desk {
   showAgain(again) {
     this.again = again;
     this.say({ Again: again && { name: again[0], note: again[1], page: again[2] } });
+  }
+  /** Where the library is open. */
+  showFamous(change) {
+    this.famous = { ...this.famous, ...change };
+    this.say({ Famous: this.famous });
+  }
+  /** Somebody goes against a solve, or has done so in `ms`. */
+  showBeat(ms = null, note = '') {
+    const result = ms === null ? null : { ms, won: ms < SOLVE.ms, even_ms: null };
+    const now = { against: { Solve: SOLVE.who }, two_cubes: false, phase: result ? 'Done' : 'Ready', rival_ms: SOLVE.ms, limited: false, note, result };
+    this.say({ Contest: { ...this.contest, now } });
   }
   /** Which mats are there, and a cube as `[name, battery, where it is]`. */
   connect(mats, cube = null) {

@@ -2,7 +2,7 @@
 
 use twist_api::{PracticeChoice, Session, Time, TimesOverview};
 use twist_machine::store::Result;
-use twist_screen::{ByHand, Row, Solved, Split, Splits, Yours};
+use twist_screen::{ByHand, Near, Row, Solved, Split, Splits, Yours};
 
 use super::lists::{Entries, Times};
 use super::practice::{self, Made};
@@ -19,6 +19,15 @@ pub struct Now {
     pub choice: PracticeChoice,
     /// The person's time for what a run left, with the number of that run.
     pub solved: Option<(i64, Solved)>,
+}
+
+/// As on the web page.
+pub fn near(unsure_ms: u32) -> Near {
+    match unsure_ms {
+        ..10 => Near::Exact,
+        10..1000 => Near::Tenths,
+        _ => Near::Seconds,
+    }
 }
 
 /// Numbers in the database never get this high.
@@ -38,6 +47,7 @@ pub fn read(store: &SqliteStore, version: u64, made: Option<&Made>) -> Result<No
     let by_hand = |t: &Time| ByHand {
         id: id(t.id),
         ms: t.ms,
+        near: near(t.unsure_ms),
         machine_ms: t.machine_ms,
         case: t.case.as_deref().map(name),
     };

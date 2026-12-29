@@ -5,10 +5,11 @@ import io
 import struct
 import sys
 import tarfile
+import tempfile
 import urllib.request
 
 import cairosvg
-from fontTools import subset
+from fontTools import merge, subset
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer
 from PIL import Image, ImageDraw
@@ -16,8 +17,11 @@ from PIL import Image, ImageDraw
 ARCHIVO = "https://registry.npmjs.org/@fontsource-variable/archivo/-/archivo-6.0.1.tgz"
 ARCHIVO_SHA512 = "7b6f16b7e9e08ad0045cb27bd6b868b8f753b99c7d34f0fbacdf233b0124e18e69b5bedd9179e72ba8ec537b46a0df07706885481892c0fb56e142fb0901f25f"
 
-# The Pi sends ASCII and Latin-1. The dash stands for a missing time.
-LETTERS = [*range(0x20, 0x7F), *range(0xA0, 0x100), 0x2013, 0x2026]
+# What `push` in crates/server/src/screen/text.rs lets through. The dash stands for a missing time.
+LETTERS = [*range(0x20, 0x7F), *range(0xA0, 0x180), 0x1A0, 0x1A1, 0x1AF, 0x1B0, *range(0x218, 0x21C)]
+LETTERS += [*range(0x1EA0, 0x1EFA), 0x2013, 0x2026]
+# The package has a file for each of these.
+SCRIPTS = ["latin", "latin-ext", "vietnamese"]
 # Weight and width, as on the web page.
 FONTS = {"text.ttf": (550, 100), "wide.ttf": (760, 118)}
 
@@ -30,7 +34,7 @@ LV_IMAGE_HEADER_MAGIC = 0x19
 LV_COLOR_FORMAT_I8 = 0x0A
 
 
-def make_font(woff2, weight, width):
+def make_part(woff2, weight, width, letters):
     font = TTFont(io.BytesIO(woff2))
     instancer.instantiateVariableFont(font, {"wght": weight, "wdth": width}, inplace=True)
     # Digits of equal width, so that a counting time stands still.
@@ -45,12 +49,27 @@ def make_font(woff2, weight, width):
                                 cmap.cmap[code] = swaps.get(cmap.cmap[code], cmap.cmap[code])
     options = subset.Options(layout_features=["kern"], hinting=False, name_IDs=[0, 1, 2, 13, 14])
     cut = subset.Subsetter(options)
-    cut.populate(unicodes=LETTERS)
+    cut.populate(unicodes=letters)
     cut.subset(font)
     font.flavor = None
-    out = io.BytesIO()
-    font.save(out)
-    return out.getvalue()
+    return font
+
+
+def make_font(files, weight, width):
+    """One font with all of LETTERS, each from the first file that has it."""
+    missing = set(LETTERS)
+    with tempfile.TemporaryDirectory() as folder:
+        parts = []
+        for number, woff2 in enumerate(files):
+            letters = missing & set(TTFont(io.BytesIO(woff2)).getBestCmap())
+            missing -= letters
+            parts.append(f"{folder}/{number}.ttf")
+            make_part(woff2, weight, width, letters).save(parts[-1])
+        if missing:
+            sys.exit(f"No file has {' '.join(map(chr, sorted(missing)))}")
+        out = io.BytesIO()
+        merge.Merger(merge.Options(drop_tables=["vhea", "vmtx"])).merge(parts).save(out)
+        return out.getvalue()
 
 
 def nearest(value, bits):
@@ -89,8 +108,8 @@ def main(svg, folder):
     if hashlib.sha512(package).hexdigest() != ARCHIVO_SHA512:
         sys.exit(f"Archivo has changed: {hashlib.sha512(package).hexdigest()}")
     with tarfile.open(fileobj=io.BytesIO(package)) as tar:
-        woff2 = tar.extractfile("package/files/archivo-latin-wdth-normal.woff2").read()
-    files = {name: make_font(woff2, *shape) for name, shape in FONTS.items()}
+        parts = [tar.extractfile(f"package/files/archivo-{s}-wdth-normal.woff2").read() for s in SCRIPTS]
+    files = {name: make_font(parts, *shape) for name, shape in FONTS.items()}
     files |= {name: make_logo(svg, width) for name, width in LOGOS.items()}
     for name, contents in files.items():
         with open(f"{folder}/{name}", "wb") as file:

@@ -4,6 +4,8 @@
 //! waits for the screen: what can't be sent now is made afresh later, or dropped.
 
 mod again;
+mod contest;
+mod famous;
 pub mod gadgets;
 pub mod herald;
 mod link;
@@ -30,6 +32,9 @@ use twist_machine::Machine;
 use twist_machine::hardware::{ScreenPort, Wire};
 use twist_screen::{Clock, Gadgets};
 
+use crate::famous::Famous;
+use crate::race::Races;
+use crate::solves::Clocks;
 use crate::store::SqliteStore;
 use crate::system::Vitals;
 use herald::{Ending, Herald};
@@ -48,6 +53,10 @@ pub struct About {
     pub time_of_day: Arc<dyn Fn() -> Option<Clock> + Send + Sync>,
     /// The mats and smart cubes.
     pub gadgets: watch::Receiver<Gadgets>,
+    pub famous: Arc<Famous>,
+    pub races: Races,
+    /// Of the smart cubes.
+    pub clocks: Clocks,
     pub vitals: Vitals,
     /// Where the data is, for the free space.
     pub data: PathBuf,
@@ -75,7 +84,7 @@ async fn look_after(
     ending: watch::Receiver<Ending>,
     told: watch::Sender<Option<ScreenInfo>>,
 ) {
-    let requests = link::requests(machine.clone(), store.clone());
+    let requests = link::requests(machine.clone(), store.clone(), &about);
     let mut memory = Memory::new(&machine, ending, &requests);
     loop {
         let wire = match wire.take() {

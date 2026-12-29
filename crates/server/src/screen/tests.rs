@@ -14,27 +14,32 @@ use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::prelude::*;
 use twist_api::{Action, Event, MockAction, Outcome, Ring, RunSummary, ScreenInfo, Tips};
 use twist_cube::{Cube, Face};
-use twist_machine::brains::{Planner, RealReader, Seen};
+use twist_machine::brains::{Planner, RealPlanner, RealReader, Seen};
 use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
 use twist_machine::orientation::Orientation;
 use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, Snapshot, wall_clock};
 use twist_protocol::frame::{Decoder, checksum, encode};
 use twist_screen::{
-    Choice, Clock, Controller, FromScreen, Gadgets, Health, List, Mode, PROTOCOL_VERSION, Pick, Race,
+    Again, Choice, Clock, Controller, FromScreen, Gadgets, Health, List, Mode, PROTOCOL_VERSION, Pick, Race,
     Refused, Row, Table, ToScreen, View, Yours,
 };
 
 use super::About;
 use super::socket::SocketPort;
 use super::update::tests::file;
+use crate::cubes::Cubes;
+use crate::famous::{Famous, mock as made_up};
 use crate::logs::Logs;
 use crate::mock;
+use crate::race::Races;
 use crate::serve::{Half, set_up_mock};
+use crate::solves;
 use crate::store::SqliteStore;
 use crate::system::Vitals;
 
 mod extras;
+mod famous;
 mod practice;
 mod startup;
 
@@ -42,8 +47,14 @@ async fn wait(ms: u64) {
     sleep(Duration::from_millis(ms)).await;
 }
 
-fn about(version: &str, mock: bool) -> About {
+fn about(version: &str, mock: bool, machine: &Machine, store: &Arc<SqliteStore>) -> About {
+    let clock = machine.clone();
+    let races = Races::start(machine.clone(), store.clone());
+    let cubes = Cubes::start(Vec::new(), machine.clone(), store.clone());
     About {
+        clocks: solves::follow(&cubes, store.clone(), races.clone()).0,
+        famous: Famous::open(store.clone(), Arc::new(move || clock.now()), made_up::lists()).unwrap(),
+        races,
         version: version.into(),
         url: "http://sirtwist.local".into(),
         mock,
@@ -57,6 +68,7 @@ fn about(version: &str, mock: bool) -> About {
 
 /// The software with a port for the screen, on some machine.
 struct Common {
+    famous: Arc<Famous>,
     machine: Machine,
     port: Arc<SocketPort>,
     info: watch::Receiver<Option<ScreenInfo>>,
@@ -73,10 +85,11 @@ impl Common {
             gadgets: heard,
             data: folder.path().into(),
             programs: Some(folder.path().join("programs")),
-            ..about("1.2.3", true)
+            ..about("1.2.3", true, &machine, &store)
         };
+        let famous = about.famous.clone();
         let info = super::start(machine.clone(), store.clone(), port.clone(), about);
-        Common { machine, port, info, folder, store, gadgets }
+        Common { famous, machine, port, info, folder, store, gadgets }
     }
 
     fn plug_in(&self) -> Screen {
@@ -180,13 +193,17 @@ impl Deref for Mocked {
 impl Mocked {
     /// With a cube inside, a few turns from solved, that it has seen going in.
     async fn ready(text: &str) -> Mocked {
+        Mocked::with(Arc::new(FakePlanner), text).await
+    }
+
+    async fn with(planner: Arc<dyn Planner>, text: &str) -> Mocked {
         let (folder, store) = open_store();
         let mock = mock::start(1.0).unwrap();
         set_up_mock(&*store, &mock, Half::Mock, Half::Mock).unwrap();
         let machine = Machine::start(Parts {
             link: mock.link,
             cameras: mock.cameras,
-            planner: Arc::new(FakePlanner),
+            planner,
             reader: Arc::new(RealReader),
             store: store.clone(),
             clock: wall_clock(),
@@ -356,6 +373,18 @@ impl Screen {
             self.send(FromScreen::Heartbeat).await;
         }
         panic!("nothing like that comes")
+    }
+
+    async fn again(&mut self, name: &str) -> Again {
+        self.find(|m| match m {
+            ToScreen::Again(Some(again)) if again.name == name => Some(again),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn choose(&mut self, choice: Choice) -> Option<Refused> {
+        self.ask(FromScreen::Choose(choice)).await
     }
 
     /// The next table of this list that fits, with all of its rows.
