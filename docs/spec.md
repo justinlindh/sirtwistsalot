@@ -1054,29 +1054,32 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 
 800 × 480, lying down, with the picture turned so that the 40-pin socket is at the top.
 
+**Places.** A strip at the left edge leads to each place with one tap, from any page. Inside a place, its button leads back up. So no page is more than two taps from Home, and a test counts that. While the machine turns or a clock runs, the strip is hidden.
+
+| Place | Page | Contents |
+|---|---|---|
+| Home | Home | What the machine is doing, in the ring's color, and what to do next. The time, large, and the cube. **Solve** and **Scramble** |
+| | Settings | The speed profiles, how the machine is, and the web address as text and as a QR code. Calibration and pictures are there |
+| Timer | Timer | For solving by hand (section 13.7) |
+| | Your times | The sessions, with **New session** at the end. The best time and the averages of the chosen one, and all of its times, each with **Delete**. Practice shows its case |
+| Play | Play | What there is besides solving: Race the machine, and Patterns |
+| | Patterns | Each with its front, to pick |
+
+These have no place, and cover everything:
+
 | Page | Contents |
 |---|---|
-| Startup | The name plate, where it is on Home, and six stickers that get their colors one by one (section 13.6). It leaves by itself |
-| Home | What the machine is doing, in the ring's color, and what to do next. The cube as a flat net. The time, large. **Solve**, **Scramble** and **More** |
-| Running | The stage, the time counting, the turns done, and **Stop**, labeled as a convenience |
-| More | The way to the pages below. The tiles have room for two more |
-| Timer | For solving by hand (section 13.7) |
-| Times | Last, best, average of five, and the number of solves, of the machine and of the person side by side |
-| Your times | The person's last eight in the chosen session, each with **Delete**. Practice shows its case. Reached from Timer and Times |
-| Session | Where new times go. The last 40 that were used, and **New session** at the end. A tap picks one and goes back to Timer |
-| Patterns | The names, to scroll and pick |
-| Speed and tips | The speed profiles, and a picture of the tips that the machine sees on its motors |
-| Health | One line that says if all is well, or else what is worst. Below it the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, version and the web address. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them |
-| Connect | The web address as text and as a QR code. Calibration and pictures are there |
+| Startup | The name plate, and six stickers that get their colors one by one (section 13.6). It leaves by itself |
+| Running | What it's about, the stage, the time counting, the cube, the turns done, and **Stop**, labeled as a convenience |
 | Idle | The cube as the machine last knew it, turning slowly, with the time of day and the best times of both. A fault that needs somebody shows as well. It comes up by itself |
 
-- Running comes up by itself, whatever page is open. Home follows it. It also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
+- **A tap shows its page at once,** also if the Pi is slow. What isn't here yet stays blank until it comes.
+- **Home speaks of health** only if something is wrong: one line, and *See why* in the place of the button for Settings. There, one line says what is worst. Below it are the Pi's temperature, motor voltage, motor controller, cameras, free space, tips, runs and turns, and version. What can be good or bad has a green or a red dot. The motors have no sensors, so there is no temperature for them.
+- **One strip along the bottom** holds every short message: a refusal, or what has connected (section 13.8). It goes by itself after 4 to 8 s, or with a tap, and covers nothing. None comes up during a run or a running clock. At its right are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
+- Running comes up by itself, whatever page is open. Afterwards comes Home, or the timer if that was open. Home also comes up when a problem begins to block the machine or gives way to another, but the other pages can be opened again meanwhile.
 - For 0.4 s after a page came up by itself, touches do nothing, since they may be meant for the page before.
-- A refusal covers the page until it is dismissed, or until a run starts.
-- **What connects** is said for 4 s in the top left, where there is nothing to tap: a mat, or a smart cube with its battery. A tap on it opens the timer for a mat. Nothing has to be confirmed. Section 13.8 has the rules.
-- In the top right of every page are small signs of the mats and the smart cube that are connected, with the cube's battery, in yellow from 15 % down.
-- Buttons are at least 12 mm on each side.
-- With the lever open, its handle hangs over the top edge, right of the middle. Nothing to read or touch goes into the top 60 pixels between 400 and 640 across.
+- Buttons are just under 12 mm on each side, or more.
+- With the lever open, its handle hangs over the top edge, right of the middle. On the pages that are used while the cube comes out, nothing to read stands in the top 60 pixels between 400 and 640 across.
 - When a Pi whose program ran is silent for 3.5 s it says so, and that Start may still work. It shows no old state as if it were present.
 - After 3 minutes without a touch or a run, Idle covers the page and the light goes down a little. After 20 minutes it dims further, and after 60 it goes dark and draws nothing. Only the startup page never goes dark, because the start may need somebody. Everything on Idle wanders by a few pixels, so that nothing burns in.
 - A touch, a run, an opened lid or a new problem brings back the page that was there. The touch does nothing else.
@@ -1087,14 +1090,16 @@ A Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 on the front, without a camera. It tilt
 Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages are in `crates/screen`, in the same frames as the Pico's, with a protocol version of their own.
 
 - `Progress` says how the machine starts or ends, about once a second. While the Pi starts, nobody there listens to the screen. So its form never changes, it needs no greeting, and it counts with any version.
-- Whoever starts sends `Hello`. The Pi answers with its own, the lists, the address and a `View`.
+- Whoever starts sends `Hello`. The Pi answers with its own, the address, a `Table` for each list and a `View`.
+- **Lists have any length.** A `Table` says how long a list is now, which entry is the present one, and its revision. The Pi sends it on a change, and every 5 s in case one got lost. The screen asks for the rows that it shows, and a few around them, with `Want`. It gets four of them in a message, `Rows`. It keeps the 32 rows of each list that it used last, so its memory doesn't grow with the list. Lost rows are asked for again after half a second. So it is with the patterns, the speeds, the sessions and the times.
+- **Nothing old is picked.** A touch names the revision that was drawn. Until new rows are here the old ones may still show, but can't be tapped.
 - A `View` holds everything that changes. The Pi sends one on every change, at most 10 times a second, and at least once a second. So a lost one does no harm, and none is repeated.
-- `Yours` holds the person's last times with their averages and the session, `Splits` where the newest of them went, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
+- `Yours` holds the person's newest time, the averages and the session, `Splits` where the newest of them went, and `Health` the state of the machine. The Pi sends each on a change, and every 5 s in case one got lost. Changes of `Health` go out once a second at most.
 - `Gadgets` says which mats and smart cubes there are, and why a cube has gone. The Pi sends it on a change and every 5 s. It says nothing about notices: the screen decides on those.
-- `Choose`, `SetSpeed`, `SetSession` and `Keep` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
+- `Choose`, `SetSpeed`, `SetSession`, `NewSession` and `Keep` get an `Answer`. Without one for 2 s the screen says that it didn't work, and doesn't try again by itself.
 - `ByHand` brings a time from the timer. The screen repeats it every 2 s until there is an `Answer`, however long that takes, and says nothing about it. Its number tells the Pi a repeat from another time, and it says how long ago the solve ended.
 - `SetSpeed` is refused while anything is going on.
-- The Pi drops what comes faster than a person can tap, without an answer. It never drops `Stop`.
+- The Pi drops what comes faster than a person can tap or scroll, without an answer. It never drops `Stop`.
 - With another protocol version, only `Hello`, `Progress` and the update messages count.
 
 ### 13.4 Its program
@@ -1143,7 +1148,7 @@ The screen has a picture long before the Pi does. So it shows the start as six s
 
 It works like the timers of speedcubers:
 
-1. Hold a finger on the large area. It turns orange, and green after half a second.
+1. Hold a finger on the large area. It turns red, and green after half a second.
 2. Let go. The time starts.
 3. Touch anywhere. The time stops, and that touch does nothing else.
 
@@ -1151,26 +1156,26 @@ It works like the timers of speedcubers:
 - **Nothing interrupts it.** While a finger rests or the time runs, no other page, message or Idle comes up, and it works without the Pi. After an hour it ends by itself, with no result.
 - An open lid leaves this page up, since that is how the cube gets out. So does a run that ends well, so that the machine can scramble between two solves.
 - Less than a second was a slip of the finger, and doesn't count.
-- Below the large area are the averages of 5 and 12 and the best, of the chosen session. The session's name is under **Back**, and a tap on it lists all of them.
+- On the large area are the session's name, its averages of 5 and 12 and the best.
+- **Next scramble** has the machine scramble the cube inside, and makes room for the next time.
 - **A time from elsewhere,** such as a mat, shows here as soon as it's in, and wakes the screen. It never disturbs a solve that the timer measures. If both measured the same solve, the page takes over the one that counts (section 8.4).
-- **Bars** show where the time went, grey for looking and orange for turning, if a smart cube has told. They take the place of the machine's time.
-- After practice the page names the case, and compares with nothing.
-- Beside the time stands the machine's: the one for the same scramble in a race, or else its average of five, or its best.
-- **Delete** takes one tap and asks nothing. **Undo** takes its place until the page closes or the next solve starts.
+- **Bars** beside the time show where it went, grey for looking and orange for turning, if a smart cube has told.
+- After practice the page names the case. Only in a race does the machine's time stand beside the person's.
+- **Delete** in *Your times* takes one tap and asks nothing. The time keeps its place there with **Undo**, until the page closes or a new time comes.
 - The Pi keeps the times apart from the machine's runs (section 8.4).
 
-**Race** gives both the same scramble with one tap. The machine goes first: it scrambles the cube at random, solves it, and scrambles it the same way again. Then it is the person's turn, and the result is there as soon as they are done. If the person went first, the solved cube would have to go back into the machine, and somebody would have to tap again.
+**Race the machine** on Play gives both the same scramble with one tap. The machine goes first: it scrambles the cube at random, solves it, and scrambles it the same way again. Then it is the person's turn, and the result is there as soon as they are done. If the person went first, the solved cube would have to go back into the machine, and somebody would have to tap again.
 
 - These are three ordinary runs, under the same rules as any other. **Stop**, an open lid or a failure in any of them ends the race.
 - The race waits until there is a time for it, from the timer, a mat or a smart cube. Any other run ends it. If its time is deleted, it waits again.
-- Above **Race** it says what it does, or why there can't be one now.
 
 ### 13.8 What connects
 
 `gadgets.rs` in `screen-core` decides what is worth a notice.
 
-- It wakes the idle screen. It never covers a run, a message, or a clock that runs, on the screen or on a mat. Then it comes afterwards, or not at all if it's older than 10 s.
+- It wakes the idle screen. It never comes up during a run, instead of another message, or while a clock runs, on the screen or on a mat. Then it comes afterwards, or not at all if it's older than 10 s.
 - What is there when the Pi speaks for the first time is no news.
+- A tap on it opens the timer for a mat. Nothing has to be confirmed.
 - **One word for a loose plug.** What comes back within a minute comes back without a notice.
 - A cube that the machine had let go of comes back without a notice, however long that took. Falling asleep is never said.
 - What is lost for 3 s in the middle of a timed solve is said once, and so is its return.

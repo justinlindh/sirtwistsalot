@@ -7,7 +7,7 @@ use core::fmt::Write;
 use heapless::Vec;
 use twist_screen::{Gadgets, Mat, SmartCube, Whereabouts};
 
-use crate::look::{Look, ScreenGadget};
+use crate::look::{Look, ScreenWord};
 use crate::words;
 
 /// A notice goes by itself after this.
@@ -219,26 +219,24 @@ impl Watch {
             look.cube_battery_low = cube.battery.is_some_and(|b| b <= LOW);
         }
         let Some((news, known)) = self.shown.and_then(|n| Some((n, self.get(n.id)?))) else { return };
-        look.news = true;
         let name = match news.id {
             Id::Cube(_) => {
-                look.news_about = ScreenGadget::SmartCube;
+                look.word_about = ScreenWord::SmartCube;
                 known.name.as_str()
             }
-            // With only one plugged in, nobody cares about the jack.
-            Id::Mat(1) if self.get(Id::Mat(0)).is_some_and(|k| k.is_here) => "Second mat",
-            Id::Mat(_) => "Mat",
-        };
-        words::copy(&mut look.news_name, name);
-        match known.battery.filter(|_| !news.is_lost) {
-            _ if news.is_lost => words::copy(&mut look.news_text, "connection lost"),
-            None => words::copy(&mut look.news_text, "connected"),
-            Some(battery) => {
-                let mut text = heapless::String::<32>::new();
-                // There is room for any number.
-                let _ = write!(text, "connected, {battery}%");
-                words::copy(&mut look.news_text, &text);
+            Id::Mat(jack) => {
+                look.word_about = ScreenWord::Mat;
+                // With only one plugged in, nobody cares about the jack.
+                let second = jack == 1 && self.get(Id::Mat(0)).is_some_and(|k| k.is_here);
+                if second { "Second mat" } else { "Mat" }
             }
+        };
+        let mut battery = heapless::String::<20>::new();
+        if let Some(percent) = known.battery.filter(|_| !news.is_lost) {
+            // There is room for any number.
+            let _ = write!(battery, ", battery {percent}%");
         }
+        let what = if news.is_lost { " connection lost" } else { " connected" };
+        words::join(&mut look.word, &[name, what, &battery]);
     }
 }

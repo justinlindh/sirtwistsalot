@@ -22,17 +22,13 @@ impl Screen {
         .await
     }
 
-    /// The names of the sessions, once there are this many.
-    async fn names(&mut self, many: usize) -> Vec<String> {
-        while self.sessions.len() != many {
-            self.next().await;
-            self.send(FromScreen::Heartbeat).await;
-        }
-        self.sessions.iter().map(|(_, name)| name.clone()).collect()
+    /// The sessions, once there are this many.
+    async fn sessions(&mut self, many: u16) -> (Table, Vec<Row>) {
+        self.list_like(List::Sessions, |t| t.count == many).await
     }
 
-    async fn pick(&mut self, entry: usize) -> Option<Refused> {
-        self.ask(FromScreen::SetSession(self.sessions[entry].0)).await
+    async fn pick(&mut self, table: Table, index: u16) -> Option<Refused> {
+        self.ask(FromScreen::SetSession(Pick { revision: table.revision, index })).await
     }
 
     async fn find<T>(&mut self, pick: impl Fn(ToScreen) -> Option<T>) -> T {
@@ -92,18 +88,18 @@ async fn a_race_scrambles_solves_and_scrambles_the_same_way_again() {
     s.mode(Mode::Blocked).await;
     let time = FromScreen::ByHand { number: 1, ms: 24_310, ago_ms: 0 };
     assert_eq!(s.ask(time.clone()).await, None);
-    let kept = s.yours(|y| y.solves == 1).await.recent[0].clone();
+    let kept = s.yours(|y| y.solves == 1).await.newest.unwrap();
     assert_eq!((kept.ms, kept.machine_ms), (24_310, Some(yours.0)));
     assert_eq!(s.view(|_| true).await.race, None);
     // A repeat is the same time, and one that was deleted may be tried again.
     assert_eq!(s.ask(time).await, None);
     assert_eq!(s.yours(|_| true).await.solves, 1);
     assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: false }).await, None);
-    assert_eq!(s.yours(|y| y.solves == 0).await.recent, []);
+    assert_eq!(s.yours(|y| y.solves == 0).await.newest, None);
     assert_eq!(s.view(|v| v.race.is_some()).await.race, Some(Race::Yours { machine_ms: yours.0 }));
     assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: true }).await, None);
     s.view(|v| v.race.is_none()).await;
-    assert_eq!(s.yours(|y| y.solves == 1).await.recent[0], kept);
+    assert_eq!(s.yours(|y| y.solves == 1).await.newest, Some(kept));
 }
 
 #[tokio::test(start_paused = true)]
@@ -155,7 +151,7 @@ async fn another_run_ends_a_race() {
     assert_eq!(s.view(|v| v.mode == Mode::Done && v.race.is_none()).await.title, "Solved");
     // Without a race the time stands alone.
     s.ask(FromScreen::ByHand { number: 1, ms: 30_000, ago_ms: 0 }).await;
-    assert_eq!(s.yours(|y| y.solves == 1).await.recent[0].machine_ms, None);
+    assert_eq!(s.yours(|y| y.solves == 1).await.newest.unwrap().machine_ms, None);
     // And a second race works like the first.
     s.ask(FromScreen::Choose(Choice::Race)).await;
     s.view(|v| matches!(v.race, Some(Race::Yours { .. }))).await;
@@ -210,7 +206,7 @@ async fn a_mat_can_end_a_race_and_the_web_page_can_open_it_again() {
     let time = from_mat(&m.store, &m.machine, 20_000);
     assert_eq!(time.machine_ms, Some(machine_ms));
     s.view(|v| v.race.is_none()).await;
-    assert_eq!(s.yours(|y| y.solves == 1).await.recent[0].machine_ms, Some(machine_ms));
+    assert_eq!(s.yours(|y| y.solves == 1).await.newest.unwrap().machine_ms, Some(machine_ms));
     m.store.keep_time(time.id, false).unwrap();
     s.view(|v| v.race == view.race).await;
 }
@@ -232,21 +228,76 @@ async fn times_and_sessions_from_elsewhere_reach_the_screen() {
         .await;
     assert_eq!((i64::from(splits.id), splits.parts[0].name.as_str()), (id, "Cross"));
 
-    // The last entry makes a new session, and the others go back.
-    assert_eq!(s.names(2).await, ["First times", "New session"]);
-    assert_eq!(s.pick(1).await, None);
-    s.yours(|y| y.solves == 0 && y.recent.is_empty()).await;
-    assert_eq!(s.names(3).await[1..], ["First times", "New session"]);
-    assert_eq!(s.pick(1).await, None);
+    let (table, rows) = s.sessions(1).await;
+    assert_eq!((names(&rows), rows[0].note.as_str(), table.chosen), (vec!["First times"], "1 time", Some(0)));
+    assert_eq!(s.ask(FromScreen::NewSession).await, None);
+    let new = s.yours(|y| y.solves == 0 && y.newest.is_none()).await;
+    let (table, rows) = s.sessions(2).await;
+    assert_eq!((rows[0].name.as_str(), rows[1].name.as_str()), (new.name.as_str(), "First times"));
+    assert_eq!((rows[0].note.as_str(), table.chosen), ("0 times", Some(0)));
+    assert_eq!(s.pick(table, 1).await, None);
     assert_eq!(s.yours(|y| y.solves == 1).await.session, 1);
-    // An entry of an old list picks nothing.
-    assert_eq!(s.names(2).await.len(), 2);
-    s.sessions[0].0.revision -= 1;
-    assert!(s.pick(0).await.is_some());
+    // An empty one that nobody named is gone. An entry of the old list picks nothing.
+    s.sessions(1).await;
+    assert!(s.pick(table, 0).await.is_some());
 
     b.store.rename_session(1, "One-handed, with a name that is far too long for the screen").unwrap();
-    s.collect(1000).await;
-    assert_eq!(s.sessions[0].1, "One-handed, with a name that...");
+    assert_eq!(names(&s.sessions(1).await.1), ["One-handed, with a name that is far too long..."]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_times_come_in_pieces_and_say_where_they_are_from() {
+    let b = Bench::ready("R").await;
+    for n in 0..30 {
+        b.store.add_time(&NewTime::new(TimeSource::Mat, n * 100_000, 20_000 + n as u32)).unwrap();
+    }
+    let raced = NewTime { machine_ms: Some(1423), ..NewTime::new(TimeSource::SmartCube, 9_000_000, 9000) };
+    b.store.add_time(&raced).unwrap();
+    let mut s = b.screen().await;
+    let (table, rows) = s.list(List::Times).await;
+    assert_eq!((table.count, rows.len()), (31, 31));
+    let first = &rows[0];
+    let words = (first.ms, first.name.as_str(), first.note.as_str());
+    assert_eq!(words, (Some(9000), "Smart cube", "The machine: 1.42"));
+    assert_eq!((rows[1].ms, rows[1].name.as_str(), rows[1].note.as_str()), (Some(20_029), "Mat", ""));
+    assert_eq!(rows[30].ms, Some(20_000));
+
+    // One less makes a new list, and what was asked of the old one gets that as an answer.
+    assert_eq!(s.ask(FromScreen::Keep { id: rows[2].id, keep: false }).await, None);
+    let (newer, _) = s.list_like(List::Times, |t| t.count == 30).await;
+    assert_ne!(newer.revision, table.revision);
+    assert_eq!(s.rows(table, 0).await, None);
+    // Places that no list has are no trouble.
+    assert_eq!(s.rows(newer, 5000).await, Some(vec![]));
+
+    // Those of another session are another list.
+    s.ask(FromScreen::NewSession).await;
+    let (other, _) = s.list_like(List::Times, |t| t.count == 0).await;
+    assert_ne!(other.about, newer.about);
+}
+
+/// A finger that flicks through a long list asks for many rows, but a flood can't keep the Pi busy.
+#[tokio::test(start_paused = true)]
+async fn quick_scrolling_is_answered_and_a_flood_is_not() {
+    let b = Bench::ready("R").await;
+    b.store.add_time(&NewTime::new(TimeSource::Mat, 0, 20_000)).unwrap();
+    let mut s = b.screen().await;
+    let (table, _) = s.list(List::Times).await;
+    let want = FromScreen::Want { list: table.list, revision: table.revision, from: 0 };
+    let count = |all: &[(Instant, ToScreen)]| {
+        all.iter().filter(|(_, m)| matches!(m, ToScreen::Rows(r) if r.list == List::Times)).count()
+    };
+    wait(2000).await;
+    for _ in 0..30 {
+        s.send(want.clone()).await;
+    }
+    assert_eq!(count(&s.collect(1000).await), 30);
+    for _ in 0..1000 {
+        s.send(want.clone()).await;
+    }
+    let answered = count(&s.collect(1000).await);
+    assert!((40..100).contains(&answered), "{answered}");
+    assert_eq!(s.ask(FromScreen::NewSession).await, None, "taps still count");
 }
 
 #[tokio::test(start_paused = true)]
@@ -288,9 +339,10 @@ async fn with_many_sessions_the_chosen_one_can_still_be_seen() {
     }
     b.store.choose_session(1).unwrap();
     let mut s = b.screen().await;
-    let entry = s.yours(|_| true).await.entry;
-    let names = s.names(41).await;
-    assert_eq!((names[0].as_str(), names[usize::from(entry)].as_str()), ("Number 59", "Number 0"));
+    let (table, rows) = s.list(List::Sessions).await;
+    let chosen = usize::from(table.chosen.unwrap());
+    assert_eq!((rows.len(), chosen), (60, 59));
+    assert_eq!((rows[0].name.as_str(), rows[chosen].name.as_str()), ("Number 59", "Number 0"));
 }
 
 #[tokio::test(start_paused = true)]

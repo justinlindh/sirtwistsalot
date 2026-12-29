@@ -74,8 +74,9 @@ One task does everything, about every 10 ms: it reads the wire, asks the touch c
 
 ## Drawing
 
-- Buttons are at least 104 pixels on each side, which is 12 mm. `button` in `parts.c` refuses smaller ones.
-- Nothing goes into the top 60 pixels between 400 and 640 across. The browser test looks at every page there.
+- Buttons are at least 100 pixels on each side, just under 12 mm. `button` in `parts.c` refuses smaller ones.
+- On the timer's pages, nothing to read goes into the top 60 pixels between 400 and 640 across. The browser test looks there.
+- Lists go through `shelf.c`. It has a few items that are used again and again, and asks the core for the row that belongs into each.
 - What moves by itself goes into a page's `move`. It runs all the time, so it changes only what looks different.
 - The panel shows 65 536 colors. Use `tone`, or dark grays turn green.
 - Text from the Pi can be as long as its field. Fit it with `fit_text`, and look at the longest.

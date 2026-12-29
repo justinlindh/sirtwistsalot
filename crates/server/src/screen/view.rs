@@ -14,7 +14,6 @@ use super::text::{name, sentences};
 pub struct Extras<'a> {
     pub statistics: &'a Statistics,
     pub tips: Tips,
-    pub speed: Option<u8>,
     pub pattern: &'a dyn Fn(&str) -> Option<String>,
     pub mock: bool,
     pub clock: Option<Clock>,
@@ -89,10 +88,7 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
         time_ms,
         counting,
         tips: extras.tips,
-        speed: extras.speed,
-        solves: extras.statistics.solves,
         best_ms: extras.statistics.best_ms,
-        average_of_5_ms: extras.statistics.average_of_5_ms,
         mock: extras.mock,
         starting: false,
         clock: extras.clock,

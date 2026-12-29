@@ -7,17 +7,16 @@ use crate::ScreenHealth as H;
 use crate::ScreenTimer as T;
 use crate::timer::{AGAIN_MS, ARM_MS, LONGEST_MS, SHORTEST_MS};
 
-/// Newest first, with numbers that go down.
+/// Newest first. The newest has the number 90.
 fn yours(times: &[u32]) -> Yours {
-    let entry = |(i, ms): (usize, &u32)| ByHand { id: 90 - i as u32, ms: *ms, machine_ms: None, case: None };
     Yours {
         solves: times.len() as u32,
         best_ms: times.iter().min().copied(),
         average_of_5_ms: None,
         average_of_12_ms: None,
         session: 1,
-        entry: 0,
-        recent: times.iter().enumerate().map(entry).collect(),
+        name: "New cube".try_into().unwrap(),
+        newest: times.first().map(|ms| ByHand { id: 90, ms: *ms, machine_ms: None, case: None }),
     }
 }
 
@@ -85,7 +84,7 @@ impl Desk {
 
     fn timer_page() -> Desk {
         let mut desk = Desk::ready();
-        desk.go(&[A::OpenMore, A::OpenTimer]);
+        desk.go(&[A::GoTimer]);
         desk
     }
 
@@ -115,7 +114,7 @@ fn an_unused_screen_shows_the_cube_then_dims_and_goes_dark() {
 fn the_waking_touch_brings_the_page_back_and_does_nothing_else() {
     for ms in [IDLE_MS, DIM_MS, DARK_MS] {
         let mut desk = Desk::ready();
-        desk.go(&[A::OpenMore, A::OpenTimes]);
+        desk.go(&[A::GoTimer, A::OpenTimes]);
         desk.pass_with(ms, &view(Mode::Ready));
         assert!(!desk.core.press(desk.now));
         assert_eq!((desk.page(), desk.look().light), (P::Times, 100));
@@ -146,7 +145,7 @@ fn news_that_need_nobody_do_not_wake_it() {
     let mut desk = Desk::ready();
     desk.pass_with(IDLE_MS, &view(Mode::Ready));
     let clock = Some(Clock { minute: 5, twelve: false });
-    desk.send(ToScreen::View(View { clock, solves: 7, ..view(Mode::Ready) }));
+    desk.send(ToScreen::View(View { clock, best_ms: Some(1), ..view(Mode::Ready) }));
     desk.send(ToScreen::Yours(yours(&[20_000])));
     desk.send(ToScreen::Health(health()));
     assert_eq!(desk.page(), P::Idle);
@@ -251,7 +250,10 @@ fn nothing_interrupts_a_running_timer() {
     desk.send(ToScreen::Progress(Progress::Restarting));
     desk.greet();
     let look = desk.look();
-    assert_eq!((look.page, look.timer, look.light, look.notice), (P::Timer, T::Solving, 100, false));
+    assert_eq!(
+        (look.page, look.timer, look.light, look.word_about),
+        (P::Timer, T::Solving, 100, ScreenWord::Nothing)
+    );
     assert_eq!(text(&look.timer_digits), "6:07.00");
 }
 
@@ -259,10 +261,7 @@ fn nothing_interrupts_a_running_timer() {
 fn an_open_lid_leaves_the_timer_page_up() {
     let mut desk = Desk::timer_page();
     desk.send(ToScreen::View(titled(Mode::Blocked, "Close the lever and the lid")));
-    assert_eq!(
-        (desk.page(), text(&desk.look().timer_why)),
-        (P::Timer, "No race yet. Close the lever and the lid.")
-    );
+    assert_eq!((desk.page(), desk.look().can_start), (P::Timer, false));
     // So does a scramble by the machine, but not one that went wrong.
     for (end, page) in [(Mode::Done, P::Timer), (Mode::Failed, P::Home)] {
         desk.show(Mode::Turning);
@@ -290,7 +289,7 @@ fn a_time_reaches_the_pi_even_after_a_silence() {
     assert!((30_000 + ARM_MS as u32..31_000).contains(&ago_ms), "{ago_ms}");
     // Without an answer it asks again, and doesn't bother anybody with that.
     desk.pass_with(AGAIN_MS, &view(Mode::Ready));
-    assert_eq!(desk.notice(), None);
+    assert_eq!(desk.refusal(), None);
     let mut answer = |number, ms| {
         let sent = desk.frames();
         let fits = |m: &FromScreen| matches!(m, FromScreen::ByHand { number: n, ms: t, .. } if (*n, *t) == (number, ms));
@@ -325,74 +324,22 @@ fn a_timer_that_was_left_running_ends_by_itself() {
 }
 
 #[test]
-fn a_time_is_compared_with_the_machines() {
-    let average = |ms| View { average_of_5_ms: Some(ms), best_ms: Some(1), ..view(Mode::Ready) };
-    let best = View { best_ms: Some(2000), ..view(Mode::Ready) };
-    for (ms, best_before, view, name, words) in [
-        (24_310, 9000, average(1420), "The machine, on average", "The machine was 17 times as fast."),
-        (3000, 2000, average(2000), "The machine, on average", "Close! The machine was 1.5 times as fast."),
-        (2100, 2000, average(2000), "The machine, on average", "So close! The machine was just ahead."),
-        (1500, 1000, best.clone(), "The machine's best", "You beat the machine!"),
-        (40_000, 50_000, best, "The machine's best", "Your best so far! The machine was 20 times as fast."),
-        (40_000, 50_000, view(Mode::Ready), "", "Your best so far!"),
+fn a_time_is_compared_with_the_machines_only_in_a_race() {
+    let race = |machine_ms| View { race: Some(Race::Yours { machine_ms }), ..view(Mode::Ready) };
+    for (ms, best_before, view, machine, words) in [
+        (24_310, 9000, race(1420), "1.42", "The machine was 17 times as fast."),
+        (3000, 2000, race(2000), "2.00", "Close! The machine was 1.5 times as fast."),
+        (2100, 2000, race(2000), "2.00", "So close! The machine was just ahead."),
+        (1500, 1000, race(2000), "2.00", "You beat the machine!"),
+        (40_000, 50_000, race(2000), "2.00", "Your best so far! The machine was 20 times as fast."),
+        (40_000, 50_000, View { best_ms: Some(1), ..view(Mode::Ready) }, "", "Your best so far!"),
         (40_000, 30_000, view(Mode::Ready), "", ""),
     ] {
         let mut desk = Desk::timer_page();
         desk.send(ToScreen::View(view));
         desk.send(ToScreen::Yours(yours(&[best_before])));
         desk.solve(ms);
-        assert_eq!((text(&desk.look().timer_machine_name), desk.words().as_str()), (name, words));
-    }
-}
-
-#[test]
-fn one_tap_deletes_the_time_and_one_brings_it_back() {
-    let mut desk = Desk::timer_page();
-    desk.send(ToScreen::Yours(yours(&[30_000])));
-    desk.solve(1250);
-    desk.pass(50);
-    let time = desk.frames().into_iter().find(|f| matches!(f.message, FromScreen::ByHand { .. })).unwrap();
-    desk.send(ToScreen::Answer { to: time.seq, refused: None });
-    assert!(!desk.look().can_delete, "the Pi hasn't said yet what it calls this one");
-    let entry = |id, ms| ByHand { id, ms, machine_ms: None, case: None };
-    let recent = [entry(91, 1250), entry(90, 30_000)].into_iter().collect();
-    let both = Yours { solves: 2, recent, ..yours(&[]) };
-    desk.send(ToScreen::Yours(both.clone()));
-    assert!(desk.look().can_delete);
-    desk.tap(A::DeleteLast);
-    assert_eq!(
-        (desk.words().as_str(), desk.look().can_undo, desk.look().can_delete),
-        ("Deleted.", true, false)
-    );
-    let frames = desk.frames();
-    assert_eq!(frames[0].message, FromScreen::Keep { id: 91, keep: false });
-    desk.send(ToScreen::Answer { to: frames[0].seq, refused: None });
-    desk.send(ToScreen::Yours(yours(&[30_000])));
-    desk.tap(A::Undo);
-    assert_eq!(desk.heard(), [FromScreen::Keep { id: 91, keep: true }]);
-    assert!(!desk.look().can_undo && desk.look().can_delete);
-}
-
-#[test]
-fn older_times_can_be_deleted_from_their_page() {
-    for way in [&[A::OpenMore, A::OpenTimer, A::OpenYours][..], &[A::OpenMore, A::OpenTimes, A::OpenYours]] {
-        let mut desk = Desk::ready();
-        desk.send(ToScreen::Yours(yours(&[10_000, 20_000, 30_000])));
-        desk.go(way);
-        let list = desk.look().yours;
-        assert_eq!((desk.page(), list.count), (P::Yours, 3));
-        assert_eq!(plain(&desk.core.solve(1).unwrap().time), "20.00 s");
-        assert_eq!(words::by_hand(Some(62_459)), "1:02.45");
-        // The list changes right under the finger.
-        desk.send(ToScreen::Yours(yours(&[5000, 10_000, 20_000, 30_000])));
-        desk.tap_entry(A::Delete, list.revision, 1);
-        assert_eq!(desk.heard(), []);
-        desk.tap_entry(A::Delete, desk.look().yours.revision, 1);
-        assert_eq!(desk.heard(), [FromScreen::Keep { id: 89, keep: false }]);
-        assert!(desk.look().can_undo);
-        desk.tap(A::Back);
-        desk.tap(A::Back);
-        assert_eq!((desk.page(), desk.look().can_undo), (P::More, false));
+        assert_eq!((text(&desk.look().timer_machine), desk.words().as_str()), (machine, words));
     }
 }
 
@@ -401,7 +348,7 @@ fn older_times_can_be_deleted_from_their_page() {
 /// The same times and one more, which the Pi got from something else.
 fn one_more(before: &Yours, id: u32, ms: u32) -> Yours {
     let mut yours = before.clone();
-    yours.recent.insert(0, ByHand { id, ms, machine_ms: None, case: None }).unwrap();
+    yours.newest = Some(ByHand { id, ms, machine_ms: None, case: None });
     yours.solves += 1;
     yours
 }
@@ -417,11 +364,7 @@ fn a_time_from_a_mat_shows_on_the_timer_page() {
     desk.send(ToScreen::Yours(one_more(&before, 91, 20_330)));
     let look = desk.look();
     assert_eq!((look.page, look.timer, text(&look.timer_digits)), (P::Timer, T::Solved, "20.33"));
-    assert_eq!((desk.words().as_str(), look.can_delete), ("Your best so far!", true));
-    // Once it's deleted, the one before is no news.
-    desk.tap(A::DeleteLast);
-    desk.send(ToScreen::Yours(before));
-    assert_eq!((desk.words().as_str(), desk.look().can_undo), ("Deleted.", true));
+    assert_eq!(desk.words(), "Your best so far!");
 }
 
 #[test]
@@ -450,7 +393,7 @@ fn the_time_of_a_mat_counts_for_the_same_solve() {
     desk.send(ToScreen::Yours(one_more(&before, 91, 20_120)));
     assert_eq!(text(&desk.look().timer_digits), "20.00");
     desk.send(ToScreen::Answer { to: time.seq, refused: None });
-    assert_eq!((text(&desk.look().timer_digits), desk.look().can_delete), ("20.12", true));
+    assert_eq!(text(&desk.look().timer_digits), "20.12");
 }
 
 #[test]
@@ -460,11 +403,10 @@ fn practice_shows_its_case_and_is_compared_with_nothing() {
     let before = yours(&[30_000]);
     desk.send(ToScreen::Yours(before.clone()));
     let mut now = one_more(&before, 91, 2100);
-    now.recent[0].case = Some("PLL T".try_into().unwrap());
+    now.newest.as_mut().unwrap().case = Some("PLL T".try_into().unwrap());
     desk.send(ToScreen::Yours(now));
     let look = desk.look();
     assert_eq!((desk.words().as_str(), text(&look.timer_machine)), ("Practice: PLL T", ""));
-    assert_eq!(plain(&desk.core.solve(0).unwrap().about), "PLL T");
 }
 
 #[test]
@@ -502,48 +444,64 @@ fn the_averages_stand_in_one_line() {
     assert_eq!(all, "Average of 5: 19.87, of 12: 1:20.54, best: 17.02");
     assert_eq!(line(None, None, Some(17_020)), "Best: 17.02");
     assert_eq!(line(None, None, None), "");
+    let mut desk = Desk::timer_page();
+    desk.send(ToScreen::Yours(Yours { average_of_5_ms: Some(62_459), ..yours(&[17_020]) }));
+    assert_eq!(desk.look().your_numbers.map(|n| text(&n).to_string()), ["17.02", "1:02.45", "–"]);
 }
 
 #[test]
-fn a_session_is_picked_from_the_timer_page() {
+fn another_session_begins_with_an_empty_timer() {
     let mut desk = Desk::timer_page();
     desk.send(ToScreen::Yours(yours(&[30_000])));
     desk.solve(20_000);
     desk.answer_time();
-    let look = desk.look();
-    assert_eq!((text(&look.session_name), look.session, look.sessions.count), ("New cube", 0, 3));
-    desk.tap(A::OpenSessions);
-    assert_eq!(desk.page(), P::Sessions);
-    // An old entry picks nothing.
-    desk.tap_entry(A::Session, look.sessions.revision + 1, 1);
-    assert_eq!(desk.notice().as_deref(), Some("The list has just changed."));
-    desk.tap(A::Dismiss);
-    desk.tap_entry(A::Session, look.sessions.revision, 1);
-    let pick = Pick { revision: look.sessions.revision, index: 1 };
-    assert_eq!(desk.heard(), [FromScreen::SetSession(pick)]);
-    assert_eq!((desk.page(), desk.look().timer), (P::Timer, T::Ready));
+    assert_eq!((text(&desk.look().session_name), desk.look().timer), ("New cube", T::Solved));
+    desk.go(&[A::OpenTimes]);
+    desk.rows(List::Sessions);
+    // An old entry picks nothing, and neither does the present one.
+    desk.tap_entry(A::Session, 8, 1);
+    assert_eq!(desk.refusal().as_deref(), Some("The list has just changed. Pick again."));
+    desk.tap_entry(A::Session, 7, 0);
+    assert_eq!(desk.heard(), []);
+    desk.tap_entry(A::Session, 7, 1);
+    assert_eq!(desk.heard(), [FromScreen::SetSession(Pick { revision: 7, index: 1 })]);
+    assert_eq!(desk.page(), P::Times, "it stays, and shows the times of that session");
     // The newest time of the other session is old, whatever its number.
-    let other = Yours { session: 2, entry: 1, ..one_more(&yours(&[]), 200, 41_000) };
-    desk.send(ToScreen::Yours(other));
+    let name = "One-handed".try_into().unwrap();
+    desk.send(ToScreen::Yours(Yours { session: 2, name, ..one_more(&yours(&[]), 200, 41_000) }));
+    desk.go(&[A::GoTimer]);
     assert_eq!((text(&desk.look().session_name), desk.look().timer), ("One-handed", T::Ready));
 }
 
 #[test]
-fn an_open_lid_closes_the_sessions_but_not_the_timer() {
+fn an_open_lid_closes_the_times_but_not_the_timer() {
     let mut desk = Desk::timer_page();
-    desk.tap(A::OpenSessions);
+    desk.go(&[A::OpenTimes]);
     desk.send(ToScreen::View(titled(Mode::Blocked, "Close the lever and the lid")));
     assert_eq!(desk.page(), P::Timer);
-    desk.tap(A::OpenSessions);
-    desk.tap(A::Back);
-    assert_eq!(desk.page(), P::Timer);
+}
+
+#[test]
+fn the_next_scramble_makes_room_for_the_next_time() {
+    let mut desk = Desk::timer_page();
+    desk.send(ToScreen::Yours(yours(&[30_000])));
+    desk.solve(20_000);
+    desk.answer_time();
+    desk.go(&[A::GoPlay, A::GoTimer]);
+    assert_eq!(desk.look().timer, T::Solved, "it's still there after a look elsewhere");
+    desk.tap(A::Scramble);
+    desk.answer(None);
+    desk.show(Mode::Turning);
+    desk.show(Mode::Done);
+    assert_eq!((desk.page(), desk.look().timer), (P::Timer, T::Ready));
 }
 
 // Races
 
 #[test]
 fn a_race_takes_one_tap_and_ends_on_the_timer_page() {
-    let mut desk = Desk::timer_page();
+    let mut desk = Desk::ready();
+    desk.go(&[A::GoPlay]);
     desk.tap(A::Race);
     desk.answer(None);
     let race = |mode, race| View { race: Some(race), ..view(mode) };
@@ -554,17 +512,14 @@ fn a_race_takes_one_tap_and_ends_on_the_timer_page() {
     let ready = race(Mode::Done, Race::Yours { machine_ms: 1420 });
     desk.send(ToScreen::View(ready.clone()));
     assert_eq!(desk.page(), P::Timer);
-    assert_eq!(desk.words(), "Your turn! The machine took 1.42 s for this scramble. Take the cube out.");
+    assert_eq!(desk.words(), "Your turn! Take the cube out. It has the same scramble.");
+    assert_eq!(text(&desk.look().timer_machine), "1.42");
     // The cube has to come out for this.
     let open = View { race: ready.race, ..titled(Mode::Blocked, "Close the lever and the lid") };
     desk.pass_with(5000, &open);
-    assert_eq!((desk.page(), text(&desk.look().timer_why)), (P::Timer, ""));
+    assert_eq!(desk.page(), P::Timer);
     desk.solve(28_400);
-    let look = desk.look();
-    assert_eq!(
-        (text(&look.timer_machine_name), plain(&look.timer_machine).as_str()),
-        ("The machine", "1.42")
-    );
+    assert_eq!(text(&desk.look().timer_machine), "1.42");
     assert_eq!(desk.words(), "The machine was 20 times as fast.");
 }
 

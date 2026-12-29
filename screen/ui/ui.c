@@ -10,7 +10,6 @@
 
 static uint64_t time_now;
 static lv_obj_t *roots[PAGES];
-static lv_obj_t *notice, *signs, *news;
 static ScreenLook look;
 static ScreenPage shown;
 /* Whether the pages show anything yet. */
@@ -46,15 +45,12 @@ static void draw(void) {
     bool lit = time_now / BLINK_MS % 2 == 0;
     if (pages[look.page].move && look.light > 0) pages[look.page].move(time_now);
     if (filled && lit == was_lit && memcmp(&look, &old, sizeof look) == 0) return;
-    if (look.page != old.page || look.notice != old.notice) drop_finger();
+    if (look.page != old.page) drop_finger();
     filled = true;
     was_lit = lit;
 
     if (pages[look.page].fill) pages[look.page].fill(&look, lit);
-    if (look.notice) notice_fill(&look);
-    set_shown(notice, look.notice);
-    signs_fill(signs, &look);
-    news_fill(news, &look);
+    frame_fill(&look);
     if (look.page != shown) {
         lv_obj_set_hidden(roots[shown], true);
         lv_obj_set_hidden(roots[look.page], false);
@@ -76,9 +72,7 @@ void ui_start(uint64_t now, const char *version, uint16_t chip) {
         roots[page] = pages[page].make();
         lv_obj_set_hidden(roots[page], true);
     }
-    signs = signs_make(screen);
-    news = news_make(screen);
-    notice = notice_make(screen);
+    frame_make(screen);
 
     finger = lv_indev_create();
     lv_indev_set_type(finger, LV_INDEV_TYPE_POINTER);

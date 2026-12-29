@@ -5,7 +5,6 @@ use std::string::String;
 use twist_screen::{Gadgets, Mat, SmartCube, Whereabouts as W};
 
 use super::*;
-use crate::ScreenGadget;
 use crate::gadgets::{AGAIN_MS, BATTERY_MS, GONE_MS, SHOWN_MS, STALE_MS};
 
 fn mats(first: Mat, second: Mat) -> Gadgets {
@@ -37,8 +36,8 @@ impl Desk {
 
     fn news(&self) -> Option<String> {
         let look = self.look();
-        let words = [text(&look.news_name), text(&look.news_text)].join(" ");
-        look.news.then_some(words)
+        let is_news = matches!(look.word_about, ScreenWord::Mat | ScreenWord::SmartCube);
+        is_news.then(|| text(&look.word).into())
     }
 }
 
@@ -47,7 +46,7 @@ fn a_mat_is_announced_and_the_notice_goes_by_itself() {
     let mut desk = Desk::bare();
     desk.gadgets(mats(Mat::There, Mat::Absent));
     assert_eq!(desk.news().as_deref(), Some("Mat connected"));
-    assert_eq!((desk.look().news_about, desk.look().mats, desk.look().signs), (ScreenGadget::Mat, 1, true));
+    assert_eq!((desk.look().word_about, desk.look().mats, desk.look().signs), (ScreenWord::Mat, 1, true));
     desk.quiet(SHOWN_MS - 500);
     assert!(desk.news().is_some());
     desk.quiet(1000);
@@ -69,11 +68,11 @@ fn a_smart_cube_is_announced_with_its_battery() {
     desk.gadgets(cube(W::Here, None));
     assert_eq!(desk.news(), None, "the battery is on its way");
     desk.gadgets(cube(W::Here, Some(80)));
-    assert_eq!(desk.news().as_deref(), Some("GAN i3 connected, 80%"));
+    assert_eq!(desk.news().as_deref(), Some("GAN i3 connected, battery 80%"));
     let look = desk.look();
     assert_eq!(
-        (look.news_about, look.cube_battery, look.cube_battery_low),
-        (ScreenGadget::SmartCube, 80, false)
+        (look.word_about, look.cube_battery, look.cube_battery_low),
+        (ScreenWord::SmartCube, 80, false)
     );
     desk.gadgets(cube(W::Here, Some(15)));
     assert!(desk.look().cube_battery_low);
@@ -104,10 +103,10 @@ fn a_tap_on_the_notice_leads_to_the_timer_for_a_mat_only() {
     for (gadgets, page) in [(mats(Mat::There, Mat::Absent), P::Timer), (cube(W::Here, Some(80)), P::Home)] {
         let mut desk = Desk::bare();
         desk.gadgets(gadgets);
-        desk.go(&[A::News]);
+        desk.go(&[A::Word]);
         assert_eq!((desk.page(), desk.news()), (page, None));
         // There is nothing left to tap.
-        desk.go(&[A::News]);
+        desk.go(&[A::Word]);
         assert_eq!(desk.page(), page);
     }
 }
@@ -184,7 +183,7 @@ fn a_short_gap_in_a_solve_is_no_loss() {
 #[test]
 fn it_wakes_the_idle_screen() {
     let mut desk = Desk::bare();
-    desk.go(&[A::OpenMore, A::OpenTimes]);
+    desk.go(&[A::GoTimer, A::OpenTimes]);
     desk.quiet(DARK_MS);
     assert_eq!((desk.page(), desk.look().light, desk.look().signs), (P::Idle, 0, false));
     desk.gadgets(mats(Mat::There, Mat::Absent));
@@ -216,7 +215,7 @@ fn a_run_is_never_covered_and_old_news_are_dropped() {
 fn a_running_clock_is_never_covered() {
     // The one on the screen.
     let mut desk = Desk::bare();
-    desk.go(&[A::OpenMore, A::OpenTimer, A::Rest]);
+    desk.go(&[A::GoTimer, A::Rest]);
     desk.pass(600);
     desk.core.lift(desk.now);
     desk.gadgets(cube(W::Here, Some(80)));
@@ -237,7 +236,7 @@ fn a_running_clock_is_never_covered() {
     desk.quiet(3000);
     assert_eq!(desk.news(), None);
     desk.gadgets(with(Mat::There));
-    assert_eq!(desk.news().as_deref(), Some("GAN i3 connected, 80%"));
+    assert_eq!(desk.news().as_deref(), Some("GAN i3 connected, battery 80%"));
 }
 
 #[test]
@@ -246,7 +245,7 @@ fn two_at_once_come_one_after_the_other() {
     desk.gadgets(Gadgets { mats: [Mat::There, Mat::Absent], ..cube(W::Here, Some(80)) });
     assert_eq!(desk.news().as_deref(), Some("Mat connected"));
     desk.quiet(SHOWN_MS + 500);
-    assert_eq!(desk.news().as_deref(), Some("GAN i3 connected, 80%"));
+    assert_eq!(desk.news().as_deref(), Some("GAN i3 connected, battery 80%"));
 }
 
 #[test]
