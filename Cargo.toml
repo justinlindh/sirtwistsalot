@@ -22,6 +22,7 @@ twist-motion = { path = "crates/motion" }
 twist-controller = { path = "crates/controller" }
 twist-vision = { path = "crates/vision" }
 twist-machine = { path = "crates/machine" }
+twist-mats = { path = "crates/mats" }
 twist-sim = { path = "crates/sim" }
 
 anyhow = "1"

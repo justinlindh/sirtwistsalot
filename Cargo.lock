@@ -2032,6 +2032,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "twist-mats"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "rand 0.9.5",
+ "rustix",
+]
+
+[[package]]
 name = "twist-motion"
 version = "0.1.0"
 dependencies = [
