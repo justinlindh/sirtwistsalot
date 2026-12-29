@@ -19,7 +19,7 @@
 
 <header>
   <div class="top">
-    <a class="plate" href="#/machine"><img src={plate} alt="Sir Twists-a-Lot" width="174" height="38" /></a>
+    <a class="plate" href="#/machine"><img src={plate} alt="Sir Twists-a-Lot" width="210" height="50" /></a>
 
     <div class="status">
       <p class="state" role="status">
@@ -83,7 +83,7 @@
   }
   .plate img {
     display: block;
-    width: 230px;
+    width: 210px;
     height: auto;
   }
   .status {
@@ -210,7 +210,7 @@
       border-radius: 6px;
     }
     .plate img {
-      width: min(210px, 100vw - 180px);
+      width: min(200px, 100vw - 180px);
     }
     .status {
       grid-row: 2;
