@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use common::{Bench, code, scrambled, wait};
 use tokio::time::Instant;
-use twist_api::{Action, CameraId, Outcome, Press, SafetyState, StopReason};
+use twist_api::{
+    Action, CalibrationInput, CalibrationStep, CameraId, Outcome, Press, SafetyState, StopReason,
+};
 use twist_cube::{Cube, Face};
 use twist_machine::fakes::{Looseness, MemoryStore, Rig};
 use twist_protocol::ToPico;
@@ -151,6 +153,20 @@ async fn a_dead_motor_is_named_until_the_lid_was_opened() {
     wait(1000).await;
     b.rig.close();
     wait(500).await;
+    assert_eq!(b.blocked(), None);
+}
+
+/// A motor that turns the wrong way is put right there, with the lid closed.
+#[tokio::test(start_paused = true)]
+async fn a_guided_step_takes_back_what_was_wrong_with_a_motor() {
+    let b = switched_on(MemoryStore::calibrated(), |rig| rig.truth().dead = vec![Face::R]).await;
+    wait(3500).await;
+    assert_eq!(b.blocked().as_deref(), Some("motor_still"));
+    let step = CalibrationStep::Directions;
+    b.machine.calibrate(step).await.unwrap();
+    wait(200).await;
+    b.machine.calibration_input(step, CalibrationInput::Cancel).await.unwrap();
+    wait(200).await;
     assert_eq!(b.blocked(), None);
 }
 

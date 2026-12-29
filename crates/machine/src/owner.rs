@@ -453,7 +453,10 @@ impl Owner {
                 let result = self.read_only().await;
                 let _ = reply.send(result);
             }
-            Job::Calibrate(step) => self.guide(step).await,
+            Job::Calibrate(step) => {
+                self.self_test.forget_motors();
+                self.guide(step).await;
+            }
         }
         self.busy = false;
         self.cameras_taken = false;

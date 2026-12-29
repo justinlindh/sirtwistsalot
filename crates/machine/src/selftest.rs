@@ -121,7 +121,7 @@ impl SelfTest {
         self.dark_until.take_if(|until| Instant::now() >= *until).is_some()
     }
 
-    /// Somebody can look inside, so what was wrong with a motor may be put right.
+    /// Somebody can look inside or is at the guided steps, so what was wrong with a motor may be put right.
     pub fn forget_motors(&mut self) {
         self.motors = None;
     }
