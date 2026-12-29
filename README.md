@@ -6,13 +6,15 @@
   A Rubik's cube machine that looks at a cube, works out the turns, and solves it. Or scrambles it.
 </p>
 
-![The machine: a black base, a white frame, and six motors around a cube](docs/images/machine.jpg)
+![The machine: a black base with a touchscreen, a white frame, and six motors around a cube](docs/images/machine.jpg)
 
 Set a cube inside, close the lid and tap the button. Two cameras read all six faces, the software finds a short solution, and six motors turn it. The design aims for a little over a second of turning.
 
 - **Tap** the button to solve.
 - **Hold** it until the ring turns purple, then let go to scramble.
+- **Press** it while the cube turns to stop.
 - **Put the cube in any way round.** The cameras watch it go in.
+- **Use the touchscreen** to pick patterns, speeds and tips, and to see your times.
 - **Use the web page** for everything else: set the cube to a scramble you type in, watch what the cameras see, tune the speed, and look back at past solves.
 
 ## How it works
@@ -26,6 +28,7 @@ The two cameras sit at opposite corners and see three faces each. The motors hid
 ```mermaid
 flowchart LR
     Page[Web page] <--> Pi
+    Screen[Touchscreen] <-->|serial| Pi
     Cameras[Two cameras] --> Pi
     subgraph Pi[Raspberry Pi 5]
         See[Read stickers] --> Solve[Find the quickest turns]
@@ -34,11 +37,13 @@ flowchart LR
     subgraph Pico[Pico 2]
         Safety[Safety rules] --> Steps[Step timing]
     end
-    Switches[Lid, lever, heat, button] --> Pico
+    Button[Start button] --> Pico
     Pico --> Motors[Six motors]
+    Switches[Lid, lever, heat] -->|cut the power| Motors
+    Switches --> Pico
 ```
 
-The Pi decides what to turn. The Pico decides whether it's safe, and times every step. No bug on the Pi or in the web page can get past the Pico's safety rules.
+The Pi decides what to turn. The Pico decides whether it's safe, and times every step. No bug on the Pi, in the web page or on the touchscreen can get past the Pico's safety rules.
 
 ## The machine
 
@@ -47,20 +52,28 @@ The Pi decides what to turn. The Pico decides whether it's safe, and times every
 | Motors | Six NEMA 17 steppers, 17HS19-2004S1, on DRV8825 drivers at 24 V |
 | Controllers | Raspberry Pi 5 and Raspberry Pi Pico 2 |
 | Cameras | Two Raspberry Pi Camera Module 3 |
+| Touchscreen | Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3, which tilts up to 30°. It only chooses and shows things. What you pick there waits for the start button |
 | Cube | A 56 mm GAN with robot caps, held by claw tips. Corner tips fit ordinary cubes, at a slower pace |
-| Cutoffs | Lid, lever, heat switch and a red stop button all cut the motors' power in hardware |
+| Cutoffs | Lid, lever and heat switch each cut the motors' power in hardware |
+| Power switch | On the back. It turns everything off |
 | Frame | 3D printed, with clear polycarbonate panes |
+
+![The back of the machine, with the power switch and socket](docs/images/back.jpg)
 
 **[See the design in 3D](https://claude.ai/artifact/3R4xdr6PnHCqUwSbXdvS4C)**, with the parts list, wiring and step-by-step build guide.
 
 > [!WARNING]
-> The motors are strong enough to hurt fingers and throw pieces of a cube. Fit the panes before running fast, and test every cutoff before the first cube goes in. Times and forces in the design are estimates until your own machine proves them.
+> The motors are strong enough to hurt fingers and throw pieces of a cube. Fit the panes before running fast. Test every cutoff before the first cube goes in, and the lid and lever again on each day of use. Times and forces in the design are estimates until your own machine proves them.
 
 ## The software
 
 ![The web page during a solve, with the live cube and both cameras](docs/images/web-page.png)
 
 Rust on the Pi and the Pico, with a Svelte web page. It starts at boot and works without a network.
+
+![Four pages of the touchscreen: home, waiting for Start, running, and patterns](docs/images/touchscreen.png)
+
+The touchscreen has its own program, drawn with LVGL around the same Rust. The mock runs it in the browser.
 
 A mock mode runs all of it with no hardware. A simulated Pico runs the real safety code, and simulated cameras draw pictures that the real vision code has to read.
 
@@ -69,6 +82,8 @@ A mock mode runs all of it with no hardware. A simulated Pico runs the real safe
 | [`docs/spec.md`](docs/spec.md) | What everything does, and why |
 | [`crates/`](crates) | Cube, solver, vision, safety, motion, mock machine and server |
 | [`web/`](web) | The web page |
+| [`screen/`](screen) | The touchscreen |
+| [`deploy/`](deploy) | The package for the Raspberry Pi |
 | [`AGENTS.md`](AGENTS.md) | How to work on the code, for people and coding agents |
 
 ### Try it without the machine
@@ -79,7 +94,7 @@ You need a current stable Rust, and Node.js.
 make demo
 ```
 
-Then open <http://127.0.0.1:8080> and press **Play the demo**. The **MOCK** button opens a panel for everything you would do by hand: open the lid, put in a cube, press the red button, or cut the power in the middle of a turn.
+Then open <http://127.0.0.1:8080> and press **Play the demo**. The **MOCK** button opens a panel for everything you would do by hand: open the lid, put in a cube, blow a fuse, or cut the power in the middle of a turn. It has the touchscreen too, once `make screen` has built it.
 
 `make check` runs every check.
 

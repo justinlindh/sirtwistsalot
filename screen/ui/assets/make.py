@@ -65,12 +65,12 @@ def make_logo(svg, width):
     big = 4
     edge = max(2, round(width / 150))
     inner = width - 2 * edge
-    height = round(inner * 38 / 174) + 2 * edge
+    plate = Image.open(io.BytesIO(cairosvg.svg2png(url=svg, output_width=inner * big)))
+    height = round(plate.height / big) + 2 * edge
     picture = Image.new("RGB", (width * big, height * big), GROUND)
     draw = ImageDraw.Draw(picture)
     box = (0, 0, width * big - 1, height * big - 1)
     draw.rounded_rectangle(box, radius=width * big // 32, fill=PLATE, outline=INK, width=edge * big)
-    plate = Image.open(io.BytesIO(cairosvg.svg2png(url=svg, output_width=inner * big)))
     picture.paste(plate, (edge * big, edge * big), plate)
     picture = picture.resize((width, height), Image.Resampling.LANCZOS).quantize(256, dither=Image.Dither.NONE)
 
