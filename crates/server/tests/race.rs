@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use tokio::time::{Instant, sleep};
 use twist_api::{
-    Action, BeatStart, Event, Mat, MatPhase, MockAction, Race, RaceLevel, RaceNow, RacePhase, RaceStart,
-    Rival, Time, TimeSource,
+    Action, BeatStart, Event, Mat, MatPhase, MockAction, Outcome, PlayHow, Race, RaceLevel, RaceNow,
+    RacePhase, RaceStart, Rival, Time, TimeSource,
 };
 use twist_cube::{Cube, notation};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
@@ -16,7 +16,9 @@ use twist_machine::calibration::Slack;
 use twist_machine::fakes::MemoryStore;
 use twist_machine::store::Store;
 use twist_machine::{Clock, Machine, Parts};
+use twist_server::famous::{Famous, mock};
 use twist_server::hands;
+use twist_server::play;
 use twist_server::race::{PersonClock, Races};
 use twist_server::store::SqliteStore;
 use twist_server::store::times::NewTime;
@@ -547,6 +549,75 @@ async fn somebodys_solve_can_be_beaten() {
     assert_eq!((result.won, result.even_ms), (Some(true), None));
     assert_eq!((time.scramble.as_deref(), time.machine_ms), (Some("R U F2 D'"), None));
     assert!(b.races.now().won.is_empty(), "the machine wasn't in it");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_solves_of_the_library_can_be_watched_and_beaten() {
+    // One with time to spare, one that is far too quick, and one with many middle turns.
+    let some = ["boris-the-unhurried", "pip-squeakley", "professor-mumbles"];
+    for (tips, slow) in [(Tips::Claw, false), (Tips::Corner, true)] {
+        let folder = folder();
+        let b = Bench::new(folder.path(), tips).await;
+        let famous = Famous::open(b.store.clone(), b.clock.clone(), mock::lists()).unwrap();
+        let ids: Vec<String> = famous.library().unwrap().solves.into_iter().map(|s| s.id).collect();
+        for name in some {
+            let id = ids.iter().find(|id| id.contains(name)).unwrap();
+            let solve = famous.one(id).unwrap().unwrap();
+            let times = play::times(&b.machine, &solve).await.unwrap();
+            assert_eq!(times.watch.limited, slow || name != some[0], "{name}");
+            for (how, time) in
+                [(PlayHow::Watch, Some(times.watch)), (PlayHow::Slow, Some(times.slow)), (PlayHow::Own, None)]
+            {
+                let mut events = b.machine.subscribe().1;
+                b.machine.act(play::action(&solve, how).unwrap()).await.unwrap();
+                let (mut written, mut steps) = (Vec::new(), 0);
+                let run = loop {
+                    match events.recv().await.unwrap() {
+                        Event::RunEnded(run) => break run,
+                        Event::Run(run) if !run.preparing => {
+                            written = run.plan.map_or(written, |p| p.written)
+                        }
+                        Event::StepDone { step, .. } => steps = step,
+                        _ => {}
+                    }
+                };
+                if how != PlayHow::Own {
+                    assert!(written.iter().map(|w| &w.text).eq(solve.turns.iter().map(|t| &t.name)));
+                    assert_eq!(written.iter().map(|w| w.steps).sum::<u32>(), steps);
+                }
+                let clock = run.times.clock.unwrap();
+                println!("{tips:?}, {name}, {how:?}: {} ms, took {clock:?}", solve.summary.ms);
+                assert_eq!(run.outcome, Outcome::Done, "{:?}", run.problem);
+                assert!(b.cube().is_solved());
+                // What it said before is what it took.
+                let expected = time.map_or((clock.ms, false), |t| (t.ms, t.limited));
+                assert!(clock.ms.abs_diff(expected.0) <= 50 && clock.limited == expected.1, "{expected:?}");
+                let Action::Repeat { turns_by, .. } = &run.action else { panic!("{:?}", run.action) };
+                assert_eq!(turns_by, &solve.turns_by.clone().filter(|_| how != PlayHow::Own));
+            }
+            b.races.beat(play::to_beat(&solve).unwrap()).await.unwrap();
+            let ready = b.until(RacePhase::Ready).await;
+            assert_eq!((ready.rival_ms, ready.scramble), (solve.summary.ms, solve.scramble));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_better_clock_corrects_the_time_of_a_race() {
+    let folder = folder();
+    let b = Bench::new(folder.path(), Tips::Claw).await;
+    b.knows(10_000).await;
+    b.both_ready(RaceLevel::Even).await;
+    b.races.clock(TimeSource::Mat, START);
+    sleep(Duration::from_millis(10_050)).await;
+    b.races.clock(TimeSource::SmartCube, PersonClock::Stopped);
+    b.time(TimeSource::SmartCube, 9_900).await;
+    assert_eq!(b.until(RacePhase::Done).await.result.unwrap().won, Some(true));
+    // The hands come down after the last turn, and the mat's time counts.
+    b.time(TimeSource::Mat, 10_060).await;
+    let result = b.now().result.unwrap();
+    assert_eq!((result.ms, result.won, result.even_ms), (10_060, Some(false), Some(10_417)));
+    assert_eq!((b.races.now().won, b.even()), (vec![false], 10_400));
 }
 
 #[tokio::test(start_paused = true)]

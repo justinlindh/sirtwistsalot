@@ -1,21 +1,26 @@
 //! Times of solves with a smart cube, which counts its own turns.
 //!
+//! A race hears of the first turn and of the last one as well.
+//!
 //! Only a cube that the machine has just mixed counts. Of any other, nobody knows whether its turns are a solve
 //! or somebody mixing it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 use tokio::task::spawn_blocking;
+use tokio::time::Instant;
 use twist_api::{TimeSource, TimedTurn};
 use twist_cube::{Cube, notation};
 use twist_smartcube::Address;
-use twist_smartcube::events::What;
+use twist_smartcube::events::{Event, What};
 use twist_smartcube::session::Turned;
 
 use crate::cubes::Cubes;
+use crate::race::{PersonClock, Races};
 use crate::store::SqliteStore;
 use crate::store::times::{BELIEVABLE_MS, NewTime};
 
@@ -44,12 +49,24 @@ fn time(solve: &Solve, at: i64) -> Option<NewTime> {
     Some(NewTime { turns, ..NewTime::new(TimeSource::SmartCube, at, ms) })
 }
 
+/// How far the cube had got by its own clock when its first turn was heard of. One that was lost on the way comes
+/// together with the ones after it. How long a single turn was on its way, nobody can tell.
+fn behind(first: &Turned, address: Address, waiting: &VecDeque<Event>) -> Duration {
+    let last = waiting.iter().rev().filter(|e| e.cube == address).find_map(|e| match &e.what {
+        What::Turned(turned) => Some(turned.clock),
+        _ => None,
+    });
+    Duration::from_millis(last.map_or(0, |clock| clock.saturating_sub(first.clock)))
+}
+
 /// Keeps every solve for as long as the program runs. The answer has the cubes that are being solved.
-pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) -> watch::Receiver<Vec<Address>> {
+pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>, races: Races) -> watch::Receiver<Vec<Address>> {
     let (told, solving) = watch::channel(Vec::new());
     let mut events = cubes.events();
     tokio::spawn(async move {
         let mut solves: HashMap<Address, Solve> = HashMap::new();
+        // Heard already, but not looked at yet.
+        let mut waiting = VecDeque::new();
         loop {
             told.send_if_modified(|before| {
                 let now: Vec<_> = solves.keys().copied().collect();
@@ -57,7 +74,12 @@ pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) -> watch::Receiver<Vec<Add
                 *before = now;
                 changed
             });
-            let event = match events.recv().await {
+            let next = match waiting.pop_front() {
+                Some(event) => Ok(event),
+                None => events.recv().await,
+            };
+            let heard = Instant::now();
+            let event = match next {
                 Ok(event) => event,
                 Err(RecvError::Lagged(_)) => {
                     solves.clear();
@@ -73,6 +95,9 @@ pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) -> watch::Receiver<Vec<Add
                     } else {
                         solves.remove(&cube);
                         if begins(&store, &turned, event.at).await {
+                            waiting.extend(std::iter::from_fn(|| events.try_recv().ok()));
+                            let ago = heard.elapsed() + behind(&turned, cube, &waiting);
+                            races.clock(TimeSource::SmartCube, PersonClock::Started { ago });
                             solves.insert(cube, Solve { turns: vec![turned], broken: false });
                         }
                     }
@@ -84,7 +109,9 @@ pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) -> watch::Receiver<Vec<Add
                     }
                 }
                 What::Solved => {
-                    let new = solves.remove(&cube).and_then(|solve| time(&solve, event.at));
+                    let Some(solve) = solves.remove(&cube) else { continue };
+                    races.clock(TimeSource::SmartCube, PersonClock::Stopped);
+                    let new = time(&solve, event.at);
                     let store = store.clone();
                     let Some(new) = new else { continue };
                     if let Ok(Err(e)) = spawn_blocking(move || store.add_time(&new)).await {
@@ -97,4 +124,30 @@ pub fn follow(cubes: &Cubes, store: Arc<SqliteStore>) -> watch::Receiver<Vec<Add
         }
     });
     solving
+}
+
+#[cfg(test)]
+mod tests {
+    use twist_types::{Amount, Face, Turn};
+
+    use super::*;
+
+    #[test]
+    fn a_first_turn_that_was_lost_on_the_way_is_as_late_as_the_ones_that_came_with_it() {
+        let [mine, other] = [1, 2].map(|n| Address([n; 6]));
+        let turned = |clock| {
+            let turn = Turn::new(Face::R, Amount::Cw);
+            Turned { turn, clock, guessed: false, cube: Cube::solved() }
+        };
+        let event = |cube, what| Event { cube, at: 0, what };
+        let first = turned(5_000);
+        assert_eq!(behind(&first, mine, &VecDeque::new()), Duration::ZERO);
+        let waiting = VecDeque::from([
+            event(mine, What::Turned(turned(5_180))),
+            event(mine, What::Turned(turned(5_320))),
+            event(mine, What::Battery(80)),
+            event(other, What::Turned(turned(90_000))),
+        ]);
+        assert_eq!(behind(&first, mine, &waiting), Duration::from_millis(320));
+    }
 }

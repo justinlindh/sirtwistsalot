@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use twist_api::{RepeatedTurn, Timing};
+use twist_api::{Orientation, RepeatedTurn, Timing};
 use twist_cube::Step;
 use twist_cube::notation::Written;
 use twist_motion::{Beat, Drive, Limits, Movement, spread, turn_seconds};
@@ -49,6 +49,10 @@ pub struct Arranged {
     pub written: Vec<RepeatedTurn>,
     /// Which of the written turns each step belongs to.
     places: Vec<u32>,
+}
+
+fn held(turn: &Written) -> Orientation {
+    Orientation { up: turn.hold.up, front: turn.hold.front }
 }
 
 /// What the Pico's side of a turn depends on, besides the pace.
@@ -98,7 +102,11 @@ impl Timed {
             {
                 own = vec![both];
             }
-            arranged.written.push(RepeatedTurn { text: w.name.clone(), steps: own.len() as u32 });
+            arranged.written.push(RepeatedTurn {
+                hold: held(w),
+                text: w.name.clone(),
+                steps: own.len() as u32,
+            });
             arranged.places.extend(own.iter().map(|_| place));
             arranged.steps.append(&mut own);
         }

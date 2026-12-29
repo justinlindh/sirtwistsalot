@@ -12,6 +12,7 @@ pub mod mats;
 pub mod mock;
 mod origin;
 mod pictures;
+pub mod play;
 mod practice;
 pub mod race;
 mod real;

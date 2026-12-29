@@ -174,6 +174,7 @@ fn repeat(scramble: &str, turns: &str, ms: Option<u32>, pace: RepeatPace) -> Act
         name: "Ada".into(),
         scramble: scramble.into(),
         turns: Some(turns.into()),
+        turns_by: None,
         total_ms: ms,
         pace,
     }

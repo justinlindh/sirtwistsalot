@@ -734,15 +734,19 @@ impl Table {
                     (race.now.phase, race.now.result) = (RacePhase::Ready, None);
                 }
             }
-            // Taken back.
+            // Taken back, or measured by something better as well.
             (RacePhase::Ready, Some(time)) => self.finish(time).await,
+            (RacePhase::Done, Some(time))
+                if race.time == Some(id) && race.now.result.as_ref().is_some_and(|r| r.ms != time.ms) =>
+            {
+                self.finish(time).await;
+            }
             _ => {}
         }
     }
 
     async fn finish(&mut self, time: Time) {
         let Some(race) = &mut self.race else { return };
-        let again = race.time == Some(time.id);
         let alone = race.now.two_cubes && !race.together;
         let won = (!alone).then(|| beats(time.ms, race.now.rival_ms));
         let level = match race.now.against {
@@ -755,8 +759,7 @@ impl Table {
         (race.clock, race.stopped) = (None, None);
         self.hurry().await;
         let to_beat_ms = self.race.as_ref().map_or(0, |r| r.now.rival_ms);
-        // One that was only taken back is still there.
-        if let (Some(won), Some(_), false) = (won, level, again) {
+        if let (Some(won), Some(_)) = (won, level) {
             let race = NewRace { time: time.id, to_beat_ms, won, even_ms };
             self.with_store(move |store| store.add_race(&race)).await;
         }

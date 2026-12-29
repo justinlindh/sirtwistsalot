@@ -245,6 +245,9 @@ api! {
             scramble: String,
             /// May have wide turns, middle ones, and ones of the whole cube.
             turns: Option<String>,
+            /// Who worked out the turns. Show the name wherever they are played.
+            #[serde(default)]
+            turns_by: Option<String>,
             /// How long the person took. Without it, as fast as it goes.
             total_ms: Option<u32>,
             #[serde(default)]
@@ -304,6 +307,8 @@ api! {
         pub text: String,
         /// How many steps of the plan it takes. None if it turns the whole cube, which moves no motor.
         pub steps: u32,
+        /// How the person holds the cube afterwards.
+        pub hold: Orientation,
     }
 
     /// How long a run with a given time really took.
@@ -913,6 +918,36 @@ api! {
         pub hold: Orientation,
         /// When it was done, measured from the first turn. Only a smart cube knows.
         pub ms: Option<u32>,
+    }
+
+    /// How the machine can show a solve of the library.
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum PlayHow {
+        /// Turn for turn, in the time that it took.
+        Watch,
+        /// The same at a quarter of the speed.
+        Slow,
+        /// The machine's own turns, as fast as it goes.
+        Own,
+    }
+
+    pub struct Play {
+        pub how: PlayHow,
+    }
+
+    /// How long the machine would take now to show a solve.
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct PlayTimes {
+        pub watch: PlayTime,
+        pub slow: PlayTime,
+    }
+
+    #[derive(Copy, PartialEq, Eq)]
+    pub struct PlayTime {
+        pub ms: u32,
+        /// It can't go as fast as it should.
+        pub limited: bool,
     }
 
     /// Whether typed turns solve a typed scramble.

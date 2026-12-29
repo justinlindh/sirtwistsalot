@@ -200,10 +200,10 @@ pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Resu
             timed = Some(Timed { total: total(total_ms, 1.0)?, ..Timed::default() });
             (Action::SolveIn { total_ms }, Aim::Goal(Cube::solved()))
         }
-        Action::Repeat { name, scramble, turns, total_ms, pace } => {
+        Action::Repeat { name, scramble, turns, turns_by, total_ms, pace } => {
             let (aim, clock) = repeat(&scramble, turns.as_deref(), total_ms, pace, planner)?;
             timed = Some(clock);
-            (Action::Repeat { name, scramble, turns, total_ms, pace }, Aim::Repeat(aim))
+            (Action::Repeat { name, scramble, turns, turns_by, total_ms, pace }, Aim::Repeat(aim))
         }
         Action::Practice { set, cases, color, handover: Some(handover) } => {
             let goal = cube(&handover.cube, planner)?;

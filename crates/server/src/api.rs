@@ -12,8 +12,9 @@ use serde::Deserialize;
 use twist_api::{
     Action, BeatStart, Calibration, CalibrationInput, CalibrationStatus, CalibrationStep, CameraId,
     FamousSolve, Library, LogLine, MockAction, MockScenario, MockState, Outcome, PageClock, Pattern, Plan,
-    Problem, RaceStart, Reading, RunDetail, RunPage, SettingDef, Settings, SettingsVersion, SolveCheck,
-    State, Statistics, StickerCorrection, SystemInfo, Time, TimeSource, TimeSummary, TimesOverview,
+    Play, PlayTimes, Problem, RaceStart, Reading, RunDetail, RunPage, SettingDef, Settings, SettingsVersion,
+    SolveCheck, State, Statistics, StickerCorrection, SystemInfo, Time, TimeSource, TimeSummary,
+    TimesOverview,
 };
 use twist_machine::problem::{busy, internal, problem};
 use twist_smartcube::Address;
@@ -26,7 +27,7 @@ use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
 use crate::store::times::NewTime;
 use crate::system::Order;
-use crate::{App, live, origin, practice, report, screen, web};
+use crate::{App, live, origin, play, practice, report, screen, web};
 
 type Ours = Shared<Arc<App>>;
 
@@ -69,6 +70,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/sessions/{id}", put(rename_session).delete(delete_session))
         .route("/sessions/{id}/restore", post(restore_session))
         .route("/sessions/{id}/choose", post(choose_session))
+        .route("/famous/{id}/play", get(play_times).post(play_solve))
+        .route("/famous/{id}/beat", post(beat_famous))
         .route("/race", post(race))
         .route("/race/beat", post(beat))
         .route("/race/swapped", post(swapped))
@@ -439,6 +442,28 @@ async fn library(Shared(app): Ours) -> Answer<Json<Library>> {
 
 async fn famous_solve(Shared(app): Ours, At(id): At<String>) -> Answer<Json<FamousSolve>> {
     blocking(move || app.famous.one(&id)).await??.map(Json).ok_or_else(|| Refusal::not_found("solve"))
+}
+
+/// How long it would take to show this solve. It depends on the tips and the speed.
+async fn play_times(Shared(app): Ours, At(id): At<String>) -> Answer<Json<PlayTimes>> {
+    let solve = solve_of(&app, id).await?;
+    Ok(Json(play::times(&app.machine, &solve).await?))
+}
+
+async fn solve_of(app: &Arc<App>, id: String) -> Answer<FamousSolve> {
+    let app = app.clone();
+    blocking(move || app.famous.one(&id)).await??.ok_or_else(|| Refusal::not_found("solve"))
+}
+
+async fn play_solve(Shared(app): Ours, At(id): At<String>, Body(asked): Body<Play>) -> Answer<StatusCode> {
+    let action = play::action(&solve_of(&app, id).await?, asked.how)?;
+    app.machine.act(action).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn beat_famous(Shared(app): Ours, At(id): At<String>) -> Answer<StatusCode> {
+    app.races.beat(play::to_beat(&solve_of(&app, id).await?)?).await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn check_solve(Body(typed): Body<Typed>) -> Json<SolveCheck> {

@@ -15,6 +15,10 @@ name: string, scramble: string,
  */
 turns: string | null, 
 /**
+ * Who worked out the turns. Show the name wherever they are played.
+ */
+turns_by: string | null, 
+/**
  * How long the person took. Without it, as fast as it goes.
  */
 total_ms: number | null, pace: RepeatPace, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };

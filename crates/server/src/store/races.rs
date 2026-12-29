@@ -71,14 +71,18 @@ impl SqliteStore {
         chosen(&db).and_then(|session| standing(&db, session)).map_err(failed)
     }
 
+    /// In place of an earlier one with the same time.
     pub fn add_race(&self, race: &NewRace) -> Result<()> {
-        self.db()
-            .execute(
+        let add = |db: &mut Connection| -> rusqlite::Result<()> {
+            let change = db.transaction()?;
+            change.execute("DELETE FROM races WHERE time = ?1", [race.time])?;
+            change.execute(
                 "INSERT INTO races (time, to_beat_ms, won, even_ms) VALUES (?1, ?2, ?3, ?4)",
                 params![race.time, race.to_beat_ms, race.won, race.even_ms],
-            )
-            .map(drop)
-            .map_err(failed)
+            )?;
+            change.commit()
+        };
+        add(&mut self.db()).map_err(failed)
     }
 
     /// A race that waits for the person, as text. It goes on after a restart.

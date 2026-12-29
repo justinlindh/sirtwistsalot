@@ -9,7 +9,8 @@ use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::{Instant, sleep, timeout};
 use twist_api::{
-    Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, TimeSource, Tips,
+    Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, RaceLevel, RacePhase,
+    RaceStart, Stage, TimeSource, Tips,
 };
 use twist_cube::{Cube, notation};
 use twist_machine::brains::RealReader;
@@ -18,6 +19,7 @@ use twist_machine::fakes::{FakePlanner, MemoryStore};
 use twist_machine::{Machine, Parts, wall_clock};
 use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::mock;
+use twist_server::race::Races;
 use twist_server::receivers::Receivers;
 use twist_server::store::SqliteStore;
 use twist_server::{Panel, hands, solves};
@@ -192,7 +194,7 @@ async fn a_solve_of_what_the_machine_has_mixed_is_kept_with_its_turns() {
     let folder = tempfile::tempdir().unwrap();
     let b = Bench::new(folder.path());
     hands::follow(b.machine.clone(), b.store.clone());
-    solves::follow(&b.cubes, b.store.clone());
+    solves::follow(&b.cubes, b.store.clone(), Races::start(b.machine.clone(), b.store.clone()));
     let mut events = b.cubes.events();
     // Mixing and solving it by hand is nobody's time.
     b.turn(MockModel::GanI3, "R U2 F'").await;
@@ -224,6 +226,69 @@ async fn a_solve_of_what_the_machine_has_mixed_is_kept_with_its_turns() {
     );
     assert_eq!((time.turns[0].ms, time.turns[6].ms), (0, time.ms));
     assert!((2000..5000).contains(&time.ms), "{}", time.ms);
+}
+
+/// The turns of a scramble backwards.
+fn back(scramble: &str) -> Vec<String> {
+    let turns = notation::parse(scramble).unwrap().turns;
+    turns.iter().rev().map(|t| t.inverse().to_string()).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_turn_of_a_smart_cube_starts_a_race_and_solving_it_ends_that() {
+    for loses_packets in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let b = Bench::new(folder.path());
+        hands::follow(b.machine.clone(), b.store.clone());
+        let races = Races::start(b.machine.clone(), b.store.clone());
+        solves::follow(&b.cubes, b.store.clone(), races.clone());
+        let phase = |p: RacePhase| {
+            let races = races.clone();
+            async move {
+                let wait = async {
+                    while races.now().now.is_none_or(|r| r.phase != p) {
+                        sleep(Duration::from_millis(1)).await;
+                    }
+                };
+                timeout(Duration::from_secs(200), wait).await.unwrap_or_else(|_| panic!("never {p:?}"));
+                races.now().now.unwrap()
+            }
+        };
+        let mut events = b.cubes.events();
+        b.turn(MockModel::GanI3, "R R'").await;
+        until(&mut events, is).await;
+        sleep(Duration::from_secs(2)).await;
+        b.smart(MockModel::GanI3, Act::PutIn).await;
+        b.close_up().await;
+        races.race(RaceStart { level: RaceLevel::Even, two_cubes: true }).await.unwrap();
+        phase(RacePhase::Swap).await;
+        b.act(MockAction::Lid { closed: false }).await;
+        b.act(MockAction::Lever { closed: false }).await;
+        b.act(MockAction::TakeCube).await;
+        b.act(MockAction::PutCube { scrambled: false, up: None, front: None }).await;
+        b.close_up().await;
+        races.swapped().await.unwrap();
+        let ready = phase(RacePhase::Ready).await;
+        let turns = back(&ready.scramble.unwrap());
+
+        b.smart(MockModel::GanI3, Act::LosePackets { on: loses_packets }).await;
+        let mut runs = b.machine.subscribe().1;
+        let began = Instant::now();
+        b.turn(MockModel::GanI3, &turns[..2].join(" ")).await;
+        phase(RacePhase::Going).await;
+        let heard = began.elapsed();
+        while !matches!(runs.recv().await.unwrap(), Page::Run(run) if run.stage == Stage::Check) {}
+        let took = began.elapsed();
+        println!(
+            "packets lost: {loses_packets}. Heard of after {heard:?}, and the machine is done after {took:?}"
+        );
+        assert!(took.abs_diff(Duration::from_secs(60)) < Duration::from_millis(400), "{took:?}");
+        b.turn(MockModel::GanI3, &turns[2..].join(" ")).await;
+        let result = phase(RacePhase::Done).await.result.unwrap();
+        assert_eq!(result.won, Some(false));
+        let [time] = &b.store.newest_times(9).unwrap()[..] else { panic!("one time") };
+        assert_eq!((time.source, time.ms, time.machine_ms), (TimeSource::SmartCube, result.ms, Some(60_000)));
+    }
 }
 
 #[tokio::test(start_paused = true)]

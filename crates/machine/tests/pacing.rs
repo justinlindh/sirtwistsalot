@@ -24,6 +24,7 @@ fn repeat(scramble: &str, turns: &str, ms: u32, pace: RepeatPace) -> Action {
         name: "Ada".into(),
         scramble: scramble.into(),
         turns: Some(turns.into()),
+        turns_by: None,
         total_ms: Some(ms),
         pace,
     }
@@ -162,6 +163,7 @@ async fn the_machines_own_way_takes_its_own_turns() {
         name: "Ada".into(),
         scramble: "R U F".into(),
         turns: None,
+        turns_by: None,
         total_ms: None,
         pace: RepeatPace::Real,
     };
