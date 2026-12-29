@@ -72,4 +72,4 @@ EMSCRIPTEN_KEEPALIVE void web_touch(double now, bool down, int32_t x, int32_t y)
 
 EMSCRIPTEN_KEEPALIVE void web_touch_lost(double now) { ui_touch_lost((uint64_t)now); }
 
-EMSCRIPTEN_KEEPALIVE bool web_dimmed(void) { return ui_dimmed(); }
+EMSCRIPTEN_KEEPALIVE int32_t web_light(void) { return ui_light(); }

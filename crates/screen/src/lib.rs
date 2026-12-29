@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 4;
+pub const PROTOCOL_VERSION: u16 = 5;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -18,6 +18,8 @@ pub const VIEW_EVERY_MS: u32 = 1000;
 pub const SILENCE_MS: u32 = 3500;
 /// Bytes of a new program in one message.
 pub const CHUNK: usize = 256;
+/// So many of the person's last times come along.
+pub const RECENT: usize = 8;
 
 pub type Name = String<32>;
 
@@ -60,6 +62,54 @@ pub enum ToScreen {
     },
     /// Without a greeting, since whoever sends it while the Pi starts can't hear the screen.
     Progress(Progress),
+    /// After the greeting, on every change, and every few seconds in case one got lost. So is the next.
+    Yours(Yours),
+    Health(Health),
+}
+
+/// What a person has done by hand.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Yours {
+    pub solves: u32,
+    pub best_ms: Option<u32>,
+    pub average_of_5_ms: Option<u32>,
+    /// The last ones, newest first.
+    pub recent: Vec<ByHand, RECENT>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByHand {
+    pub id: u32,
+    pub ms: u32,
+    /// What the machine took for the same scramble, if this was a race.
+    pub machine_ms: Option<u32>,
+}
+
+/// How the machine is, for those who want to know.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Health {
+    /// Of the Raspberry Pi, in degrees Celsius. The motors have no sensors.
+    pub temperature_c: Option<i16>,
+    /// The Pi has seen its supply sag since it started.
+    pub low_power: bool,
+    pub controller: Controller,
+    pub motor_mv: u16,
+    /// Lid, lever and heat switch are all closed, so the motors should have power.
+    pub loop_closed: bool,
+    pub top_camera: bool,
+    pub lower_camera: bool,
+    pub runs: u32,
+    pub turns: u32,
+    pub free_mb: u32,
+    pub version: Name,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Controller {
+    Answers,
+    /// It has another program than the one that belongs to this version.
+    OtherProgram,
+    Missing,
 }
 
 /// How the machine's start or end goes on.
@@ -169,6 +219,17 @@ pub enum FromScreen {
     /// A convenience like the web page's. It cuts no power by itself, as the lid does.
     Stop,
     SetSpeed(Pick),
+    /// A cube solved by hand, timed by the screen. It repeats this until there is an answer. `number` tells
+    /// a repeat from the next one.
+    ByHand {
+        number: u16,
+        ms: u32,
+    },
+    /// Leaves one of [`Yours`] out of everything, or takes it back in.
+    Keep {
+        id: u32,
+        keep: bool,
+    },
 }
 
 /// An entry of a list, and which version of the list it was picked from. The Pi refuses an old one.
@@ -189,6 +250,25 @@ pub enum Choice {
     Solve,
     Scramble,
     Pattern(Pick),
+    /// The machine scrambles the cube, solves it, and scrambles it the same way again for a person.
+    Race,
+}
+
+/// The machine and a person solve the same scramble.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Race {
+    /// The machine is still at it. This takes three runs.
+    Machine,
+    /// Now the person may.
+    Yours { machine_ms: u32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clock {
+    /// Since midnight, where the machine stands.
+    pub minute: u16,
+    /// Whether people there count the hours up to twelve.
+    pub twelve: bool,
 }
 
 /// Why nothing came of it, and what to do about that.
@@ -238,6 +318,9 @@ pub struct View {
     pub mock: bool,
     /// The program runs, but still waits for the motor controller or a camera. [`Progress`] says more.
     pub starting: bool,
+    /// `None` while the Pi doesn't know the time for certain.
+    pub clock: Option<Clock>,
+    pub race: Option<Race>,
 }
 
 #[cfg(test)]
@@ -279,6 +362,28 @@ mod tests {
             average_of_5_ms: Some(u32::MAX),
             mock: true,
             starting: true,
+            clock: Some(Clock { minute: u16::MAX, twelve: true }),
+            race: Some(Race::Yours { machine_ms: u32::MAX }),
+        }));
+        let solve = ByHand { id: u32::MAX, ms: u32::MAX, machine_ms: Some(u32::MAX) };
+        round_trip(ToScreen::Yours(Yours {
+            solves: u32::MAX,
+            best_ms: Some(u32::MAX),
+            average_of_5_ms: Some(u32::MAX),
+            recent: core::iter::repeat_n(solve, RECENT).collect(),
+        }));
+        round_trip(ToScreen::Health(Health {
+            temperature_c: Some(i16::MIN),
+            low_power: true,
+            controller: Controller::Missing,
+            motor_mv: u16::MAX,
+            loop_closed: true,
+            top_camera: true,
+            lower_camera: true,
+            runs: u32::MAX,
+            turns: u32::MAX,
+            free_mb: u32::MAX,
+            version: full(),
         }));
         round_trip(ToScreen::Progress(Progress::Starting(Starting {
             about: full(),

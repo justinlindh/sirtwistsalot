@@ -3,6 +3,21 @@
 #define PAGES_H
 
 #include "parts.h"
+#include "ui.h"
+#include "ui_state.h"
+
+#define ARRAY(a) (a), (int)(sizeof(a) / sizeof *(a))
+
+/* With the lever open, its handle hangs over the top 60 pixels from 400 to 640 across. So pages keep their
+ * names short of it, and begin below it. */
+#define BODY_X (MARGIN + TOUCH + 28)
+#define BODY_Y 72
+#define BODY_W (UI_WIDTH - MARGIN - BODY_X)
+#define BODY_H (UI_HEIGHT - BODY_Y)
+
+lv_obj_t *page(void);
+/* A page that a touch opened, with its name and the way back. */
+lv_obj_t *sub_page(const char *name);
 
 typedef struct {
     lv_obj_t *(*make)(void);
@@ -12,9 +27,20 @@ typedef struct {
     void (*move)(uint64_t now);
 } Page;
 
-/* The pages by number, up to and with SCREEN_PAGE_CONNECT. */
-#define PAGES (SCREEN_PAGE_CONNECT + 1)
+/* The pages by number, up to and with SCREEN_PAGE_IDLE. */
+#define PAGES (SCREEN_PAGE_IDLE + 1)
 extern const Page pages[PAGES];
+
+/* These have files of their own. */
+lv_obj_t *timer_make(void);
+void timer_fill(const ScreenLook *look, bool lit);
+lv_obj_t *yours_make(void);
+void yours_fill(const ScreenLook *look, bool lit);
+lv_obj_t *health_make(void);
+void health_fill(const ScreenLook *look, bool lit);
+lv_obj_t *idle_make(void);
+void idle_fill(const ScreenLook *look, bool lit);
+void idle_move(uint64_t now);
 
 /* Covers any page. */
 lv_obj_t *notice_make(lv_obj_t *parent);

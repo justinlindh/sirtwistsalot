@@ -4,9 +4,10 @@ use heapless::Vec;
 use twist_api::{Action, CalibrationStep, Outcome, Problem, RunProgress, Stage, Statistics};
 use twist_machine::Snapshot;
 use twist_machine::orientation::Orientation;
-use twist_screen::{Mode, Starting, Step, View};
+use twist_screen::{Clock, Controller, Health, Mode, Race, Starting, Step, View};
 use twist_types::{Face, Tips};
 
+use super::race::{Round, State};
 use super::text::{name, sentences};
 
 /// What the view needs besides the state of the machine.
@@ -16,6 +17,42 @@ pub struct Extras<'a> {
     pub speed: Option<u8>,
     pub pattern: &'a dyn Fn(&str) -> Option<String>,
     pub mock: bool,
+    pub clock: Option<Clock>,
+    pub race: Option<State>,
+}
+
+/// What is known of the computer and of the past, for the page about the machine's health.
+#[derive(Clone, Copy, Debug)]
+pub struct Facts {
+    pub temperature_c: Option<f32>,
+    pub low_power: bool,
+    pub free_bytes: u64,
+    pub runs: u32,
+    pub turns: u32,
+}
+
+pub fn health(now: &Snapshot, facts: &Facts, version: &str) -> Health {
+    let m = &now.machine;
+    let mismatch = m.blocked.as_ref().is_some_and(|p| p.code == "firmware_mismatch");
+    let tenths = m.inputs.motor_mv.saturating_add(50) / 100;
+    Health {
+        temperature_c: facts.temperature_c.map(|t| t.round() as i16),
+        low_power: facts.low_power,
+        controller: match m.link_up {
+            _ if mismatch => Controller::OtherProgram,
+            true => Controller::Answers,
+            false => Controller::Missing,
+        },
+        // The last digits of these two always change a little, and nobody sees them.
+        motor_mv: u16::try_from(tenths * 100).unwrap_or(u16::MAX),
+        loop_closed: m.inputs.loop_closed,
+        top_camera: m.top_camera_up,
+        lower_camera: m.lower_camera_up,
+        runs: facts.runs,
+        turns: facts.turns,
+        free_mb: u32::try_from(facts.free_bytes / 100_000_000 * 100).unwrap_or(u32::MAX),
+        version: name(version),
+    }
 }
 
 /// No run, no choice and no guided step.
@@ -58,6 +95,11 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
         average_of_5_ms: extras.statistics.average_of_5_ms,
         mock: extras.mock,
         starting: false,
+        clock: extras.clock,
+        race: extras.race.and_then(|race| match race {
+            State::Machine(_) => Some(Race::Machine),
+            State::Yours { .. } => race.to_beat().map(|machine_ms| Race::Yours { machine_ms }),
+        }),
     }
 }
 
@@ -99,6 +141,10 @@ fn headline(now: &Snapshot, extras: &Extras) -> Headline {
     if let Some(p) = &now.machine.blocked {
         return problem(Mode::Blocked, p);
     }
+    // The next run of a race follows at once.
+    if let Some(race) = race_name(extras) {
+        return (Mode::Checking, "Checking".into(), race.into());
+    }
     if let Some(run) = now.last_run.as_ref().filter(|_| now.just_ended) {
         let what = action_name(&run.action, extras);
         return match (&run.outcome, &run.problem) {
@@ -114,6 +160,16 @@ fn headline(now: &Snapshot, extras: &Extras) -> Headline {
     (Mode::Ready, "Ready".into(), ready(now))
 }
 
+/// What the machine does in its part of a race.
+fn race_name(extras: &Extras) -> Option<&'static str> {
+    match extras.race? {
+        State::Machine(Round::Scramble) => Some("Race: the scramble"),
+        State::Machine(Round::Solve) => Some("Race: the machine's turn"),
+        State::Machine(Round::Again) => Some("Race: the same scramble for you"),
+        State::Yours { .. } => None,
+    }
+}
+
 fn running(now: &Snapshot, run: &RunProgress, extras: &Extras) -> Headline {
     let (mode, title) = match run.stage {
         Stage::Read => (Mode::Reading, "Reading"),
@@ -122,7 +178,7 @@ fn running(now: &Snapshot, run: &RunProgress, extras: &Extras) -> Headline {
         Stage::Check => (Mode::Checking, "Checking"),
         Stage::Rest => (Mode::Checking, "Resting"),
     };
-    let mut detail = action_name(&run.action, extras);
+    let mut detail = race_name(extras).map_or_else(|| action_name(&run.action, extras), String::from);
     if let Some(round) = run.round {
         detail += &format!(", round {round}");
     }

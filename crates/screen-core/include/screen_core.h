@@ -25,6 +25,12 @@ enum ScreenPage
   SCREEN_PAGE_SPEED,
   SCREEN_PAGE_TIMES,
   SCREEN_PAGE_CONNECT,
+  SCREEN_PAGE_TIMER,
+  // The last times that were taken by hand.
+  SCREEN_PAGE_YOURS,
+  SCREEN_PAGE_HEALTH,
+  // Comes up by itself after a while without a touch or a run.
+  SCREEN_PAGE_IDLE,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -110,6 +116,45 @@ typedef uint8_t ScreenStep;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
+enum ScreenTimer
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_TIMER_READY,
+  // A finger is down, but not for long enough.
+  SCREEN_TIMER_RESTING,
+  // The timer starts when the finger lifts.
+  SCREEN_TIMER_ARMED,
+  SCREEN_TIMER_SOLVING,
+  SCREEN_TIMER_SOLVED,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenTimer ScreenTimer;
+#else
+typedef uint8_t ScreenTimer;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenHealth
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // Neither good nor bad.
+  SCREEN_HEALTH_PLAIN,
+  SCREEN_HEALTH_GOOD,
+  SCREEN_HEALTH_BAD,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenHealth ScreenHealth;
+#else
+typedef uint8_t ScreenHealth;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
 // What can be tapped.
 enum ScreenAct
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
@@ -131,6 +176,18 @@ enum ScreenAct
   SCREEN_ACT_STOP,
   // Closes the notice.
   SCREEN_ACT_DISMISS,
+  SCREEN_ACT_OPEN_TIMER,
+  SCREEN_ACT_OPEN_YOURS,
+  SCREEN_ACT_OPEN_HEALTH,
+  // A finger has come down where it starts the timer once it lifts.
+  SCREEN_ACT_REST,
+  SCREEN_ACT_RACE,
+  // Deletes the time on the timer's page.
+  SCREEN_ACT_DELETE_LAST,
+  // An entry of the last times.
+  SCREEN_ACT_DELETE,
+  // Takes back the last deletion.
+  SCREEN_ACT_UNDO,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -179,13 +236,20 @@ typedef struct ScreenListState {
   uint8_t count;
 } ScreenListState;
 
+typedef struct ScreenHealthRow {
+  ScreenHealth state;
+  uint8_t name[25];
+  uint8_t value[49];
+} ScreenHealthRow;
+
 // Everything on the pages. All text is UTF-8 and ends in a zero.
 typedef struct ScreenLook {
   ScreenPage page;
   ScreenMode mode;
   ScreenRing ring;
   bool ring_blinks;
-  bool dimmed;
+  // How bright the panel is to look, in percent. With 0 there is nothing to see, so nothing to draw.
+  uint8_t light;
   bool mock;
   // Whether a choice can be made now.
   bool can_start;
@@ -207,6 +271,7 @@ typedef struct ScreenLook {
   uint8_t time[25];
   uint8_t best[25];
   uint8_t average[25];
+  bool has_best;
   uint32_t solves;
   ScreenTips tips;
   // The present entry of the speeds, or -1.
@@ -228,7 +293,40 @@ typedef struct ScreenLook {
   bool start_trouble;
   uint8_t start_title[97];
   uint8_t start_text[97];
+  ScreenTimer timer;
+  uint8_t timer_digits[17];
+  // The machine's time to compare with, and what kind of time that is. Both may be empty.
+  uint8_t timer_machine[17];
+  uint8_t timer_machine_name[25];
+  // What there is to say about the last time, or about the next.
+  uint8_t timer_words[97];
+  // Why there can't be a race now.
+  uint8_t timer_why[49];
+  bool can_delete;
+  bool can_undo;
+  // The last times that were taken by hand, newest first.
+  struct ScreenListState yours;
+  uint32_t your_solves;
+  uint8_t your_last[25];
+  uint8_t your_best[25];
+  uint8_t your_average[25];
+  // Whether the Pi has said how the machine is. The rest needs that.
+  bool health_known;
+  bool is_healthy;
+  uint8_t health_words[97];
+  struct ScreenHealthRow health[8];
+  // The time of day, or nothing if it isn't known.
+  uint8_t idle_clock[9];
+  // What is wrong with the machine, if it needs somebody.
+  uint8_t idle_trouble[49];
 } ScreenLook;
+
+// A time that was taken by hand.
+typedef struct ScreenSolve {
+  uint8_t time[25];
+  // The machine's time for the same scramble, or nothing.
+  uint8_t machine[49];
+} ScreenSolve;
 
 #ifdef __cplusplus
 extern "C" {
@@ -272,6 +370,12 @@ size_t screen_send(uint8_t *into,
 // A finger came down. If this returns false, the pages must not hear of this touch.
 bool screen_press(uint64_t now);
 
+// The finger lifted. Call it before the pages hear of it.
+void screen_lift(uint64_t now);
+
+// The finger is gone without having lifted.
+void screen_lose_finger(void);
+
 // Something was tapped. `act` is a `ScreenAct`. For an entry of a list, `revision` and `index` say which one
 // was drawn there, and otherwise they are 0.
 void screen_act(uint64_t now,
@@ -294,6 +398,12 @@ bool screen_entry(uint8_t list,
                   uint8_t index,
                   uint8_t *name,
                   size_t len);
+
+// Fills in one of the last times that were taken by hand. Returns false if there is no such entry.
+//
+// # Safety
+// `row` is NULL or points to a `SolveRow` that can be written.
+bool screen_solve(uint8_t index, struct ScreenSolve *row);
 
 #ifdef __cplusplus
 }  // extern "C"

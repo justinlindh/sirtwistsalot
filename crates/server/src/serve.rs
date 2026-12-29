@@ -22,6 +22,7 @@ use crate::screen::socket::SocketPort;
 use crate::storage::Storage;
 use crate::store::SqliteStore;
 use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
+use crate::time_of_day::TimeOfDay;
 use crate::{App, clock, real, router, systemd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -188,7 +189,13 @@ async fn run(
     let listener = TcpListener::bind(listen).await.map_err(|e| {
         anyhow::anyhow!("can't listen on {listen}: {e}. Choose another address with --listen")
     })?;
+    let vitals = Vitals::start();
+    // The clock of somebody's own computer is right.
+    let time_of_day = TimeOfDay::start(any_mock && !options.control_pi);
     let about = About {
+        time_of_day: Arc::new(move || time_of_day.now()),
+        vitals,
+        data: data.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
         url: url(listener.local_addr()?),
         mock: any_mock,
@@ -210,7 +217,7 @@ async fn run(
             version: env!("CARGO_PKG_VERSION").into(),
         },
         control,
-        vitals: Vitals::start(),
+        vitals,
         storage,
         data,
         panel: mock.map(|m| m.panel),

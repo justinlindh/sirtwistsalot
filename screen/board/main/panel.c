@@ -20,7 +20,6 @@
 #define PIN_LIGHT GPIO_NUM_26
 #define PIN_RESET GPIO_NUM_27
 #define BRIGHT 1023
-#define DIM 80
 #define FADE_MS 400
 
 /* Rows of the picture that LVGL draws at once, in fast memory. */
@@ -210,10 +209,11 @@ void panel_start(void) {
     lv_display_set_flush_cb(display, flush);
 }
 
-void panel_light(bool bright) {
+void panel_light(int percent) {
     static int now = -1;
-    if (now == bright) return;
-    now = bright;
-    ledc_set_fade_time_and_start(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, bright ? BRIGHT : DIM, FADE_MS,
+    if (now == percent) return;
+    now = percent;
+    /* To the eye, half the light is far more than half as bright. */
+    ledc_set_fade_time_and_start(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, BRIGHT * percent * percent / 10000, FADE_MS,
                                  LEDC_FADE_NO_WAIT);
 }

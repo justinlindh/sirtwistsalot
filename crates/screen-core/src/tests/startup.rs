@@ -307,8 +307,8 @@ fn progress_counts_with_another_version_too() {
 #[test]
 fn news_about_the_start_wakes_the_screen() {
     let mut desk = Desk::alone();
-    desk.pass(DIM_MS);
-    assert!(desk.look().dimmed);
+    desk.pass(IDLE_MS);
+    assert!(desk.look().light < 100);
     desk.say(card(""));
-    assert!(!desk.look().dimmed);
+    assert!(desk.look().light == 100);
 }

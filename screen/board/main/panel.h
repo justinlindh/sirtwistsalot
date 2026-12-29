@@ -15,7 +15,7 @@
 /* Switches the panel on, still dark, and gives LVGL a display on it. */
 void panel_start(void);
 
-/* Bright, or turned down. Changes slowly. */
-void panel_light(bool bright);
+/* How bright it is to look, from 0 to 100. Changes slowly. */
+void panel_light(int percent);
 
 #endif

@@ -64,7 +64,8 @@ export default async function createScreen({ canvas, send }) {
         context.putImageData(new ImageData(pixels, WIDTH, HEIGHT), 0, 0, ...changed);
         changed.fill(0);
       }
-      canvas.style.filter = c.web_dimmed() ? 'brightness(0.3)' : before.filter;
+      const light = c.web_light();
+      canvas.style.filter = light < 100 ? `brightness(${light / 100})` : before.filter;
     });
   }
 

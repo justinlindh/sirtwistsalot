@@ -13,6 +13,8 @@ include = ["ScreenAct", "ScreenList"]
 [export.rename]
 "Look" = "ScreenLook"
 "ListState" = "ScreenListState"
+"SolveRow" = "ScreenSolve"
+"HealthRow" = "ScreenHealthRow"
 
 [enum]
 prefix_with_name = true

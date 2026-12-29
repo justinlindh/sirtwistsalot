@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-const PROTOCOL = 4;
+const PROTOCOL = 5;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -29,6 +29,12 @@ export const READY = {
   mode: 'Ready', ring: 'blue', title: 'Ready', detail: 'Tap Start on the machine, or choose here.',
   cube: MIXED, steps_done: 0, steps: 0, time_ms: null, counting: false, tips: 'claw',
   speed: 2, solves: 0, best_ms: null, average_of_5_ms: null, mock: false, starting: false,
+  clock: null, race: null,
+};
+
+export const HEALTH = {
+  temperature_c: 52, low_power: false, controller: 'Answers', motor_mv: 24_060, loop_closed: true, top_camera: true,
+  lower_camera: true, runs: 128, turns: 2345, free_mb: 45_800, version: '0.1.0',
 };
 
 /** Speaks the wire's language with the project's own code. */
@@ -68,6 +74,8 @@ export class Desk {
   lists = { Patterns: PATTERNS, Speeds: SPEEDS };
   revision = 40;
   address = 'http://sirtwist.local';
+  yours = { solves: 0, best_ms: null, average_of_5_ms: null, recent: [] };
+  health = HEALTH;
   protocol = PROTOCOL;
   /** Whether the program runs that answers a greeting. Before that, only `progress` is said. */
   runs = true;
@@ -124,7 +132,7 @@ export class Desk {
       this.greet();
     } else {
       this.asked.push(message);
-      const wants = ['Choose', 'SetSpeed'].some((k) => k in Object(message));
+      const wants = ['Choose', 'SetSpeed', 'ByHand', 'Keep'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }
@@ -135,6 +143,8 @@ export class Desk {
     if (this.protocol !== PROTOCOL) return;
     this.say({ Address: { url: this.address } });
     for (const list of ['Patterns', 'Speeds']) this.sendList(list);
+    this.say({ Yours: this.yours });
+    this.say({ Health: this.health });
     this.show({});
   }
   sendList(list) {
@@ -154,6 +164,13 @@ export class Desk {
     this.view = { ...this.view, ...change };
     this.#shownAt = Date.now();
     this.say({ View: this.view });
+  }
+  /** What a person has done by hand, from `[ms, the machine's]`, newest first. */
+  showYours(solves, average_of_5_ms = null) {
+    const recent = solves.map(([ms, machine_ms = null], i) => ({ id: solves.length - i, ms, machine_ms }));
+    const best_ms = solves.length > 0 ? Math.min(...solves.map(([ms]) => ms)) : null;
+    this.yours = { solves: solves.length, best_ms, average_of_5_ms, recent };
+    this.say({ Yours: this.yours });
   }
   /** The same view again, with its times moved on. */
   repeat() {
@@ -180,6 +197,13 @@ export class Desk {
     await this.page.mouse.down();
     await this.page.mouse.up();
     await this.settle();
+  }
+  /** Puts a finger down, or lifts it. */
+  async finger(down, [x, y] = [400, 240]) {
+    const [px, py] = await this.#at(x, y);
+    await this.page.mouse.move(px, py);
+    await (down ? this.page.mouse.down() : this.page.mouse.up());
+    await this.settle(50);
   }
   async drag([x1, y1], [x2, y2]) {
     await this.page.mouse.move(...(await this.#at(x1, y1)));

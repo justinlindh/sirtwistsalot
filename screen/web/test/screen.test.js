@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
 
-import { MIXED, PATTERNS, start } from './pi.js';
+import { HEALTH, MIXED, PATTERNS, start } from './pi.js';
 
 /** Where to touch, in the screen's pixels. */
 const HOME = { solve: [180, 410], scramble: [480, 410], more: [700, 410] };
-const MORE = { patterns: [300, 160], speed: [620, 160], times: [300, 370], connect: [620, 370] };
+const MORE = { timer: [130, 200], times: [400, 200], patterns: [660, 200], speed: [130, 380], health: [400, 380], connect: [660, 380] };
+const TIMER = { pad: [460, 200], race: [240, 410], delete: [460, 410], yours: [680, 410] };
+const UNDO = [60, 180];
 const BACK = [60, 60];
 const STOP = [640, 410];
 const OK = [230, 410];
@@ -76,7 +78,7 @@ async function picture(name) {
 
 test('it greets the Pi and keeps in touch', async () => {
   await open();
-  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [4, 0]);
+  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [5, 0]);
   const { hellos } = desk;
   await heartbeats();
   assert.equal(desk.hellos, hellos, 'once greeted, it says no more hellos');
@@ -171,7 +173,7 @@ test('silence after the program ran, and another version', async () => {
   desk.plug(true);
   assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
-  desk.protocol = 5;
+  desk.protocol = 6;
   desk.greet();
   assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');
@@ -327,22 +329,178 @@ test('noise on the wire changes nothing', async () => {
   assert.ok(await changes(() => desk.settle(300)));
 });
 
-test('it dims, and the waking touch does nothing else', async () => {
-  await open({}, { clock: true });
-  const filter = () => desk.page.evaluate(() => document.querySelector('canvas').style.filter);
-  assert.equal(await filter(), '');
-  await desk.page.clock.fastForward(5 * 60_000 + 1000);
-  assert.notEqual(await filter(), '');
+const light = () => desk.page.evaluate(() => document.querySelector('canvas').style.filter);
+/** The clock of the page stands between these. The Pi has to greet it again after a jump. */
+async function jump(minutes) {
+  await desk.page.clock.fastForward(minutes * 60_000 + 1000);
   desk.greet();
-  // Home comes back when this arrives, and ignores touches for a moment after.
   await desk.settle();
-  await desk.page.clock.runFor(1000);
+  await desk.page.clock.runFor(200);
+}
+
+test('an unused screen shows the turning cube, dims and goes dark', async () => {
+  await open({ best_ms: 1420, clock: { minute: 1309, twelve: false } }, { clock: true });
+  desk.showYours([[24_310]]);
+  assert.equal(await light(), '');
+  await jump(3);
+  await picture('idle');
+  assert.equal(await light(), 'brightness(0.7)');
+  assert.ok(await changes(() => desk.page.clock.runFor(100)), 'the cube turns');
+  desk.show({ clock: { minute: 1309, twelve: true }, best_ms: null });
+  desk.showYours([]);
+  await desk.page.clock.runFor(5000);
+  await picture('idle-with-the-time-only');
+  desk.show({ clock: null });
+  await desk.page.clock.runFor(7000);
+  await picture('idle-with-nothing-known');
+  desk.show({ clock: { minute: 0, twelve: true }, best_ms: 65_400 });
+  desk.showYours([[3_599_000]]);
+  await desk.page.clock.runFor(8000);
+  await picture('idle-longest');
+  await jump(17);
+  assert.equal(await light(), 'brightness(0.3)');
+  await jump(40);
+  assert.equal(await light(), 'brightness(0)');
+  assert.equal(await changes(() => desk.page.clock.runFor(500)), false, 'nothing is drawn that nobody sees');
+
   await desk.tap(...HOME.solve);
   await desk.page.clock.runFor(200);
-  assert.equal(await filter(), '');
+  assert.equal(await light(), '');
+  await picture('idle-woken');
   await asked();
   await desk.tap(...HOME.solve);
   await asked({ Choose: 'Solve' });
+});
+
+test('a fault shows beside the turning cube', async () => {
+  const fault = { mode: 'Blocked', ring: 'red', title: 'A motor driver shut itself off' };
+  await open({ ...fault, clock: { minute: 600, twelve: false } }, { clock: true });
+  await jump(3);
+  await picture('idle-with-a-fault');
+  desk.show({ title: 'A face jammed' });
+  await desk.settle();
+  await desk.page.clock.runFor(200);
+  assert.equal(await light(), '');
+  await picture('idle-woken-by-a-fault');
+});
+
+/** Rests a finger for long enough, lifts it, and stops after about `ms`. */
+async function solve(ms) {
+  await desk.finger(true, TIMER.pad);
+  await desk.settle(600);
+  await desk.finger(false, TIMER.pad);
+  await desk.settle(ms);
+  await desk.finger(true, TIMER.pad);
+  await desk.finger(false, TIMER.pad);
+}
+
+test('the timer', async () => {
+  await open({ average_of_5_ms: 1420 });
+  await desk.tap(...HOME.more);
+  await desk.tap(...MORE.timer);
+  await picture('timer');
+  await desk.finger(true, TIMER.pad);
+  await desk.settle(100);
+  await picture('timer-resting');
+  await desk.settle(500);
+  await picture('timer-armed');
+  await desk.finger(false, TIMER.pad);
+  assert.ok(await changes(() => desk.settle(100)), 'the time counts by itself');
+  await desk.settle(900);
+  await picture('timer-running');
+  // Nothing that the Pi says gets in between.
+  desk.show({ mode: 'Blocked', title: 'Close the lever and the lid' });
+  desk.show({ mode: 'Turning', title: 'Turning' });
+  desk.show({ mode: 'Ready', title: 'Ready' });
+  await desk.settle();
+  // Where the buttons will be, so that the touch may do no more than stop it.
+  await desk.finger(true, TIMER.race);
+  await desk.finger(false, TIMER.race);
+  for (let i = 0; i < 50 && desk.asked.length === 0; i++) await desk.settle(50);
+  const { ms, number } = desk.asked[0].ByHand;
+  assert.ok(number === 1 && ms > 1000 && ms < 5000, `${ms} ms`);
+  desk.showYours([[ms], [30_000]], 26_000);
+  await picture('timer-solved');
+  await desk.tap(...TIMER.delete);
+  await picture('timer-deleted');
+  assert.deepEqual(desk.asked.at(-1), { Keep: { id: 2, keep: false } });
+  await desk.tap(...TIMER.delete);
+  assert.deepEqual(desk.asked.at(-1), { Keep: { id: 2, keep: true } });
+  assert.equal(desk.asked.length, 3);
+});
+
+test('a race', async () => {
+  await open({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid' });
+  await desk.tap(...HOME.more);
+  await desk.tap(...MORE.timer);
+  await picture('timer-with-the-lid-open');
+  assert.equal(await changes(() => desk.tap(...TIMER.race)), false);
+  desk.show({ mode: 'Ready', ring: 'blue', title: 'Ready' });
+  await desk.settle(600);
+  await desk.tap(...TIMER.race);
+  await asked({ Choose: 'Race' });
+  desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: "Race: the machine's turn", steps: 19, steps_done: 7, time_ms: 900, counting: true, race: 'Machine' });
+  await picture('race-running');
+  desk.show({ mode: 'Done', ring: 'blue', title: 'Done', steps: 0, time_ms: 1420, counting: false, race: { Yours: { machine_ms: 1420 } } });
+  await desk.settle(600);
+  await picture('race-your-turn');
+  desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid' });
+  await desk.settle(600);
+  await solve(1500);
+  await picture('race-over');
+  await asked({ Choose: 'Race' }, { ByHand: desk.asked[1].ByHand });
+});
+
+test('the timer works at a small size, and without the Pi', async () => {
+  await open({}, { width: 390 });
+  await desk.tap(...HOME.more);
+  await desk.tap(...MORE.timer);
+  desk.plug(false);
+  await desk.settle(4000);
+  await solve(1200);
+  await picture('timer-without-the-pi');
+  desk.plug(true);
+  for (let i = 0; i < 100 && desk.asked.length === 0; i++) await desk.settle(50);
+  assert.equal(desk.asked[0].ByHand.number, 1);
+});
+
+test('your times', async () => {
+  await open({ time_ms: 3420, best_ms: 1420, average_of_5_ms: 1777, solves: 128 });
+  await desk.tap(...HOME.more);
+  await desk.tap(...MORE.timer);
+  desk.showYours([[24_310, 1420], [31_050], [62_400], [28_000], [3_599_990, 65_000], [22_220]], 30_120);
+  await picture('timer-with-times');
+  await desk.tap(...TIMER.yours);
+  await picture('yours');
+  await desk.drag([300, 440], [300, 200]);
+  await picture('yours-scrolled');
+  await desk.drag([300, 200], [300, 470]);
+  await desk.tap(700, 290);
+  await asked({ Keep: { id: 5, keep: false } });
+  desk.showYours([[24_310, 1420], [62_400], [28_000]]);
+  await picture('yours-deleted');
+  await desk.tap(...UNDO);
+  await asked({ Keep: { id: 5, keep: false } }, { Keep: { id: 5, keep: true } });
+  desk.showYours([]);
+  await picture('yours-none');
+});
+
+test('how the machine is', async () => {
+  await open();
+  await desk.tap(...HOME.more);
+  await desk.tap(...MORE.health);
+  await picture('health');
+  desk.health = { ...HEALTH, controller: 'Missing', top_camera: false, lower_camera: false, low_power: true, temperature_c: 85, free_mb: 230 };
+  desk.address = `http://${'a-very-long-name.'.repeat(5)}home`.slice(0, 96);
+  desk.greet();
+  await picture('health-bad');
+  desk.health = { ...HEALTH, loop_closed: false, motor_mv: 0, temperature_c: null, runs: 4_294_967_295, turns: 4_294_967_295, version: 'x'.repeat(32) };
+  desk.address = '';
+  desk.greet();
+  await picture('health-with-the-lid-open');
+  await desk.tap(...BACK);
+  await picture('more-with-health');
+  await asked();
 });
 
 test('a button shows that it is touched', async () => {

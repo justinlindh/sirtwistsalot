@@ -23,7 +23,7 @@ void ui_touch(uint64_t now, bool down, int32_t x, int32_t y);
 /* The finger is gone without having lifted, so nothing counts as tapped. */
 void ui_touch_lost(uint64_t now);
 
-/* Whether the light should be turned down. */
-bool ui_dimmed(void);
+/* How bright the panel is to look, from 0 to 100. */
+int ui_light(void);
 
 #endif

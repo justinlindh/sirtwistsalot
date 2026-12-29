@@ -20,7 +20,10 @@ use twist_machine::orientation::Orientation;
 use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, Snapshot, wall_clock};
 use twist_protocol::frame::{Decoder, checksum, encode};
-use twist_screen::{Choice, FromScreen, List, Mode, PROTOCOL_VERSION, Pick, Refused, ToScreen, View};
+use twist_screen::{
+    Choice, Clock, Controller, FromScreen, Health, List, Mode, PROTOCOL_VERSION, Pick, Race, Refused,
+    ToScreen, View, Yours,
+};
 
 use super::About;
 use super::socket::SocketPort;
@@ -29,11 +32,25 @@ use crate::logs::Logs;
 use crate::mock;
 use crate::serve::{Half, set_up_mock};
 use crate::store::SqliteStore;
+use crate::system::Vitals;
 
+mod extras;
 mod startup;
 
 async fn wait(ms: u64) {
     sleep(Duration::from_millis(ms)).await;
+}
+
+fn about(version: &str, mock: bool) -> About {
+    About {
+        version: version.into(),
+        url: "http://sirtwist.local".into(),
+        mock,
+        time_of_day: Arc::new(|| Some(Clock { minute: 1309, twelve: true })),
+        vitals: Vitals::start(),
+        data: "/".into(),
+        programs: None,
+    }
 }
 
 /// The software with a port for the screen, on some machine.
@@ -42,19 +59,19 @@ struct Common {
     port: Arc<SocketPort>,
     info: watch::Receiver<Option<ScreenInfo>>,
     folder: TempDir,
+    store: Arc<SqliteStore>,
 }
 
 impl Common {
     fn new(folder: TempDir, store: Arc<SqliteStore>, machine: Machine) -> Self {
         let port = Arc::new(SocketPort::default());
         let about = About {
-            version: "1.2.3".into(),
-            url: "http://sirtwist.local".into(),
-            mock: true,
+            data: folder.path().into(),
             programs: Some(folder.path().join("programs")),
+            ..about("1.2.3", true)
         };
-        let info = super::start(machine.clone(), store, port.clone(), about);
-        Common { machine, port, info, folder }
+        let info = super::start(machine.clone(), store.clone(), port.clone(), about);
+        Common { machine, port, info, folder, store }
     }
 
     fn plug_in(&self) -> Screen {

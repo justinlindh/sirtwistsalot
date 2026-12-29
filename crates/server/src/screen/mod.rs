@@ -5,6 +5,7 @@
 
 pub mod herald;
 mod link;
+mod race;
 pub mod serial;
 pub mod socket;
 #[cfg(test)]
@@ -22,8 +23,10 @@ use tokio::time::sleep;
 use twist_api::ScreenInfo;
 use twist_machine::Machine;
 use twist_machine::hardware::{ScreenPort, Wire};
+use twist_screen::Clock;
 
 use crate::store::SqliteStore;
+use crate::system::Vitals;
 use herald::{Ending, Herald};
 use link::{Link, Memory};
 
@@ -36,6 +39,11 @@ pub struct About {
     /// Where a browser finds the machine.
     pub url: String,
     pub mock: bool,
+    /// The time on the wall, while it's known.
+    pub time_of_day: Arc<dyn Fn() -> Option<Clock> + Send + Sync>,
+    pub vitals: Vitals,
+    /// Where the data is, for the free space.
+    pub data: PathBuf,
     /// The folder with programs for the screen. `None` if this one takes no updates.
     pub programs: Option<PathBuf>,
 }
@@ -60,8 +68,8 @@ async fn look_after(
     ending: watch::Receiver<Ending>,
     told: watch::Sender<Option<ScreenInfo>>,
 ) {
-    let mut memory = Memory::new(&machine, ending);
-    let requests = link::requests(machine.clone());
+    let requests = link::requests(machine.clone(), store.clone());
+    let mut memory = Memory::new(&machine, ending, requests.race.subscribe());
     loop {
         let wire = match wire.take() {
             Some(wire) => wire,

@@ -10,18 +10,19 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
 use twist_api::{Action, Event, Problem, ScreenInfo, SettingKind, Statistics};
 use twist_machine::hardware::Wire;
-use twist_machine::problem::problem;
+use twist_machine::problem::{internal, problem, storage};
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
-    Choice, FromScreen, List, PROTOCOL_VERSION, Pick, Progress, SILENCE_MS, Starting, ToScreen,
-    VIEW_EVERY_MS, View,
+    Choice, FromScreen, Health, List, PROTOCOL_VERSION, Pick, Progress, SILENCE_MS, Starting, ToScreen,
+    VIEW_EVERY_MS, View, Yours,
 };
 
 use super::About;
 use super::herald::{self, Ending};
+use super::race::{Races, State, Told};
 use super::update::{Outcome, Program, Update};
-use super::view::{Extras, entry, is_idle, is_news, missing_parts, refusal, view};
+use super::view::{Extras, Facts, entry, health, is_idle, is_news, missing_parts, refusal, view};
 use crate::store::SqliteStore;
 
 /// The motor controller and the cameras are there within this time after the program's start, or something is
@@ -41,6 +42,10 @@ const STUCK: Duration = Duration::from_secs(2);
 const TAPS: u32 = 10;
 const TAP_EVERY: Duration = Duration::from_secs(2);
 const STOP_GAP: Duration = Duration::from_millis(200);
+/// How often everything outside of the view is sent again, in case it got lost, and the computer is measured.
+const REPEAT: Duration = Duration::from_secs(5);
+/// No solve by hand is shorter or longer, so another time is a mistake.
+const BY_HAND_MS: std::ops::RangeInclusive<u32> = 1000..=3_600_000;
 /// How often the log hears of a damaged message, and of a screen that comes and goes.
 const NOTE_EVERY: Duration = Duration::from_secs(600);
 const CONNECTED_EVERY: Duration = Duration::from_secs(30);
@@ -63,11 +68,16 @@ pub struct Memory {
     tries: HashMap<String, u32>,
     noted_at: Option<Instant>,
     ending: watch::Receiver<Ending>,
+    race: watch::Receiver<Option<State>>,
 }
 
 impl Memory {
-    pub fn new(machine: &Machine, ending: watch::Receiver<Ending>) -> Self {
-        Memory { lists: Lists::new(machine), tries: HashMap::new(), noted_at: None, ending }
+    pub fn new(
+        machine: &Machine,
+        ending: watch::Receiver<Ending>,
+        race: watch::Receiver<Option<State>>,
+    ) -> Self {
+        Memory { lists: Lists::new(machine), tries: HashMap::new(), noted_at: None, ending, race }
     }
 }
 
@@ -114,7 +124,10 @@ impl Lists {
 
 enum Job {
     Choose(Action),
+    Race,
     Set(&'static str, Value),
+    ByHand { number: u16, ms: u32 },
+    Keep { id: u32, keep: bool },
 }
 
 pub struct Request {
@@ -127,24 +140,52 @@ pub struct Request {
 pub struct Requests {
     jobs: mpsc::Sender<Request>,
     stop: Arc<Notify>,
+    pub race: Told,
+}
+
+/// Does something with the store without holding up anything else.
+async fn on_disk<T: Send + 'static>(
+    work: impl FnOnce() -> twist_machine::store::Result<T> + Send + 'static,
+) -> Result<T, Problem> {
+    let result = tokio::task::spawn_blocking(work).await;
+    result.map_err(|_| internal())?.map_err(|e| {
+        tracing::error!("a time by hand couldn't be stored: {e}");
+        storage()
+    })
 }
 
 /// Does what was asked, one thing after another. Any number of stops that come at once are one.
-pub fn requests(machine: Machine) -> Requests {
+pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
     let (jobs, mut queue) = mpsc::channel::<Request>(8);
     let stop = Arc::new(Notify::new());
-    let (stopping, asked) = (machine.clone(), stop.clone());
+    let race: Told = Arc::new(watch::channel(None).0);
+    let mut races = Races::new(race.clone());
+    let (stopping, asked, racing) = (machine.clone(), stop.clone(), race.clone());
     tokio::spawn(async move {
         loop {
             asked.notified().await;
+            racing.send_if_modified(|race| race.take_if(|r| matches!(r, State::Machine(_))).is_some());
             stopping.stop().await;
             sleep(STOP_GAP).await;
         }
     });
     tokio::spawn(async move {
         while let Some(Request { job, reply }) = queue.recv().await {
+            let store = store.clone();
+            let changes_times = matches!(job, Job::ByHand { .. } | Job::Keep { .. });
             let result = match job {
                 Job::Choose(action) => machine.act(action).await,
+                Job::Race => races.start(&machine).await,
+                Job::ByHand { number, ms } => {
+                    let (race, at) = (races.told.borrow().and_then(State::to_beat), machine.now());
+                    let id = on_disk(move || store.add_by_hand(number, ms, race, at)).await;
+                    id.map(|id| races.finish(id))
+                }
+                Job::Keep { id, keep } => {
+                    let id = i64::from(id);
+                    let done = on_disk(move || store.keep_by_hand(id, keep)).await;
+                    done.map(|()| races.keep(id, keep))
+                }
                 // Each save is a version of its own, so what is in use already isn't saved again.
                 Job::Set(key, value) if machine.snapshot().settings.values.get(key) == Some(&value) => Ok(()),
                 Job::Set(key, value) => machine.set(key, value).await.map(drop),
@@ -154,16 +195,22 @@ pub fn requests(machine: Machine) -> Requests {
             }
             if let Some((to, sender)) = reply {
                 let _ = sender.send(News::Answer(to, result));
+                if changes_times {
+                    let _ = sender.send(News::TimesChanged);
+                }
             }
         }
     });
-    Requests { jobs, stop }
+    Requests { jobs, stop, race }
 }
 
 /// What other tasks found out for this connection.
 enum News {
     Answer(u16, Result<(), Problem>),
     Statistics(Statistics),
+    TimesChanged,
+    Yours(Yours),
+    Facts(Facts),
     Program(Option<Program>),
 }
 
@@ -222,6 +269,13 @@ pub struct Link<'a> {
     changed: bool,
     idle: bool,
     statistics: Statistics,
+    yours: Option<Yours>,
+    /// When `yours` last went out. `None` if it has changed since.
+    yours_at: Option<Instant>,
+    facts: Option<Facts>,
+    /// When the facts were last asked for.
+    facts_at: Option<Instant>,
+    health: Option<(Health, Instant)>,
     taps: Allowance,
     damaged: u32,
     noted_at: Option<Instant>,
@@ -264,6 +318,11 @@ impl<'a> Link<'a> {
             changed: true,
             idle: false,
             statistics: Statistics::default(),
+            yours: None,
+            yours_at: None,
+            facts: None,
+            facts_at: None,
+            health: None,
             taps: Allowance { left: TAPS, since: now },
             damaged: 0,
             noted_at: None,
@@ -302,6 +361,7 @@ impl<'a> Link<'a> {
                 event = events.recv() => self.on_event(event.ok()),
                 Some(news) = self.inbox.recv() => self.on_news(news),
                 () = herald::next(&mut self.memory.ending) => {}
+                Ok(()) = self.memory.race.changed() => self.changed = true,
                 () = sleep_until(wake) => {}
             }
         }
@@ -367,6 +427,7 @@ impl<'a> Link<'a> {
             let gap = if self.changed { SHORTEST_GAP } else { LONGEST_GAP };
             if self.view.as_ref().is_none_or(|(_, at)| now >= *at + gap) {
                 self.send_view(now);
+                self.send_the_rest(now);
             }
             let gap = if self.changed { SHORTEST_GAP } else { LONGEST_GAP };
             wake = self.view.as_ref().map_or(wake, |(_, at)| wake.min(*at + gap));
@@ -404,6 +465,41 @@ impl<'a> Link<'a> {
         }
     }
 
+    /// Everything that isn't in the view.
+    fn send_the_rest(&mut self, now: Instant) {
+        let is_due = |at: Option<Instant>| at.is_none_or(|at| now >= at + REPEAT);
+        if let Some(yours) = self.yours.clone().filter(|_| is_due(self.yours_at)) {
+            self.yours_at = Some(now);
+            self.send(&ToScreen::Yours(yours));
+        }
+        if is_due(self.facts_at) {
+            self.facts_at = Some(now);
+            self.find_facts();
+        }
+        if let Some(facts) = &self.facts {
+            let new = health(&self.machine.snapshot(), facts, &self.about.version);
+            let old = self.health.as_ref();
+            if old.is_none_or(|(old, at)| now >= *at + if *old == new { REPEAT } else { LONGEST_GAP }) {
+                self.send(&ToScreen::Health(new.clone()));
+                self.health = Some((new, now));
+            }
+        }
+    }
+
+    fn find_facts(&self) {
+        let (vitals, data) = (self.about.vitals, self.about.data.clone());
+        self.ask_store("work", move |store| {
+            let (runs, turns) = store.work()?;
+            Ok(News::Facts(Facts {
+                temperature_c: vitals.temperature_c(),
+                low_power: vitals.power_warning(),
+                free_bytes: vitals.free_bytes(&data),
+                runs,
+                turns,
+            }))
+        });
+    }
+
     fn look(&self, now: &Snapshot) -> View {
         let value = |key: &str| now.settings.values.get(key).and_then(Value::as_str);
         let speed =
@@ -418,6 +514,8 @@ impl<'a> Link<'a> {
                 speed: speed.and_then(|i| u8::try_from(i).ok()),
                 pattern: &pattern,
                 mock: self.about.mock,
+                clock: (self.about.time_of_day)(),
+                race: *self.memory.race.borrow(),
             },
         )
     }
@@ -453,10 +551,23 @@ impl<'a> Link<'a> {
     }
 
     fn count_solves(&self) {
+        self.ask_store("statistics", |store| Ok(News::Statistics(store.statistics()?)));
+    }
+
+    fn read_yours(&self) {
+        self.ask_store("times by hand", |store| Ok(News::Yours(store.by_hand()?)));
+    }
+
+    /// The answer comes as news.
+    fn ask_store(
+        &self,
+        what: &'static str,
+        ask: impl FnOnce(&SqliteStore) -> twist_machine::store::Result<News> + Send + 'static,
+    ) {
         let (store, news) = (self.store.clone(), self.news.clone());
-        tokio::task::spawn_blocking(move || match store.statistics() {
-            Ok(statistics) => drop(news.send(News::Statistics(statistics))),
-            Err(e) => tracing::warn!("the times for the touchscreen couldn't be read: {e}"),
+        tokio::task::spawn_blocking(move || match ask(&store) {
+            Ok(found) => drop(news.send(found)),
+            Err(e) => tracing::warn!("the {what} for the touchscreen couldn't be read: {e}"),
         });
     }
 
@@ -470,6 +581,13 @@ impl<'a> Link<'a> {
                 self.statistics = statistics;
                 self.changed = true;
             }
+            News::TimesChanged => self.read_yours(),
+            News::Yours(yours) => {
+                self.yours = Some(yours);
+                self.yours_at = None;
+                self.changed = true;
+            }
+            News::Facts(facts) => self.facts = Some(facts),
             News::Program(program) => self.on_program(program),
         }
     }
@@ -516,17 +634,27 @@ impl<'a> Link<'a> {
             _ if !screen.matches => {}
             FromScreen::Stop => self.requests.stop.notify_one(),
             FromScreen::Choose(choice) => {
-                let action = match choice {
-                    Choice::Solve => Ok(Action::Solve),
-                    Choice::Scramble => Ok(Action::Scramble { cube: None }),
+                let job = match choice {
+                    Choice::Solve => Ok(Job::Choose(Action::Solve)),
+                    Choice::Scramble => Ok(Job::Choose(Action::Scramble { cube: None })),
+                    Choice::Race => Ok(Job::Race),
                     Choice::Pattern(pick) => self
                         .memory
                         .lists
                         .pick(List::Patterns, pick)
-                        .map(|id| Action::Pattern { id: id.into() }),
+                        .map(|id| Job::Choose(Action::Pattern { id: id.into() })),
                 };
-                self.on_tap(now, seq, action.map(Job::Choose));
+                self.on_tap(now, seq, job);
             }
+            FromScreen::ByHand { number, ms } => {
+                let job = if BY_HAND_MS.contains(&ms) {
+                    Ok(Job::ByHand { number, ms })
+                } else {
+                    Err(problem("bad_request", "That time can't be right.", "Solve the cube once more."))
+                };
+                self.on_tap(now, seq, job);
+            }
+            FromScreen::Keep { id, keep } => self.on_tap(now, seq, Ok(Job::Keep { id, keep })),
             FromScreen::SetSpeed(pick) => {
                 let job =
                     self.memory.lists.pick(List::Speeds, pick).map(|name| Job::Set(PROFILE, json!(name)));
@@ -579,7 +707,9 @@ impl<'a> Link<'a> {
             self.send_list(List::Patterns);
             self.send_list(List::Speeds);
             self.view = None;
+            self.health = None;
             self.count_solves();
+            self.read_yours();
         }
         if !same {
             self.look_for_program(chip);
@@ -601,7 +731,7 @@ impl<'a> Link<'a> {
     fn look_for_program(&self, chip: u16) {
         let Some(folder) = self.about.programs.clone().filter(|_| chip != 0) else { return };
         let news = self.news.clone();
-        tokio::task::spawn_blocking(move || news.send(News::Program(Program::find(&folder, chip))));
+        tokio::task::spawn_blocking(move || drop(news.send(News::Program(Program::find(&folder, chip)))));
     }
 
     fn on_program(&mut self, program: Option<Program>) {

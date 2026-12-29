@@ -20,6 +20,12 @@ pub enum ScreenPage {
     Speed,
     Times,
     Connect,
+    Timer,
+    /// The last times that were taken by hand.
+    Yours,
+    Health,
+    /// Comes up by itself after a while without a touch or a run.
+    Idle,
 }
 
 /// What can be tapped.
@@ -41,6 +47,39 @@ pub enum ScreenAct {
     Stop,
     /// Closes the notice.
     Dismiss,
+    OpenTimer,
+    OpenYours,
+    OpenHealth,
+    /// A finger has come down where it starts the timer once it lifts.
+    Rest,
+    Race,
+    /// Deletes the time on the timer's page.
+    DeleteLast,
+    /// An entry of the last times.
+    Delete,
+    /// Takes back the last deletion.
+    Undo,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenTimer {
+    Ready,
+    /// A finger is down, but not for long enough.
+    Resting,
+    /// The timer starts when the finger lifts.
+    Armed,
+    Solving,
+    Solved,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenHealth {
+    /// Neither good nor bad.
+    Plain,
+    Good,
+    Bad,
 }
 
 #[repr(u8)]
@@ -133,6 +172,27 @@ pub struct ListState {
     pub count: u8,
 }
 
+/// A time that was taken by hand.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SolveRow {
+    pub time: [u8; 25],
+    /// The machine's time for the same scramble, or nothing.
+    pub machine: [u8; 49],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HealthRow {
+    pub state: ScreenHealth,
+    pub name: [u8; 25],
+    pub value: [u8; 49],
+}
+
+impl HealthRow {
+    pub const EMPTY: HealthRow = HealthRow { state: ScreenHealth::Plain, name: [0; 25], value: [0; 49] };
+}
+
 /// Everything on the pages. All text is UTF-8 and ends in a zero.
 #[repr(C)]
 #[derive(Clone, Debug, PartialEq)]
@@ -141,7 +201,8 @@ pub struct Look {
     pub mode: ScreenMode,
     pub ring: ScreenRing,
     pub ring_blinks: bool,
-    pub dimmed: bool,
+    /// How bright the panel is to look, in percent. With 0 there is nothing to see, so nothing to draw.
+    pub light: u8,
     pub mock: bool,
     /// Whether a choice can be made now.
     pub can_start: bool,
@@ -163,6 +224,7 @@ pub struct Look {
     pub time: [u8; 25],
     pub best: [u8; 25],
     pub average: [u8; 25],
+    pub has_best: bool,
     pub solves: u32,
     pub tips: ScreenTips,
     /// The present entry of the speeds, or -1.
@@ -184,6 +246,38 @@ pub struct Look {
     pub start_trouble: bool,
     pub start_title: [u8; 97],
     pub start_text: [u8; 97],
+    pub timer: ScreenTimer,
+    pub timer_digits: [u8; 17],
+    /// The machine's time to compare with, and what kind of time that is. Both may be empty.
+    pub timer_machine: [u8; 17],
+    pub timer_machine_name: [u8; 25],
+    /// What there is to say about the last time, or about the next.
+    pub timer_words: [u8; 97],
+    /// Why there can't be a race now.
+    pub timer_why: [u8; 49],
+    pub can_delete: bool,
+    pub can_undo: bool,
+    /// The last times that were taken by hand, newest first.
+    pub yours: ListState,
+    pub your_solves: u32,
+    pub your_last: [u8; 25],
+    pub your_best: [u8; 25],
+    pub your_average: [u8; 25],
+    /// Whether the Pi has said how the machine is. The rest needs that.
+    pub health_known: bool,
+    pub is_healthy: bool,
+    pub health_words: [u8; 97],
+    pub health: [HealthRow; 8],
+    /// The time of day, or nothing if it isn't known.
+    pub idle_clock: [u8; 9],
+    /// What is wrong with the machine, if it needs somebody.
+    pub idle_trouble: [u8; 49],
+}
+
+/// Only a whole cube has a place for every color.
+pub(crate) fn cube_of(view: &View) -> Option<[u8; 54]> {
+    let faces = <&[Face; 54]>::try_from(view.cube.as_deref()?).ok()?;
+    Some(faces.map(|f| f.index() as u8))
 }
 
 impl Look {
@@ -192,7 +286,7 @@ impl Look {
         mode: ScreenMode::Blocked,
         ring: ScreenRing::Dark,
         ring_blinks: false,
-        dimmed: false,
+        light: 100,
         mock: false,
         can_start: false,
         asking: false,
@@ -209,6 +303,7 @@ impl Look {
         time: [0; 25],
         best: [0; 25],
         average: [0; 25],
+        has_best: false,
         solves: 0,
         tips: ScreenTips::Claw,
         speed: -1,
@@ -224,6 +319,25 @@ impl Look {
         start_trouble: false,
         start_title: [0; 97],
         start_text: [0; 97],
+        timer: ScreenTimer::Ready,
+        timer_digits: [0; 17],
+        timer_machine: [0; 17],
+        timer_machine_name: [0; 25],
+        timer_words: [0; 97],
+        timer_why: [0; 49],
+        can_delete: false,
+        can_undo: false,
+        yours: ListState { revision: 0, count: 0 },
+        your_solves: 0,
+        your_last: [0; 25],
+        your_best: [0; 25],
+        your_average: [0; 25],
+        health_known: false,
+        is_healthy: false,
+        health_words: [0; 97],
+        health: [HealthRow::EMPTY; 8],
+        idle_clock: [0; 9],
+        idle_trouble: [0; 49],
     };
 
     /// `speed` is the name of the present one, if its list is here.
@@ -242,16 +356,16 @@ impl Look {
         self.can_start = can_start(view.mode);
         words::copy(&mut self.title, &view.title);
         words::copy(&mut self.detail, &view.detail);
-        // Only a whole cube has a place for every color.
-        if let Some(faces) = view.cube.as_deref().and_then(|c| <&[Face; 54]>::try_from(c).ok()) {
+        if let Some(cube) = cube_of(view) {
             self.has_cube = true;
-            self.cube = faces.map(|f| f.index() as u8);
+            self.cube = cube;
         }
         self.steps = view.steps;
         self.steps_done = view.steps_done.min(view.steps);
         self.has_time = time_ms.is_some();
         words::copy(&mut self.time, &words::time(time_ms));
         words::copy(&mut self.best, &words::time(view.best_ms));
+        self.has_best = view.best_ms.is_some();
         words::copy(&mut self.average, &words::time(view.average_of_5_ms));
         self.solves = view.solves;
         self.tips = view.tips.into();

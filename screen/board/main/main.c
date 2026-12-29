@@ -114,7 +114,7 @@ static void run(void *unused) {
             next = now + STEP_MS;
             touch_run(now);
             ui_run(now);
-            panel_light(!ui_dimmed());
+            panel_light(ui_light());
             report(now);
         }
         speak();

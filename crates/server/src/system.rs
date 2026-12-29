@@ -106,6 +106,7 @@ impl Control for PiControl {
 }
 
 /// What can be measured on this computer.
+#[derive(Clone, Copy)]
 pub struct Vitals {
     started: Instant,
 }
