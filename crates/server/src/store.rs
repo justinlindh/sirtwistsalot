@@ -733,7 +733,7 @@ impl Store for SqliteStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use twist_api::Face;
+    use twist_api::{Face, Tips};
 
     #[test]
     fn averages_leave_out_the_best_and_the_worst() {
@@ -778,6 +778,27 @@ mod tests {
             let saved = SqliteStore::open(folder.path(), "test").unwrap().load().unwrap();
             assert!(saved.settings.is_some() && saved.notice.is_none());
         }
+    }
+
+    /// Without that, a damaged card would cost another search for square and the speed of the other tips.
+    #[test]
+    fn what_is_known_about_the_tips_comes_back_from_the_copy() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut known = CalibrationData {
+            tips: Some(Tips::Corner),
+            stored_at: [1.5, -2.0, 0.25, 0.0, 3.0, -0.5],
+            fresh_tips: true,
+            ..CalibrationData::default()
+        };
+        known.sets.claw.square_at = Some([0.5; 6]);
+        known.sets.claw.profile = Some("Fast".into());
+        known.sets.corner.square_at = Some(known.stored_at);
+        with_settings(folder.path());
+        SqliteStore::open(folder.path(), "test").unwrap().save_calibration(&known, 7).unwrap();
+        fs::write(folder.path().join(DATABASE), "no database, but long enough to look like one".repeat(9))
+            .unwrap();
+        let saved = SqliteStore::open(folder.path(), "test").unwrap().load().unwrap();
+        assert_eq!(saved.calibration.unwrap(), known);
     }
 
     #[test]

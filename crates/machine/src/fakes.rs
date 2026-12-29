@@ -870,6 +870,8 @@ pub struct MemoryStore(Arc<Mutex<Memory>>);
 #[derive(Default)]
 pub struct Memory {
     pub settings: Vec<Settings>,
+    /// What the store has to say about its data.
+    pub notice: Option<twist_api::Problem>,
     pub calibration: Option<CalibrationData>,
     pub begun: Vec<i64>,
     pub runs: Vec<RunDetail>,
@@ -925,7 +927,7 @@ impl Store for MemoryStore {
             cube: m.cube.clone(),
             next_run: m.begun.iter().max().map_or(1, |n| n + 1),
             next_reading: m.readings.iter().map(|(_, r)| r.id).max().map_or(1, |n| n + 1),
-            notice: None,
+            notice: m.notice.clone(),
         })
     }
 

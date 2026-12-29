@@ -3,7 +3,7 @@
 //! Each set of tips has its own slack, speed, calibration and kind of cube. The pictures show which set is
 //! fitted, so every picture that is taken anyway is also asked for that.
 
-use twist_api::{CalibrationStep, Problem};
+use twist_api::{CalibrationStep, Problem, Settings};
 use twist_protocol::LogLevel;
 use twist_types::{Face, Tips};
 use twist_vision::Calibration;
@@ -117,7 +117,7 @@ impl Owner {
                 if tips != self.tips() {
                     self.change_tips(tips);
                 }
-                self.calibration.tips = Some(tips);
+                self.now_known(tips);
                 self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
             }
             Fitted::Odd(odd) => {
@@ -125,6 +125,16 @@ impl Owner {
                 let closed = self.status.is_some_and(|s| s.inputs.loop_closed);
                 self.seen_tips.odd = closed.then_some(odd);
                 self.seen_tips.sure = false;
+            }
+        }
+    }
+
+    /// They were only taken for these before.
+    fn now_known(&mut self, tips: Tips) {
+        if self.calibration.tips.replace(tips).is_none() {
+            self.save_calibration();
+            if !settings::suits_tips(&self.settings, tips) {
+                drop(self.adopt_settings(settings::change_tips(&self.settings, tips, &self.calibration)));
             }
         }
     }
@@ -145,7 +155,7 @@ impl Owner {
         match fitted {
             Fitted::Unsure => Ok(()),
             Fitted::All(tips) if tips == self.tips() => {
-                self.calibration.tips = Some(tips);
+                self.now_known(tips);
                 self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
                 Ok(())
             }
@@ -175,18 +185,29 @@ impl Owner {
         }
         let name = problem::tips_name(tips);
         self.note(LogLevel::Info, format!("The pictures show {name} tips. Using what belongs to them."));
-        let (old, profile) = (self.tips(), self.settings.values.get("motion.profile"));
-        self.calibration.set_mut(old).profile = profile.and_then(|p| p.as_str()).map(String::from);
+        let old = self.calibration.tips;
+        // Nobody has chosen a speed for certain tips if they were unknown, or if the settings were lost.
+        let chosen_for = old.filter(|_| !self.has_lost_settings());
+        if let Some(old) = chosen_for {
+            let profile = self.settings.values.get("motion.profile").and_then(|p| p.as_str());
+            self.calibration.set_mut(old).profile = profile.map(String::from);
+        }
         (self.calibration.tips, self.calibration.fresh_tips) = (Some(tips), true);
         // These tips sit on their motors at other angles.
         self.suspects = None;
         self.failures.remove(&CalibrationStep::Square);
         self.failures.remove(&CalibrationStep::Speed);
         self.seen_tips = TipsSeen { sure: true, looked: true, ..TipsSeen::default() };
-        // First, since the choice of speeds depends on them.
+        // First, since the choice of speeds depends on them. If the power goes in between, the next start chooses
+        // a speed that suits them.
         self.publish_machine();
-        drop(self.adopt_settings(settings::change_tips(&self.settings, tips, &self.calibration)));
         self.save_calibration();
+        let keeps_speed = chosen_for.is_none() && settings::suits_tips(&self.settings, tips);
+        let new = match keeps_speed {
+            true => Settings { version: self.settings.version + 1, ..self.settings.clone() },
+            false => settings::change_tips(&self.settings, tips, &self.calibration),
+        };
+        drop(self.adopt_settings(new));
         self.configure();
     }
 

@@ -234,7 +234,7 @@ Whoever switches the machine on with a cube inside and the lid closed can start 
 
 Nobody tells the machine which tips are on its motors, and nobody has to do anything before or after a swap. Every picture that is taken anyway is also asked for that: the loading photos, one more photo right after the lid was closed, and every look in a run.
 
-Until a picture has shown them, the limits of corner tips count, since claw speed on corner tips can break their fingers or a cube. If the stored settings are lost, the slowest speed counts until somebody picks one.
+Until a picture has shown them, the limits of Standard tips count, since the speed of Robot tips can break their fingers or a cube. The first picture that shows all of them ends that, and the chosen speed stays if it suits them. If the stored settings are lost, the slowest speed counts until somebody picks one, whichever tips a picture shows meanwhile.
 
 - **How.** Between its two outlines a claw is 21.9 mm wide as its camera sees it, and a corner tip 24.6 mm. The pictures are parted into tip and background once at each width, and the better one counts. Color plays no part. A corner tip more than 14° off square looks as narrow as a claw, so there the answer is "can't tell".
 - **All six count together.** At least four must be seen, and all of them alike. In doubt the last known ones stay in use, and the next picture is asked again.

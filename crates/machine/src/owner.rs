@@ -285,11 +285,14 @@ impl Machine {
     pub fn start(parts: Parts) -> Result<Machine, StoreError> {
         let saved = parts.store.load()?;
         let named = saved.settings.as_ref().and_then(settings::named_tips);
-        let settings = saved.settings.map_or_else(settings::defaults, settings::repair);
+        let mut settings = saved.settings.map_or_else(settings::defaults, settings::repair);
         let mut calibration = saved.calibration.unwrap_or_default();
         calibration.tips = calibration.tips.or(named);
         let tips = calibration.fitted();
         let calibration = calibration.sort_by_set(tips);
+        if calibration.tips.is_some() && !settings::suits_tips(&settings, tips) {
+            settings.values = settings::change_tips(&settings, tips, &calibration).values;
+        }
         let (commands, command_queue) = mpsc::channel(32);
         let (photo_done, photos) = mpsc::unbounded_channel();
         let (dark_done, dark) = mpsc::unbounded_channel();
@@ -902,6 +905,11 @@ impl Owner {
         let saved = reading.clone();
         self.writer.write(move |store| store.update_reading(&saved));
         Ok(reading)
+    }
+
+    /// The settings in use took the place of ones that couldn't be read, and nobody has picked others yet.
+    pub fn has_lost_settings(&self) -> bool {
+        self.stored.as_ref().is_some_and(|p| p.code == problem::SETTINGS_LOST)
     }
 
     pub fn use_settings(&mut self, new: Settings, reply: Reply<Settings>) {
