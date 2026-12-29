@@ -18,6 +18,7 @@ use twist_machine::fakes::{FakePlanner, MemoryStore};
 use twist_machine::{Machine, Parts, wall_clock};
 use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::mock;
+use twist_server::receivers::Receivers;
 use twist_server::store::SqliteStore;
 use twist_server::{Panel, hands, solves};
 use twist_smartcube::Address;
@@ -77,7 +78,9 @@ impl Bench {
         let mock = mock::start(1.0).unwrap();
         let machine = machine(&mock, rest_s);
         let store = Arc::new(SqliteStore::open(folder, "test").unwrap());
-        let cubes = Cubes::start(mock.radio.clone(), machine.clone(), store.clone());
+        // The real radio beside it is missing, as on a computer without one.
+        let radios = Receivers::new(Vec::new(), Some(Arc::new(NoRadio))).radios(Some(mock.radio.clone()));
+        let cubes = Cubes::start(radios, machine.clone(), store.clone());
         Bench { panel: mock.panel, machine, cubes, store }
     }
 
@@ -344,23 +347,35 @@ async fn a_cube_inside_is_kept_through_the_rests_of_an_endurance_run() {
 }
 
 /// A radio with one cube, whose packets arrive the moment that they are sent.
-struct Wire(std::sync::Mutex<Option<mpsc::Sender<mpsc::Sender<Vec<u8>>>>>);
+struct Wire {
+    address: Address,
+    /// Gets the end for the packets once somebody connects.
+    give: std::sync::Mutex<Option<mpsc::Sender<mpsc::Sender<Vec<u8>>>>>,
+}
+
+impl Wire {
+    fn new(address: Address) -> (Arc<Self>, mpsc::Receiver<mpsc::Sender<Vec<u8>>>) {
+        let (give, given) = mpsc::channel(1);
+        (Arc::new(Wire { address, give: std::sync::Mutex::new(Some(give)) }), given)
+    }
+}
 
 #[async_trait]
 impl Radio for Wire {
     async fn look(&self, found: mpsc::Sender<Found>) -> RadioError {
-        let cube = Found { address: I3, name: "GANi3".into(), signal: None, connected: false };
+        let cube = Found { address: self.address, name: "GANi3".into(), signal: None, connected: false };
         let _ = found.send(cube).await;
         std::future::pending().await
     }
 
     async fn connect(&self, _: &Found) -> Result<Link, RadioError> {
-        let give = self.0.lock().unwrap().take().ok_or(RadioError::Timeout)?;
+        let give = self.give.lock().unwrap().take().ok_or(RadioError::Timeout)?;
         let (packets, inbox) = mpsc::channel(64);
         let (outbox, mut commands) = mpsc::channel::<Vec<u8>>(16);
         let answers = packets.clone();
+        let address = self.address;
         let closed = tokio::spawn(async move {
-            let cube = Pretend::new(Generation::Two, I3, Cube::solved());
+            let cube = Pretend::new(Generation::Two, address, Cube::solved());
             while let Some(command) = commands.recv().await {
                 if let Ok(Some(answer)) = cube.answer(&command) {
                     let _ = answers.send(answer).await;
@@ -370,7 +385,7 @@ impl Radio for Wire {
         let _ = give.send(packets).await;
         Ok(Link {
             generation: Generation::Two,
-            addresses: vec![I3],
+            addresses: vec![address],
             packets: inbox,
             commands: outbox,
             closed,
@@ -385,9 +400,8 @@ async fn a_turn_becomes_an_event_almost_at_once() {
     let folder = tempfile::tempdir().unwrap();
     let mock = mock::start(1.0).unwrap();
     let store = Arc::new(SqliteStore::open(folder.path(), "test").unwrap());
-    let (give, mut given) = mpsc::channel(1);
-    let radio = Wire(std::sync::Mutex::new(Some(give)));
-    let cubes = Cubes::start(Arc::new(radio), machine(&mock, 10), store);
+    let (radio, mut given) = Wire::new(I3);
+    let cubes = Cubes::start(vec![radio], machine(&mock, 10), store);
     let (mut events, mut pages) = (cubes.events(), cubes.subscribe().1);
     let packets = timeout(Duration::from_secs(20), given.recv()).await.unwrap().unwrap();
     until(&mut events, is).await;
@@ -412,12 +426,40 @@ async fn a_turn_becomes_an_event_almost_at_once() {
     assert!(delays[100] < Duration::from_millis(10));
 }
 
+/// Somebody plays with the mock panel, and then turns a cube of their own.
+#[tokio::test(start_paused = true)]
+async fn a_real_cube_never_waits_for_a_mock_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let mock = mock::start(1.0).unwrap();
+    let store = Arc::new(SqliteStore::open(folder.path(), "test").unwrap());
+    let own = Address([0xAB, 1, 2, 3, 4, 5]);
+    let (real, mut given) = Wire::new(own);
+    let radios = Receivers::new(Vec::new(), Some(real)).radios(Some(mock.radio.clone()));
+    let cubes = Cubes::start(radios, machine(&mock, 10), store);
+    let turn = || MockAction::SmartCube { model: MockModel::GanI3, act: Act::Turn { text: "R".into() } };
+    let begun = Instant::now();
+    let _packets = loop {
+        mock.panel.act(turn()).await.unwrap();
+        if let Ok(packets) = timeout(Duration::from_secs(1), given.recv()).await {
+            break packets;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(10), "it waits: {:?}", cubes.describe());
+    };
+    for _ in 0..5 {
+        mock.panel.act(turn()).await.unwrap();
+        sleep(Duration::from_secs(1)).await;
+    }
+    // The mock one is there as well.
+    let connected: Vec<_> = cubes.describe().connected.into_iter().map(|c| c.id).collect();
+    assert!(connected.len() == 2 && connected.contains(&own.to_string()), "{connected:?}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn without_a_radio_there_is_nothing_to_see() {
     let folder = tempfile::tempdir().unwrap();
     let mock = mock::start(1.0).unwrap();
     let store = Arc::new(SqliteStore::open(folder.path(), "test").unwrap());
-    let cubes = Cubes::start(Arc::new(NoRadio), machine(&mock, 10), store);
+    let cubes = Cubes::start(vec![Arc::new(NoRadio)], machine(&mock, 10), store);
     sleep(Duration::from_secs(20)).await;
     assert_eq!(cubes.describe(), twist_api::SmartCubes::default());
     cubes.close().await;

@@ -84,6 +84,8 @@ SCREEN=real
 
 Change it on the Pi with `sudo nano /etc/sirtwist.conf`, then run `sudo systemctl restart sirtwist`. This file lasts without opening the Pi for changes.
 
+Speed mats and smart cubes need nothing. On the Pi, real ones work from the start, also beside a mock machine and next to the mock ones in its panel. The System page says whether each jack and Bluetooth are ready. `MATS=off` and `SMART_CUBES=off` switch them off.
+
 A file from an earlier version may have no `SCREEN` line. Add it to use the real touchscreen with a mock. With real motors and cameras, the real one is always used. It may be missing.
 
 > [!NOTE]

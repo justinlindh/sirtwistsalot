@@ -11,7 +11,6 @@ use tokio::sync::watch;
 use twist_api::{CalibrationStep, Mode, Tips};
 use twist_machine::brains::{RealPlanner, RealReader};
 use twist_machine::calibration::{CalibrationData, PROVEN, STEPS};
-use twist_machine::hardware::MatPort;
 use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, settings, wall_clock};
 
@@ -19,14 +18,15 @@ use crate::cubes::Cubes;
 use crate::famous::Famous;
 use crate::famous::updates::{self, Updates};
 use crate::logs::Logs;
-use crate::mats::{self, serial::SerialMat};
+use crate::mats;
 use crate::mock::{self, Mock};
+use crate::receivers::{Receivers, Use};
 use crate::screen::herald::Herald;
 use crate::screen::socket::SocketPort;
 use crate::screen::{About, gadgets};
 use crate::storage::Storage;
 use crate::store::SqliteStore;
-use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
+use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, is_raspberry_pi, url};
 use crate::time_of_day::TimeOfDay;
 use crate::{App, clock, hands, real, router, solves, systemd};
 
@@ -51,14 +51,17 @@ pub struct Options {
     /// it's always the real one. Either may be missing
     #[arg(long, value_enum, default_value = "real")]
     screen: Half,
-    /// A serial port with a speed mat. Give it again for a second one. By default the two jacks of the
-    /// machine, or with a mock the mat in the mock panel, which also stays beside any port given here
+    /// Whether to listen to the two jacks for speed mats: on, off, or auto, which is on in the machine only.
+    /// A mock has its own mat besides
+    #[arg(long, value_name = "auto|on|off", default_value = "auto", value_parser = Use::parse)]
+    mats: Use,
+    /// Another serial port with a speed mat, such as a USB adapter. Give it again for a second one
     #[arg(long, value_name = "PORT")]
     mat: Vec<PathBuf>,
-    /// Where smart cubes come from. By default the mock ones with any mock half, and the real ones without.
-    /// Real ones may be missing
-    #[arg(long, value_enum)]
-    smart_cubes: Option<Half>,
+    /// Whether to look for real smart cubes over Bluetooth: on, off, or auto, which is on in the machine
+    /// only. A mock has its own besides
+    #[arg(long, value_name = "auto|on|off", default_value = "auto", value_parser = Use::parse)]
+    smart_cubes: Use,
     /// How many times faster than real time the mock machine runs
     #[arg(long, default_value_t = 1.0, value_parser = speed)]
     mock_speed: f32,
@@ -164,11 +167,10 @@ async fn run(
         _ => real::cameras()?,
     };
 
-    let mut jacks = match options.mat {
-        ports if ports.is_empty() && !any_mock => real::mats(),
-        ports => ports.into_iter().map(|port| Arc::new(SerialMat::new(port)) as Arc<dyn MatPort>).collect(),
-    };
-    jacks.extend(mock.as_ref().map(|m| m.mat.clone()));
+    let in_machine = is_raspberry_pi();
+    let mut ports = if options.mats.is_on(in_machine) { real::mats() } else { Vec::new() };
+    ports.extend(options.mat);
+    let receivers = Receivers::new(ports, options.smart_cubes.is_on(in_machine).then(real::radio));
 
     let word = |half| if half == Half::Mock { "mock" } else { "real" };
     let store = SqliteStore::open(&data, &format!("{} motors and {} cameras", word(motion), word(cameras)))?;
@@ -210,12 +212,11 @@ async fn run(
         tokio::spawn(updates::follow(famous.clone()));
     }
 
-    let mock_radio =
-        mock.as_ref().map(|m| m.radio.clone()).filter(|_| options.smart_cubes != Some(Half::Real));
-    let mock_smart_cubes = mock_radio.is_some();
-    let cubes = Cubes::start(mock_radio.unwrap_or_else(real::radio), machine.clone(), store.clone());
+    let radios = receivers.radios(mock.as_ref().map(|m| m.radio.clone()));
+    let cubes = Cubes::start(radios, machine.clone(), store.clone());
 
     let (heard, solving) = (cubes.events(), solves::follow(&cubes, store.clone()));
+    let jacks = receivers.jacks(mock.as_ref().map(|m| m.mat.clone()));
     let mats = mats::start(jacks, mats::keep_in(store.clone()), clock);
     let gadgets = gadgets::follow(mats.clone(), heard, solving);
 
@@ -255,7 +256,7 @@ async fn run(
             mock_motion: motion == Half::Mock,
             mock_cameras: cameras == Half::Mock,
             mock_screen: mock_screen.is_some(),
-            mock_smart_cubes,
+            mock_smart_cubes: any_mock,
             version: env!("CARGO_PKG_VERSION").into(),
         },
         control,
@@ -265,6 +266,7 @@ async fn run(
         panel: mock.map(|m| m.panel),
         mock_screen,
         cubes: cubes.clone(),
+        receivers,
     };
     tracing::info!("Open http://{} in a browser.", listener.local_addr()?);
     let watched = machine.clone();

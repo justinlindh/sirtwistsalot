@@ -125,6 +125,7 @@
         {@render row('Lower camera', machine.machine.lower_camera_up ? 'up' : 'down', !machine.machine.lower_camera_up)}
         {@render row('Camera restarts', info ? String(info.camera_restarts) : '–')}
         {@render row('Touchscreen', info ? touchscreen(info.screen) : '–', info?.screen?.matches === false)}
+        {#each info?.receivers ?? [] as { name, trouble } (name)}{@render row(name, trouble ?? 'ready')}{/each}
       </dl>
     </section>
 

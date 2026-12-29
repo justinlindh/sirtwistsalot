@@ -2,6 +2,7 @@
 //!
 //! [`Cubes::events`] is the one stream that everything else about smart cubes builds on.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -51,16 +52,23 @@ pub struct Cubes(Arc<Shared>);
 
 struct Shared {
     inner: Mutex<Inner>,
-    keeper: Keeper,
+    /// One for each radio, so that no cube of one waits for a cube of the other.
+    keepers: Vec<Keeper>,
     ended: watch::Receiver<bool>,
 }
 
-struct Inner {
+/// What one keeper has said.
+#[derive(Default)]
+struct Heard {
     radio: bool,
+    nearby: Vec<Found>,
+}
+
+struct Inner {
+    heard: Vec<Heard>,
     /// The connected ones. The one turned last comes first.
     followers: Vec<Follower>,
     saved: Vec<SavedCube>,
-    nearby: Vec<Found>,
     /// What the pages were told last, apart from turns.
     told: SmartCubes,
     /// How each cube was held when the pages were told last.
@@ -72,21 +80,34 @@ struct Inner {
 
 impl Cubes {
     /// Must be called inside a Tokio runtime. Whatever happens to the radio, the machine never notices.
-    pub fn start(radio: Arc<dyn Radio>, machine: Machine, store: Arc<SqliteStore>) -> Self {
+    pub fn start(radios: Vec<Arc<dyn Radio>>, machine: Machine, store: Arc<SqliteStore>) -> Self {
         let saved = store.smart_cubes().unwrap_or_else(|e| {
             tracing::error!("reading the smart cubes failed: {e}");
             Vec::new()
         });
-        let known = saved.iter().map(|c| Known { address: c.address, forgotten: c.forgotten }).collect();
-        let (keeper, news) = Keeper::start(radio, known);
+        let known: Vec<_> =
+            saved.iter().map(|c| Known { address: c.address, forgotten: c.forgotten }).collect();
+        let (gather, news) = mpsc::channel(1);
+        let mut keepers = Vec::new();
+        for (from, radio) in radios.into_iter().enumerate() {
+            let (keeper, mut its_news) = Keeper::start(radio, known.clone());
+            keepers.push(keeper);
+            let gather = gather.clone();
+            tokio::spawn(async move {
+                while let Some(one) = its_news.recv().await {
+                    if gather.send((from, one)).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
         let (to_store, changed) = watch::channel(saved.clone());
         tokio::spawn(keep(store, changed));
         let (end, ended) = watch::channel(false);
         let mut inner = Inner {
-            radio: false,
+            heard: keepers.iter().map(|_| Heard::default()).collect(),
             followers: Vec::new(),
             saved,
-            nearby: Vec::new(),
             told: SmartCubes::default(),
             held: Vec::new(),
             pages: broadcast::channel(1024).0,
@@ -94,7 +115,7 @@ impl Cubes {
             store: to_store,
         };
         inner.told = inner.describe();
-        let cubes = Cubes(Arc::new(Shared { inner: Mutex::new(inner), keeper, ended }));
+        let cubes = Cubes(Arc::new(Shared { inner: Mutex::new(inner), keepers, ended }));
         tokio::spawn(follow(Arc::downgrade(&cubes.0), machine, news, end));
         cubes
     }
@@ -122,13 +143,16 @@ impl Cubes {
     pub async fn take(&self, address: Address) -> bool {
         {
             let mut inner = self.inner();
-            let near = inner.nearby.iter().find(|f| f.address == address).map(|f| f.name.clone());
+            let near = inner.nearby().find(|f| f.address == address).map(|f| f.name.clone());
             if near.is_none() && !inner.saved.iter().any(|c| c.address == address) {
                 return false;
             }
             inner.remember(address, near.as_deref(), false);
         }
-        self.0.keeper.take(address).await;
+        // Only one of them ever hears it.
+        for keeper in &self.0.keepers {
+            keeper.take(address).await;
+        }
         true
     }
 
@@ -142,7 +166,9 @@ impl Cubes {
             inner.remember(address, None, true);
             inner.tell_if_changed();
         }
-        self.0.keeper.forget(address).await;
+        for keeper in &self.0.keepers {
+            keeper.forget(address).await;
+        }
         true
     }
 
@@ -153,7 +179,9 @@ impl Cubes {
 
     /// Ends the connections, so that nothing holds on to the cubes after this program.
     pub async fn close(&self) {
-        self.0.keeper.close().await;
+        for keeper in &self.0.keepers {
+            keeper.close().await;
+        }
         let _ = timeout(CLOSE, self.0.ended.clone().wait_for(|ended| *ended)).await;
     }
 }
@@ -180,10 +208,14 @@ fn name_of(address: Address, name: &str) -> SmartCubeName {
 }
 
 impl Inner {
+    fn nearby(&self) -> impl Iterator<Item = &Found> {
+        self.heard.iter().flat_map(|h| &h.nearby)
+    }
+
     fn describe(&self) -> SmartCubes {
         let connected = |address: Address| self.followers.iter().any(|f| f.address() == address);
         SmartCubes {
-            radio: self.radio,
+            radio: self.heard.iter().any(|h| h.radio),
             connected: self
                 .followers
                 .iter()
@@ -205,7 +237,7 @@ impl Inner {
                 .filter(|c| !c.forgotten && !connected(c.address))
                 .map(|c| name_of(c.address, &c.name))
                 .collect(),
-            nearby: self.nearby.iter().map(|f| name_of(f.address, &f.name)).collect(),
+            nearby: self.nearby().map(|f| name_of(f.address, &f.name)).collect(),
         }
     }
 
@@ -314,16 +346,19 @@ impl Inner {
         true
     }
 
-    fn hear(&mut self, news: News, at: i64) {
+    /// `from` is the number of the keeper.
+    fn hear(&mut self, from: usize, news: News, at: i64) {
         match news {
             News::Radio(there) => {
-                self.radio = there;
-                tracing::info!(
-                    "{}",
-                    if there { "Looking for smart cubes." } else { "There is no Bluetooth." }
-                );
+                let before = self.describe().radio;
+                self.heard[from].radio = there;
+                match self.describe().radio {
+                    true if !before => tracing::info!("Looking for smart cubes."),
+                    false => tracing::info!("There is no Bluetooth."),
+                    true => {}
+                }
             }
-            News::Nearby(found) => self.nearby = found,
+            News::Nearby(found) => self.heard[from].nearby = found,
             News::Connected { address, name } => {
                 tracing::info!("The smart cube {name} is connected.");
                 self.remember(address, Some(&name), false);
@@ -418,7 +453,7 @@ impl Inside {
 async fn follow(
     shared: std::sync::Weak<Shared>,
     machine: Machine,
-    mut news: mpsc::Receiver<News>,
+    mut news: mpsc::Receiver<(usize, News)>,
     end: watch::Sender<bool>,
 ) {
     let (_, mut machine_events) = machine.subscribe();
@@ -430,12 +465,12 @@ async fn follow(
         tokio::select! {
             biased;
             one = news.recv() => {
-                let Some(one) = one else { break };
+                let Some((from, one)) = one else { break };
                 let Some(shared) = shared.upgrade() else { break };
                 if matches!(one, News::Report { report: Report::Turned(_), .. }) {
                     rest = Some(Instant::now() + REST);
                 }
-                shared.inner().hear(one, machine.now());
+                shared.inner().hear(from, one, machine.now());
             }
             event = machine_events.recv() => {
                 let Some(shared) = shared.upgrade() else { break };
@@ -444,7 +479,10 @@ async fn follow(
                         let mut inner = shared.inner();
                         inside.hear(&event, &machine, &mut inner, machine.now());
                         let used = inner.followers.iter().filter(|f| inside.busy && f.in_machine());
-                        shared.keeper.in_use(used.map(Follower::address).collect());
+                        let used: HashSet<_> = used.map(Follower::address).collect();
+                        for keeper in &shared.keepers {
+                            keeper.in_use(used.clone());
+                        }
                     }
                     // Without all steps there is nothing to compare.
                     Err(RecvError::Lagged(_)) => inside = Inside::default(),

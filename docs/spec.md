@@ -530,7 +530,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 
 ### 6.10 System
 
-- Versions, uptime, Pi temperature, power warnings, free space, and link quality to the Pico and cameras.
+- Versions, uptime, Pi temperature, power warnings, free space, link quality to the Pico and cameras, and whether the jacks for speed mats and Bluetooth are ready.
 - Live log with a level filter, and a download of everything needed for a bug report.
 - Flash the Pico with the program built into this version. The page warns if the versions don't match.
 - Back up and restore settings, calibration and solves of one's own.
@@ -788,7 +788,9 @@ The signal rests low, so it's upside down for the Pi's serial port. One transist
 - Two 3.5 mm panel jacks at the back of the case. Speed Stacks timers need a cable from 2.5 to 3.5 mm.
 - With nothing plugged in, the line rests as a serial port expects, so nothing has to detect a plug. A mat is there when whole frames come, and gone after a second without one.
 - The Pi only listens. A port that is missing is looked for again every 2 s, and nothing else depends on it.
-- `sirtwist serve --mat <port>` listens to another port instead, such as a USB adapter's. With a mock, that is in addition to the mat in the mock panel.
+- In the machine, the jacks are always listened to, also beside a mock and its mat. `MATS=off` in `/etc/sirtwist.conf` ends that.
+- On any other computer they are off. There, `sirtwist serve --mat <port>` listens to another port, such as a USB adapter's.
+- With more than one mat, the page numbers them by jack, and calls the one in the mock panel *mock*.
 
 **What it means.** The letters alone don't tell. Some mats say `I` while a finished time stands on the display, and some say `S` while they count. So the digits decide, and a letter only makes it quicker.
 
@@ -836,7 +838,13 @@ The signal rests low, so it's upside down for the Pi's serial port. One transist
 | What the frames of a speed mat mean | The mat, and its cable |
 | The packets of smart cubes, encrypted and decrypted | The cubes and the radio |
 
-The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware. With any mock half, `--screen` chooses between the real touchscreen and the one in the mock panel. `--smart-cubes real` listens for real smart cubes with a mock machine, if the program was built with `--features bluetooth`.
+The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware. With any mock half, `--screen` chooses between the real touchscreen and the one in the mock panel.
+
+**Real mats and smart cubes beside the mock ones.** In the machine, both are on whatever the motors and cameras are. On any other computer they are off, so that a demo never uses its Bluetooth unasked. `--mats` and `--smart-cubes`, and `MATS` and `SMART_CUBES` in `/etc/sirtwist.conf`, take `auto`, `on` or `off`, and `auto` is the default. Smart cubes need a program built with `--features bluetooth`.
+
+- The real jacks come first, and the mock mat after them.
+- Each radio looks for its own cubes, by the rules of section 14.1. So a real cube never waits for a mock one, and if one radio is missing, the other goes on.
+- What is missing stands in the log once and on the System page, and nowhere else.
 
 ### 9.2 Virtual machine
 
@@ -919,7 +927,7 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
 - **Service.** `sirtwist.service` starts at boot, doesn't wait for the network, restarts after a crash, and uses systemd's watchdog. It runs as its own user, with access to the serial port, the cameras and the pins that the Pico is flashed over. Beyond that it may only restart and shut down the Pi.
 - **Address.** `http://sirtwist.local`, on port 80.
 - **Files.** Program in `/usr/bin`, data in `/var/lib/sirtwist`: the database, pictures and copies of the settings. The mock and the real machine keep separate databases and pictures there. The solver tables belong to the program, in `/usr/lib/sirtwist`.
-- **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Updates leave the file alone. It also switches off the updates of the library (section 8.6).
+- **Mock or real.** `/etc/sirtwist.conf` chooses it for the motors, for the cameras and for the touchscreen. Real speed mats and smart cubes work with either (section 9). Updates leave the file alone. It also switches off the updates of the library (section 8.6).
 - **Boot settings.** Installing switches on the serial port on pins 8 and 10, keeps the login console off it, switches on the ones for the touchscreen on pins 32 and 33 and for two speed mats on pins 29 and 21, and lets the Pi find both cameras.
 - **First start** creates the solver tables, about 100 MB, if they aren't there. The package ships them, so this takes no time on the machine.
 - **Cameras.** Raspberry Pi's documentation runs two cameras from separate processes. So the program starts itself once more per camera, as a worker that hands over frames through shared memory. A crashed worker is restarted without stopping the rest.

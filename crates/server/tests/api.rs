@@ -29,6 +29,7 @@ use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::famous::{Famous, mock};
 use twist_server::logs::Logs;
 use twist_server::mats;
+use twist_server::receivers::Receivers;
 use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
 use twist_server::store::times::NewTime;
@@ -130,10 +131,13 @@ impl Site {
             None => watch::channel(None).1,
         };
         let mat = MockMat::new();
-        let cubes = Cubes::start(Arc::new(NoRadio), machine.clone(), store.clone());
+        // As on a machine where nothing of the kind is there. That may never disturb anything else.
+        let ports = vec!["/no/such/port".into(), "/no/such/other".into()];
+        let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
+        let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
         let app = App {
             screen,
-            mats: mats::start(vec![mat.clone()], mats::keep_in(store.clone()), rig.clock()),
+            mats: mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock()),
             cubes,
             machine: machine.clone(),
             store: store.clone(),
@@ -152,6 +156,7 @@ impl Site {
             data: folder.into(),
             panel,
             mock_screen,
+            receivers,
         };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
@@ -836,6 +841,14 @@ async fn system_page_downloads_and_restore() {
     assert_eq!((&system["firmware"], &system["firmware_matches"]), (&json!("fake"), &json!(true)));
     assert!(system["free_bytes"].as_u64().unwrap() > 0);
     assert!(site.get("/system/log").await.is_array());
+    wait(2000).await;
+    let port = |jack, path| {
+        let why = "No such file or directory (os error 2)";
+        json!({"name": format!("Mat {jack}"), "trouble": format!("{path} can't be opened: {why}")})
+    };
+    let radio = json!({"name": "Bluetooth", "trouble": "there is no Bluetooth"});
+    let receivers = &site.get("/system").await["receivers"];
+    assert_eq!(*receivers, json!([port(1, "/no/such/port"), port(2, "/no/such/other"), radio]));
 
     let backup = site.get("/system/backup").await;
     let mut changed = site.get("/settings").await;
@@ -881,7 +894,7 @@ async fn a_mat_shows_on_every_open_page() {
     let mut socket = site.socket().await;
     assert_eq!(site.get("/state").await["mats"], json!([]));
     site.mat.act(&MockMatAction::Plug { plugged: true });
-    let reset = json!([{"jack": 1, "phase": "reset", "ms": 0, "thousandths": true}]);
+    let reset = json!([{"jack": 3, "phase": "reset", "ms": 0, "thousandths": true}]);
     assert_eq!(socket.until("mats").await, reset);
     assert_eq!(site.get("/state").await["mats"], reset);
 

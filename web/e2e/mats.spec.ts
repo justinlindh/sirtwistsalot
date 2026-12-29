@@ -92,3 +92,13 @@ test('the clock is on Times as well, and shrinks once a newer time has come', as
   await expect.poll(height).toBeLessThan(large / 1.8);
   await expect(clock(page)).toContainText('On the mat');
 });
+
+test('a real mat and the mock one are told apart', async ({ page, standIn }) => {
+  await plugIn(page);
+  await expect(clock(page)).not.toContainText('mock');
+  standIn.machine.setRealMats([{ jack: 1, phase: 'stopped', ms: 12_345, thousandths: true }]);
+  await expect(clock(page)).toHaveCount(2);
+  await expect(clock(page).first()).toContainText('12.345');
+  await expect(clock(page).first()).toContainText('On the mat, 1');
+  await expect(clock(page).last()).toContainText(', mock');
+});

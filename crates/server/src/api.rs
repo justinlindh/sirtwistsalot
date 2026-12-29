@@ -427,6 +427,7 @@ fn info(app: &App) -> SystemInfo {
         link_errors: health.link_errors,
         camera_restarts: health.camera_restarts,
         screen: app.screen.borrow().clone(),
+        receivers: app.receivers.describe(),
     }
 }
 

@@ -1,8 +1,13 @@
 //! What the rest needs of a Bluetooth radio. The real one is in `bluez`, and the mock has its own.
 
+use std::future::pending;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::sleep;
 
 use crate::Address;
 use crate::packet::Generation;
@@ -53,4 +58,93 @@ pub trait Radio: Send + Sync {
 
     /// Never while looking, since few radios can do both.
     async fn connect(&self, cube: &Found) -> Result<Link, RadioError>;
+}
+
+/// A search that goes on for so long without an error has a radio.
+const WORKS: Duration = Duration::from_secs(1);
+
+/// Remembers what is wrong with a radio, for whoever asks.
+pub struct Watched {
+    radio: Arc<dyn Radio>,
+    trouble: Mutex<Option<RadioError>>,
+}
+
+impl Watched {
+    pub fn new(radio: Arc<dyn Radio>) -> Self {
+        Watched { radio, trouble: Mutex::default() }
+    }
+
+    fn state(&self) -> MutexGuard<'_, Option<RadioError>> {
+        self.trouble.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `None` while it works.
+    pub fn trouble(&self) -> Option<RadioError> {
+        self.state().clone()
+    }
+
+    fn is(&self, trouble: Option<RadioError>) {
+        let before = std::mem::replace(&mut *self.state(), trouble.clone());
+        match trouble {
+            Some(e) if before.as_ref() != Some(&e) => tracing::info!("No real smart cubes: {e}."),
+            None if before.is_some() => tracing::info!("Real smart cubes can be heard now."),
+            _ => {}
+        }
+    }
+}
+
+#[async_trait]
+impl Radio for Watched {
+    async fn look(&self, found: mpsc::Sender<Found>) -> RadioError {
+        let works = async {
+            sleep(WORKS).await;
+            self.is(None);
+            pending().await
+        };
+        let error = tokio::select! {
+            e = self.radio.look(found) => e,
+            e = works => e,
+        };
+        self.is(Some(error.clone()));
+        error
+    }
+
+    async fn connect(&self, cube: &Found) -> Result<Link, RadioError> {
+        self.radio.connect(cube).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use tokio::time::timeout;
+
+    use super::*;
+
+    /// Hears nothing, and says whether it's plugged in.
+    struct Fake(AtomicBool);
+
+    #[async_trait]
+    impl Radio for Fake {
+        async fn look(&self, _: mpsc::Sender<Found>) -> RadioError {
+            if self.0.load(Ordering::Relaxed) { pending().await } else { RadioError::Missing }
+        }
+
+        async fn connect(&self, _: &Found) -> Result<Link, RadioError> {
+            Err(RadioError::Timeout)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_watched_radio_tells_what_is_wrong_until_it_works_again() {
+        let radio = Arc::new(Fake(AtomicBool::new(false)));
+        let watched = Watched::new(radio.clone());
+        let look = || timeout(Duration::from_secs(2), watched.look(mpsc::channel(1).0));
+        assert_eq!(look().await, Ok(RadioError::Missing));
+        assert_eq!(watched.trouble(), Some(RadioError::Missing));
+        radio.0.store(true, Ordering::Relaxed);
+        assert!(look().await.is_err(), "it goes on looking");
+        assert_eq!(watched.trouble(), None);
+    }
 }

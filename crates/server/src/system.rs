@@ -76,7 +76,7 @@ impl PiControl {
     }
 }
 
-fn is_raspberry_pi() -> bool {
+pub fn is_raspberry_pi() -> bool {
     fs::read_to_string("/proc/device-tree/model").is_ok_and(|m| m.starts_with("Raspberry Pi"))
 }
 

@@ -14,6 +14,7 @@ mod origin;
 mod pictures;
 mod practice;
 mod real;
+pub mod receivers;
 mod report;
 pub mod screen;
 pub mod serve;
@@ -63,6 +64,7 @@ pub struct App {
     /// Where the one in the mock panel plugs in.
     pub mock_screen: Option<Arc<screen::socket::SocketPort>>,
     pub cubes: cubes::Cubes,
+    pub receivers: receivers::Receivers,
 }
 
 impl App {
