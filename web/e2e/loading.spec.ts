@@ -179,18 +179,25 @@ test.describe('camera pictures', () => {
       };
       look();
     });
-    standIn.machine.lights(1.5);
+    const frames = () => page.evaluate(() => (window as unknown as { seen: { frames: number } }).seen.frames);
+    const moreFrames = async () => {
+      const before = await frames();
+      await expect.poll(frames).toBeGreaterThan(before + 10);
+    };
+    standIn.machine.lights(30);
     await expect(page.getByRole('img', { name: 'Top camera, live' })).toBeVisible();
     await expect(cameras.getByText('Last photo')).toHaveCount(0);
     expect(standIn.streams()).toBe(2);
+    await moreFrames();
+    standIn.machine.lights(0);
     await expect(cameras.getByText('Last photo')).toHaveCount(2);
     await expect.poll(() => standIn.streams()).toBe(0);
+    await moreFrames();
     const seen = await page.evaluate(() => {
       const { seen } = window as unknown as { seen: { gaps: number; heights: Set<number>; frames: number } };
-      return { gaps: seen.gaps, heights: seen.heights.size, frames: seen.frames };
+      return { gaps: seen.gaps, heights: seen.heights.size };
     });
-    expect(seen.frames).toBeGreaterThan(10);
-    expect(seen).toMatchObject({ gaps: 0, heights: 1 });
+    expect(seen).toEqual({ gaps: 0, heights: 1 });
   });
 
   test('stop while the page is hidden', async ({ page, standIn }) => {
