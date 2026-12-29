@@ -81,7 +81,7 @@ impl Bench for Board {
 
 #[entry]
 fn main() -> ! {
-    let (reset, chip) = start::chip();
+    let (traces, chip) = start::chip();
     let words = last_words::take();
     start::wake(|w| w.set_dma(true));
     let mut board = Board { line: Line::new(), text: heapless::Deque::new() };
@@ -91,6 +91,22 @@ fn main() -> ! {
         pins::output(pin);
     }
 
+    let why = match traces.reason() {
+        ResetReason::PowerUp => "It has just got power.",
+        ResetReason::Watchdog => "The watchdog has restarted it.",
+        ResetReason::Requested => "RUN, a debugger or something else has restarted it.",
+    };
+    let _ = write!(
+        board,
+        "\r\nThe bring-up program of Sir Twists-a-Lot. {why} CHIP_RESET is {:#010x}.\r\n",
+        traces.chip_reset
+    );
+    if let Some(words) = words {
+        let _ = write!(board, "{words}\r\n");
+    }
+    let _ = write!(board, "{HELP}> ");
+
+    // The computer may ask as soon as it sees the plug, so from here on nothing takes long.
     let mut config = embassy_usb::Config::new(0x2e8a, 0x000a);
     config.manufacturer = Some("Sir Twists-a-Lot");
     config.product = Some("Bring-up");
@@ -104,16 +120,6 @@ fn main() -> ! {
     start::watchdog();
     start::feed(WATCHDOG_US);
 
-    let why = match reset {
-        ResetReason::PowerUp => "It has just got power.",
-        ResetReason::Watchdog => "The watchdog has restarted it.",
-        ResetReason::Requested => "RUN, a debugger or a dip of the supply has restarted it.",
-    };
-    let _ = write!(board, "\r\nThe bring-up program of Sir Twists-a-Lot. {why}\r\n");
-    if let Some(words) = words {
-        let _ = write!(board, "{words}\r\n");
-    }
-    let _ = write!(board, "{HELP}> ");
     block_on(join(usb.run(), talk(class, board))).0
 }
 

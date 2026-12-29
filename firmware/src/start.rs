@@ -5,8 +5,7 @@ use core::ptr::{addr_of, addr_of_mut};
 use embassy_rp::Peripherals;
 use embassy_rp::clocks::{ClockConfig, clk_adc_freq, clk_peri_freq, clk_sys_freq};
 use embassy_rp::config::Config;
-use twist_pico::start::{Traces, reason};
-use twist_protocol::ResetReason;
+use twist_controller::Traces;
 
 use crate::adc::ADC_HZ;
 use crate::{SYSTEM_HZ, flash, pac, pins};
@@ -57,19 +56,16 @@ struct Vectors([u32; VECTORS]);
 static mut VECTORS_IN_RAM: Vectors = Vectors([0; VECTORS]);
 
 /// Gets the chip going. The motors are off from the first moment, since resistors hold ENABLE high until then.
-pub fn chip() -> (ResetReason, Peripherals) {
+pub fn chip() -> (Traces, Peripherals) {
     // A debugger may have reset the processor alone, in the middle of anything.
     pins::motors(false);
     move_vectors();
 
     let watchdog = pac::WATCHDOG;
-    let reason = {
-        let why = watchdog.reason().read();
-        reason(Traces {
-            had_no_power: pac::POWMAN.chip_reset().read().had_por(),
-            watchdog: why.timer() || why.force(),
-            ran_before: watchdog.scratch0().read() == RAN_BEFORE,
-        })
+    let traces = Traces {
+        chip_reset: pac::POWMAN.chip_reset().read().0,
+        watchdog: watchdog.reason().read().0 != 0,
+        ran_before: watchdog.scratch0().read() == RAN_BEFORE,
     };
     watchdog.scratch0().write_value(RAN_BEFORE);
 
@@ -81,7 +77,7 @@ pub fn chip() -> (ResetReason, Peripherals) {
     // The serial line and the ADC count on these.
     assert_eq!((clk_sys_freq(), clk_peri_freq(), clk_adc_freq()), (SYSTEM_HZ, SYSTEM_HZ, ADC_HZ));
     flash::take_over();
-    (reason, peripherals)
+    (traces, peripherals)
 }
 
 /// The flash can't be read while it's written, and a fault may come then as well.

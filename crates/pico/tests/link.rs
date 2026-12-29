@@ -3,6 +3,7 @@
 mod bench;
 
 use bench::*;
+use twist_controller::Traces;
 use twist_pico::volts::{READINGS, READINGS_PER_S, motor_mv};
 use twist_protocol::{FromPico, ToPico, frame};
 use twist_types::{Amount, Face, SafetyState, StopReason};
@@ -107,8 +108,7 @@ fn the_last_words_before_a_restart_reach_the_pi() {
     let mut hardware = Hardware::new(Default::default(), Chip::new(3));
     hardware.now = 5;
     let words = format!("Panic in somewhere.rs:7: {}", "ä long story ".repeat(20));
-    let reset = twist_protocol::ResetReason::Watchdog;
-    let mut program = twist_pico::Program::new(hardware, reset, "test", Some(&words));
+    let mut program = twist_pico::Program::new(hardware, Traces::WATCHDOG, "test", Some(&words));
     program.round();
     let mut decoder = frame::Decoder::new();
     let first = program.hardware.to_pi.iter().find_map(|b| decoder.push::<FromPico>(*b)).unwrap().unwrap();
@@ -122,8 +122,7 @@ fn a_dead_flash_chip_is_told_and_keeps_the_motors_off_without_hanging() {
     let mut chip = Chip::new(4);
     chip.dead = true;
     let inputs = twist_types::Inputs { loop_closed: true, motor_mv: 24_000, ..Default::default() };
-    let reset = twist_protocol::ResetReason::PowerUp;
-    let mut program = twist_pico::Program::new(Hardware::new(inputs, chip), reset, "test", None);
+    let mut program = twist_pico::Program::new(Hardware::new(inputs, chip), Traces::POWER_ON, "test", None);
     for _ in 0..20_000 {
         program.hardware.pass(100);
         program.round();

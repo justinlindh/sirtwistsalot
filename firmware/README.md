@@ -91,6 +91,16 @@ Switch off, wait a minute, and plug in one motor. No cube yet.
 | `turn R` | Open the lid meanwhile | It stops at once, and says why |
 | `cutoff R` | Open the lid, swing the lever, or pull HEAT, one at a time | The motor goes limp although the program goes on. This is the test in the build guide with the jumper on TEST |
 
+**Flick the switch.** This shows whether the drivers are always reset when the Pico is. Put two channels of a scope on the LID point, which is the drivers' RESET, and on the Pico's 3V3 pin. The trigger is 3V3 falling through 2 V. Switch off and on again as fast as you can, some twenty times.
+
+| What you see | What it means |
+|---|---|
+| LID is below 0.7 V whenever 3V3 comes back from less than 1 V | All is well. Switching off and on never needs the lid |
+| 3V3 stays above 2 V | The Pico didn't notice, and neither did the drivers |
+| 3V3 went below 1 V while LID stayed above 0.7 V | The Pico restarts and takes the drivers for reset, which they may not be. A motor could then jump by up to 3.6° once. 470 Ω from LID to ground instead of 1 kΩ makes that rarer |
+
+After each flick, the first line of `bringup` says why it has started, with the register `CHIP_RESET`. `0x00010000` is a power-on and `0x00020000` a brown-out. Any other number means that the real program would ask for the lid.
+
 Which way each motor turns doesn't matter here. The guided steps on the web page find that out.
 
 ### 6. The real program

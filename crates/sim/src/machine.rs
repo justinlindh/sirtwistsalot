@@ -14,7 +14,7 @@ use twist_api::{
 use twist_cube::{Amount, Cube, Turn, notation};
 
 use crate::mat::MockMat;
-use crate::pico::MockPico;
+use crate::pico::{FIVE_VOLTS_US, MockPico};
 use crate::smart::SmartCubes;
 use crate::world::{SharedWorld, World};
 
@@ -276,7 +276,8 @@ async fn follow(me: &Weak<MockMachine>, line: &Line) -> bool {
             if !square {
                 machine.world.lock().power_on = false;
                 machine.pico.board(|b| {
-                    b.advance(0);
+                    // Long enough for the Pico to go off.
+                    b.advance(FIVE_VOLTS_US);
                     b.set_up_again();
                 });
             }

@@ -12,16 +12,15 @@
 use core::fmt::Write;
 
 use heapless::String;
-use twist_controller::{Controller, Outputs};
+use twist_controller::{Controller, Outputs, Traces};
 use twist_protocol::frame::{self, Decoder, MAX_FRAME};
-use twist_protocol::{FromPico, LogLevel, ResetReason, ToPico};
+use twist_protocol::{FromPico, LogLevel, ToPico};
 use twist_types::{Inputs, SafetyState};
 
 pub mod bringup;
 pub mod journal;
 pub mod machine;
 pub mod pins;
-pub mod start;
 pub mod steps;
 pub mod volts;
 
@@ -91,7 +90,7 @@ pub struct Program<H> {
 
 impl<H: Hardware> Program<H> {
     /// `last_words` is what the program said before the watchdog restarted it, if anything.
-    pub fn new(mut hardware: H, reset: ResetReason, firmware: &str, last_words: Option<&str>) -> Self {
+    pub fn new(mut hardware: H, traces: Traces, firmware: &str, last_words: Option<&str>) -> Self {
         hardware.motors(false);
         let until = hardware.now() + FLASH_US;
         while hardware.is_busy() && hardware.now() < until {}
@@ -99,7 +98,7 @@ impl<H: Hardware> Program<H> {
         let (journal, saved) = Journal::open(&mut hardware);
         let (now, inputs) = (hardware.now(), read(&mut hardware));
         let mut program = Program {
-            controller: Controller::new(now, inputs, saved, reset, firmware),
+            controller: Controller::new(now, inputs, saved, traces, firmware),
             hardware,
             decoder: Decoder::new(),
             player: Player::default(),

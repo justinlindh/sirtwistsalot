@@ -5,9 +5,9 @@
 
 use std::iter::Peekable;
 
-use twist_controller::{Controller, Outputs, STOP_MV, Saved};
+use twist_controller::{Controller, Outputs, STOP_MV, Saved, Traces};
 use twist_motion::{Movement, Pulse, Track};
-use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico};
+use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, Refusal, Speed, Status, ToPico};
 use twist_types::{Amount, Face, Inputs, Ring, SafetyState, Step, StopReason, Tips, Turn};
 
 /// The phase at which each tip is square, a fact about how it sits on its shaft.
@@ -91,7 +91,7 @@ impl Bench {
         let motors = std::array::from_fn(|_| Motor::default());
         Bench {
             now: 0,
-            controller: Controller::new(0, inputs, flash, ResetReason::PowerUp, "bench"),
+            controller: Controller::new(0, inputs, flash, Traces::POWER_ON, "bench"),
             inputs,
             motors,
             flash,
@@ -338,15 +338,15 @@ impl Bench {
         self.out = Outputs::default();
         self.motors.iter_mut().for_each(|m| m.driver = 0);
         let mv = std::mem::take(&mut self.inputs.motor_mv);
-        self.restart(ResetReason::PowerUp);
+        self.restart(Traces::POWER_ON);
         self.greet();
         self.ms(5);
         self.set(|i| i.motor_mv = mv);
     }
 
     /// The Pico starts anew, with the inputs as they are. The drivers go on.
-    pub fn restart(&mut self, reset: ResetReason) {
-        self.controller = Controller::new(self.now, self.inputs, self.flash, reset, "bench");
+    pub fn restart(&mut self, traces: Traces) {
+        self.controller = Controller::new(self.now, self.inputs, self.flash, traces, "bench");
         self.apply();
     }
 

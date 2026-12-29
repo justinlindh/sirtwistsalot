@@ -3,12 +3,12 @@
 mod bench;
 
 use bench::*;
-use twist_controller::Controller;
-use twist_protocol::{ResetReason, ToPico};
+use twist_controller::{Controller, Traces};
+use twist_protocol::ToPico;
 
 #[test]
 fn a_failed_write_is_tried_again() {
-    let mut c = Controller::new(0, Default::default(), None, ResetReason::PowerUp, "x");
+    let mut c = Controller::new(0, Default::default(), None, Traces::POWER_ON, "x");
     let first = c.next_save().expect("blank flash gets a mark");
     c.saved(1000, false);
     assert_eq!(c.next_save(), None);

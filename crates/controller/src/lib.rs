@@ -32,10 +32,12 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 
 mod button;
 mod nudge;
+mod reset;
 mod square;
 
 use button::{Button, Times};
 use nudge::{Allowance, NUDGE_ACCEL, NUDGE_HOLD_US, NUDGE_SETTLE_MS, NUDGE_SPEED, Nudge, Stage};
+pub use reset::Traces;
 pub use square::Saved;
 use square::Square;
 
@@ -261,10 +263,14 @@ pub struct Controller {
 }
 
 impl Controller {
-    /// `saved` is what flash holds, or `None` if that is blank or damaged. `reset` may only be `PowerUp` if the
-    /// Pico itself had no power.
-    pub fn new(now: u64, inputs: Inputs, saved: Option<Saved>, reset: ResetReason, firmware: &str) -> Self {
-        let square = Square::new(saved);
+    /// `saved` is what flash holds, or `None` if that is blank or damaged.
+    pub fn new(now: u64, inputs: Inputs, saved: Option<Saved>, traces: Traces, firmware: &str) -> Self {
+        let mut square = Square::new(saved);
+        let reset = traces.reason();
+        if reset == ResetReason::PowerUp {
+            // The motor voltage can't tell this. It's back long before the Pico looks for the first time.
+            square.drivers_forgot();
+        }
         let mut controller = Controller {
             now,
             inputs,

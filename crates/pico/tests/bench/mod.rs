@@ -9,11 +9,11 @@ mod limit;
 
 use std::ops::{Deref, DerefMut};
 
-use twist_controller::{Outputs, STOP_MV, Saved};
+use twist_controller::{Outputs, STOP_MV, Saved, Traces};
 use twist_pico::Program;
 use twist_pico::journal::Journal;
 use twist_protocol::frame::{self, Decoder};
-use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico};
+use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, Refusal, Speed, Status, ToPico};
 use twist_types::{Amount, Face, Inputs, Ring, SafetyState, Step, StopReason, Tips, Turn};
 
 pub use hardware::{Chip, Hardware, PHASES};
@@ -85,7 +85,7 @@ impl Bench {
         if let Some(saved) = flash {
             store(&mut chip, saved);
         }
-        let program = Program::new(Hardware::new(inputs, chip), ResetReason::PowerUp, "bench", None);
+        let program = Program::new(Hardware::new(inputs, chip), Traces::POWER_ON, "bench", None);
         let mut b = Bench {
             program: Some(program),
             decoder: Decoder::new(),
@@ -330,16 +330,16 @@ impl Bench {
         hardware.flash.power_cut();
         hardware.motors.iter_mut().for_each(|m| m.driver = 0);
         let mv = std::mem::take(&mut hardware.inputs.motor_mv);
-        self.restart(ResetReason::PowerUp);
+        self.restart(Traces::POWER_ON);
         self.greet();
         self.ms(5);
         self.set(|i| i.motor_mv = mv);
     }
 
     /// The Pico starts anew, with the inputs as they are. The drivers go on.
-    pub fn restart(&mut self, reset: ResetReason) {
+    pub fn restart(&mut self, traces: Traces) {
         let hardware = self.program.take().unwrap().hardware;
-        self.program = Some(Program::new(hardware.restarted(), reset, "bench", None));
+        self.program = Some(Program::new(hardware.restarted(), traces, "bench", None));
         self.decoder = Decoder::new();
         self.round();
     }
