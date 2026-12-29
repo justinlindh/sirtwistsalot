@@ -59,6 +59,10 @@ class App {
   /** Time since this page first saw the run, for a running clock. */
   runTime = $derived(this.state?.run ? Math.max(0, this.now - this.runSince) : 0);
 
+  private turnSince = $state(0);
+  /** Time since the first turn, for a run with a clock. */
+  turnTime = $derived(this.state?.run?.stage === 'turn' ? Math.max(0, this.now - this.turnSince) : 0);
+
   private readonly listeners = new Set<(event: Event) => void>();
   private readonly once = new Once((busy) => (this.sending = busy));
   private readonly connection = new Connection(
@@ -110,6 +114,7 @@ class App {
     if (event.event === 'state' || event.event === 'famous_changed') this.famousRevision++;
     if (event.event === 'log') this.log = [...this.log.slice(1 - LOG_LINES), event.data];
     if (this.state?.run && this.state.run.id !== before?.run?.id) this.runSince = this.now;
+    if (this.state?.run?.stage === 'turn' && before?.run?.stage !== 'turn') this.turnSince = this.now;
     if (event.event === 'run' || event.event === 'run_ended') this.once.reacted();
     for (const f of this.listeners) f(event);
   }

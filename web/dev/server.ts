@@ -14,6 +14,7 @@ import { schemeOf, toMachine } from '../src/lib/cube/scheme.ts';
 import { practice } from './practice.ts';
 import { draw } from './picture.ts';
 import { Famous } from './famous.ts';
+import { Races } from './race.ts';
 import { Times } from './times.ts';
 
 const TYPES: Record<string, string> = {
@@ -50,6 +51,7 @@ export async function serve(options: Options & { port?: number; pages?: string }
   const listeners = new Set<(what: 'times_changed' | 'famous_changed') => void>();
   const times = new Times(() => listeners.forEach((f) => f('times_changed')), options.times ?? 41);
   const famous = new Famous(() => listeners.forEach((f) => f('famous_changed')), options.famous ?? 30);
+  const races = new Races(machine, times);
   const posts = new Map<string, number>();
   const receivers: Receiver[] = [];
   let streams = 0;
@@ -115,6 +117,11 @@ export async function serve(options: Options & { port?: number; pages?: string }
     if (is('POST', '/api/stop')) return done(res, () => machine.stop());
     if (is('POST', '/api/read')) return done(res, () => machine.read());
     if (is('PUT', '/api/reading/stickers')) return done(res, () => machine.correct(body), await read(req));
+    if (is('POST', '/api/race')) return done(res, () => races.start(body), await read(req));
+    if (is('POST', '/api/race/beat')) return done(res, () => races.beat(body), await read(req));
+    if (is('POST', '/api/race/swapped')) return done(res, () => races.swapped());
+    if (is('POST', '/api/race/skip')) return done(res, () => races.skip());
+    if (is('POST', '/api/race/clock')) return done(res, () => races.clock(body), await read(req));
     if (is('GET', '/api/patterns')) return json(res, PATTERNS);
     if (is('GET', '/api/practice')) return json(res, practice(machine.choice));
     if (is('PUT', '/api/practice/choice')) return json(res, (machine.choice = JSON.parse(await read(req))));

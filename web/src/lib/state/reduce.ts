@@ -42,6 +42,8 @@ export function reduce(state: State | null, event: Event): State | null {
     }
     case 'mock':
       return { ...state, mock: event.data };
+    case 'race':
+      return { ...state, race: event.data };
     // For whoever draws the cube.
     case 'smart_held':
     case 'log':

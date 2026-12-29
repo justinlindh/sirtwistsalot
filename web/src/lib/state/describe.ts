@@ -20,6 +20,7 @@ export interface Status {
 export const STAGES: Readonly<Record<Stage, string>> = {
   read: 'Reading',
   plan: 'Planning',
+  countdown: 'Get ready',
   turn: 'Turning',
   check: 'Checking',
   rest: 'Resting',
@@ -33,6 +34,7 @@ export function describe(state: State | null, link: Link): Status {
   const label = () => {
     if (!machine.link_up) return 'Pico not answering';
     if (safety === 'switch_stuck') return 'Unplug the machine';
+    if (run?.countdown) return `Starts in ${run.countdown}`;
     if (run) return STAGES[run.stage];
     if (typeof safety === 'object') return 'Stopped';
     switch (safety) {
@@ -87,6 +89,10 @@ export function actionTitle(action: Action): string {
       return 'Turns';
     case 'endurance':
       return 'Endurance';
+    case 'solve_in':
+      return action.total_ms === null ? 'Solve at full speed' : `Solve in ${seconds(action.total_ms)}`;
+    case 'repeat':
+      return action.turns === null ? "The machine's way" : `Repeat: ${action.name}`;
     case 'practice':
       return 'Practice';
     case 'solve_up_to':
@@ -130,6 +136,11 @@ export function verdict(run: RunSummary): string {
   if (run.outcome === 'done') {
     const time = run.times.total_ms === null ? '' : ` in ${seconds(run.times.total_ms)}`;
     const turns = `${run.turns} ${run.turns === 1 ? 'turn' : 'turns'}`;
+    const { clock } = run.times;
+    if (clock) {
+      const limited = clock.limited ? ', as fast as it goes' : '';
+      return `${run.action.kind === 'repeat' ? actionTitle(run.action) : 'Solved'} in ${seconds(clock.ms)}${limited}, ${turns}`;
+    }
     switch (run.action.kind) {
       case 'solve':
         return `Solved${time}, ${turns}`;

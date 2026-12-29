@@ -1,5 +1,6 @@
 // Requests to the machine. State never comes from here: it arrives over the WebSocket.
 import type { Action } from './api/Action';
+import type { BeatStart } from './api/BeatStart';
 import type { CalibrationInput } from './api/CalibrationInput';
 import type { CalibrationStep } from './api/CalibrationStep';
 import type { CameraId } from './api/CameraId';
@@ -9,11 +10,13 @@ import type { LogLine } from './api/LogLine';
 import type { MockAction } from './api/MockAction';
 import type { MockScenario } from './api/MockScenario';
 import type { Outcome } from './api/Outcome';
+import type { PageClock } from './api/PageClock';
 import type { Pattern } from './api/Pattern';
 import type { Plan } from './api/Plan';
 import type { Practice } from './api/Practice';
 import type { PracticeChoice } from './api/PracticeChoice';
 import type { Problem } from './api/Problem';
+import type { RaceStart } from './api/RaceStart';
 import type { RunDetail } from './api/RunDetail';
 import type { RunPage } from './api/RunPage';
 import type { SettingDef } from './api/SettingDef';
@@ -152,6 +155,11 @@ export const client = {
     await send('PUT', `/api/sessions/${id}`, { name });
   },
 
+  race: (start: RaceStart) => post('/api/race', start),
+  beat: (start: BeatStart) => post('/api/race/beat', start),
+  raceSwapped: () => post('/api/race/swapped'),
+  raceSkip: () => post('/api/race/skip'),
+  raceClock: (clock: PageClock) => post('/api/race/clock', clock),
   famous: () => get<Library>('/api/famous'),
   famousSolve: (id: string) => get<FamousSolve>(`/api/famous/${encodeURIComponent(id)}`),
   checkSolve: async (solve: TypedSolve) => (await send('POST', '/api/famous/check', solve)).json() as Promise<SolveCheck>,

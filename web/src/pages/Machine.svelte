@@ -7,10 +7,13 @@
   import { FACES, writeTurn } from '../lib/cube/cube.ts';
   import { pretty, spoken } from '../lib/cube/notation.ts';
   import { app } from '../lib/state/app.svelte.ts';
+  import { writtenDone } from '../lib/state/race.ts';
   import { isCalibrated, lasting, runTitle, seconds, STAGES, TIPS, verdict } from '../lib/state/describe.ts';
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
+  import RacePanel from '../lib/ui/RacePanel.svelte';
+  import RepeatPanel from '../lib/ui/RepeatPanel.svelte';
   import SmartCube from '../lib/ui/SmartCube.svelte';
   import SpeedPicker from '../lib/ui/SpeedPicker.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
@@ -18,8 +21,9 @@
 
   let { state: machine }: { state: State } = $props();
 
-  type Panel = 'scramble' | 'pattern' | 'turns' | null;
-  let panel = $state<Panel>(null);
+  type Panel = 'scramble' | 'pattern' | 'turns' | 'race' | 'repeat' | null;
+  // svelte-ignore state_referenced_locally
+  let panel = $state<Panel>(machine.race.now && machine.race.now.phase !== 'done' ? 'race' : null);
   let scramble = $state.raw<Plan | null>(null);
   let picking = $state(false);
   let patterns = $state.raw<Pattern[]>([]);
@@ -28,6 +32,9 @@
   const run = $derived(machine.run);
   const last = $derived(machine.last_run);
   const steps = $derived(run?.plan?.steps ?? []);
+  /** A solve that somebody wrote down is shown in their own turns. */
+  const written = $derived(run?.plan?.written ?? []);
+  const done = $derived(run?.plan && written.length > 0 ? writtenDone(run.plan, run.steps_done) : 0);
   const blocked = $derived(run ? null : app.whyNot);
   const cutShort = $derived(!run && last && last.outcome !== 'done' && last.id !== dismissed ? last : null);
   const notice = $derived(!run && last?.outcome === 'done' && last.problem && last.id !== dismissed ? last : null);
@@ -81,8 +88,15 @@
     <div class={['first', { open: panel !== null && !run }]}>
       {#if run}
         <div class="now">
-          <p class="big">{STAGES[run.stage]}{#if run.stage === 'turn'}{' '}<span class="number">{run.steps_done} of {steps.length}</span>{/if}</p>
-          <p class="muted">{runTitle(run)}, <span class="number">{seconds(app.runTime)}</span></p>
+          <p class="big">{#if run.countdown}<span class="number">{run.countdown}</span>{:else}{STAGES[run.stage]}{/if}{#if run.stage === 'turn'}{' '}<span class="number">{run.steps_done} of {steps.length}</span>{/if}</p>
+          {#if run.plan?.timing && run.stage === 'turn'}
+            <p class="clock number">{seconds(app.turnTime)}{#if run.plan.timing.limited}{' '}<span class="muted">of {seconds(run.plan.timing.total_ms)}, as fast as it goes</span>{/if}</p>
+            {#if written.length > 0}
+              <p>{written[done]?.text ? pretty(written[done].text) : ''} <span class="muted">Motors: {(steps[run.steps_done] ?? []).map(pretty).join(' and ')}</span></p>
+            {/if}
+          {:else}
+            <p class="muted">{runTitle(run)}{run.preparing ? ', the scramble first' : ''}, <span class="number">{seconds(app.runTime)}</span></p>
+          {/if}
           <progress max={Math.max(1, steps.length)} value={run.steps_done} aria-label="Turns done"></progress>
         </div>
       {:else}
@@ -115,11 +129,13 @@
         <a class="button" href="#/cube">Set to…</a>
         <button class="button" onclick={() => open('pattern')}>Pattern</button>
         <button class="button" onclick={() => open('turns')}>Turn faces</button>
+        <button class="button" onclick={() => open('race')}>Race it</button>
+        <button class="button" onclick={() => open('repeat')}>Repeat a solve</button>
       </div>
     {:else}
       <div class="panel">
         <div class="row head">
-          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces' }[panel]}</h2>
+          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces', race: 'Race the machine', repeat: 'Repeat a solve' }[panel]}</h2>
           <button class="button small" onclick={() => (panel = null)}>Back</button>
         </div>
         {#if panel === 'scramble'}
@@ -145,6 +161,10 @@
               </li>
             {/each}
           </ul>
+        {:else if panel === 'race'}
+          <RacePanel race={machine.race} />
+        {:else if panel === 'repeat'}
+          <RepeatPanel onbeat={() => (panel = 'race')} />
         {:else}
           <div class="faces">
             {#each FACES as face (face)}
@@ -182,7 +202,9 @@
 
     <section class="strip" aria-label="Turns">
       {#if run}
-        {#if steps.length > 0}
+        {#if written.length > 0}
+          <TurnList steps={written.map((t) => [t.text])} {done} active={run.stage === 'turn'} />
+        {:else if steps.length > 0}
           <TurnList {steps} done={run.steps_done} active={run.stage === 'turn'} />
         {:else}
           <p class="muted">The turns appear here once the cube has been read.</p>
@@ -303,6 +325,14 @@
     font-weight: 800;
     letter-spacing: -0.02em;
     line-height: 1.1;
+  }
+  .clock {
+    font-size: 1.6rem;
+    font-weight: 700;
+  }
+  .clock .muted {
+    font-size: 1rem;
+    font-weight: 400;
   }
   progress {
     appearance: none;

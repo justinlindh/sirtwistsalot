@@ -23,16 +23,16 @@ const fresh = (): State => structuredClone(machine.state());
 const running = (state: State, steps: string[][] = [['R'], ['U2']]): State => ({
   ...state,
   run: {
-    id: 7, action: { kind: 'solve' }, stage: 'turn', attempt: 1, round: null, steps_done: 0,
-    plan: { action: { kind: 'solve' }, start: SOLVED, goal: SOLVED, steps, scramble: null, estimated_ms: null, note: null },
-    times: { read_ms: 240, plan_ms: 80, turn_ms: null, check_ms: null, total_ms: null },
+    id: 7, action: { kind: 'solve' }, stage: 'turn', attempt: 1, round: null, steps_done: 0, preparing: false, countdown: null,
+    plan: { action: { kind: 'solve' }, start: SOLVED, goal: SOLVED, steps, scramble: null, estimated_ms: null, note: null, timing: null, written: [] },
+    times: { read_ms: 240, plan_ms: 80, turn_ms: null, check_ms: null, total_ms: null , clock: null},
   },
 });
 const ended = (id: number, more = {}): Extract<Event, { event: 'run_ended' }> => ({
   event: 'run_ended',
   data: {
     id, started_at: 0, action: { kind: 'solve' }, outcome: 'done', turns: 20, profile: 'Careful', problem: null, part_of: null,
-    times: { read_ms: 1, plan_ms: 1, turn_ms: 1, check_ms: 1, total_ms: 6789 }, ...more,
+    times: { read_ms: 1, plan_ms: 1, turn_ms: 1, check_ms: 1, total_ms: 6789 , clock: null}, ...more,
   },
 });
 

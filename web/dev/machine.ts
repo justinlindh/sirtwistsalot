@@ -21,7 +21,9 @@ import type { Pattern } from '../src/lib/api/Pattern';
 import type { Plan } from '../src/lib/api/Plan';
 import type { Problem } from '../src/lib/api/Problem';
 import type { Profile } from '../src/lib/api/Profile';
+import type { Race } from '../src/lib/api/Race';
 import type { Reading } from '../src/lib/api/Reading';
+import type { RepeatedTurn } from '../src/lib/api/RepeatedTurn';
 import type { Ring } from '../src/lib/api/Ring';
 import type { RunDetail } from '../src/lib/api/RunDetail';
 import type { RunProgress } from '../src/lib/api/RunProgress';
@@ -61,9 +63,9 @@ const problem = (code: string, message: string, fix: string | null = null): Prob
 /** Ends a run from the inside. */
 class RunEnd extends Error {
   readonly outcome: 'stopped' | 'failed' | 'wrong';
-  readonly problem: Problem;
-  constructor(outcome: 'stopped' | 'failed' | 'wrong', why: Problem) {
-    super(why.message);
+  readonly problem: Problem | null;
+  constructor(outcome: 'stopped' | 'failed' | 'wrong', why: Problem | null) {
+    super(why?.message ?? 'Skipped');
     this.outcome = outcome;
     this.problem = why;
   }
@@ -158,6 +160,8 @@ export class Machine {
   /** What the server would say about smart cubes. Tests set it as they need it. */
   private smartCubes: SmartCubes = { radio: true, connected: [], known: [], nearby: [] };
   private seen: Orientation | null = null;
+  /** Looked after by `Races`. */
+  race: Race = { levels: [], knows_you: false, won: [], now: null };
   /** What the last reading's pictures show. */
   private photo: { cube: string; held: Held } | null = null;
   private readonly lastProfile: Record<Tips, string> = { claw: 'Careful', corner: CORNER };
@@ -254,6 +258,7 @@ export class Machine {
       reading: this.reading,
       settings: this.settings,
       calibration: this.calibration(),
+      race: this.race,
       mats: this.mats,
       smart_cubes: this.smartCubes,
       mock: this.mockState,
@@ -383,6 +388,16 @@ export class Machine {
     void this.run(action);
   }
 
+  setRace(race: Race): void {
+    this.race = race;
+    this.emit({ event: 'race', data: race });
+  }
+
+  /** Ends the present run without a stop. */
+  skip(): void {
+    this.active?.abort.abort(new RunEnd('stopped', null));
+  }
+
   stop(reason: StopReason = 'requested'): void {
     const wasRunning = this.active !== null;
     if (reason !== 'requested' || wasRunning) {
@@ -434,6 +449,12 @@ export class Machine {
       if (!p.ok) throw new Refusal(422, 'bad_notation', p.mistake.message, null, p.mistake.at);
       if (p.turns.length === 0 && action.kind === 'turns') throw new Refusal(422, 'nothing', 'There are no turns to do.');
     }
+    if (action.kind === 'repeat') {
+      for (const [name, text] of [['Scramble', action.scramble], ['Turns', action.turns ?? '']] as const) {
+        const p = parseNotation(text);
+        if (!p.ok) throw new Refusal(422, 'bad_notation', `${name}: ${p.mistake.message}`, null, p.mistake.at);
+      }
+    }
     const cube = action.kind === 'set_state' || action.kind === 'scramble' ? action.cube : null;
     if (cube !== null) {
       const wrong = checkCube(cube);
@@ -448,8 +469,11 @@ export class Machine {
   private goal(action: Action, start: string | null): string | null {
     switch (action.kind) {
       case 'solve':
+      case 'solve_in':
       case 'endurance':
         return SOLVED;
+      case 'repeat':
+        return applyTurns(SOLVED, notation(`${action.scramble}\n${action.turns ?? ''}`));
       case 'scramble':
         return action.cube ?? randomCube();
       case 'solve_up_to':
@@ -494,7 +518,16 @@ export class Machine {
   /** `start` is relative to the machine, and `goal` the usual way. */
   private plan(action: Action, start: string | null, goal = this.goal(action, start)): Plan {
     let steps: Turn[][] = [];
-    if (action.kind === 'turns') steps = this.group(notation(action.text));
+    const written: RepeatedTurn[] = [];
+    if (action.kind === 'repeat' && action.turns !== null) {
+      const all = notation(`${action.scramble}\n${action.turns}`).slice(notation(action.scramble).length);
+      for (const text of action.turns.trim().split(/\s+/)) {
+        const own = all.splice(0, notation(text).length);
+        const grouped = this.mockState.tips === 'claw' && own.length === 2 ? [own] : own.map((t) => [t]);
+        steps.push(...grouped);
+        written.push({ text, steps: grouped.length });
+      }
+    } else if (action.kind === 'turns') steps = this.group(notation(action.text));
     else if (start !== null && goal !== null) steps = this.group(between(start, toMachine(goal, this.scheme)));
     const scrambled = action.kind === 'scramble' || action.kind === 'set_state' || action.kind === 'pattern';
     let note: string | null = null;
@@ -502,6 +535,9 @@ export class Machine {
       const p = parseNotation(action.text);
       if (p.ok && p.hold) note = `Hold it with ${COLOR_NAMES[p.hold.up].toLowerCase()} up and ${COLOR_NAMES[p.hold.front].toLowerCase()} in front to see what you typed.`;
     }
+    const natural = Math.round(steps.reduce((ms, s) => ms + this.stepMs(s), 0));
+    const wanted = this.wanted(action);
+    const total = Math.max(natural, wanted ?? 0);
     return {
       action: action.kind === 'scramble' ? { kind: 'scramble', cube: goal } : action,
       start: start && toUsual(start, this.scheme),
@@ -510,7 +546,21 @@ export class Machine {
       scramble: scrambled && goal ? writeTurns(solve(goal).reverse().map(inverse)) : null,
       estimated_ms: steps.length > 0 ? Math.round(steps.reduce((ms, s) => ms + this.stepMs(s), 0)) : null,
       note,
+      timing: wanted === undefined ? null : {
+        wanted_ms: wanted,
+        total_ms: total,
+        starts_ms: steps.map((_, i) => Math.round((i * total) / steps.length)),
+        limited: wanted !== null && natural > wanted,
+      },
+      written,
     };
+  }
+
+  /** The time that a run was given. `null` is as fast as it goes, and `undefined` a run without a clock. */
+  private wanted(action: Action): number | null | undefined {
+    if (action.kind === 'solve_in') return action.total_ms;
+    if (action.kind !== 'repeat') return undefined;
+    return action.total_ms === null ? null : action.total_ms * { real: 1, quarter: 4, double: 0.5 }[action.pace];
   }
 
   preview(action: Action): Plan {
@@ -544,7 +594,9 @@ export class Machine {
       round: action.kind === 'endurance' ? 1 : null,
       plan: null,
       steps_done: 0,
-      times: { read_ms: null, plan_ms: null, turn_ms: null, check_ms: null, total_ms: null },
+      times: { read_ms: null, plan_ms: null, turn_ms: null, check_ms: null, total_ms: null, clock: null },
+      preparing: false,
+      countdown: null,
     };
     this.active = { progress, abort, startedAt: Date.now() };
     this.shown = null;
@@ -559,6 +611,7 @@ export class Machine {
     try {
         this.update();
       if (action.kind === 'endurance') await this.endurance(action, abort, total);
+      else if (action.kind === 'repeat') await this.repeat(action, abort, total);
       else await this.once(action, abort, total);
       this.shown = this.mockState.cube === SOLVED && action.kind !== 'scramble' ? 'solved' : null;
       if (action.kind === 'endurance') why = problem('heat_check', 'The motors have worked for a while.', 'Feel each one now. None should be too hot to touch.');
@@ -627,6 +680,19 @@ export class Machine {
     }
   }
 
+  private async repeat(
+    action: Extract<Action, { kind: 'repeat' }>, abort: AbortController, total: Parameters<Machine['once']>[2],
+  ): Promise<void> {
+    const progress = this.active!.progress;
+    const own = { turns: 0, steps: [], step_ms: [], start: null, goal: null };
+    const started = Date.now();
+    progress.preparing = true;
+    await this.once({ kind: 'set_scramble', text: action.scramble }, abort, own);
+    this.record({ kind: 'set_scramble', text: action.scramble }, 'done', null, progress, own, started, progress.id, this.nextId++);
+    progress.preparing = false;
+    await this.once(action, abort, total);
+  }
+
   private async once(
     action: Action, abort: AbortController,
     total: { turns: number; steps: string[][]; step_ms: number[]; start: string | null; goal: string | null },
@@ -639,7 +705,7 @@ export class Machine {
     };
     const real = () => performance.now() * this.mockState.speed;
     const begin = real();
-    p.times = { read_ms: null, plan_ms: null, turn_ms: null, check_ms: null, total_ms: null };
+    p.times = { read_ms: null, plan_ms: null, turn_ms: null, check_ms: null, total_ms: null, clock: null };
     let goal: string | null = null;
     for (let attempt = 1; ; attempt++) {
       p.attempt = attempt;
@@ -664,11 +730,20 @@ export class Machine {
       p.plan = plan;
       p.times.plan_ms = planning;
 
+      if (action.kind === 'repeat' && attempt === 1) {
+        for (const left of [3, 2, 1]) {
+          p.countdown = left;
+          stage('countdown');
+          await this.pause(1000, abort);
+        }
+        p.countdown = null;
+      }
       stage('turn');
       t = real();
       for (const [i, step] of plan.steps.entries()) {
         const turns = notation(step.join(' '));
-        await this.pause(this.stepMs(turns, attempt > 1 ? 2 : 1), abort);
+        const { timing } = plan;
+        await this.pause(timing ? timing.total_ms / plan.steps.length : this.stepMs(turns, attempt > 1 ? 2 : 1), abort);
         this.turnTrue(turns);
         this.cube = applyTurns(this.cube!, turns);
         p.steps_done = i + 1;
@@ -679,6 +754,7 @@ export class Machine {
       }
       p.times.turn_ms = Math.round(real() - t);
       p.times.total_ms = Math.round(real() - begin);
+      if (plan.timing) p.times.clock = { ms: plan.timing.total_ms, wanted_ms: plan.timing.wanted_ms, limited: plan.timing.limited };
 
       stage('check');
       t = real();
@@ -1276,7 +1352,7 @@ export class Machine {
       let at = 0;
       const step_ms = steps.map((s) => Math.round((at += Math.max(...s.map((t) => turnMs(profile, t.quarters))) * (0.97 + Math.random() * 0.06))));
       const cut = bad ? Math.floor(steps.length / 2) : steps.length;
-      const times = { read_ms: 230 + (n % 5) * 9, plan_ms: 78 + (n % 4) * 6, turn_ms: bad ? null : Math.round(at), check_ms: bad ? null : 262, total_ms: bad ? null : Math.round(at) + 340 };
+      const times = { read_ms: 230 + (n % 5) * 9, plan_ms: 78 + (n % 4) * 6, turn_ms: bad ? null : Math.round(at), check_ms: bad ? null : 262, total_ms: bad ? null : Math.round(at) + 340, clock: null };
       this.runs.unshift({
         summary: {
           id,
