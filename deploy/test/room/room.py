@@ -46,7 +46,8 @@ UPDATED = """
 export DEBIAN_FRONTEND=noninteractive
 rm -f /etc/apt/apt.conf.d/99offline
 apt-get update > /dev/null
-apt-get full-upgrade --yes -o Dpkg::Options::=--force-confold 2>&1 | grep -E '^[0-9]+ upgraded'
+apt-get full-upgrade --yes -o Dpkg::Options::=--force-confold > /dev/null 2>&1
+echo "$(grep -c ' upgrade ' /var/log/dpkg.log) packages upgraded."
 apt-get clean
 """
 # Much lies beyond where the root will end, as if files had come and gone for years.
@@ -158,7 +159,7 @@ def make_card(kernel, gigabytes, use, swap, image):
     run("sfdisk", "--quiet", "--no-reread", "-N", "2", image, input=f"{START},+\n".encode(), stdout=subprocess.DEVNULL)
     text = job(kernel, image, INSTALL.replace("{use}", USES[use]).replace("{swap}", str(swap))
                .replace("{gigabytes}", str(gigabytes)).replace("{scale}", "500" if gigabytes > 8 else "80"))
-    return re.findall(r"^\d+ upgraded.*", text, re.M)
+    return re.findall(r"\d+ packages upgraded\.", text)
 
 
 def setup(kernel, image):

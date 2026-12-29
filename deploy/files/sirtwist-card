@@ -87,8 +87,9 @@ setup() {
     # Everything on the root, and 2 GiB for updates.
     used=$(($(df --output=used --block-size=512 / | tail -n 1) + 4194304))
     [ $size -ge $used ] || die "The card is too small. It takes at least 8 GB, or 16 GB if much was added."
-    # What lies beyond the new end moves, and 256 MiB are for lists of the file system that change with it.
-    need=$(($(used_beyond "$root" $((size / 8))) / 256 + 256))
+    # What lies beyond the new end moves. The rest is for lists of the file system that change with it, and for
+    # what is written until the next start.
+    need=$(($(used_beyond "$root" $((size / 8))) / 256 + 512))
     if ! reserve $((size / 8)) $need > /run/sirtwist-space; then
         rm -rf $space
         die "There isn't enough free room on the card. It takes $need MB in one part of it."
@@ -110,7 +111,9 @@ free_swap() {
     mkdir -p /etc/rpi/swap.conf.d
     printf '[Main]\nMechanism=zram\n' > /etc/rpi/swap.conf.d/90-sirtwist.conf
     [ -e /var/swap ] || return 0
-    # The compressed memory writes to it as well, through a loop device.
+    # The compressed memory writes to it as well, through a loop device. As soon as that is stopped, systemd
+    # starts it again, so it has to know the new choice first. Otherwise it makes the file anew.
+    systemctl daemon-reload 2> /dev/null
     systemctl stop dev-zram0.swap systemd-zram-setup@zram0.service rpi-setup-loop@var-swap.service 2> /dev/null
     swapoff /var/swap 2> /dev/null
     rm -f /var/swap
