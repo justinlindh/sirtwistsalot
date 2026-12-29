@@ -5,6 +5,7 @@ use std::path::Path;
 
 use twist_cube::{Cube, check::Impossible, notation, notation::NotationError, patterns};
 use twist_solver::{Options, Plan, SolveError, Solver};
+use twist_types::Tips;
 use twist_vision::{Calibration, Glow, Loading, LoadingWatch, Reading, ReadingFrames, Unreadable};
 
 use crate::orientation::Orientation;
@@ -70,6 +71,9 @@ pub trait Reader: Send + Sync {
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6];
     /// How much light there is for the top and the lower camera.
     fn glow(&self, frames: &ReadingFrames) -> [Glow; 2];
+    /// Which tips are on the motors, in `Face::MOTORS` order, whichever ones the calibration is for. `None`
+    /// where it can't be told.
+    fn kinds(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<Tips>; 6];
     /// Moves the learned colors a little towards those of a cube that is known for certain, given by color.
     fn follow_colors(&self, frames: &ReadingFrames, calibration: &Calibration, known: &Cube) -> Calibration;
     /// How much of the short exposure's range the brightest sticker fills, 0 to 1.
@@ -172,6 +176,10 @@ impl Reader for RealReader {
 
     fn glow(&self, frames: &ReadingFrames) -> [Glow; 2] {
         twist_vision::glow(frames)
+    }
+
+    fn kinds(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<Tips>; 6] {
+        twist_vision::kinds(frames, calibration)
     }
 
     fn follow_colors(&self, frames: &ReadingFrames, calibration: &Calibration, known: &Cube) -> Calibration {

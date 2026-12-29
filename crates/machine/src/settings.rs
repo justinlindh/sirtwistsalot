@@ -421,6 +421,13 @@ fn tips_in(values: &BTreeMap<String, Value>) -> Tips {
     if values.get("tips").and_then(Value::as_str) == Some("corner") { Tips::Corner } else { Tips::Claw }
 }
 
+/// The speed profile that was last used with these tips, if it's still there.
+pub fn last_profile<'a>(tips: Tips, profiles: &[Profile], calibration: &'a CalibrationData) -> &'a str {
+    let last = calibration.set(tips).profile.as_deref();
+    let last = last.filter(|name| profiles.iter().any(|p| p.name == *name && suits(p, tips)));
+    last.unwrap_or(first_choice(tips))
+}
+
 /// Checks an edit against what is in use now, and returns the next version. Keys that are left out
 /// keep their value. Choosing other tips also goes back to the speed that was last used with them.
 pub fn edit(current: &Settings, new: Settings, calibration: &CalibrationData) -> Result<Settings, Problem> {
@@ -441,9 +448,7 @@ pub fn edit(current: &Settings, new: Settings, calibration: &CalibrationData) ->
     let usable = found.is_some_and(|p| suits(p, tips));
     let chosen_now = current.values.get("motion.profile") != Some(&json!(selected));
     if !chosen_now && (tips != tips_in(&current.values) || (found.is_some() && !usable)) {
-        let last = calibration.set(tips).profile.as_ref();
-        let last = last.filter(|name| profiles.iter().any(|p| p.name == **name && suits(p, tips)));
-        values.insert("motion.profile".into(), json!(last.map_or(first_choice(tips), String::as_str)));
+        values.insert("motion.profile".into(), json!(last_profile(tips, &profiles, calibration)));
     } else if found.is_none() {
         return Err(invalid(
             format!("The profile “{selected}” is in use and can't be deleted or renamed."),

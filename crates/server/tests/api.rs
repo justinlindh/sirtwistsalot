@@ -614,15 +614,13 @@ async fn system_page_downloads_and_restore() {
 
     let backup = site.get("/system/backup").await;
     let mut changed = site.get("/settings").await;
-    changed["values"]["tips"] = json!("corner");
+    changed["values"]["button.hold_ms"] = json!(700);
     site.send(Method::PUT, "/settings", Some(changed)).await;
-    assert!(site.get("/calibration/speed").await["done_at"].is_null());
     let mut other = backup.clone();
     other["machine"] = json!("mock motors and mock cameras");
     assert_problem(&site.post("/system/backup", other).await, StatusCode::CONFLICT, "wrong_backup");
     assert_eq!(site.post("/system/backup", backup).await.0, StatusCode::OK);
-    assert_eq!(site.get("/settings").await["values"]["tips"], "claw");
-    assert!(site.get("/calibration/speed").await["done_at"].is_i64());
+    assert_eq!(site.get("/settings").await["values"]["button.hold_ms"], 1000);
     let nonsense = site.post("/system/backup", json!({"settings": 1})).await;
     assert_problem(&nonsense, StatusCode::BAD_REQUEST, "bad_request");
 

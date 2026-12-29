@@ -190,12 +190,7 @@ impl MockMachine {
 
     /// Someone who sets up a machine that works, whatever state it was left in, and opens it.
     fn tidy_up(&self) {
-        let believed = self.pico.board(|b| b.believed_tips());
         let mut world = self.world.lock();
-        if world.tips != believed {
-            take_cube(&mut world);
-            world.fit(believed);
-        }
         world.faults.clear();
         world.lid_closed = false;
         world.lever_closed = false;
@@ -208,7 +203,7 @@ impl MockMachine {
         match sight {
             Sight::Ready => status.safety == SafetyState::Ready,
             Sight::Turning => status.motors_on && self.world.lock().turning.iter().any(|t| t.abs() > 20.0),
-            Sight::ToldOfCornerTips => self.pico.board(|b| b.believed_tips()) == Tips::Corner,
+            Sight::KnowsCornerTips => self.pico.board(|b| b.believed_tips()) == Tips::Corner,
             Sight::Still => status.safety != SafetyState::Moving,
             Sight::Green => status.ring == Ring::Green,
             Sight::Red => status.ring == Ring::Red,
@@ -379,8 +374,7 @@ struct Scenario {
 
 enum Line {
     Do(MockAction),
-    /// Clears every fault, opens lid and lever, fits the tips that the software believes in, and makes sure
-    /// that square is known.
+    /// Clears every fault, opens lid and lever, and makes sure that square is known.
     TidyUp,
     EraseFlash,
     /// Milliseconds on the machine's clock.
@@ -393,8 +387,8 @@ enum Line {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Sight {
     Ready,
-    /// The software has been set to corner tips.
-    ToldOfCornerTips,
+    /// The software knows that corner tips are fitted.
+    KnowsCornerTips,
     /// A face is on its way.
     Turning,
     Still,
@@ -464,15 +458,14 @@ static SCENARIOS: [Scenario; 11] = [
     Scenario {
         id: "corner_tips",
         name: "Corner tips and an ordinary cube",
-        about: "Swaps the tips and solves a cube without robot caps, slowly. First choose corner tips on the \
-                Tune page, and find their square on the Calibrate page.",
+        about: "Swaps the tips and solves a cube without robot caps, slowly. The machine sees which tips it has.",
         script: &[
             &[
                 Until(Sight::Still, GO_ON),
                 TidyUp,
                 Do(TakeCube),
                 Do(FitTips { tips: Tips::Corner }),
-                Until(Sight::ToldOfCornerTips, GO_ON),
+                Until(Sight::KnowsCornerTips, GO_ON),
             ],
             LOAD,
             TAP,

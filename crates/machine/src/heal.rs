@@ -59,6 +59,7 @@ impl Owner {
         if crept {
             self.center_exactly(face).await?;
             self.send(ToPico::SetSquare { face }).await?;
+            self.note_stored(face);
             let tips = self.tips();
             let set = self.calibration.set_mut(tips);
             set.drift.restart(face.motor());
@@ -188,7 +189,9 @@ impl Owner {
 
     async fn move_square(&mut self, face: Face, microsteps: i32) -> Result<(), Halt> {
         self.jog(face, microsteps).await?;
-        self.send(ToPico::SetSquare { face }).await
+        self.send(ToPico::SetSquare { face }).await?;
+        self.note_stored(face);
+        Ok(())
     }
 
     /// Goes slower after a miss, and carefully faster again after good runs.

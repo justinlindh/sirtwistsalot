@@ -20,6 +20,7 @@ pub mod settings;
 mod slack;
 mod square;
 pub mod store;
+mod tips;
 mod writer;
 
 pub use handle::{Backup, Clock, Health, Machine, Parts, Snapshot, wall_clock};

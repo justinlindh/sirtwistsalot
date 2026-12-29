@@ -71,6 +71,9 @@ impl Slack {
 #[serde(default)]
 pub struct TipSet {
     pub square: Option<Done>,
+    /// Where each motor stands when its tip is square, clockwise in degrees, in [`Face::MOTORS`] order. Zero
+    /// is the same place for both sets.
+    pub square_at: Option<[f32; 6]>,
     pub speed: Option<Done>,
     /// As measured.
     pub slack: Option<Slack>,
@@ -104,10 +107,12 @@ pub struct CalibrationData {
     pub done: BTreeMap<CalibrationStep, Done>,
     #[serde(default)]
     pub sets: TipSets,
-    /// The tips that were chosen when the machine was last closed, so the ones that should be fitted.
-    /// `None` until others are chosen for the first time.
+    /// The places that the Pico has stored as square, on the same scale as [`TipSet::square_at`].
     #[serde(default)]
-    pub fitted: Option<Tips>,
+    pub stored_at: [f32; 6],
+    /// Other tips were put on, and they haven't been brought to square yet.
+    #[serde(default)]
+    pub fresh_tips: bool,
     /// Motors wired the other way round, in [`Face::MOTORS`] order.
     pub reversed: [bool; 6],
     /// Reference colors are stored by color, whichever way a cube is loaded.
@@ -141,7 +146,8 @@ impl Default for CalibrationData {
         CalibrationData {
             done: BTreeMap::new(),
             sets: TipSets::default(),
-            fitted: None,
+            stored_at: [0.0; 6],
+            fresh_tips: false,
             reversed: [false; 6],
             vision: Vision {
                 faces,
@@ -232,9 +238,12 @@ impl CalibrationData {
         self.done(step, tips).is_some()
     }
 
-    /// The first three steps, without which only slow single turns are allowed.
+    /// The first three steps, without which only slow single turns are allowed. Once the cameras are set up,
+    /// the machine finds the square of a second set by itself.
     pub fn may_run(&self, tips: Tips) -> bool {
-        STEPS[..3].iter().all(|s| self.is_done(*s, tips))
+        let square = |tips| self.is_done(CalibrationStep::Square, tips);
+        let any = self.can_see() && [Tips::Claw, Tips::Corner].into_iter().any(square);
+        STEPS[..2].iter().all(|s| self.is_done(*s, tips)) && (square(tips) || any)
     }
 
     /// Whether pictures can be turned into a cube.
@@ -253,7 +262,7 @@ impl CalibrationData {
         match step {
             CalibrationStep::Directions => {
                 for set in [&mut self.sets.claw, &mut self.sets.corner] {
-                    (set.square, set.speed) = (None, None);
+                    (set.square, set.speed, set.square_at) = (None, None, None);
                 }
             }
             CalibrationStep::Square => {
@@ -357,7 +366,7 @@ mod tests {
         for step in STEPS {
             data.finish(step, Tips::Claw, 1, "Good.".into());
         }
-        assert!(data.may_run(Tips::Claw) && !data.may_run(Tips::Corner));
+        assert!(data.may_run(Tips::Claw) && !data.is_done(CalibrationStep::Square, Tips::Corner));
         data.finish(CalibrationStep::Square, Tips::Corner, 2, "Good too.".into());
         assert!(data.may_run(Tips::Corner) && data.is_done(CalibrationStep::Speed, Tips::Claw));
         // Turning a motor's direction around spoils both.
@@ -366,11 +375,20 @@ mod tests {
     }
 
     #[test]
+    fn a_second_set_can_run_at_once_if_the_cameras_can_find_its_square() {
+        let mut data = CalibrationData::default();
+        STEPS[..3].iter().for_each(|step| data.finish(*step, Tips::Claw, 1, String::new()));
+        assert!(!data.may_run(Tips::Corner));
+        STEPS[3..5].iter().for_each(|step| data.finish(*step, Tips::Claw, 1, String::new()));
+        assert!(data.may_run(Tips::Corner));
+    }
+
+    #[test]
     fn steps_stored_without_a_set_go_to_the_fitted_one() {
         let mut old = CalibrationData::default();
         old.done.insert(CalibrationStep::Square, Done { at: 5, result: String::new() });
         let mut json = serde_json::to_value(&old).unwrap();
-        json.as_object_mut().unwrap().retain(|k, _| k != "sets" && k != "fitted");
+        json.as_object_mut().unwrap().retain(|k, _| k != "sets");
         let new = serde_json::from_value::<CalibrationData>(json).unwrap().sort_by_set(Tips::Corner);
         assert!(new.sets.corner.square.is_some() && new.sets.claw.square.is_none() && new.done.is_empty());
     }

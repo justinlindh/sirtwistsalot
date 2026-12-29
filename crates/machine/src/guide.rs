@@ -20,6 +20,7 @@ use crate::owner::{Halt, Owner, POWER_OFF_MV, POWER_ON_MV};
 use crate::problem::{self, problem, side};
 use crate::settings::{Pace, accel_share};
 use crate::square::{Verdict, judge};
+use crate::tips::MOST_CHANGES;
 
 /// The choice that a press of Start makes as well.
 pub(crate) const GO: &str = "go";
@@ -69,14 +70,12 @@ impl Owner {
         });
         self.publish_machine();
         self.note(LogLevel::Info, format!("Calibration: {} started.", name(step)));
-        let result = match step {
-            CalibrationStep::Cutoffs => self.guide_cutoffs().await,
-            CalibrationStep::Directions => self.guide_directions().await,
-            CalibrationStep::Square => self.guide_square().await,
-            CalibrationStep::Cameras => self.guide_cameras().await,
-            CalibrationStep::Colors => self.guide_colors().await,
-            CalibrationStep::Speed => self.guide_speed().await,
-        };
+        let mut result = self.take_step(step).await;
+        for _ in 0..MOST_CHANGES {
+            let Err(Halt::OtherTips(tips)) = result else { break };
+            self.change_tips(tips);
+            result = self.take_step(step).await;
+        }
         self.watch_stops = false;
         self.lights_for(Duration::ZERO);
         match result {
@@ -93,6 +92,7 @@ impl Owner {
                     Halt::Cancelled => {
                         self.note(LogLevel::Info, format!("Calibration: {} cancelled.", name(step)))
                     }
+                    Halt::OtherTips(_) => drop(self.failures.insert(step, problem::tips_unclear())),
                     Halt::Stopped(p) | Halt::Failed(p) => {
                         self.note(
                             LogLevel::Warn,
@@ -109,6 +109,17 @@ impl Owner {
         self.post(ToPico::Activity(Activity::Idle));
         self.save_calibration();
         self.apply_cameras();
+    }
+
+    async fn take_step(&mut self, step: CalibrationStep) -> Guided {
+        match step {
+            CalibrationStep::Cutoffs => self.guide_cutoffs().await,
+            CalibrationStep::Directions => self.guide_directions().await,
+            CalibrationStep::Square => self.guide_square().await,
+            CalibrationStep::Cameras => self.guide_cameras().await,
+            CalibrationStep::Colors => self.guide_colors().await,
+            CalibrationStep::Speed => self.guide_speed().await,
+        }
     }
 
     // The conversation.
@@ -332,6 +343,7 @@ impl Owner {
             self.say(format!("Bringing the {} tip to square.", side(face)), Vec::new());
             self.center_exactly(face).await?;
             self.send(ToPico::SetSquare { face }).await?;
+            self.note_stored(face);
             self.settle(face).await?;
             self.passed(i);
         }

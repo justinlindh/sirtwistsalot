@@ -231,7 +231,7 @@ impl Owner {
         (!told).then_some(found)
     }
 
-    /// Whether this is the moment to try the motors.
+    /// Whether this is the moment to try the motors. A picture has to show first which tips are on them.
     pub fn motors_are_due(&mut self) -> bool {
         let Some(status) = self.status else { return false };
         if !status.may_nudge {
@@ -244,6 +244,8 @@ impl Owner {
             && !status.inputs.start_pressed
             && !self.is_wanted()
             && self.is_free_to_look()
+            && self.seen_tips.looked
+            && !self.calibration.fresh_tips
             && self.calibration.may_run(self.tips())
     }
 
@@ -272,7 +274,9 @@ impl Owner {
         }
         match result {
             Ok(looks) => self.judge_motors(&looks, began.elapsed()),
-            Err(Halt::Cancelled) => tracing::info!("Self-test: the motors weren't tried to the end."),
+            Err(Halt::Cancelled | Halt::OtherTips(_)) => {
+                tracing::info!("Self-test: the motors weren't tried to the end.")
+            }
             Err(Halt::Stopped(p) | Halt::Failed(p)) => {
                 tracing::warn!("Self-test: the motors couldn't be tried. {}", p.message);
             }

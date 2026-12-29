@@ -9,7 +9,6 @@ use twist_cube::Cube;
 use twist_machine::calibration::{CalibrationData, STEPS};
 use twist_machine::fakes::MemoryStore;
 use twist_machine::settings::{built_in_profiles, changed, defaults, edit, repair, schema};
-use twist_protocol::ToPico;
 
 /// Every step done with either set of tips.
 fn set_up() -> CalibrationData {
@@ -257,47 +256,6 @@ async fn settings_saved_during_a_run_count_from_the_next_one() {
     b.ended().await;
     wait(60).await;
     assert_eq!(b.rig.truth().config.as_ref().unwrap().hold_ms, 900);
-}
-
-#[tokio::test(start_paused = true)]
-async fn swapping_tips_changes_speed_calibration_and_what_to_load() {
-    let mut b = Bench::ready(scrambled("R")).await;
-    b.set("motion.pair_opposite", true.into()).await.unwrap();
-    let saved = b.set("tips", "corner".into()).await.unwrap();
-    assert_eq!(saved.values["motion.profile"], "Corner tips");
-    // The reminder stays until the machine has been opened and closed.
-    let reminder = b.machine.snapshot().machine.blocked.unwrap();
-    assert_eq!(reminder.code, "swap_tips");
-    assert!(reminder.fix.unwrap().contains("corner tips on all six motors and load an ordinary cube"));
-    b.rig.open();
-    wait(60).await;
-    assert_eq!(b.blocked().as_deref(), Some("swap_tips"));
-    b.load(scrambled("R")).await;
-
-    // The new set has to be calibrated, and until then only single turns work.
-    assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "not_calibrated");
-    let run = b.run(turns("R")).await;
-    assert_eq!((run.outcome, run.profile.as_str()), (Outcome::Done, "First run"));
-    let mut data = b.machine.backup().await.unwrap();
-    data.calibration.finish(twist_api::CalibrationStep::Square, Tips::Corner, 1, String::new());
-    b.machine.restore(data).await.unwrap();
-    b.rig.truth().commands.clear();
-    assert_eq!(b.run(Action::Solve).await.profile, "Corner tips");
-    let turned = |b: &Bench| {
-        let commands = b.rig.truth().commands.clone();
-        commands.into_iter().rev().find_map(|c| match c {
-            ToPico::LoadRun { speed, .. } => Some(speed),
-            _ => None,
-        })
-    };
-    let speed = turned(&b).unwrap();
-    assert_eq!((speed.speed, speed.overshoot_deg, speed.return_deg), (200.0, 8.0, 13.0));
-
-    // Going back needs no calibration, and brings back the speed.
-    b.set("tips", "claw".into()).await.unwrap();
-    b.load(scrambled("R")).await;
-    assert_eq!(b.run(Action::Solve).await.profile, "Careful");
-    assert_eq!(turned(&b).unwrap().speed, 720.0);
 }
 
 #[tokio::test(start_paused = true)]

@@ -10,18 +10,19 @@ use twist_api::{
 };
 use twist_cube::{Cube, Step};
 use twist_protocol::{LogLevel, MAX_STEPS, ToPico};
-use twist_types::{Activity, Face};
+use twist_types::{Activity, Face, Tips};
 use twist_vision::{ReadingFrames, Unreadable};
 
 use crate::actions::{self, Aim, Prepared, step_text};
 use crate::brains::Angles;
-use crate::calibration::PROVEN;
+use crate::calibration::{PROVEN, TipSets};
 use crate::handle::lock;
 use crate::heal::Cause;
 use crate::owner::{Halt, LIGHT_RISE, Motion, Owner};
 use crate::problem::{self, problem};
 use crate::settings::{Pace, Tuning, estimate};
 use crate::square::{TIP_LIMIT, Verdict, judge};
+use crate::tips::MOST_CHANGES;
 
 /// Longer than any picture takes. The Pico turns the lights off by itself after this.
 const LIGHTS_FOR_PICTURE: u32 = 5000;
@@ -73,6 +74,7 @@ struct Record {
     tuning: Tuning,
     /// As they were when the run began.
     settings: Settings,
+    sets: TipSets,
 }
 
 impl Record {
@@ -130,12 +132,7 @@ impl Owner {
                 outcome: Outcome::Failed,
                 turns: 0,
                 times: StageTimes::default(),
-                profile: match tuning.profile.speed {
-                    speed if speed < tuning.full_speed => {
-                        format!("{}, held to {speed:.0} °/s", tuning.profile.name)
-                    }
-                    _ => tuning.profile.name.clone(),
-                },
+                profile: profile_name(&tuning),
                 problem: None,
                 part_of,
             },
@@ -162,6 +159,7 @@ impl Owner {
             proven: Vec::new(),
             tuning,
             settings: self.settings.clone(),
+            sets: self.calibration.sets.clone(),
         }
     }
 
@@ -173,6 +171,7 @@ impl Owner {
             Err(Halt::Failed(p)) if p.code == "wrong_result" => (Outcome::Wrong, Some(p)),
             Err(Halt::Failed(p)) => (Outcome::Failed, Some(p)),
             Err(Halt::Cancelled) => (Outcome::Stopped, Some(problem::stopped_by_user())),
+            Err(Halt::OtherTips(_)) => (Outcome::Failed, Some(problem::tips_unclear())),
         };
         match (&outcome, &problem) {
             (Outcome::Done, None) => self.note(LogLevel::Info, "Done."),
@@ -279,13 +278,18 @@ impl Owner {
         if part_of.is_none() {
             self.light_run(false);
         }
-        self.learn(&rec, &result).await;
+        self.learn(&mut rec, &result).await;
         self.finish(rec, result).await
     }
 
     /// Takes from a run what it says about the tips, their slack and the speed.
-    async fn learn(&mut self, rec: &Record, result: &Result<Option<Problem>, Halt>) {
+    async fn learn(&mut self, rec: &mut Record, result: &Result<Option<Problem>, Halt>) {
         if !self.calibration.can_see() {
+            return;
+        }
+        if !self.seen_tips.sure {
+            // It may have been the other tips that did this.
+            self.forget_run(rec);
             return;
         }
         let trouble = match result {
@@ -320,6 +324,42 @@ impl Owner {
             Aim::Goal(goal) => Some(way.load(&goal)),
             _ => None,
         };
+        for _ in 0..MOST_CHANGES {
+            match self.with_these_tips(rec, prepared, &mut goal).await {
+                Err(Halt::OtherTips(tips)) => self.start_over(rec, tips),
+                result => return result,
+            }
+        }
+        self.with_these_tips(rec, prepared, &mut goal).await
+    }
+
+    /// Other tips were on the motors all the time, so what this run has shown so far was about them.
+    fn start_over(&mut self, rec: &mut Record, tips: Tips) {
+        self.forget_run(rec);
+        self.change_tips(tips);
+        rec.troubled = false;
+        (rec.repairs, rec.slips) = ([0; 6], [0; 6]);
+        rec.settings = self.settings.clone();
+        rec.detail.settings = self.settings.values.clone();
+        rec.tuning = self.tuning();
+        rec.detail.summary.profile = profile_name(&rec.tuning);
+        rec.sets = self.calibration.sets.clone();
+    }
+
+    /// Learns nothing from a run whose tips weren't the ones in use, or may not have been.
+    fn forget_run(&mut self, rec: &mut Record) {
+        self.calibration.sets = rec.sets.clone();
+        rec.missed.clear();
+        rec.proven.clear();
+    }
+
+    async fn with_these_tips(
+        &mut self,
+        rec: &mut Record,
+        prepared: &Prepared,
+        goal: &mut Option<Cube>,
+    ) -> Result<Option<Problem>, Halt> {
+        let way = self.way();
         let proven = self.calibration.set(self.tips()).good_runs >= PROVEN;
         // Wrong results, and how often the speed was halved.
         let (mut wrong, mut halved) = (0, 0);
@@ -335,14 +375,14 @@ impl Owner {
             let read = self.starting_cube(rec, attempt == 1).await;
             add(&mut rec.detail.summary.times.read_ms, began.elapsed());
             let start = read?;
-            if attempt == 1 {
+            if attempt == 1 && rec.detail.start.is_none() {
                 rec.detail.start = Some(way.unload(&start).to_string());
                 rec.detail.reading = self.reading.clone();
             }
             let first_look = self.last_look();
 
             let literal = match &prepared.aim {
-                Aim::Turns(steps) if attempt == 1 => Some(steps.clone()),
+                Aim::Turns(steps) if goal.is_none() => Some(steps.clone()),
                 _ => None,
             };
             let goal = *goal
@@ -699,10 +739,13 @@ impl Owner {
         let (confidence, way) = (self.tuning().min_confidence, self.way());
         let angles = {
             let (reader, taken, calibration) = (reader.clone(), taken.clone(), calibration.clone());
-            tokio::task::spawn_blocking(move || reader.angles(&taken, &calibration))
+            tokio::task::spawn_blocking(move || {
+                (reader.angles(&taken, &calibration), reader.kinds(&taken, &calibration))
+            })
         };
         let seen = self.think(move || reader.read(&taken, &calibration, &way, confidence)).await?;
-        let angles = self.during(angles).await?.map_err(|_| Halt::Failed(problem::internal()))?;
+        let (angles, kinds) = self.during(angles).await?.map_err(|_| Halt::Failed(problem::internal()))?;
+        self.check_tips(kinds).await?;
 
         let id = self.next_reading;
         self.next_reading += 1;
@@ -746,14 +789,19 @@ impl Owner {
     /// Reads for the web page. An unclear reading is an answer too, since it can be corrected.
     pub async fn read_only(&mut self) -> Result<Reading, Problem> {
         self.post(ToPico::Activity(Activity::Reading));
-        let result = match self.take_cameras().await {
+        let mut result = match self.take_cameras().await {
             Ok(()) => self.look(None).await,
             Err(halt) => Err(halt),
         };
+        if let Err(Halt::OtherTips(tips)) = result {
+            self.change_tips(tips);
+            result = self.look(None).await;
+        }
         self.post(ToPico::Activity(Activity::Idle));
         result.map(|(reading, _)| reading).map_err(|halt| match halt {
             Halt::Stopped(p) | Halt::Failed(p) => p,
             Halt::Cancelled => problem::stopped_by_user(),
+            Halt::OtherTips(_) => problem::tips_unclear(),
         })
     }
 }
@@ -764,6 +812,13 @@ fn idle_motor(start: &Cube, steps: &[Step], seen: &Cube) -> Option<(Face, usize)
     let idle = |face: &Face| start.turned(turns().filter(|turn| turn.face != *face)) == *seen;
     let face = Face::MOTORS.into_iter().find(idle)?;
     Some((face, turns().filter(|turn| turn.face == face).count()))
+}
+
+fn profile_name(tuning: &Tuning) -> String {
+    match tuning.profile.speed {
+        speed if speed < tuning.full_speed => format!("{}, held to {speed:.0} °/s", tuning.profile.name),
+        _ => tuning.profile.name.clone(),
+    }
 }
 
 fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {
