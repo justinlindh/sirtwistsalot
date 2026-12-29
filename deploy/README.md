@@ -25,7 +25,7 @@ Then open <http://sirtwist.local>. With another hostname, the address is that na
 
 The script restarts the Pi as often as it needs to, and ends when the machine runs again. The first time that takes several restarts, since it also prepares the card. If the power goes in between, nothing breaks. Run the command again.
 
-It also switches on the serial ports for the Pico, on pins 8 and 10, and for the touchscreen, on pins 32 and 33, keeps the login console off them, and lets the Pi find both cameras.
+It also switches on the serial ports for the Pico, on pins 8 and 10, for the touchscreen, on pins 32 and 33, and for two speed mats, on pins 29 and 21. It keeps the login console off them, and lets the Pi find both cameras.
 
 The same command updates it. Settings, history and `/etc/sirtwist.conf` stay. If the power is cut during an update, the Pi finishes it at the next start.
 
@@ -102,7 +102,7 @@ Run `sudo sirtwist-card open`, then `sudo apt purge sirtwist`. The Pi is an ordi
 | `build.sh`, `container/` | Building the package |
 | `install.sh`, `on-pi.sh` | Installing it, and going back |
 | `debian/` | The package: the service, its user, and what goes where |
-| `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, and `sirtwist-card`, which looks after the memory card |
+| `files/` | The settings file, boot settings, permissions, the wires for flashing the Pico, switching Bluetooth on, and `sirtwist-card`, which looks after the memory card |
 | `initramfs/` | What runs before the system starts: making room for the data partition, once, and protecting the root |
 | `test.sh`, `test/` | Trying the package in a container |
 | `test-power.sh`, `test/power/` | Power cuts on the real Raspberry Pi OS, in an emulated Pi |

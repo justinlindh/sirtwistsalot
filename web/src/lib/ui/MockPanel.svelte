@@ -4,6 +4,8 @@
   import type { Filament } from '../api/Filament';
   import type { MockFault } from '../api/MockFault';
   import type { MockScenario } from '../api/MockScenario';
+  import type { MockModel } from '../api/MockModel';
+  import type { MockSmartAction } from '../api/MockSmartAction';
   import type { MockState } from '../api/MockState';
   import { client } from '../client.ts';
   import { COLOR_NAMES } from '../cube/colors.ts';
@@ -65,9 +67,20 @@
     { label: 'Misread sticker', fault: { kind: 'misread_sticker', index: 2 } },
     { label: 'Odd left tip', fault: { kind: 'odd_tip', face: 'L' } },
     { label: 'Freeze Pi link', fault: { kind: 'link_frozen' } },
+    { label: 'Unplug Bluetooth', fault: { kind: 'no_bluetooth' } },
   ];
   const isOn = (fault: MockFault) =>
     mock.faults.some((f) => f.kind === fault.kind && (f.kind !== 'stall_motor' || fault.kind !== 'stall_motor' || f.face === fault.face));
+
+  const MODELS: { model: MockModel; name: string }[] = [
+    { model: 'gan_i3', name: 'GAN i3' },
+    { model: 'gan_i_carry4', name: 'GAN i Carry 4' },
+  ];
+  let model = $state<MockModel>('gan_i3');
+  let smartTurns = $state("R U R' U'");
+  const smart = $derived(mock.smart.find((s) => s.model === model));
+  const how = $derived(!smart ? 'in its box' : `${smart.in_machine ? 'in the machine' : 'in the hand'}, ${smart.connected ? 'connected' : smart.awake ? 'awake' : 'asleep'}`);
+  const withSmart = (act: MockSmartAction) => app.mock({ kind: 'smart_cube', model, act });
 
   // The Pico takes a very short press for a bouncing contact, and a key can be that quick.
   const SHORTEST_PRESS_MS = 100;
@@ -159,6 +172,38 @@
     </fieldset>
 
     <MockMat mat={mock.mat} />
+
+    {#if app.state?.mode.mock_smart_cubes}
+      <fieldset>
+        <legend>Smart cube: {how}</legend>
+        <form
+          class="set"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (smartTurns.trim()) void withSmart({ kind: 'turn', text: smartTurns });
+          }}
+        >
+          <select aria-label="Which smart cube" bind:value={model}>
+            {#each MODELS as m (m.model)}<option value={m.model}>{m.name}</option>{/each}
+          </select>
+          <input type="text" aria-label="Turns of the smart cube" autocapitalize="characters" autocomplete="off" spellcheck="false" bind:value={smartTurns} />
+          <button class="button small" disabled={smart?.in_machine}>Turn it</button>
+        </form>
+        <div class="set">
+          {#if model === 'gan_i3'}<button class="button small" onclick={() => withSmart({ kind: 'hold' })}>Hold another way</button>{/if}
+          <button class="button small" disabled={smart?.in_machine} onclick={() => withSmart({ kind: 'put_in' })}>Put it in</button>
+          <button class="button small" disabled={!smart?.awake} onclick={() => withSmart({ kind: 'sleep' })}>Fall asleep</button>
+          <button class="button small" disabled={!smart?.connected} onclick={() => withSmart({ kind: 'cut_off' })}>Cut it off</button>
+          <button class="button small" aria-pressed={smart?.loses_packets ?? false} onclick={() => withSmart({ kind: 'lose_packets', on: !smart?.loses_packets })}>
+            Lose packets{#if smart?.loses_packets}<b>on</b>{/if}
+          </button>
+          <button class="button small" onclick={() => withSmart({ kind: 'confuse' })}>Confuse it</button>
+          <button class="button small" onclick={() => withSmart({ kind: 'battery', percent: (smart?.battery ?? 80) > 15 ? 8 : 80 })}>
+            Battery <b>{smart?.battery ?? 80} %</b>
+          </button>
+        </div>
+      </fieldset>
+    {/if}
 
     {#if app.state?.mode.mock_screen}<Touchscreen {mock} />{/if}
 

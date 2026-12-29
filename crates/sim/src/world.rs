@@ -1,9 +1,10 @@
 //! The physical truth of the mock machine. The simulated Pico moves it and the cameras look at it.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use twist_api::{Face, Filament, MockFault, MockStartTrouble, Tips};
-use twist_cube::Cube;
+use twist_cube::{Cube, Turn};
 
 #[derive(Clone, Debug)]
 pub struct World {
@@ -65,7 +66,11 @@ pub struct World {
     pub ring_carries: bool,
     /// How often a motor ran into a face that couldn't turn.
     pub jams: u32,
+    /// Turns of the cube, for a smart one that is inside. Only the last few, if nobody takes them.
+    pub turned: VecDeque<Turn>,
 }
+
+const TURNS_KEPT: usize = 64;
 
 /// Slack as drawn: tip to face, then hub to tip.
 const fn slack(tips: Tips) -> (f32, f32) {
@@ -111,6 +116,7 @@ impl Default for World {
             hub_play: slack(Tips::Claw).1,
             ring_carries: true,
             jams: 0,
+            turned: VecDeque::new(),
         }
     }
 }
@@ -134,6 +140,16 @@ impl World {
     pub fn start_pi(&mut self) {
         self.pi_on = true;
         self.pi_starts += 1;
+    }
+
+    /// Turns the cube, if there is one. The turn is relative to the machine.
+    pub fn turn(&mut self, turn: Turn) {
+        let Some(cube) = &mut self.cube else { return };
+        cube.turn(turn);
+        self.turned.push_back(turn);
+        if self.turned.len() > TURNS_KEPT {
+            self.turned.pop_front();
+        }
     }
 
     /// Puts these tips on the motors.

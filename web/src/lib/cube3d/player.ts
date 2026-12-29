@@ -34,6 +34,12 @@ export class TurnPlayer {
   private pace = SLOWEST_MS;
   /** Shows results without movement. */
   still = false;
+  private readonly slowest: number;
+
+  constructor(slowest = SLOWEST_MS) {
+    this.slowest = slowest;
+    this.pace = slowest;
+  }
 
   get moving(): boolean {
     return this.queue.length > 0;
@@ -57,7 +63,7 @@ export class TurnPlayer {
       this.set(cube);
       return;
     }
-    this.pace = Math.min(SLOWEST_MS, Math.max(FASTEST_MS, gap * 0.85));
+    this.pace = Math.min(this.slowest, Math.max(FASTEST_MS, gap * 0.85));
     this.at(now);
     if (this.queue.length === 0) this.begin(now);
     this.queue.push({ turns, cube });

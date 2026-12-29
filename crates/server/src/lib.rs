@@ -3,6 +3,7 @@
 mod answer;
 mod api;
 mod clock;
+pub mod cubes;
 pub mod hands;
 mod live;
 pub mod logs;
@@ -15,6 +16,7 @@ mod real;
 mod report;
 pub mod screen;
 pub mod serve;
+pub mod solves;
 pub mod storage;
 pub mod store;
 pub mod system;
@@ -58,6 +60,7 @@ pub struct App {
     pub mats: watch::Receiver<Vec<Mat>>,
     /// Where the one in the mock panel plugs in.
     pub mock_screen: Option<Arc<screen::socket::SocketPort>>,
+    pub cubes: cubes::Cubes,
 }
 
 impl App {
@@ -72,6 +75,7 @@ impl App {
             reading: now.reading,
             settings: now.settings,
             calibration: now.calibration,
+            smart_cubes: self.cubes.describe(),
             mats: self.mats.borrow().clone(),
             mock: self.panel.as_ref().map(|p| p.state().borrow().clone()),
         }

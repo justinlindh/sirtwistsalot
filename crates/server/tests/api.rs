@@ -25,6 +25,7 @@ use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
 use twist_machine::store::Store;
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
+use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::logs::Logs;
 use twist_server::mats;
 use twist_server::screen::{self, About, socket::SocketPort};
@@ -127,9 +128,11 @@ impl Site {
             None => watch::channel(None).1,
         };
         let mat = MockMat::new();
+        let cubes = Cubes::start(Arc::new(NoRadio), machine.clone(), store.clone());
         let app = App {
             screen,
             mats: mats::start(vec![mat.clone()], mats::keep_in(store.clone()), rig.clock()),
+            cubes,
             machine: machine.clone(),
             store: store.clone(),
             logs: Logs::default(),
@@ -137,6 +140,7 @@ impl Site {
                 mock_motion: true,
                 mock_cameras: true,
                 mock_screen: mock_screen.is_some(),
+                mock_smart_cubes: false,
                 version: "1.2.3".into(),
             },
             control,
@@ -173,6 +177,7 @@ impl Site {
             pi_on: true,
             start_trouble: None,
             mat: no_mat(),
+            smart: Vec::new(),
         };
         let panel = Arc::new(FakePanel(watch::channel(blank).0));
         Site::with(folder, Arc::new(NoControl), Some(panel)).await
@@ -985,4 +990,18 @@ async fn practice_is_timed_by_its_case() {
     let all = site.get("/times").await;
     let cases: Vec<_> = all["practice"].as_array().unwrap().iter().map(|p| p["case"].clone()).collect();
     assert_eq!((&all["solves"], cases), (&json!(0), vec![json!("After the cross"), json!("PLL T")]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn smart_cubes_are_part_of_the_state_and_unknown_ones_are_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let cubes = site.get("/state").await["smart_cubes"].clone();
+    assert_eq!(cubes, json!({ "radio": false, "connected": [], "known": [], "nearby": [] }));
+    for order in ["take", "forget", "solved"] {
+        let (status, body) = site.post(&format!("/smart-cubes/C0:00:00:00:00:01/{order}"), json!(null)).await;
+        assert_eq!((status, &body["code"]), (StatusCode::NOT_FOUND, &json!("not_found")), "{order}");
+    }
+    let (status, _) = site.post("/smart-cubes/somewhere/take", json!(null)).await;
+    assert!(status.is_client_error());
 }

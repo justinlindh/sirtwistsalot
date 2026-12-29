@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sets up the Pi's boot files for the machine: the serial port on pins 8 and 10, free of the login
-# console, the one on pins 32 and 33 for the touchscreen, and both cameras. Running it again changes
-# nothing.
+# console, the one on pins 32 and 33 for the touchscreen, those that listen to speed mats on pins 29 and
+# 21, and both cameras. Running it again changes nothing.
 # Usage: boot-settings [folder of config.txt]
 set -eu
 
@@ -55,7 +55,8 @@ fi
 {
     printf '%s\n' "$others" "$first"
     # Not enable_uart=1, which on a Pi 5 moves the console to these pins.
-    printf '%s\n' "[pi5]" "dtparam=uart0=on" "dtoverlay=uart4-pi5" "[all]"
+    printf '%s\n' "[pi5]" "dtparam=uart0=on" "dtoverlay=uart2-pi5" "dtoverlay=uart3-pi5" \
+        "dtoverlay=uart4-pi5" "[all]"
     [ -z "$cameras" ] || printf '%s\n' "$cameras"
     printf '%s\n' "$last"
 } | write "$config"

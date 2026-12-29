@@ -3,6 +3,7 @@ import type { Face } from "./Face";
 import type { Filament } from "./Filament";
 import type { MockFault } from "./MockFault";
 import type { MockMat } from "./MockMat";
+import type { MockSmartCube } from "./MockSmartCube";
 import type { MockStartTrouble } from "./MockStartTrouble";
 import type { Tips } from "./Tips";
 
@@ -28,4 +29,8 @@ pi_on: boolean,
 /**
  * What goes wrong whenever it starts.
  */
-start_trouble: MockStartTrouble | null, mat: MockMat, };
+start_trouble: MockStartTrouble | null, mat: MockMat, 
+/**
+ * The smart cubes that the person at the machine owns.
+ */
+smart: Array<MockSmartCube>, };

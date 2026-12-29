@@ -11,6 +11,7 @@ use twist_sim::machine::MockMachine;
 use twist_sim::pi::{self, Said};
 use twist_sim::pico::MockPico;
 use twist_sim::world::{SharedWorld, World};
+use twist_smartcube::radio::Radio;
 use twist_vision::Calibration;
 
 use crate::Panel;
@@ -21,6 +22,8 @@ pub struct Mock {
     pub cameras: Arc<dyn CameraSource>,
     pub panel: Arc<dyn Panel>,
     pub mat: Arc<dyn MatPort>,
+    /// Hears the smart cubes of the mock panel.
+    pub radio: Arc<dyn Radio>,
     /// What the mock touchscreen hears of its Raspberry Pi.
     pub pi: watch::Receiver<Said>,
     /// What the guided steps would have found out about the mock cameras.
@@ -54,6 +57,7 @@ pub fn start(speed: f32) -> anyhow::Result<Mock> {
     let config = cameras::default_config();
     Ok(Mock {
         mat: machine.mat(),
+        radio: Arc::new(machine.smart()),
         panel: Arc::new(Hands(machine)),
         link,
         pi: pi::start(world.clone()),

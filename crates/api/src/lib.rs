@@ -42,6 +42,7 @@ api! {
         pub calibration: Calibration,
         /// The speed mats that are plugged in. Usually none.
         pub mats: Vec<Mat>,
+        pub smart_cubes: SmartCubes,
         pub mock: Option<MockState>,
     }
 
@@ -81,6 +82,8 @@ api! {
         pub mock_cameras: bool,
         /// The touchscreen is the one in the mock panel.
         pub mock_screen: bool,
+        /// The smart cubes are those in the mock panel.
+        pub mock_smart_cubes: bool,
         pub version: String,
     }
 
@@ -663,6 +666,43 @@ api! {
         pub text: String,
     }
 
+    /// The smart cubes that this machine knows of. Nothing else depends on them.
+    #[derive(Default, PartialEq)]
+    pub struct SmartCubes {
+        /// False without Bluetooth.
+        pub radio: bool,
+        /// The one turned last comes first.
+        pub connected: Vec<SmartCube>,
+        /// Those that are asleep or away.
+        pub known: Vec<SmartCubeName>,
+        /// Others that are awake, for somebody to choose from.
+        pub nearby: Vec<SmartCubeName>,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct SmartCubeName {
+        pub id: String,
+        /// Such as `GAN i3`.
+        pub model: String,
+        /// As it calls itself, to tell two of a kind apart.
+        pub name: String,
+    }
+
+    #[derive(PartialEq)]
+    pub struct SmartCube {
+        pub id: String,
+        pub model: String,
+        pub name: String,
+        /// The usual way.
+        pub cube: String,
+        /// In percent. `None` until it has said so.
+        pub battery: Option<u8>,
+        /// How it's held, as in `SmartHeld`. `None` without a gyroscope.
+        pub held: Option<[f32; 4]>,
+        /// The machine is turning it, or has done so since the lid was closed.
+        pub in_machine: bool,
+    }
+
     pub struct MockState {
         pub lid_closed: bool,
         pub lever_closed: bool,
@@ -686,6 +726,8 @@ api! {
         /// What goes wrong whenever it starts.
         pub start_trouble: Option<MockStartTrouble>,
         pub mat: MockMat,
+        /// The smart cubes that the person at the machine owns.
+        pub smart: Vec<MockSmartCube>,
     }
 
     /// The speed mat in the mock panel.
@@ -728,6 +770,44 @@ api! {
     }
 
     #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq, Hash)]
+    pub enum MockModel {
+        GanI3,
+        GanICarry4,
+    }
+
+    #[derive(PartialEq, Eq)]
+    pub struct MockSmartCube {
+        pub model: MockModel,
+        /// As it really is, the usual way.
+        pub cube: String,
+        pub awake: bool,
+        pub connected: bool,
+        pub in_machine: bool,
+        /// Every fifth packet or so gets lost.
+        pub loses_packets: bool,
+        pub battery: u8,
+    }
+
+    /// What a person does with a smart cube, or what happens to it.
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum MockSmartAction {
+        /// Turns wake it.
+        Turn { text: String },
+        /// Hold it another way, picked at random.
+        Hold,
+        /// Into the machine, any way round.
+        PutIn,
+        Sleep,
+        /// The connection breaks. It comes back by itself.
+        CutOff,
+        LosePackets { on: bool },
+        /// From now on it's wrong about what solved is.
+        Confuse,
+        Battery { percent: u8 },
+    }
+
+    #[serde(rename_all = "snake_case")]
     #[derive(Copy, PartialEq, Eq)]
     pub enum MockStartTrouble {
         PiSlow,
@@ -763,6 +843,8 @@ api! {
         /// One motor has a tip of the other kind.
         OddTip { face: Face },
         LinkFrozen,
+        /// The Bluetooth adapter is unplugged.
+        NoBluetooth,
     }
 
     /// What the tips are printed in.
@@ -814,6 +896,8 @@ api! {
         Mat { action: MockMatAction },
         /// Load a scrambled cube, close everything and press Start.
         Demo,
+        /// The first thing done with a cube takes it out of its box.
+        SmartCube { model: MockModel, act: MockSmartAction },
     }
 
     pub struct MockScenario {
@@ -841,6 +925,12 @@ api! {
         Settings(Settings),
         Calibration(Calibration),
         Mats(Vec<Mat>),
+        SmartCubes(SmartCubes),
+        /// A quarter turn of a smart cube, given by its color. `cube` is the result, the usual way.
+        SmartTurn { id: String, turn: String, cube: String },
+        /// How a smart cube is held: the rotation x, y, z, w that takes it there. Its red side points along x,
+        /// white along y and green along z.
+        SmartHeld { id: String, way: [f32; 4] },
         Mock(MockState),
         Log(LogLine),
         /// Something about times or sessions is different. Ask for them again.

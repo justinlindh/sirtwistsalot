@@ -9,6 +9,7 @@ import type { Reading } from "./Reading";
 import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
 import type { Settings } from "./Settings";
+import type { SmartCubes } from "./SmartCubes";
 
 /**
  * Everything the page needs to draw itself. Sent on connecting.
@@ -25,4 +26,4 @@ orientation: Orientation | null, run: RunProgress | null, last_run: RunSummary |
 /**
  * The speed mats that are plugged in. Usually none.
  */
-mats: Array<Mat>, mock: MockState | null, };
+mats: Array<Mat>, smart_cubes: SmartCubes, mock: MockState | null, };

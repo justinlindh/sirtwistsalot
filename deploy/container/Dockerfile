@@ -16,7 +16,7 @@ RUN dpkg --add-architecture arm64 \
  && apt-get install --yes --no-install-recommends \
       ca-certificates debhelper dpkg-dev fakeroot file pkg-config rsync \
       gcc g++ gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-      libc6-dev:arm64 libcamera-dev:arm64 \
+      libc6-dev:arm64 libcamera-dev:arm64 libdbus-1-dev:arm64 \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && rustup target add aarch64-unknown-linux-gnu

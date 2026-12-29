@@ -7,11 +7,15 @@ use rand::Rng;
 use rand::seq::IndexedRandom;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use twist_api::{Face, MockAction, MockFault, MockScenario, MockState, Problem, Ring, SafetyState, Tips};
+use twist_api::{
+    Face, MockAction, MockFault, MockScenario, MockSmartAction, MockSmartCube, MockState, Problem, Ring,
+    SafetyState, Tips,
+};
 use twist_cube::{Amount, Cube, Turn, notation};
 
 use crate::mat::MockMat;
 use crate::pico::MockPico;
+use crate::smart::SmartCubes;
 use crate::world::{SharedWorld, World};
 
 /// How often the page hears of changes that the machine makes by itself.
@@ -23,6 +27,7 @@ pub struct MockMachine {
     world: SharedWorld,
     pico: Arc<MockPico>,
     mat: Arc<MockMat>,
+    smart: SmartCubes,
     state: watch::Sender<MockState>,
     script: Mutex<Option<Script>>,
     /// To hand to scripts, which outlive the call that starts them.
@@ -37,12 +42,13 @@ struct Script {
 impl MockMachine {
     /// Must be called inside a Tokio runtime. `world` is the one that the Pico and the cameras share.
     pub fn start(world: SharedWorld, pico: Arc<MockPico>) -> Arc<Self> {
-        let mat = MockMat::new();
-        let state = watch::channel(describe(&world.snapshot(), &mat, None)).0;
+        let (mat, smart) = (MockMat::new(), SmartCubes::start(world.clone()));
+        let state = watch::channel(describe(&world.snapshot(), &mat, smart.describe(), None)).0;
         let machine = Arc::new_cyclic(|me| MockMachine {
             world,
             pico,
             mat,
+            smart,
             state,
             script: Mutex::new(None),
             me: me.clone(),
@@ -59,6 +65,11 @@ impl MockMachine {
         self.mat.clone()
     }
 
+    /// The smart cubes, and the radio that hears them.
+    pub fn smart(&self) -> SmartCubes {
+        self.smart.clone()
+    }
+
     pub fn scenarios() -> Vec<MockScenario> {
         let describe = |s: &Scenario| MockScenario {
             id: s.id.to_owned(),
@@ -73,7 +84,10 @@ impl MockMachine {
         match &action {
             MockAction::Scenario { id } => self.play(id)?,
             MockAction::Demo => self.play(DEMO)?,
-            MockAction::Speed { .. } | MockAction::StartTrouble { .. } | MockAction::Mat { .. } => {
+            MockAction::Speed { .. }
+            | MockAction::StartTrouble { .. }
+            | MockAction::Mat { .. }
+            | MockAction::SmartCube { .. } => {
                 self.perform(&action)?;
             }
             _ => {
@@ -106,11 +120,13 @@ impl MockMachine {
             MockAction::Start { pressed } => world.start_pressed = *pressed,
             MockAction::TakeCube => {
                 within_reach(&world)?;
+                self.smart.taken_out();
                 take_cube(&mut world);
             }
             MockAction::PutCube { scrambled, up, front } => {
                 within_reach(&world)?;
                 let (up, front) = orientation(*up, *front)?;
+                self.smart.taken_out();
                 put_cube(&mut world, if *scrambled { scrambled_cube() } else { Cube::solved() });
                 (world.up, world.front) = (up, front);
             }
@@ -128,12 +144,21 @@ impl MockMachine {
             }
             MockAction::TurnByHand { text } => {
                 within_reach(&world)?;
-                let parsed = notation::parse(text)
-                    .map_err(|e| problem("bad_turns", &e.message, "Write turns such as R U2 F'."))?;
-                let cube = world.cube.as_mut().ok_or_else(|| {
-                    problem("no_cube", "There is no cube in the machine.", "Put one in first.")
-                })?;
-                parsed.turns.into_iter().for_each(|t| cube.turn(t));
+                let parsed = notation::parse(text).map_err(|e| bad_turns(&e))?;
+                if world.cube.is_none() {
+                    return Err(problem("no_cube", "There is no cube in the machine.", "Put one in first."));
+                }
+                parsed.turns.into_iter().for_each(|t| world.turn(t));
+            }
+            MockAction::SmartCube { model, act } => {
+                if matches!(act, MockSmartAction::PutIn) {
+                    within_reach(&world)?;
+                    let (up, front) = orientation(None, None)?;
+                    self.smart.taken_out();
+                    put_cube(&mut world, Cube::solved());
+                    (world.up, world.front) = (up, front);
+                }
+                self.smart.act(&mut world, *model, act).map_err(|e| bad_turns(&e))?;
             }
             MockAction::Fault { fault, on } => {
                 world.faults.retain(|f| f != fault);
@@ -162,7 +187,7 @@ impl MockMachine {
 
     fn publish(&self) {
         let playing = self.script().as_ref().map(|s| s.id.clone());
-        let state = describe(&self.world.snapshot(), &self.mat, playing);
+        let state = describe(&self.world.snapshot(), &self.mat, self.smart.describe(), playing);
         self.state.send_if_modified(|old| {
             let changed = key(old) != key(&state);
             *old = state;
@@ -296,7 +321,7 @@ async fn watch_world(machine: Weak<MockMachine>) {
     }
 }
 
-fn describe(world: &World, mat: &MockMat, scenario: Option<String>) -> MockState {
+fn describe(world: &World, mat: &MockMat, smart: Vec<MockSmartCube>, scenario: Option<String>) -> MockState {
     MockState {
         lid_closed: world.lid_closed,
         lever_closed: world.lever_closed,
@@ -313,6 +338,7 @@ fn describe(world: &World, mat: &MockMat, scenario: Option<String>) -> MockState
         pi_on: world.pi_on,
         start_trouble: world.start_trouble,
         mat: mat.look(),
+        smart,
     }
 }
 
@@ -321,12 +347,16 @@ fn key(s: &MockState) -> impl PartialEq + '_ {
     let switches = (s.lid_closed, s.lever_closed, s.heat_tripped, s.power_on);
     // A running display changes all the time, and the page counts along by itself.
     let mat = twist_api::MockMat { ms: if s.mat.running { 0 } else { s.mat.ms }, ..s.mat.clone() };
-    let cube = (&s.cube, s.up, s.front, s.tips, s.filament);
-    (switches, cube, &s.faults, s.speed, &s.scenario, s.pi_on, s.start_trouble, mat)
+    let cubes = (&s.cube, s.up, s.front, s.tips, s.filament, &s.smart);
+    (switches, cubes, &s.faults, s.speed, &s.scenario, s.pi_on, s.start_trouble, mat)
 }
 
 fn problem(code: &str, message: &str, fix: &str) -> Problem {
     Problem { code: code.to_owned(), message: message.to_owned(), fix: Some(fix.to_owned()) }
+}
+
+fn bad_turns(e: &notation::NotationError) -> Problem {
+    problem("bad_turns", &e.message, "Write turns such as R U2 F'.")
 }
 
 fn within_reach(world: &World) -> Result<(), Problem> {

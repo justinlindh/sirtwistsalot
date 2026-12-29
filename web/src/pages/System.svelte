@@ -9,6 +9,7 @@
   import { view } from '../lib/state/view.svelte.ts';
   import Choice from '../lib/ui/Choice.svelte';
   import Log from '../lib/ui/Log.svelte';
+  import SmartCubeList from '../lib/ui/SmartCubeList.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
 
   let { state: machine }: { state: State } = $props();
@@ -159,6 +160,9 @@
         />
       </div>
       {@render confirm(['restore'])}
+
+      <h2>Smart cubes</h2>
+      <SmartCubeList cubes={machine.smart_cubes} />
     </section>
   </div>
 

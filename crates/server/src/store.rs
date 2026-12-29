@@ -23,6 +23,7 @@ use crate::hands::Hands;
 use crate::pictures::{Kind, jpeg};
 
 mod averages;
+pub mod cubes;
 pub mod sessions;
 pub mod times;
 

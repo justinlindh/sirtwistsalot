@@ -33,8 +33,17 @@ export function reduce(state: State | null, event: Event): State | null {
       return { ...state, calibration: event.data };
     case 'mats':
       return { ...state, mats: event.data };
+    case 'smart_cubes':
+      return { ...state, smart_cubes: event.data };
+    case 'smart_turn': {
+      const { id, cube } = event.data;
+      const connected = state.smart_cubes.connected.map((c) => (c.id === id ? { ...c, cube } : c));
+      return { ...state, smart_cubes: { ...state.smart_cubes, connected } };
+    }
     case 'mock':
       return { ...state, mock: event.data };
+    // For whoever draws the cube.
+    case 'smart_held':
     case 'log':
     case 'times_changed':
       return state;

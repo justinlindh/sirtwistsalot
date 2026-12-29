@@ -11,6 +11,7 @@
   import CameraPicture from '../lib/ui/CameraPicture.svelte';
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
+  import SmartCube from '../lib/ui/SmartCube.svelte';
   import SpeedPicker from '../lib/ui/SpeedPicker.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
   import TurnList from '../lib/ui/TurnList.svelte';
@@ -174,6 +175,10 @@
     <section class="stage" aria-label="Cube">
       <LiveCube />
     </section>
+    {#if machine.smart_cubes.connected[0]}
+      {const smart = $derived(machine.smart_cubes.connected[0])}
+      <div class="smart">{#key smart.id}<SmartCube cube={smart} />{/key}</div>
+    {/if}
 
     <section class="strip" aria-label="Turns">
       {#if run}
@@ -229,9 +234,16 @@
   }
   .show {
     grid-area: show;
+    position: relative;
   }
   .stage {
     height: clamp(380px, 64dvh, 720px);
+  }
+  /* In a corner that the large cube leaves free, so that nothing moves when it comes and goes. */
+  .smart {
+    position: absolute;
+    top: 0;
+    left: 0;
   }
   .strip {
     display: grid;
@@ -427,6 +439,10 @@
     .stage {
       height: min(92vw, 460px);
       margin-top: 12px;
+    }
+    .smart {
+      position: static;
+      margin-top: 8px;
     }
   }
 </style>

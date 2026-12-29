@@ -20,7 +20,7 @@ test -s dist/index.html
 
 cd "$src"
 touch crates/server/src/web.rs # Picks up the new page.
-cargo build --locked --release --target "$arm" --bin sirtwist
+cargo build --locked --release --target "$arm" -p twist-server --features bluetooth --bin sirtwist
 
 # This one also runs in the initramfs, where there are no libraries. Its flags would rebuild everything
 # else, so it has a folder of its own.
@@ -38,6 +38,8 @@ cp -r "$src/deploy/debian" debian
 cp "$src/deploy/files/"* "$src/deploy/initramfs/"* "$src/deploy/on-pi.sh" "$CARGO_TARGET_DIR/$arm/release/sirtwist" \
     "/work/target-static/$arm/release/sirtwist-startup" /work/tables/solver-tables.bin .
 cp "$src/LICENSE" debian/copyright
+tail -n +1 "$src/crates/smartcube/licenses/"*.txt | sed "s|^==> .*/|==> |" > smart-cube-licenses.txt
+echo "smart-cube-licenses.txt usr/share/doc/sirtwist" >> debian/install
 if [ "$SCREEN_BOARD" = yes ]; then
     cp /src/target/screen-board/{screen-rev1.bin,screen-rev3.bin,screen-licenses.txt} .
     printf '%s\n' "screen-rev1.bin screen-rev3.bin usr/lib/sirtwist" \
