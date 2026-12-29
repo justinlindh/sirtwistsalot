@@ -8,22 +8,24 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
-use twist_api::{Action, Event, Problem, ScreenInfo, SettingKind, Statistics};
+use twist_api::{Action, Event, Problem, ScreenInfo, SettingKind, Statistics, TimeSource};
 use twist_machine::hardware::Wire;
 use twist_machine::problem::{internal, problem, storage};
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
     Choice, FromScreen, Health, List, PROTOCOL_VERSION, Pick, Progress, SILENCE_MS, Starting, ToScreen,
-    VIEW_EVERY_MS, View, Yours,
+    VIEW_EVERY_MS, View,
 };
 
 use super::About;
 use super::herald::{self, Ending};
-use super::race::{Races, State, Told};
+use super::race::{self, Races, State, Told};
 use super::update::{Outcome, Program, Update};
 use super::view::{Extras, Facts, entry, health, is_idle, is_news, missing_parts, refusal, view};
+use super::yours::{self, Session};
 use crate::store::SqliteStore;
+use crate::store::times::NewTime;
 
 /// The motor controller and the cameras are there within this time after the program's start, or something is
 /// wrong with them. Then Home says what, instead of keeping people waiting.
@@ -54,6 +56,8 @@ const MOST_TRIES: u32 = 5;
 const NEXT_TRY: Duration = Duration::from_secs(10);
 
 const PROFILE: &str = "motion.profile";
+/// Stands for the entry that makes a new session.
+const NEW: &str = "new";
 
 struct Entries {
     revision: u16,
@@ -85,6 +89,7 @@ impl Memory {
 struct Lists {
     patterns: Entries,
     speeds: Entries,
+    sessions: Entries,
 }
 
 fn speeds(machine: &Machine) -> Vec<(String, String)> {
@@ -103,6 +108,8 @@ impl Lists {
         Lists {
             patterns: Entries { revision, entries: patterns },
             speeds: Entries { revision, entries: speeds(machine) },
+            // They follow from the store.
+            sessions: Entries { revision, entries: Vec::new() },
         }
     }
 
@@ -110,6 +117,7 @@ impl Lists {
         match list {
             List::Patterns => &self.patterns,
             List::Speeds => &self.speeds,
+            List::Sessions => &self.sessions,
         }
     }
 
@@ -126,8 +134,17 @@ enum Job {
     Choose(Action),
     Race,
     Set(&'static str, Value),
-    ByHand { number: u16, ms: u32 },
-    Keep { id: u32, keep: bool },
+    ByHand {
+        number: u16,
+        ms: u32,
+        ago_ms: u32,
+    },
+    Keep {
+        id: u32,
+        keep: bool,
+    },
+    /// `None` for a new one.
+    Session(Option<i64>),
 }
 
 pub struct Request {
@@ -159,7 +176,8 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
     let (jobs, mut queue) = mpsc::channel::<Request>(8);
     let stop = Arc::new(Notify::new());
     let race: Told = Arc::new(watch::channel(None).0);
-    let mut races = Races::new(race.clone());
+    let mut races = Races::new(race.clone(), store.clone());
+    tokio::spawn(race::follow(race.clone(), store.clone()));
     let (stopping, asked, racing) = (machine.clone(), stop.clone(), race.clone());
     tokio::spawn(async move {
         loop {
@@ -172,19 +190,26 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
     tokio::spawn(async move {
         while let Some(Request { job, reply }) = queue.recv().await {
             let store = store.clone();
-            let changes_times = matches!(job, Job::ByHand { .. } | Job::Keep { .. });
             let result = match job {
                 Job::Choose(action) => machine.act(action).await,
                 Job::Race => races.start(&machine).await,
-                Job::ByHand { number, ms } => {
-                    let (race, at) = (races.told.borrow().and_then(State::to_beat), machine.now());
-                    let id = on_disk(move || store.add_by_hand(number, ms, race, at)).await;
-                    id.map(|id| races.finish(id))
+                Job::ByHand { number, ms, ago_ms } => {
+                    let new = NewTime {
+                        number: Some(number.into()),
+                        machine_ms: races.told.borrow().and_then(State::to_beat),
+                        ..NewTime::new(TimeSource::Touchscreen, machine.now() - i64::from(ago_ms), ms)
+                    };
+                    on_disk(move || store.add_time(&new)).await.map(|time| races.finish(time.id))
                 }
                 Job::Keep { id, keep } => {
                     let id = i64::from(id);
-                    let done = on_disk(move || store.keep_by_hand(id, keep)).await;
-                    done.map(|()| races.keep(id, keep))
+                    let done = on_disk(move || store.keep_time(id, keep)).await;
+                    done.map(|_| races.keep(id, keep))
+                }
+                Job::Session(Some(id)) => on_disk(move || store.choose_session(id)).await.map(drop),
+                Job::Session(None) => {
+                    let now = machine.now();
+                    on_disk(move || store.new_session(now)).await.map(drop)
                 }
                 // Each save is a version of its own, so what is in use already isn't saved again.
                 Job::Set(key, value) if machine.snapshot().settings.values.get(key) == Some(&value) => Ok(()),
@@ -195,9 +220,6 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
             }
             if let Some((to, sender)) = reply {
                 let _ = sender.send(News::Answer(to, result));
-                if changes_times {
-                    let _ = sender.send(News::TimesChanged);
-                }
             }
         }
     });
@@ -208,8 +230,7 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>) -> Requests {
 enum News {
     Answer(u16, Result<(), Problem>),
     Statistics(Statistics),
-    TimesChanged,
-    Yours(Yours),
+    Yours(Box<yours::Now>),
     Facts(Facts),
     Program(Option<Program>),
 }
@@ -269,7 +290,8 @@ pub struct Link<'a> {
     changed: bool,
     idle: bool,
     statistics: Statistics,
-    yours: Option<Yours>,
+    yours: Option<Box<yours::Now>>,
+    times: watch::Receiver<u64>,
     /// When `yours` last went out. `None` if it has changed since.
     yours_at: Option<Instant>,
     facts: Option<Facts>,
@@ -319,6 +341,7 @@ impl<'a> Link<'a> {
             idle: false,
             statistics: Statistics::default(),
             yours: None,
+            times: store.times_changed(),
             yours_at: None,
             facts: None,
             facts_at: None,
@@ -362,6 +385,7 @@ impl<'a> Link<'a> {
                 Some(news) = self.inbox.recv() => self.on_news(news),
                 () = herald::next(&mut self.memory.ending) => {}
                 Ok(()) = self.memory.race.changed() => self.changed = true,
+                Ok(()) = self.times.changed() => self.read_yours(),
                 () = sleep_until(wake) => {}
             }
         }
@@ -468,9 +492,12 @@ impl<'a> Link<'a> {
     /// Everything that isn't in the view.
     fn send_the_rest(&mut self, now: Instant) {
         let is_due = |at: Option<Instant>| at.is_none_or(|at| now >= at + REPEAT);
-        if let Some(yours) = self.yours.clone().filter(|_| is_due(self.yours_at)) {
+        if let Some(now_yours) = self.yours.as_ref().filter(|_| is_due(self.yours_at)) {
+            let yours = ToScreen::Yours(now_yours.yours.clone());
+            let splits = now_yours.splits.clone().map(ToScreen::Splits);
             self.yours_at = Some(now);
-            self.send(&ToScreen::Yours(yours));
+            self.send(&yours);
+            splits.iter().for_each(|splits| self.send(splits));
         }
         if is_due(self.facts_at) {
             self.facts_at = Some(now);
@@ -550,12 +577,27 @@ impl<'a> Link<'a> {
         }
     }
 
+    fn check_sessions(&mut self, sessions: Vec<(Session, String)>) {
+        let key = |session| match session {
+            Session::Known(id) => id.to_string(),
+            Session::New => NEW.into(),
+        };
+        let new: Vec<_> = sessions.into_iter().map(|(session, name)| (key(session), name)).collect();
+        let list = &mut self.memory.lists.sessions;
+        if new != list.entries {
+            *list = Entries { revision: list.revision.wrapping_add(1), entries: new };
+            if self.screen.as_ref().is_some_and(|s| s.matches) {
+                self.send_list(List::Sessions);
+            }
+        }
+    }
+
     fn count_solves(&self) {
         self.ask_store("statistics", |store| Ok(News::Statistics(store.statistics()?)));
     }
 
     fn read_yours(&self) {
-        self.ask_store("times by hand", |store| Ok(News::Yours(store.by_hand()?)));
+        self.ask_store("times by hand", |store| Ok(News::Yours(Box::new(yours::read(store)?))));
     }
 
     /// The answer comes as news.
@@ -581,8 +623,8 @@ impl<'a> Link<'a> {
                 self.statistics = statistics;
                 self.changed = true;
             }
-            News::TimesChanged => self.read_yours(),
-            News::Yours(yours) => {
+            News::Yours(mut yours) => {
+                self.check_sessions(std::mem::take(&mut yours.sessions));
                 self.yours = Some(yours);
                 self.yours_at = None;
                 self.changed = true;
@@ -646,9 +688,9 @@ impl<'a> Link<'a> {
                 };
                 self.on_tap(now, seq, job);
             }
-            FromScreen::ByHand { number, ms } => {
+            FromScreen::ByHand { number, ms, ago_ms } => {
                 let job = if BY_HAND_MS.contains(&ms) {
-                    Ok(Job::ByHand { number, ms })
+                    Ok(Job::ByHand { number, ms, ago_ms })
                 } else {
                     Err(problem("bad_request", "That time can't be right.", "Solve the cube once more."))
                 };
@@ -659,6 +701,10 @@ impl<'a> Link<'a> {
                 let job =
                     self.memory.lists.pick(List::Speeds, pick).map(|name| Job::Set(PROFILE, json!(name)));
                 self.on_tap(now, seq, job);
+            }
+            FromScreen::SetSession(pick) => {
+                let picked = self.memory.lists.pick(List::Sessions, pick);
+                self.on_tap(now, seq, picked.map(|key| Job::Session(key.parse().ok())));
             }
             FromScreen::Heartbeat | FromScreen::Hello { .. } => {}
         }
@@ -706,6 +752,7 @@ impl<'a> Link<'a> {
             }
             self.send_list(List::Patterns);
             self.send_list(List::Speeds);
+            self.send_list(List::Sessions);
             self.view = None;
             self.health = None;
             self.count_solves();

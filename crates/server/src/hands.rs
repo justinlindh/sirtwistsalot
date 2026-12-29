@@ -18,11 +18,15 @@ pub struct Given {
     pub scramble: Option<String>,
     /// Such as `PLL T`, for practice.
     pub case: Option<String>,
+    /// What the machine took for the same scramble, in a race.
+    pub machine_ms: Option<u32>,
 }
 
 #[derive(Debug, Default)]
 pub struct Hands {
     given: Option<Given>,
+    /// Of a race whose scramble is about to be known.
+    machine_ms: Option<u32>,
     /// How the cube lay in the machine after the run.
     cube: Option<String>,
     /// When the machine was opened, in Unix milliseconds.
@@ -34,7 +38,23 @@ pub struct Hands {
 impl Hands {
     /// A run ended well, and `cube` is inside now.
     pub fn made(&mut self, given: Given, cube: Option<String>) {
-        *self = Hands { given: Some(given), cube, ..Hands::default() };
+        let given = Given { machine_ms: given.machine_ms.or(self.machine_ms), ..given };
+        *self = Hands { given: Some(given), cube, opened_at: self.opened_at, ..Hands::default() };
+    }
+
+    /// The machine is done with its part of a race. Its last run, which gave the scramble, may not be known
+    /// here yet.
+    pub fn raced(&mut self, machine_ms: u32) {
+        self.machine_ms = Some(machine_ms);
+        if let Some(given) = &mut self.given {
+            given.machine_ms = self.machine_ms;
+        }
+    }
+
+    /// The number of the time that the present race ended with.
+    pub fn race_ended_by(&self) -> Option<i64> {
+        self.given.as_ref()?.machine_ms?;
+        self.used_by
     }
 
     pub fn clear(&mut self) {
@@ -76,14 +96,14 @@ impl Hands {
 /// What a finished action leaves in the machine for a person to solve.
 async fn made(machine: &Machine, action: Action) -> Option<Given> {
     let cube = match action {
-        Action::SetScramble { text } => return Some(Given { scramble: Some(text), case: None }),
+        Action::SetScramble { text } => return Some(Given { scramble: Some(text), ..Given::default() }),
         Action::Scramble { cube } => cube?,
         Action::SetState { cube } => cube,
         Action::Pattern { id } => machine.patterns().into_iter().find(|p| p.id == id)?.cube,
         Action::Solve | Action::Turns { .. } | Action::Endurance { .. } => return None,
     };
     let plan = machine.preview(Action::Scramble { cube: Some(cube) }).await.ok()?;
-    Some(Given { scramble: plan.scramble.filter(|s| !s.is_empty()), case: None })
+    Some(Given { scramble: plan.scramble.filter(|s| !s.is_empty()), ..Given::default() })
 }
 
 /// Keeps track of the cube for as long as the program runs.
@@ -114,7 +134,7 @@ mod tests {
 
     fn scrambled() -> Hands {
         let mut hands = Hands::default();
-        hands.made(Given { scramble: Some("R U".into()), case: None }, Some("cube".into()));
+        hands.made(Given { scramble: Some("R U".into()), ..Given::default() }, Some("cube".into()));
         hands
     }
 
@@ -130,6 +150,15 @@ mod tests {
         hands.opened(200);
         assert_eq!(scramble(&hands, 99), None);
         assert_eq!(scramble(&hands, 100), Some("R U".into()));
+    }
+
+    #[test]
+    fn a_lid_that_opens_before_the_scramble_is_known_counts() {
+        let mut hands = Hands::default();
+        hands.opened(100);
+        hands.raced(1420);
+        hands.made(Given { scramble: Some("R U".into()), ..Given::default() }, None);
+        assert_eq!(hands.given(100, |_| false).unwrap().machine_ms, Some(1420));
     }
 
     #[test]

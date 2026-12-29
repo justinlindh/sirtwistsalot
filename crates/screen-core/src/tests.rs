@@ -4,7 +4,7 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
-use twist_screen::{ByHand, Clock, Controller, Starting, Trouble};
+use twist_screen::{ByHand, Clock, Controller, Split, Starting, Trouble};
 use twist_types::{Face, Ring, Tips};
 
 use super::*;
@@ -16,6 +16,7 @@ mod extras;
 mod startup;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
+const SESSIONS: [&str; 3] = ["New cube", "One-handed", "New session"];
 const PATTERNS: [&str; 4] = ["Checkerboard", "Six spots", "Superflip", "Tetris"];
 
 /// The screen with a stand-in for the Pi on the other end of the wire.
@@ -83,6 +84,7 @@ impl Desk {
         self.send(ToScreen::Address { url: "http://192.168.1.20".try_into().unwrap() });
         self.send_list(List::Patterns, &PATTERNS);
         self.send_list(List::Speeds, &SPEEDS);
+        self.send_list(List::Sessions, &SESSIONS);
     }
 
     fn send_list(&mut self, list: List, names: &[&str]) {
@@ -999,7 +1001,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         Mode::Failed,
     ];
     let steps = [Step::Waiting, Step::UnderWay, Step::Done, Step::Trouble];
-    match rng.random_range(0..26) {
+    match rng.random_range(0..28) {
         0 => ToScreen::Hello {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
@@ -1019,7 +1021,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             refused: rng.random_bool(0.5).then(|| Refused { message: anything(rng), fix: anything(rng) }),
         },
         8..14 => ToScreen::Entry {
-            list: if rng.random() { List::Patterns } else { List::Speeds },
+            list: *[List::Patterns, List::Speeds, List::Sessions].choose(rng).unwrap(),
             revision: rng.random_range(0..2),
             index: if rng.random_bool(0.9) { rng.random_range(0..3) } else { rng.random() },
             count: if rng.random_bool(0.9) { 2 } else { rng.random() },
@@ -1042,11 +1044,25 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             solves: rng.random(),
             best_ms: rng.random_bool(0.8).then(|| rng.random()),
             average_of_5_ms: rng.random_bool(0.8).then(|| rng.random()),
+            average_of_12_ms: rng.random_bool(0.8).then(|| rng.random()),
+            session: rng.random_range(0..2),
+            entry: rng.random_range(0..4),
             recent: (0..rng.random_range(0..=8))
                 .map(|_| ByHand {
                     id: rng.random_range(0..9),
                     ms: rng.random(),
                     machine_ms: rng.random_bool(0.3).then(|| rng.random()),
+                    case: rng.random_bool(0.3).then(|| anything(rng)),
+                })
+                .collect(),
+        }),
+        26..28 => ToScreen::Splits(Splits {
+            id: rng.random_range(0..9),
+            parts: (0..rng.random_range(0..=8))
+                .map(|_| Split {
+                    name: anything(rng),
+                    ms: rng.random(),
+                    look_ms: rng.random_bool(0.5).then(|| rng.random()),
                 })
                 .collect(),
         }),
@@ -1128,6 +1144,8 @@ fn anything_can_happen() {
         A::DeleteLast,
         A::Delete,
         A::Undo,
+        A::OpenSessions,
+        A::Session,
     ];
     let mut last_request = None;
     let mut look = Look::EMPTY;
@@ -1167,7 +1185,7 @@ fn anything_can_happen() {
         }
         core.tick(now);
         core.look(now, &mut look);
-        for list in [List::Patterns, List::Speeds] {
+        for list in [List::Patterns, List::Speeds, List::Sessions] {
             let count = core.names(list).state().count;
             assert!((0..count).all(|i| core.entry(list, i).is_some()));
         }
@@ -1175,9 +1193,17 @@ fn anything_can_happen() {
         let start = [&look.start_title[..], &look.start_text];
         let others = [&look.title[..], &look.detail, &look.address, &look.notice_message, &look.time];
         let timer = [&look.timer_digits[..], &look.timer_words, &look.timer_machine, &look.timer_why];
-        let rest = [&look.your_best[..], &look.health_words, &look.idle_clock, &look.idle_trouble];
+        let rest = [
+            &look.your_averages[..],
+            &look.session_name,
+            &look.your_best,
+            &look.health_words,
+            &look.idle_clock,
+            &look.idle_trouble,
+        ];
+        assert!(look.parts <= 8 && look.splits.iter().all(|s| s.looking <= 100 && s.turning <= 100));
         let rows: StdVec<_> = (0..look.yours.count).map(|i| core.solve(i).unwrap()).collect();
-        let rows = rows.iter().flat_map(|r| [&r.time[..], &r.machine]);
+        let rows = rows.iter().flat_map(|r| [&r.time[..], &r.about]);
         let health = look.health.iter().flat_map(|r| [&r.name[..], &r.value]);
         for bytes in start.into_iter().chain(others).chain(timer).chain(rest).chain(rows).chain(health) {
             let end = bytes.iter().position(|b| *b == 0).expect("a zero at the end");
@@ -1187,7 +1213,13 @@ fn anything_can_happen() {
         let n = core.take(&mut some);
         for frame in some[..n].iter().filter_map(|b| ears.push::<FromScreen>(*b)) {
             let Frame { seq, message } = frame.unwrap();
-            if matches!(message, FromScreen::Choose(_) | FromScreen::SetSpeed(_) | FromScreen::Keep { .. }) {
+            if matches!(
+                message,
+                FromScreen::Choose(_)
+                    | FromScreen::SetSpeed(_)
+                    | FromScreen::SetSession(_)
+                    | FromScreen::Keep { .. }
+            ) {
                 assert_ne!(last_request.replace(seq), Some(seq));
                 assert!(core.request.as_ref().is_some_and(|r| r.seq == seq && r.at == now));
             }

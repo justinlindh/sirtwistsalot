@@ -9,7 +9,6 @@ use twist_api::{
     Average, PracticedCase, Split, Time, TimePoint, TimeSource, TimeSummary, TimedTurn, TimesOverview,
 };
 use twist_machine::store::{Result, StoreError};
-use twist_screen::{ByHand, RECENT, Yours};
 
 use super::averages::{averages, counted, now_and_best, to_ms};
 use super::sessions::{chosen, sessions};
@@ -300,6 +299,7 @@ impl SqliteStore {
             };
             if let Some(given) = hands.given(new.began_at(), is_deleted) {
                 (whole.scramble, whole.case) = (given.scramble.clone(), given.case.clone());
+                whole.machine_ms = whole.machine_ms.or(given.machine_ms);
                 with_given = true;
             }
             whole.session = chosen(&change).map_err(failed)?;
@@ -366,42 +366,28 @@ impl SqliteStore {
         Ok(changed > 0)
     }
 
-    // For the touchscreen.
-
-    /// Returns what the time is called.
-    pub fn add_by_hand(&self, number: u16, ms: u32, machine_ms: Option<u32>, at: i64) -> Result<i64> {
-        let number = Some(number.into());
-        let new = NewTime { number, machine_ms, ..NewTime::new(TimeSource::Touchscreen, at, ms) };
-        Ok(self.add_time(&new)?.id)
-    }
-
-    pub fn keep_by_hand(&self, id: i64, keep: bool) -> Result<()> {
-        self.keep_time(id, keep).map(drop)
-    }
-
-    /// Of the chosen session.
-    pub fn by_hand(&self) -> Result<Yours> {
+    /// Of the chosen session, with all that is known of them, and with practice. The newest first.
+    pub fn newest_times(&self, limit: u32) -> Result<Vec<Time>> {
         let db = self.db();
-        let read = || -> rusqlite::Result<Yours> {
-            let session = chosen(&db)?;
-            let all = counting(&db, session)?;
-            let mut query = db.prepare_cached(
-                "SELECT id, ms, machine_ms FROM times
-                 WHERE deleted = 0 AND session = ?1 ORDER BY id DESC LIMIT ?2",
-            )?;
-            let recent = query
-                .query_map([session, RECENT as i64], |r| {
-                    Ok(ByHand { id: r.get(0)?, ms: r.get(1)?, machine_ms: r.get(2)? })
-                })?
-                .collect::<rusqlite::Result<_>>()?;
-            Ok(Yours {
-                solves: all.len() as u32,
-                best_ms: best(&all),
-                average_of_5_ms: now_and_best(&all, 5).and_then(|(now, _)| to_ms(now)),
-                recent,
-            })
+        let read = || {
+            let sql = format!(
+                "SELECT {TIME} FROM times WHERE deleted = 0 AND session = ?1 ORDER BY id DESC LIMIT ?2"
+            );
+            let newest = params![chosen(&db)?, limit];
+            db.prepare_cached(&sql)?.query_map(newest, time)?.collect::<rusqlite::Result<_>>()
         };
         read().map_err(failed)
+    }
+
+    /// The time that ended the present race, and whether it still counts.
+    pub fn race_time(&self) -> Result<Option<(i64, bool)>> {
+        let Some(id) = self.hands().race_ended_by() else { return Ok(None) };
+        self.db()
+            .query_row("SELECT id, deleted = 0 FROM times WHERE id = ?1", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()
+            .map_err(failed)
     }
 }
 
@@ -416,6 +402,12 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let store = SqliteStore::open(folder.path(), "test").unwrap();
         (folder, store)
+    }
+
+    /// As the touchscreen hands them in.
+    fn by_hand(store: &SqliteStore, number: u32, ms: u32, at: i64) -> i64 {
+        let new = NewTime { number: Some(number), ..NewTime::new(Touchscreen, at, ms) };
+        store.add_time(&new).unwrap().id
     }
 
     fn count(store: &SqliteStore) -> i64 {
@@ -468,9 +460,9 @@ mod tests {
     #[test]
     fn a_repeat_is_known_even_after_the_mat_has_changed_the_time() {
         let (_folder, store) = store();
-        let id = store.add_by_hand(3, 19_900, None, 100_000).unwrap();
+        let id = by_hand(&store, 3, 19_900, 100_000);
         store.add_time(&NewTime::new(Mat, 100_100, 20_000)).unwrap();
-        assert_eq!(store.add_by_hand(3, 19_900, None, 400_000).unwrap(), id);
+        assert_eq!(by_hand(&store, 3, 19_900, 400_000), id);
         assert_eq!(count(&store), 1);
         assert_eq!(store.time(id).unwrap().unwrap().ms, 20_000);
     }
@@ -479,7 +471,9 @@ mod tests {
     fn a_time_gets_the_scramble_in_the_hands_once() {
         let (_folder, store) = store();
         let scramble = Some("R U2 F'".to_string());
-        store.hands().made(Given { scramble: scramble.clone(), case: Some("PLL T".into()) }, None);
+        store
+            .hands()
+            .made(Given { scramble: scramble.clone(), case: Some("PLL T".into()), machine_ms: None }, None);
         store.hands().opened(70_000);
         let first = store.add_time(&NewTime::new(Mat, 100_000, 20_000)).unwrap();
         assert_eq!((&first.scramble, first.case.as_deref()), (&scramble, Some("PLL T")));
@@ -520,14 +514,14 @@ mod tests {
                 (3000, 28_000, Some(1500), 1, Touchscreen)
             ]
         );
-        assert_eq!(store.add_by_hand(9, 28_000, None, 9000).unwrap(), 3);
-        assert_eq!(store.add_by_hand(10, 28_000, None, 99_000).unwrap(), 4);
+        assert_eq!(by_hand(&store, 9, 28_000, 9000), 3);
+        assert_eq!(by_hand(&store, 10, 28_000, 99_000), 4);
     }
 
     fn solve(store: &SqliteStore, ms: u32, case: Option<&str>) -> i64 {
         store.hands().clear();
         if let Some(case) = case {
-            store.hands().made(Given { scramble: None, case: Some(case.into()) }, None);
+            store.hands().made(Given { case: Some(case.into()), ..Given::default() }, None);
             store.hands().opened(0);
         }
         store.add_time(&NewTime::new(Mat, 10_000_000, ms)).unwrap().id
@@ -618,37 +612,44 @@ mod tests {
     }
 
     #[test]
-    fn times_by_hand_survive_a_restart_and_can_be_left_out() {
+    fn times_survive_a_restart_and_can_be_left_out() {
         let folder = tempfile::tempdir().unwrap();
         let open = || SqliteStore::open(folder.path(), "test").unwrap();
-        assert_eq!(open().by_hand().unwrap(), Yours::default());
         let times = [30_000, 25_000, 24_310, 60_000, 26_000];
         let mut ids = Vec::new();
-        for (i, ms) in times.into_iter().enumerate() {
-            let machine = (i == 2).then_some(1420);
-            ids.push(open().add_by_hand(i as u16, ms, machine, 1).unwrap());
+        for (i, ms) in (0..).zip(times) {
+            ids.push(by_hand(&open(), i, ms, 1));
             // The answer got lost, so it comes again.
-            assert_eq!(open().add_by_hand(i as u16, ms, None, 2).unwrap(), ids[i]);
+            assert_eq!(by_hand(&open(), i, ms, 2), ids[i as usize]);
         }
-        let yours = open().by_hand().unwrap();
-        assert_eq!((yours.solves, yours.best_ms, yours.average_of_5_ms), (5, Some(24_310), Some(27_000)));
-        assert_eq!(
-            yours.recent.iter().map(|s| s.ms).collect::<Vec<_>>(),
-            [26_000, 60_000, 24_310, 25_000, 30_000]
-        );
-        assert_eq!(yours.recent[2].machine_ms, Some(1420));
+        let all = open().times(50).unwrap();
+        assert_eq!((all.solves, all.best_ms, all.averages[0].now_ms), (5, Some(24_310), Some(27_000)));
+        let newest = open().newest_times(3).unwrap();
+        assert_eq!(newest.iter().map(|t| t.ms).collect::<Vec<_>>(), [26_000, 60_000, 24_310]);
 
-        open().keep_by_hand(ids[2], false).unwrap();
-        let without = open().by_hand().unwrap();
-        assert_eq!((without.solves, without.best_ms, without.average_of_5_ms), (4, Some(25_000), None));
-        open().keep_by_hand(ids[2], true).unwrap();
-        assert_eq!(open().by_hand().unwrap(), yours);
+        open().keep_time(ids[2], false).unwrap();
+        let without = open().times(50).unwrap();
+        assert_eq!((without.solves, without.best_ms, without.averages.len()), (4, Some(25_000), 0));
+        open().keep_time(ids[2], true).unwrap();
+        assert_eq!(open().times(50).unwrap(), all);
         // The same time once more is another solve.
-        open().add_by_hand(5, 26_000, None, 3).unwrap();
-        assert_eq!(open().by_hand().unwrap().solves, 6);
-        for i in 0..20 {
-            open().add_by_hand(100 + i, 40_000, None, 4).unwrap();
-        }
-        assert_eq!(open().by_hand().unwrap().recent.len(), RECENT);
+        by_hand(&open(), 5, 26_000, 3);
+        assert_eq!(open().times(50).unwrap().solves, 6);
+    }
+
+    #[test]
+    fn a_race_ends_with_the_time_of_whatever_measured_it() {
+        let (_folder, store) = store();
+        store.hands().raced(1420);
+        store.hands().made(Given { scramble: Some("R".into()), ..Given::default() }, None);
+        store.hands().opened(70_000);
+        assert_eq!(store.race_time().unwrap(), None);
+        let time = store.add_time(&NewTime::new(Mat, 100_000, 20_000)).unwrap();
+        assert_eq!(time.machine_ms, Some(1420));
+        assert_eq!(store.race_time().unwrap(), Some((time.id, true)));
+        store.keep_time(time.id, false).unwrap();
+        assert_eq!(store.race_time().unwrap(), Some((time.id, false)));
+        store.hands().clear();
+        assert_eq!(store.race_time().unwrap(), None);
     }
 }

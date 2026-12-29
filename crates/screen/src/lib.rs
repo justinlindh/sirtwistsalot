@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 5;
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -20,6 +20,8 @@ pub const SILENCE_MS: u32 = 3500;
 pub const CHUNK: usize = 256;
 /// So many of the person's last times come along.
 pub const RECENT: usize = 8;
+/// Parts of a solve.
+pub const SPLITS: usize = 8;
 
 pub type Name = String<32>;
 
@@ -65,24 +67,48 @@ pub enum ToScreen {
     /// After the greeting, on every change, and every few seconds in case one got lost. So is the next.
     Yours(Yours),
     Health(Health),
+    /// Follows [`Yours`] if its newest time has any.
+    Splits(Splits),
 }
 
-/// What a person has done by hand.
+/// What a person has done by hand, in the chosen session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Yours {
     pub solves: u32,
     pub best_ms: Option<u32>,
     pub average_of_5_ms: Option<u32>,
+    pub average_of_12_ms: Option<u32>,
+    /// What the Pi calls the session, and its entry of [`List::Sessions`].
+    pub session: u32,
+    pub entry: u8,
     /// The last ones, newest first.
     pub recent: Vec<ByHand, RECENT>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ByHand {
     pub id: u32,
     pub ms: u32,
     /// What the machine took for the same scramble, if this was a race.
     pub machine_ms: Option<u32>,
+    /// Such as `PLL T`. Practice doesn't count for the best and the averages.
+    pub case: Option<String<12>>,
+}
+
+/// Where the time of a solve went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Splits {
+    /// Of the time that they belong to.
+    pub id: u32,
+    pub parts: Vec<Split, SPLITS>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Split {
+    pub name: String<12>,
+    pub ms: u32,
+    /// How much of that passed before its first turn.
+    pub look_ms: Option<u32>,
 }
 
 /// How the machine is, for those who want to know.
@@ -224,12 +250,16 @@ pub enum FromScreen {
     ByHand {
         number: u16,
         ms: u32,
+        /// How long ago it ended. The Pi may have been away.
+        ago_ms: u32,
     },
     /// Leaves one of [`Yours`] out of everything, or takes it back in.
     Keep {
         id: u32,
         keep: bool,
     },
+    /// An entry of [`List::Sessions`].
+    SetSession(Pick),
 }
 
 /// An entry of a list, and which version of the list it was picked from. The Pi refuses an old one.
@@ -243,6 +273,8 @@ pub struct Pick {
 pub enum List {
     Patterns,
     Speeds,
+    /// Those with times. The last entry makes a new one.
+    Sessions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -365,12 +397,20 @@ mod tests {
             clock: Some(Clock { minute: u16::MAX, twelve: true }),
             race: Some(Race::Yours { machine_ms: u32::MAX }),
         }));
-        let solve = ByHand { id: u32::MAX, ms: u32::MAX, machine_ms: Some(u32::MAX) };
+        let solve = ByHand { id: u32::MAX, ms: u32::MAX, machine_ms: Some(u32::MAX), case: Some(full()) };
         round_trip(ToScreen::Yours(Yours {
             solves: u32::MAX,
             best_ms: Some(u32::MAX),
             average_of_5_ms: Some(u32::MAX),
+            average_of_12_ms: Some(u32::MAX),
+            session: u32::MAX,
+            entry: u8::MAX,
             recent: core::iter::repeat_n(solve, RECENT).collect(),
+        }));
+        let split = Split { name: full(), ms: u32::MAX, look_ms: Some(u32::MAX) };
+        round_trip(ToScreen::Splits(Splits {
+            id: u32::MAX,
+            parts: core::iter::repeat_n(split, SPLITS).collect(),
         }));
         round_trip(ToScreen::Health(Health {
             temperature_c: Some(i16::MIN),

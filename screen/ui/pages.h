@@ -36,11 +36,27 @@ lv_obj_t *timer_make(void);
 void timer_fill(const ScreenLook *look, bool lit);
 lv_obj_t *yours_make(void);
 void yours_fill(const ScreenLook *look, bool lit);
+lv_obj_t *sessions_make(void);
+void sessions_fill(const ScreenLook *look, bool lit);
 lv_obj_t *health_make(void);
 void health_fill(const ScreenLook *look, bool lit);
 lv_obj_t *idle_make(void);
 void idle_fill(const ScreenLook *look, bool lit);
 void idle_move(uint64_t now);
+
+/* A list to choose from. */
+typedef struct {
+    ScreenList list;
+    ScreenAct act;
+    int32_t columns, width;
+    lv_obj_t *area, *empty;
+    ScreenListState drawn;
+    /* The entry marked as the present one, or -1. */
+    int32_t marked;
+} Choices;
+
+void choices_make(Choices *c, lv_obj_t *root, int32_t x, int32_t y, int32_t w);
+void choices_fill(Choices *c, ScreenListState now, int32_t marked, bool enabled);
 
 /* Covers any page. */
 lv_obj_t *notice_make(lv_obj_t *parent);

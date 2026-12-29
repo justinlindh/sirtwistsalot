@@ -250,12 +250,22 @@ struct Screen {
     seq: u16,
     version: String,
     chip: u16,
+    /// As they came last, with what picks them.
+    sessions: Vec<(Pick, String)>,
 }
 
 impl Screen {
     fn on((wire, present): (DuplexStream, oneshot::Receiver<()>)) -> Screen {
         let version = "0.9".into();
-        Screen { wire, _present: present, decoder: Decoder::new(), seq: 0, version, chip: 301 }
+        Screen {
+            wire,
+            _present: present,
+            decoder: Decoder::new(),
+            seq: 0,
+            version,
+            chip: 301,
+            sessions: Vec::new(),
+        }
     }
 
     async fn send(&mut self, message: FromScreen) -> u16 {
@@ -274,7 +284,12 @@ impl Screen {
         loop {
             let byte = self.wire.read_u8().await.ok()?;
             if let Some(frame) = self.decoder.push(byte) {
-                return Some(frame.expect("the Pi sends whole frames").message);
+                let message = frame.expect("the Pi sends whole frames").message;
+                if let ToScreen::Entry { list: List::Sessions, revision, index, name, .. } = &message {
+                    self.sessions.truncate(usize::from(*index));
+                    self.sessions.push((Pick { revision: *revision, index: *index }, name.to_string()));
+                }
+                return Some(message);
             }
         }
     }

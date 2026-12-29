@@ -10,6 +10,7 @@ const HOME = { solve: [180, 410], scramble: [480, 410], more: [700, 410] };
 const MORE = { timer: [130, 200], times: [400, 200], patterns: [660, 200], speed: [130, 380], health: [400, 380], connect: [660, 380] };
 const TIMER = { pad: [460, 200], race: [240, 410], delete: [460, 410], yours: [680, 410] };
 const UNDO = [60, 180];
+const SESSION = [70, 240];
 const BACK = [60, 60];
 const STOP = [640, 410];
 const OK = [230, 410];
@@ -78,7 +79,7 @@ async function picture(name) {
 
 test('it greets the Pi and keeps in touch', async () => {
   await open();
-  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [5, 0]);
+  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [6, 0]);
   const { hellos } = desk;
   await heartbeats();
   assert.equal(desk.hellos, hellos, 'once greeted, it says no more hellos');
@@ -173,7 +174,7 @@ test('silence after the program ran, and another version', async () => {
   desk.plug(true);
   assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
-  desk.protocol = 6;
+  desk.protocol = 7;
   desk.greet();
   assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');
@@ -427,6 +428,50 @@ test('the timer', async () => {
   await desk.tap(...TIMER.delete);
   assert.deepEqual(desk.asked.at(-1), { Keep: { id: 2, keep: true } });
   assert.equal(desk.asked.length, 3);
+});
+
+test('the timer shows the averages, and the bars of a time from elsewhere', async () => {
+  await open({ average_of_5_ms: 1420 });
+  await desk.tap(...HOME.more);
+  await desk.tap(...MORE.timer);
+  const before = [[21_000], [22_000]];
+  const averages = { average_of_12_ms: 22_310, solves: 41 };
+  desk.showYours(before, 21_070, averages);
+  await picture('timer-with-averages');
+  desk.showYours([[20_330], ...before], 20_990, averages);
+  await picture('timer-from-a-mat');
+  desk.showSplits([['Cross', 2640, 920], ['F2L', 10_360, 4350], ['OLL', 3250, 970], ['PLL', 4060, 1130]]);
+  await picture('timer-bars');
+  desk.showYours([[3_599_990, 1420], ...before], 3_599_990, { average_of_12_ms: 3_599_990, best_ms: 3_599_990 });
+  desk.showSplits(['Cross', 'First pair', 'Second pair', 'Third pair', 'Fourth pair', 'OLL', 'PLL', 'WWWWWWWWWWWW'].map((name, i) => [name, 200_000 + i * 100_000, 90_000]));
+  await picture('timer-bars-longest');
+  desk.showYours([[1830, null, 'PLL T'], ...before], 21_070, averages);
+  desk.showSplits([['Recognizing', 700, 700], ['Turning', 1130, 0]]);
+  await picture('timer-practice');
+  await asked();
+});
+
+test('sessions', async () => {
+  await open();
+  await desk.tap(...HOME.more);
+  await desk.tap(...MORE.timer);
+  await desk.tap(...SESSION);
+  await picture('sessions');
+  await desk.tap(...FIRST);
+  await asked({ SetSession: { revision: 40, index: 0 } });
+  await picture('timer-after-a-session');
+  desk.revision++;
+  desk.lists.Sessions = [...Array.from({ length: 40 }, (_, i) => `One-handed, every evening ${100 + i}`), 'New session'];
+  desk.sendList('Sessions');
+  desk.showYours([[41_000]], null, { session: 7, entry: 30 });
+  await picture('timer-with-a-long-session');
+  await desk.tap(...SESSION);
+  await picture('sessions-many');
+  await desk.drag([300, 440], [300, 20]);
+  await desk.drag([300, 440], [300, 20]);
+  await picture('sessions-end');
+  await desk.tap(...BACK);
+  await asked({ SetSession: { revision: 40, index: 0 } });
 });
 
 test('a race', async () => {

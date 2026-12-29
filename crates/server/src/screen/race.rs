@@ -9,6 +9,8 @@ use tokio::task::JoinHandle;
 use twist_api::{Action, Event, Outcome, Problem, RunSummary};
 use twist_machine::Machine;
 
+use crate::store::SqliteStore;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Round {
     Scramble,
@@ -42,12 +44,13 @@ pub type Told = Arc<watch::Sender<Option<State>>>;
 
 pub struct Races {
     pub told: Told,
+    store: Arc<SqliteStore>,
     task: Option<JoinHandle<()>>,
 }
 
 impl Races {
-    pub fn new(told: Told) -> Self {
-        Races { told, task: None }
+    pub fn new(told: Told, store: Arc<SqliteStore>) -> Self {
+        Races { told, store, task: None }
     }
 
     /// Answers once the first run starts.
@@ -59,9 +62,9 @@ impl Races {
             let _ = old.await;
         }
         self.told.send_replace(Some(State::Machine(Round::Scramble)));
-        let (machine, told) = (machine.clone(), self.told.clone());
+        let (machine, told, store) = (machine.clone(), self.told.clone(), self.store.clone());
         self.task = Some(tokio::spawn(async move {
-            go_on(&machine, &told, events).await;
+            go_on(&machine, &told, &store, events).await;
             told.send_replace(None);
         }));
         Ok(())
@@ -90,8 +93,31 @@ impl Races {
     }
 }
 
+/// Lets the race end with a time that something other than the screen has measured, and go on if that time is
+/// deleted on the web page.
+pub async fn follow(told: Told, store: Arc<SqliteStore>) {
+    let mut changes = store.times_changed();
+    while changes.changed().await.is_ok() {
+        let store = store.clone();
+        let ended = tokio::task::spawn_blocking(move || store.race_time()).await;
+        let Ok(Ok(Some(ended))) = ended else { continue };
+        told.send_if_modified(|state| match state {
+            Some(State::Yours { time, .. }) if *time != Some(ended) => {
+                *time = Some(ended);
+                true
+            }
+            _ => false,
+        });
+    }
+}
+
 /// Returns when the race is over, for whatever reason.
-async fn go_on(machine: &Machine, told: &Told, mut events: broadcast::Receiver<Event>) -> Option<()> {
+async fn go_on(
+    machine: &Machine,
+    told: &Told,
+    store: &SqliteStore,
+    mut events: broadcast::Receiver<Event>,
+) -> Option<()> {
     let first = ended(machine, &mut events).await?;
     let Action::Scramble { cube: Some(scramble) } = first.action else { return None };
     next(machine, told, Round::Solve, Action::Solve).await?;
@@ -104,7 +130,9 @@ async fn go_on(machine: &Machine, told: &Told, mut events: broadcast::Receiver<E
     {
         return None;
     }
-    told.send_replace(Some(State::Yours { machine_ms: solve.times.total_ms?, time: None }));
+    let machine_ms = solve.times.total_ms?;
+    store.hands().raced(machine_ms);
+    told.send_replace(Some(State::Yours { machine_ms, time: None }));
     // Any other run takes the scramble away.
     while !matches!(events.recv().await, Ok(Event::Run(_)) | Err(_)) {}
     None

@@ -1,18 +1,36 @@
-/* The timer for solving by hand, and the list of the last times. */
+/* The timer for solving by hand, the list of the last times, and the sessions. */
 #include "pages.h"
 
 #include <string.h>
 
 /* The timer */
 
-#define PAD_H 242
+#define PAD_H 206
 #define HALF ((BODY_W - 40) / 2)
+/* Room for the hint at the bottom of the large area. */
+#define HOW_H 40
+/* The session is under the way back, and reaches down to the buttons. */
+#define SESSION_Y (MARGIN + TOUCH + GAP)
+#define SESSION_H (UI_HEIGHT - MARGIN - TOUCH - GAP - SESSION_Y)
+#define SESSION_W (BODY_X - GAP - MARGIN)
+#define SESSION_ROOM (SESSION_H - 60)
+
+#define BARS (int)(sizeof((ScreenLook *)0)->splits / sizeof *((ScreenLook *)0)->splits)
+#define BARS_H (PAD_H - 20)
+#define BAR_GAP 10
+#define BAR_NAME_W 146
+#define WORDS_Y 124
+/* Beside bars the words need more lines. */
+#define WORDS_BY_BARS_Y 114
 
 static struct {
-    lv_obj_t *controls, *about;
+    lv_obj_t *controls, *about, *averages, *session;
     lv_obj_t *ready, *zero, *invitation;
     lv_obj_t *solved, *you, *machine_name, *machine, *words;
-    lv_obj_t *race, *delete, *undo, *yours;
+    struct {
+        lv_obj_t *row, *name, *looking, *turning, *time;
+    } bars[BARS];
+    lv_obj_t *race, *delete, *undo, *yours, *how;
     /* Over all of it while a finger rests or the time runs. */
     lv_obj_t *running, *digits, *hint;
 } timer;
@@ -20,6 +38,14 @@ static struct {
 static void on_rest(lv_event_t *event) {
     (void)event;
     screen_act(ui_now(), SCREEN_ACT_REST, 0, 0);
+}
+
+static lv_obj_t *bar(lv_obj_t *parent, lv_color_t color) {
+    lv_obj_t *obj = box(parent, 0, 0, 0, 0);
+    lv_obj_set_style_radius(obj, 3, 0);
+    lv_obj_set_style_bg_color(obj, color, 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+    return obj;
 }
 
 lv_obj_t *timer_make(void) {
@@ -34,7 +60,7 @@ lv_obj_t *timer_make(void) {
     lv_obj_set_style_bg_opa(pad, LV_OPA_COVER, 0);
     lv_obj_add_event_cb(pad, on_rest, LV_EVENT_PRESSED, NULL);
 
-    timer.ready = box(pad, 0, 0, BODY_W, PAD_H - 40);
+    timer.ready = box(pad, 0, 0, BODY_W, PAD_H - HOW_H);
     lv_obj_set_flex_flow(timer.ready, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(timer.ready, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(timer.ready, 8, 0);
@@ -42,15 +68,33 @@ lv_obj_t *timer_make(void) {
     timer.invitation = label(timer.ready, 0, 0, BODY_W - 60, TEXT_30, INK, "");
     lv_obj_set_style_text_align(timer.invitation, LV_TEXT_ALIGN_CENTER, 0);
 
-    timer.solved = box(pad, 0, 0, BODY_W, PAD_H - 40);
+    timer.solved = box(pad, 0, 0, BODY_W, PAD_H);
     label(timer.solved, 20, 12, 0, TEXT_26, MUTED, "You");
     timer.you = label(timer.solved, 20, 44, HALF, WIDE_72, INK, "");
     timer.machine_name = label(timer.solved, 20 + HALF, 12, HALF, TEXT_26, MUTED, "");
     timer.machine = label(timer.solved, 20 + HALF, 44, HALF, WIDE_72, ACCENT, "");
-    timer.words = label(timer.solved, 20, 128, BODY_W - 40, TEXT_30, INK, "");
+    timer.words = label(timer.solved, 20, WORDS_Y, BODY_W - 40, TEXT_30, INK, "");
+    for (int i = 0; i < BARS; i++) {
+        lv_obj_t *row = box(timer.solved, 20 + HALF, 0, HALF, 0);
+        timer.bars[i].row = row;
+        timer.bars[i].name = label(row, 0, 0, 0, TEXT_24, MUTED, "");
+        timer.bars[i].looking = bar(row, EDGE);
+        timer.bars[i].turning = bar(row, ACCENT);
+        timer.bars[i].time = label(row, 0, 0, 0, TEXT_24, INK, "");
+        lv_obj_align(timer.bars[i].time, LV_ALIGN_RIGHT_MID, 0, 0);
+        lv_obj_align(timer.bars[i].name, LV_ALIGN_LEFT_MID, 0, 0);
+        lv_label_set_long_mode(timer.bars[i].name, LV_LABEL_LONG_MODE_CLIP);
+    }
 
-    lv_obj_t *how = label(pad, 0, PAD_H - 38, BODY_W, TEXT_24, MUTED, "Hold until it turns green. Let go to start.");
-    lv_obj_set_style_text_align(how, LV_TEXT_ALIGN_CENTER, 0);
+    timer.how = label(pad, 0, PAD_H - HOW_H, BODY_W, TEXT_24, MUTED, "Hold until it turns green. Let go to start.");
+    lv_obj_set_style_text_align(timer.how, LV_TEXT_ALIGN_CENTER, 0);
+    timer.averages = label(timer.controls, BODY_X, BODY_Y + PAD_H + 6, BODY_W, TEXT_26, INK, "");
+
+    lv_obj_t *session = button(timer.controls, MARGIN, SESSION_Y, SESSION_W, SESSION_H, PLAIN, SCREEN_ACT_OPEN_SESSIONS);
+    label(session, 7, 8, 0, TEXT_24, MUTED, "Session");
+    timer.session = label(session, 7, 44, SESSION_W - 20, TEXT_24, INK, "");
+    lv_label_set_long_mode(timer.session, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(timer.session, SESSION_ROOM);
 
     int32_t y = UI_HEIGHT - MARGIN - TOUCH, w = (BODY_W - 2 * GAP) / 3;
     timer.race = text_button(timer.controls, BODY_X, y, w, TOUCH, MAIN, SCREEN_ACT_RACE, WIDE_36, "Race");
@@ -84,10 +128,49 @@ static void set_color(lv_obj_t *obj, lv_color_t back, lv_color_t text) {
     }
 }
 
+/* The width that the widest of these texts needs. */
+static int32_t widest(const ScreenLook *look, bool times) {
+    const lv_font_t *font = lv_obj_get_style_text_font(timer.bars[0].name, LV_PART_MAIN);
+    int32_t most = 0;
+    for (int i = 0; i < look->parts; i++) {
+        lv_point_t size;
+        const char *text = str(times ? look->splits[i].time : look->splits[i].name);
+        lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        most = LV_MAX(most, size.x);
+    }
+    return most;
+}
+
+/* As many as there are share the height. Returns whether there are any. */
+static bool bars_fill(const ScreenLook *look) {
+    int parts = look->parts;
+    int32_t step = parts > 0 ? LV_MIN(BARS_H / parts, 44) : 0;
+    int32_t top = (PAD_H - step * parts) / 2, thick = LV_MIN(step - 6, 24);
+    int32_t name_w = LV_MIN(widest(look, false), BAR_NAME_W), x = name_w + BAR_GAP;
+    int32_t w = LV_MAX(HALF - x - BAR_GAP - widest(look, true), 0);
+    for (int i = 0; i < BARS; i++) {
+        set_shown(timer.bars[i].row, i < parts);
+        if (i >= parts) continue;
+        const ScreenSplitRow *part = &look->splits[i];
+        int32_t looking = w * part->looking / 100, turning = w * part->turning / 100;
+        lv_obj_set_y(timer.bars[i].row, top + i * step);
+        lv_obj_set_height(timer.bars[i].row, step);
+        set_text(timer.bars[i].name, str(part->name));
+        lv_obj_set_width(timer.bars[i].name, name_w);
+        set_text(timer.bars[i].time, str(part->time));
+        lv_obj_set_pos(timer.bars[i].looking, x, (step - thick) / 2);
+        lv_obj_set_size(timer.bars[i].looking, LV_MAX(looking - 2, 0), thick);
+        lv_obj_set_pos(timer.bars[i].turning, x + looking, (step - thick) / 2);
+        lv_obj_set_size(timer.bars[i].turning, turning, thick);
+    }
+    return parts > 0;
+}
+
 void timer_fill(const ScreenLook *look, bool lit) {
     (void)lit;
     static const Font DIGITS[] = {WIDE_160, WIDE_104};
     static const Font TIMES[] = {WIDE_72, WIDE_60, WIDE_44};
+    static const Font WORDS[] = {TEXT_30, TEXT_26, TEXT_24};
     bool solved = look->timer == SCREEN_TIMER_SOLVED;
     bool running = !solved && look->timer != SCREEN_TIMER_READY;
     set_shown(timer.controls, !running);
@@ -105,12 +188,22 @@ void timer_fill(const ScreenLook *look, bool lit) {
         fit_text(timer.you, str(look->timer_digits), HALF - 12, 90, ARRAY(TIMES));
         fit_text(timer.machine, str(look->timer_machine), HALF - 12, 90, ARRAY(TIMES));
         set_text(timer.machine_name, str(look->timer_machine_name));
-        set_text(timer.words, str(look->timer_words));
+        /* Bars take the place of the machine's time, and the words keep to their side. */
+        bool bars = bars_fill(look);
+        set_shown(timer.machine, !bars);
+        set_shown(timer.machine_name, !bars);
+        int32_t w = bars ? HALF - 12 : BODY_W - 40, y = bars ? WORDS_BY_BARS_Y : WORDS_Y;
+        lv_obj_set_width(timer.words, w);
+        lv_obj_set_y(timer.words, y);
+        fit_text(timer.words, str(look->timer_words), w, PAD_H - y, ARRAY(WORDS));
     } else {
         set_text(timer.invitation, str(look->timer_words));
         set_shown(timer.invitation, look->timer_words[0]);
         set_shown(timer.zero, !look->timer_words[0]);
     }
+    set_shown(timer.how, !solved);
+    fit_text(timer.averages, str(look->your_averages), BODY_W, 34, WORDS + 1, 2);
+    set_text(timer.session, str(look->session_name));
     set_enabled(timer.race, look->can_start && !look->asking);
     set_shown(timer.undo, look->can_undo);
     set_shown(timer.delete, solved && !look->can_undo);
@@ -152,9 +245,8 @@ void yours_fill(const ScreenLook *look, bool lit) {
     set_shown(yours.undo, look->can_undo);
     set_shown(yours.none, now.count == 0);
     set_shown(yours.all, now.count > 0);
-    char text[96];
-    lv_snprintf(text, sizeof text, "Best %s, average of five %s", str(look->your_best), str(look->your_average));
-    set_text(yours.all, text);
+    static const Font SIZES[] = {TEXT_26, TEXT_24};
+    fit_text(yours.all, str(look->your_averages), BODY_W, 34, ARRAY(SIZES));
     if (now.count == yours.drawn.count && now.revision == yours.drawn.revision) return;
     yours.drawn = now;
 
@@ -167,10 +259,10 @@ void yours_fill(const ScreenLook *look, bool lit) {
         lv_obj_set_style_border_width(row, 2, 0);
         lv_obj_set_style_border_color(row, LINE, 0);
         lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
-        bool raced = solve.machine[0];
+        bool more = solve.about[0];
         lv_obj_t *time = label(row, 0, 0, 0, WIDE_36, INK, str(solve.time));
-        lv_obj_align(time, LV_ALIGN_LEFT_MID, 0, raced ? -18 : 0);
-        if (raced) lv_obj_align(label(row, 0, 0, 0, TEXT_24, MUTED, str(solve.machine)), LV_ALIGN_LEFT_MID, 0, 24);
+        lv_obj_align(time, LV_ALIGN_LEFT_MID, 0, more ? -18 : 0);
+        if (more) lv_obj_align(label(row, 0, 0, 0, TEXT_24, MUTED, str(solve.about)), LV_ALIGN_LEFT_MID, 0, 24);
         lv_obj_t *delete = text_button(row, BODY_W - DELETE_W, 4, DELETE_W, TOUCH, PLAIN, SCREEN_ACT_DELETE, TEXT_30,
                                        "Delete");
         set_entry(delete, now.revision, i);
@@ -178,4 +270,19 @@ void yours_fill(const ScreenLook *look, bool lit) {
     lv_obj_update_layout(yours.list);
     lv_obj_scroll_to_y(yours.list, LV_MIN(scrolled, lv_obj_get_scroll_y(yours.list) + lv_obj_get_scroll_bottom(yours.list)),
                        LV_ANIM_OFF);
+}
+
+/* The sessions */
+
+static Choices sessions = {.list = SCREEN_LIST_SESSIONS, .act = SCREEN_ACT_SESSION, .columns = 2};
+
+lv_obj_t *sessions_make(void) {
+    lv_obj_t *root = sub_page("Session");
+    choices_make(&sessions, root, BODY_X, BODY_Y, BODY_W);
+    return root;
+}
+
+void sessions_fill(const ScreenLook *look, bool lit) {
+    (void)lit;
+    choices_fill(&sessions, look->sessions, look->session, !look->asking);
 }

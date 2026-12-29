@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-const PROTOCOL = 5;
+const PROTOCOL = 6;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -21,6 +21,7 @@ export const PATTERNS = [
   'Superflip', 'Stripes', 'Gift box', 'Anaconda', 'Python', 'Tetris',
 ];
 export const SPEEDS = ['First run', 'Careful', 'Normal', 'Fast', 'Größe Zwölf, my own fast one!'];
+export const SESSIONS = ['New cube', 'One-handed', 'New session'];
 const SOLVED = [...'URFDLB'].flatMap((face) => Array(9).fill(face));
 /** A cube with every color on most sides. */
 export const MIXED = [...SOLVED.keys()].map((i) => SOLVED[i % 9 === 4 ? i : (i * 23 + 7) % 54]);
@@ -71,10 +72,10 @@ class Wire {
 /** One browser tab with the touchscreen, and the Pi at the other end of its wire. */
 export class Desk {
   view = READY;
-  lists = { Patterns: PATTERNS, Speeds: SPEEDS };
+  lists = { Patterns: PATTERNS, Speeds: SPEEDS, Sessions: SESSIONS };
   revision = 40;
   address = 'http://sirtwist.local';
-  yours = { solves: 0, best_ms: null, average_of_5_ms: null, recent: [] };
+  yours = { solves: 0, best_ms: null, average_of_5_ms: null, average_of_12_ms: null, session: 1, entry: 0, recent: [] };
   health = HEALTH;
   protocol = PROTOCOL;
   /** Whether the program runs that answers a greeting. Before that, only `progress` is said. */
@@ -132,7 +133,7 @@ export class Desk {
       this.greet();
     } else {
       this.asked.push(message);
-      const wants = ['Choose', 'SetSpeed', 'ByHand', 'Keep'].some((k) => k in Object(message));
+      const wants = ['Choose', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }
@@ -142,7 +143,7 @@ export class Desk {
     this.say({ Hello: { protocol: this.protocol, version: 'test' } });
     if (this.protocol !== PROTOCOL) return;
     this.say({ Address: { url: this.address } });
-    for (const list of ['Patterns', 'Speeds']) this.sendList(list);
+    for (const list of ['Patterns', 'Speeds', 'Sessions']) this.sendList(list);
     this.say({ Yours: this.yours });
     this.say({ Health: this.health });
     this.show({});
@@ -165,12 +166,17 @@ export class Desk {
     this.#shownAt = Date.now();
     this.say({ View: this.view });
   }
-  /** What a person has done by hand, from `[ms, the machine's]`, newest first. */
-  showYours(solves, average_of_5_ms = null) {
-    const recent = solves.map(([ms, machine_ms = null], i) => ({ id: solves.length - i, ms, machine_ms }));
+  /** What a person has done by hand, from `[ms, the machine's, the case]`, newest first. */
+  showYours(solves, average_of_5_ms = null, more = {}) {
+    const recent = solves.map(([ms, machine_ms = null, name = null], i) => ({ id: solves.length - i, ms, machine_ms, case: name }));
     const best_ms = solves.length > 0 ? Math.min(...solves.map(([ms]) => ms)) : null;
-    this.yours = { solves: solves.length, best_ms, average_of_5_ms, recent };
+    this.yours = { ...this.yours, solves: solves.length, best_ms, average_of_5_ms, recent, ...more };
     this.say({ Yours: this.yours });
+  }
+  /** Where the newest time went, from `[name, ms, looking]`. */
+  showSplits(parts) {
+    const [{ id }] = this.yours.recent;
+    this.say({ Splits: { id, parts: parts.map(([name, ms, look_ms = null]) => ({ name, ms, look_ms })) } });
   }
   /** The same view again, with its times moved on. */
   repeat() {

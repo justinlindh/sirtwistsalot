@@ -1,6 +1,9 @@
 //! Races, times by hand, and what the screen hears of the machine's health.
 
+use twist_api::TimeSource;
+
 use super::*;
+use crate::store::times::NewTime;
 
 impl Screen {
     async fn yours(&mut self, fits: impl Fn(&Yours) -> bool) -> Yours {
@@ -17,6 +20,19 @@ impl Screen {
             _ => None,
         })
         .await
+    }
+
+    /// The names of the sessions, once there are this many.
+    async fn names(&mut self, many: usize) -> Vec<String> {
+        while self.sessions.len() != many {
+            self.next().await;
+            self.send(FromScreen::Heartbeat).await;
+        }
+        self.sessions.iter().map(|(_, name)| name.clone()).collect()
+    }
+
+    async fn pick(&mut self, entry: usize) -> Option<Refused> {
+        self.ask(FromScreen::SetSession(self.sessions[entry].0)).await
     }
 
     async fn find<T>(&mut self, pick: impl Fn(ToScreen) -> Option<T>) -> T {
@@ -73,16 +89,16 @@ async fn a_race_scrambles_solves_and_scrambles_the_same_way_again() {
     // The person takes the cube out, solves it, and the time is compared with the machine's.
     m.lid(false).await;
     s.mode(Mode::Blocked).await;
-    let time = FromScreen::ByHand { number: 1, ms: 24_310 };
+    let time = FromScreen::ByHand { number: 1, ms: 24_310, ago_ms: 0 };
     assert_eq!(s.ask(time.clone()).await, None);
-    let kept = s.yours(|y| y.solves == 1).await.recent[0];
+    let kept = s.yours(|y| y.solves == 1).await.recent[0].clone();
     assert_eq!((kept.ms, kept.machine_ms), (24_310, Some(yours.0)));
     assert_eq!(s.view(|_| true).await.race, None);
     // A repeat is the same time, and one that was deleted may be tried again.
     assert_eq!(s.ask(time).await, None);
     assert_eq!(s.yours(|_| true).await.solves, 1);
     assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: false }).await, None);
-    assert_eq!(s.yours(|y| y.solves == 0).await, Yours::default());
+    assert_eq!(s.yours(|y| y.solves == 0).await.recent, []);
     assert_eq!(s.view(|v| v.race.is_some()).await.race, Some(Race::Yours { machine_ms: yours.0 }));
     assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: true }).await, None);
     s.view(|v| v.race.is_none()).await;
@@ -137,7 +153,7 @@ async fn another_run_ends_a_race() {
     m.solve(async {}).await;
     assert_eq!(s.view(|v| v.mode == Mode::Done && v.race.is_none()).await.title, "Solved");
     // Without a race the time stands alone.
-    s.ask(FromScreen::ByHand { number: 1, ms: 30_000 }).await;
+    s.ask(FromScreen::ByHand { number: 1, ms: 30_000, ago_ms: 0 }).await;
     assert_eq!(s.yours(|y| y.solves == 1).await.recent[0].machine_ms, None);
     // And a second race works like the first.
     s.ask(FromScreen::Choose(Choice::Race)).await;
@@ -158,10 +174,12 @@ async fn times_by_hand_come_again_and_impossible_ones_are_refused() {
     let b = Bench::ready("R").await;
     let mut s = b.screen().await;
     for ms in [0, 999, 3_600_001, u32::MAX] {
-        assert!(s.ask(FromScreen::ByHand { number: 1, ms }).await.is_some());
+        assert!(s.ask(FromScreen::ByHand { number: 1, ms, ago_ms: 0 }).await.is_some());
     }
-    s.ask(FromScreen::ByHand { number: 2, ms: 20_000 }).await;
+    s.ask(FromScreen::ByHand { number: 2, ms: 20_000, ago_ms: 5000 }).await;
     s.yours(|y| y.solves == 1).await;
+    let ended = b.store.newest_times(1).unwrap()[0].at;
+    assert_eq!(b.machine.now() - ended, 5000, "it counts from the end of the solve");
     let all = s.collect(12_000).await;
     let repeats = all.iter().filter(|(_, m)| matches!(m, ToScreen::Yours(y) if y.best_ms == Some(20_000)));
     assert!((2..=3).contains(&repeats.count()));
@@ -171,6 +189,78 @@ async fn times_by_hand_come_again_and_impossible_ones_are_refused() {
     drop(s);
     let mut s = b.screen().await;
     assert_eq!(s.yours(|_| true).await.solves, 1);
+}
+
+/// A time that something else has measured, a minute from now.
+fn from_mat(store: &SqliteStore, machine: &Machine, ms: u32) -> twist_api::Time {
+    store.add_time(&NewTime::new(TimeSource::Mat, machine.now() + 60_000, ms)).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mat_can_end_a_race_and_the_web_page_can_open_it_again() {
+    let m = Mocked::used("R U2 F'").await;
+    crate::hands::follow(m.machine.clone(), m.store.clone());
+    let mut s = m.screen().await;
+    s.ask(FromScreen::Choose(Choice::Race)).await;
+    let view = s.view(|v| matches!(v.race, Some(Race::Yours { .. }))).await;
+    let Some(Race::Yours { machine_ms }) = view.race else { unreachable!() };
+    s.collect(1000).await;
+    m.lid(false).await;
+    let time = from_mat(&m.store, &m.machine, 20_000);
+    assert_eq!(time.machine_ms, Some(machine_ms));
+    s.view(|v| v.race.is_none()).await;
+    assert_eq!(s.yours(|y| y.solves == 1).await.recent[0].machine_ms, Some(machine_ms));
+    m.store.keep_time(time.id, false).unwrap();
+    s.view(|v| v.race == view.race).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn times_and_sessions_from_elsewhere_reach_the_screen() {
+    let b = Bench::ready("R").await;
+    let mut s = b.screen().await;
+    s.yours(|_| true).await;
+    let splits = vec![twist_api::Split { name: "Cross".into(), ms: 2500, look_ms: Some(900) }];
+    let new = NewTime { splits, ..NewTime::new(TimeSource::SmartCube, 100_000, 20_000) };
+    let id = b.store.add_time(&new).unwrap().id;
+    s.yours(|y| y.solves == 1).await;
+    let splits = s
+        .find(|m| match m {
+            ToScreen::Splits(splits) => Some(splits),
+            _ => None,
+        })
+        .await;
+    assert_eq!((i64::from(splits.id), splits.parts[0].name.as_str()), (id, "Cross"));
+
+    // The last entry makes a new session, and the others go back.
+    assert_eq!(s.names(2).await, ["First times", "New session"]);
+    assert_eq!(s.pick(1).await, None);
+    s.yours(|y| y.solves == 0 && y.recent.is_empty()).await;
+    assert_eq!(s.names(3).await[1..], ["First times", "New session"]);
+    assert_eq!(s.pick(1).await, None);
+    assert_eq!(s.yours(|y| y.solves == 1).await.session, 1);
+    // An entry of an old list picks nothing.
+    assert_eq!(s.names(2).await.len(), 2);
+    s.sessions[0].0.revision -= 1;
+    assert!(s.pick(0).await.is_some());
+
+    b.store.rename_session(1, "One-handed, with a name that is far too long for the screen").unwrap();
+    s.collect(1000).await;
+    assert_eq!(s.sessions[0].1, "One-handed, with a name that...");
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_many_sessions_the_chosen_one_can_still_be_seen() {
+    let b = Bench::ready("R").await;
+    for n in 0..60 {
+        let id = b.store.new_session(1).unwrap();
+        b.store.rename_session(id, &format!("Number {n}")).unwrap();
+        from_mat(&b.store, &b.machine, 20_000);
+    }
+    b.store.choose_session(1).unwrap();
+    let mut s = b.screen().await;
+    let entry = s.yours(|_| true).await.entry;
+    let names = s.names(41).await;
+    assert_eq!((names[0].as_str(), names[usize::from(entry)].as_str()), ("Number 59", "Number 0"));
 }
 
 #[tokio::test(start_paused = true)]

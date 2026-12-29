@@ -373,17 +373,7 @@ static void more_fill(const ScreenLook *look, bool lit) {
 
 /* Lists */
 
-typedef struct {
-    ScreenList list;
-    ScreenAct act;
-    int32_t columns, width;
-    lv_obj_t *area, *empty;
-    ScreenListState drawn;
-    /* The entry marked as the present one, or -1. */
-    int32_t marked;
-} Choices;
-
-static void choices_make(Choices *c, lv_obj_t *root, int32_t x, int32_t y, int32_t w) {
+void choices_make(Choices *c, lv_obj_t *root, int32_t x, int32_t y, int32_t w) {
     c->marked = -1;
     c->width = (w - (c->columns - 1) * GAP) / c->columns;
     c->area = box(root, x, y, w, UI_HEIGHT - y);
@@ -395,7 +385,7 @@ static void choices_make(Choices *c, lv_obj_t *root, int32_t x, int32_t y, int32
     c->empty = label(root, x, y, w, TEXT_26, MUTED, "Loading");
 }
 
-static void choices_fill(Choices *c, ScreenListState now, int32_t marked, bool enabled) {
+void choices_fill(Choices *c, ScreenListState now, int32_t marked, bool enabled) {
     if (now.count != c->drawn.count || now.revision != c->drawn.revision) {
         lv_obj_clean(c->area);
         lv_obj_scroll_to_y(c->area, 0, LV_ANIM_OFF);
@@ -649,6 +639,7 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_CONNECT] = {connect_make, connect_fill, NULL},
     [SCREEN_PAGE_TIMER] = {timer_make, timer_fill, NULL},
     [SCREEN_PAGE_YOURS] = {yours_make, yours_fill, NULL},
+    [SCREEN_PAGE_SESSIONS] = {sessions_make, sessions_fill, NULL},
     [SCREEN_PAGE_HEALTH] = {health_make, health_fill, NULL},
     [SCREEN_PAGE_IDLE] = {idle_make, idle_fill, idle_move},
 };
