@@ -612,6 +612,7 @@ export class Machine {
       times: { read_ms: null, plan_ms: null, turn_ms: null, check_ms: null, total_ms: null, clock: null },
       preparing: false,
       countdown: null,
+      puppet: null,
     };
     this.active = { progress, abort, startedAt: Date.now() };
     this.shown = null;
@@ -718,16 +719,24 @@ export class Machine {
     this.mockState = { ...this.mockState, cube: inHand() };
     this.setCube(inHand());
     progress.stage = 'turn';
-    this.emit({ event: 'run', data: { ...progress } });
+    const tell = (cube: string, moving: number) => {
+      progress.puppet = { cube: toUsual(cube, this.scheme), behind: this.toFollow.length + moving };
+      this.emit({ event: 'run', data: { ...progress } });
+    };
+    tell(this.cube!, 0);
     this.update();
     for (let idle = 0; idle < 30_000; idle += 20) {
       await this.pause(20, abort);
       const turn = this.toFollow.shift();
-      if (!turn) continue;
+      if (!turn) {
+        if (progress.puppet!.behind !== 0) tell(this.cube!, 0);
+        continue;
+      }
       idle = 0;
-      await this.pause(110, abort);
-      const side = FACES.find((f) => this.scheme[f] === turn.face)!;
-      this.turnTrue([{ ...turn, face: side }]);
+      const mine = { ...turn, face: FACES.find((f) => this.scheme[f] === turn.face)! };
+      tell(applyTurns(this.cube!, [mine]), 1);
+      await this.pause(600, abort);
+      this.turnTrue([mine]);
       this.cube = this.mockState.cube;
       total.turns = ++progress.steps_done;
       this.emit({ event: 'step_done', data: { run: progress.id, step: progress.steps_done, cube: this.cube! } });

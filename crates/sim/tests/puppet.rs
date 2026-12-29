@@ -181,7 +181,11 @@ async fn the_cube_inside_does_what_the_hand_does() {
                 sleep(Duration::from_millis(rng.random_range(60..500))).await;
             }
             b.alike(&mine).await;
-            sleep(Duration::from_millis(rng.random_range(0..5000))).await;
+            sleep(Duration::from_secs(2)).await;
+            // Everybody sees that they are.
+            let puppet = b.machine.snapshot().run.unwrap().puppet.unwrap();
+            assert_eq!((puppet.cube, puppet.behind), (mine.cube.to_string(), Some(0)));
+            sleep(Duration::from_millis(rng.random_range(0..3000))).await;
         }
         let turns = b.machine.snapshot().run.unwrap().steps_done;
         let began = Instant::now();

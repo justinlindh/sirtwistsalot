@@ -443,6 +443,17 @@ api! {
         pub preparing: bool,
         /// Seconds until the first turn: 3, 2, 1.
         pub countdown: Option<u32>,
+        /// While the machine follows a cube in the hand, once it has seen its own.
+        pub puppet: Option<Puppet>,
+    }
+
+    /// How far the machine has got with following the hand.
+    #[derive(PartialEq, Eq)]
+    pub struct Puppet {
+        /// The cube inside, held the usual way, once the turns under way are done.
+        pub cube: String,
+        /// Turns until both cubes are alike, with those under way. `None` while the machine looks for the way.
+        pub behind: Option<u32>,
     }
 
     #[derive(Default)]

@@ -5,6 +5,7 @@
   import { after, ahead, type Rotation } from '../cube3d/held.ts';
   import { applyTurns, readTurn } from '../cube/cube.ts';
   import { TurnPlayer } from '../cube3d/player.ts';
+  import { client } from '../client.ts';
   import { app } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
   import CubeView from './CubeView.svelte';
@@ -63,6 +64,9 @@
   <div class="about">
     {#if clock}<SmartClock {clock} />{/if}
     <h2>{cube.in_machine ? 'In the machine' : 'In your hand'}</h2>
+    {#if !cube.in_machine}
+      <button class="button main small" disabled={!app.canStart} title="The machine turns its cube along with this one" onclick={() => app.act(client.puppet)}>Puppet</button>
+    {/if}
     <p class="muted small-text">{cube.model}{#if cube.battery !== null}, <span class="number charge">battery {cube.battery} %</span>{/if}</p>
     {#if lowShown}<p class="small-text" role="status">Its battery is nearly empty.</p>{/if}
     {#if way}

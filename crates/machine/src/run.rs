@@ -1174,6 +1174,7 @@ pub(crate) fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {
         times: StageTimes::default(),
         preparing: false,
         countdown: None,
+        puppet: None,
     }
 }
 
