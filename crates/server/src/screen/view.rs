@@ -221,6 +221,7 @@ pub fn action_name(action: &Action, extras: &Extras) -> String {
         Action::Turns { .. } => "Single turns".into(),
         Action::Endurance { .. } => "Endurance".into(),
         Action::Practice { .. } => "Practice".into(),
+        Action::SolveUpTo { .. } => "Solve up to here".into(),
     }
 }
 

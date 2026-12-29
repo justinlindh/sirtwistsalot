@@ -2,5 +2,6 @@
 import type { Face } from "./Face";
 import type { Handover } from "./Handover";
 import type { PracticeSet } from "./PracticeSet";
+import type { SolveStage } from "./SolveStage";
 
-export type Action = { "kind": "solve" } | { "kind": "scramble", cube: string | null, } | { "kind": "set_scramble", text: string, } | { "kind": "set_state", cube: string, } | { "kind": "pattern", id: string, } | { "kind": "turns", text: string, } | { "kind": "endurance", rounds: number | null, minutes: number | null, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, };
+export type Action = { "kind": "solve" } | { "kind": "scramble", cube: string | null, } | { "kind": "set_scramble", text: string, } | { "kind": "set_state", cube: string, } | { "kind": "pattern", id: string, } | { "kind": "turns", text: string, } | { "kind": "endurance", rounds: number | null, minutes: number | null, } | { "kind": "practice", set: PracticeSet, cases: Array<string>, color: Face | null, handover: Handover | null, } | { "kind": "solve_up_to", stage: SolveStage, color: Face | null, handover: Handover | null, };

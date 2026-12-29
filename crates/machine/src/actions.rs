@@ -1,7 +1,7 @@
 //! What each action asks for: a goal, or turns to do literally.
 
 use rand::seq::IndexedRandom;
-use twist_api::{Action, Handover, Plan, Problem};
+use twist_api::{Action, Handover, Plan, Problem, SolveStage};
 use twist_cube::{Cube, Face, Step, Turn, notation::Hold};
 use twist_solver::Options;
 
@@ -17,6 +17,11 @@ const MOST_TURNS: usize = 1000;
 pub enum Aim {
     /// The result, for a cube held the usual way.
     Goal(Cube),
+    /// Solved this far, with the cross in this color. The cube decides which result is the quickest.
+    UpTo {
+        stage: SolveStage,
+        color: Face,
+    },
     /// Turns of the motors.
     Turns(Vec<Step>),
     Endurance {
@@ -128,8 +133,27 @@ pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Resu
             };
             (Action::Practice { set, cases, color, handover: Some(handover) }, Aim::Goal(goal))
         }
+        Action::SolveUpTo { stage, color, .. } => {
+            let cross = cross(color);
+            (Action::SolveUpTo { stage, color, handover: None }, Aim::UpTo { stage, color: cross })
+        }
     };
     Ok(Prepared { action, aim, note })
+}
+
+/// The action with what it leaves for a person, now that the result is known, the usual way.
+pub fn handed_over(prepared: &Prepared, goal: &Cube, way: &Orientation) -> Action {
+    match (&prepared.action, &prepared.aim) {
+        (Action::SolveUpTo { stage, color, .. }, Aim::UpTo { color: cross, .. }) => {
+            let handover = Handover {
+                case: twist_practice::title_after(*stage).into(),
+                cube: goal.to_string(),
+                hold: way.tipped_up(cross.opposite()).to_api(),
+            };
+            Action::SolveUpTo { stage: *stage, color: *color, handover: Some(handover) }
+        }
+        (action, _) => action.clone(),
+    }
 }
 
 /// The chosen color, or any.
@@ -170,22 +194,33 @@ pub fn preview(
 ) -> Result<Plan, Problem> {
     let pace = tuning.pace();
     let options = options(tuning, &pace);
-    let plan = |from: &Cube, to: &Cube| {
-        planner.plan(from, to, &options).map_err(|e| {
+    let checked = |plan: Result<twist_solver::Plan, twist_solver::SolveError>| {
+        plan.map_err(|e| {
             tracing::error!("planning failed: {e}");
             crate::problem::internal()
         })
     };
+    let plan = |from: &Cube, to: &Cube| checked(planner.plan(from, to, &options));
     let mut out = Plan {
-        action: prepared.action,
+        action: prepared.action.clone(),
         start: start.map(|c| way.unload(&c).to_string()),
         goal: None,
         steps: Vec::new(),
         scramble: None,
         estimated_ms: None,
-        note: prepared.note,
+        note: prepared.note.clone(),
     };
     match prepared.aim {
+        Aim::UpTo { stage, color } => {
+            if let Some(start) = start {
+                let steps = checked(planner.plan_up_to(&start, way.side_of(color), stage, &options))?.steps;
+                let goal = way.unload(&start.turned(steps.iter().flat_map(|s| s.turns())));
+                out.action = handed_over(&prepared, &goal, way);
+                out.goal = Some(goal.to_string());
+                out.estimated_ms = Some(estimate(&steps, &pace).as_millis() as u32);
+                out.steps = step_text(&steps);
+            }
+        }
         Aim::Goal(goal) => {
             out.goal = Some(goal.to_string());
             if let Action::Scramble { .. } = out.action {

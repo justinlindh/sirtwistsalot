@@ -175,6 +175,7 @@ fn kind(action: &Action) -> &'static str {
         Action::Turns { .. } => "turns",
         Action::Endurance { .. } => "endurance",
         Action::Practice { .. } => "practice",
+        Action::SolveUpTo { .. } => "solve_up_to",
     }
 }
 
@@ -767,7 +768,8 @@ impl Store for SqliteStore {
         let problem = s.problem.as_ref().map(to_json).transpose()?;
         self.db()
             .execute(
-                "UPDATE runs SET outcome = ?2, turns = ?3, times = ?4, total_ms = ?5, problem = ?6, detail = ?7
+                "UPDATE runs SET outcome = ?2, turns = ?3, times = ?4, total_ms = ?5, problem = ?6, detail = ?7,
+                     action = ?8
                  WHERE id = ?1",
                 params![
                     s.id,
@@ -776,7 +778,9 @@ impl Store for SqliteStore {
                     to_json(&s.times)?,
                     s.times.total_ms,
                     problem,
-                    to_json(run)?
+                    to_json(run)?,
+                    // Only now is it known what the run has left.
+                    to_json(&s.action)?
                 ],
             )
             .map(drop)

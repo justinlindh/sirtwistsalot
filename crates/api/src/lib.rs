@@ -136,6 +136,26 @@ api! {
             #[serde(default)]
             handover: Option<Handover>,
         },
+        /// Solve until this much is done and no more, and leave the rest to a person. If more than that is
+        /// done already, the result is a random cube that is solved up to there. `color` is as in `Practice`.
+        /// `handover` is filled in once the cube has been read.
+        SolveUpTo {
+            stage: SolveStage,
+            color: Option<Face>,
+            #[serde(default)]
+            handover: Option<Handover>,
+        },
+    }
+
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum SolveStage {
+        Cross,
+        OnePair,
+        TwoPairs,
+        ThreePairs,
+        F2l,
+        Oll,
     }
 
     #[serde(rename_all = "snake_case")]
@@ -150,7 +170,7 @@ api! {
 
     /// What a run leaves for a person to go on with.
     pub struct Handover {
-        /// Such as `PLL T`, or the name of the set if that has no cases.
+        /// Such as `PLL T`, or the name of the set if that has no cases, or `After F2L`.
         pub case: String,
         /// The usual way.
         pub cube: String,
@@ -186,6 +206,8 @@ api! {
         pub f2l: Vec<String>,
         /// The cross, by its usual letter. `None` is a random one each time.
         pub color: Option<Face>,
+        /// Where to stop solving.
+        pub stage: SolveStage,
     }
 
     pub struct Plan {
@@ -834,6 +856,7 @@ impl Default for PracticeChoice {
             oll: Vec::new(),
             f2l: Vec::new(),
             color: Some(Face::U),
+            stage: SolveStage::F2l,
         }
     }
 }

@@ -3,10 +3,11 @@
 //! Every cube here is held with the last layer on top. Which colors that means is up to the caller.
 
 use rand::rngs::StdRng;
-use rand::seq::IndexedRandom;
+use rand::seq::{IndexedRandom, SliceRandom};
 use rand::{Rng, SeedableRng};
-use twist_api::{PracticeChoice, PracticeSet};
+use twist_api::{PracticeChoice, PracticeSet, SolveStage};
 use twist_cube::Cube;
+use twist_cube::check::Pieces;
 
 mod names;
 mod pieces;
@@ -106,6 +107,47 @@ pub fn deal(set: PracticeSet, ids: &[String], rng: &mut impl Rng) -> Option<(Opt
         },
     };
     Some((id, Cube::from_pieces(&cube)))
+}
+
+/// A random cube that is solved up to this stage and no further.
+pub fn solved_up_to(stage: SolveStage, rng: &mut impl Rng) -> Cube {
+    let pairs = match stage {
+        SolveStage::Cross => 0,
+        SolveStage::OnePair => 1,
+        SolveStage::TwoPairs => 2,
+        SolveStage::ThreePairs => 3,
+        SolveStage::F2l => {
+            let turned = |top: &Top| top.shows != Top::SOLVED.shows;
+            return Cube::from_pieces(&until(|| any_top(rng), turned).pieces());
+        }
+        SolveStage::Oll => return deal(PracticeSet::Pll, &[], rng).expect("every set has cases").1,
+    };
+    let mut slots = [0, 1, 2, 3];
+    slots.shuffle(rng);
+    let open = &slots[pairs..];
+    let missing = |cube: &Pieces| open.iter().all(|slot| Pair::of(cube, *slot) != Pair::HOME);
+    Cube::from_pieces(&until(|| pieces::without_pairs(open, rng), missing))
+}
+
+fn until<T>(mut make: impl FnMut() -> T, fits: impl Fn(&T) -> bool) -> T {
+    loop {
+        let one = make();
+        if fits(&one) {
+            return one;
+        }
+    }
+}
+
+/// What the history calls a cube that was solved up to a stage.
+pub fn title_after(stage: SolveStage) -> &'static str {
+    match stage {
+        SolveStage::Cross => "After the cross",
+        SolveStage::OnePair => "After one pair",
+        SolveStage::TwoPairs => "After two pairs",
+        SolveStage::ThreePairs => "After three pairs",
+        SolveStage::F2l => "After F2L",
+        SolveStage::Oll => "After OLL",
+    }
 }
 
 /// Which case of the set this cube has, held with the last layer on top. `None` if it has none.

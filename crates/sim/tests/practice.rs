@@ -9,7 +9,9 @@ use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
 use rand::{Rng, SeedableRng};
 use tokio::time::sleep;
-use twist_api::{Action, Event, Handover, MockAction, Outcome, PracticeSet, RunSummary, SafetyState};
+use twist_api::{
+    Action, Event, Handover, MockAction, Outcome, PracticeSet, RunSummary, SafetyState, SolveStage,
+};
 use twist_cube::{Cube, Face};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::calibration::{PROVEN, STEPS};
@@ -20,6 +22,7 @@ use twist_sim::cameras::{self, MockCameras};
 use twist_sim::machine::MockMachine;
 use twist_sim::pico::MockPico;
 use twist_sim::world::SharedWorld;
+use twist_solver::Stage;
 use twist_types::Tips;
 
 static PLANNER: LazyLock<Arc<dyn Planner>> =
@@ -138,6 +141,41 @@ async fn all_119_cases_come_out_right() {
     let all = all_cases();
     assert_eq!(all.len(), 119);
     cases_come_out_right(&all, &mut random()).await;
+}
+
+/// The first two layers and the last one, as a person finds them who holds the cube as they were told.
+#[tokio::test(start_paused = true)]
+async fn solves_up_to_each_stage_and_no_further() {
+    let mut rng = random();
+    let bench = Bench::new(&mut rng);
+    for (n, (stage, expected)) in [
+        (SolveStage::Cross, Stage::Cross),
+        (SolveStage::OnePair, Stage::OnePair),
+        (SolveStage::TwoPairs, Stage::TwoPairs),
+        (SolveStage::ThreePairs, Stage::ThreePairs),
+        (SolveStage::F2l, Stage::FirstTwoLayers),
+        (SolveStage::Oll, Stage::Oriented),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let color = Some(Face::ALL[n]);
+        let mut first = None;
+        // From a solved cube there is no way on, so it gets another one that fits.
+        for scrambled in [true, false] {
+            bench.put_in(scrambled).await;
+            let run = bench.run(Action::SolveUpTo { stage, color, handover: None }).await;
+            let Action::SolveUpTo { handover: Some(left), .. } = &run.action else { panic!("{run:?}") };
+            assert_eq!(left.hold.up, Face::ALL[n].opposite());
+            assert_eq!(twist_solver::stage(&bench.in_hand(left), Face::D), Some(expected));
+            assert!(run.turns > 0);
+            first.get_or_insert(run.turns);
+        }
+        println!("{expected:?}: {first:?} turns");
+        // It's there already.
+        let again = bench.run(Action::SolveUpTo { stage, color, handover: None }).await;
+        assert_eq!(again.turns, 0);
+    }
 }
 
 #[tokio::test(start_paused = true)]

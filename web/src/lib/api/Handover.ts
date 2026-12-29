@@ -6,7 +6,7 @@ import type { Orientation } from "./Orientation";
  */
 export type Handover = { 
 /**
- * Such as `PLL T`, or the name of the set if that has no cases.
+ * Such as `PLL T`, or the name of the set if that has no cases, or `After F2L`.
  */
 case: string, 
 /**

@@ -289,6 +289,31 @@ fn a_last_layer_is_never_done_already_and_a_cross_is_any_cube() {
 }
 
 #[test]
+fn a_cube_is_solved_up_to_a_stage_and_no_further() {
+    let mut rng = random();
+    for (stage, expected) in [
+        (SolveStage::Cross, 0),
+        (SolveStage::OnePair, 1),
+        (SolveStage::TwoPairs, 2),
+        (SolveStage::ThreePairs, 3),
+        (SolveStage::F2l, 4),
+        (SolveStage::Oll, 4),
+    ] {
+        for _ in 0..500 {
+            let cube = solved_up_to(stage, &mut rng);
+            let pieces = cube.pieces().unwrap();
+            assert_eq!((0..4).filter(|slot| Pair::of(&pieces, *slot) == Pair::HOME).count(), expected);
+            assert!([1, 3, 5, 7].iter().all(|i| cube.sticker(D, *i) == D));
+            match stage {
+                SolveStage::F2l => assert!(which(PracticeSet::Oll, &cube).is_some()),
+                SolveStage::Oll => assert!(which(PracticeSet::Pll, &cube).is_some()),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
 fn unknown_cases_are_refused() {
     let mut rng = random();
     assert!(deal(PracticeSet::Pll, &["21".into()], &mut rng).is_none());

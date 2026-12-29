@@ -208,6 +208,19 @@ pub fn any_top(rng: &mut impl Rng) -> Top {
     Top::of(&pieces).expect("only the top was touched")
 }
 
+/// Everything at random but the cross and the pairs that belong to other slots.
+pub fn without_pairs(slots: &[usize], rng: &mut impl Rng) -> Pieces {
+    let mut pieces = solved();
+    let (mut corners, mut edges) = (top_places(&CORNERS, None), top_places(&EDGES, None));
+    for slot in slots {
+        let home = Pair::HOME.around(*slot);
+        corners.push(place(&CORNERS, &home.corner));
+        edges.push(place(&EDGES, &home.edge));
+    }
+    fill(&mut pieces, &corners, &edges, rng);
+    pieces
+}
+
 /// Puts the pieces that aren't anywhere yet into these places, so that the cube is possible. Each such cube
 /// is equally likely.
 fn fill(pieces: &mut Pieces, corners: &[usize], edges: &[usize], rng: &mut impl Rng) {
