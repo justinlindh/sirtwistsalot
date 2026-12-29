@@ -230,10 +230,6 @@ impl Rig {
         Arc::new(move || *now.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
-    pub fn pass_days(&self, days: i64) {
-        *self.now.lock().unwrap_or_else(|e| e.into_inner()) += days * 86_400_000;
-    }
-
     /// The machine's software, on top of this rig.
     pub fn machine(&self, store: Arc<dyn Store>) -> Machine {
         let parts = Parts {

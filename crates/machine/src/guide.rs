@@ -217,30 +217,12 @@ impl Owner {
 
     /// Every one of these opens the same loop, so only the user knows which it was.
     async fn guide_cutoffs(&mut self) -> Guided {
-        const HEAT: &str = "Heat switch plug";
-        let again = self.calibration.is_done(CalibrationStep::Cutoffs, self.tips());
-        let first: &[&str] = if again { &["Lid", "Lever"] } else { &["Lid", "Lever", HEAT] };
-        self.list_checks(first.iter().map(|s| s.to_string()));
-        let everything = if again {
-            "Push the lever in and close the lid."
-        } else {
-            "Take the cube out. Push the lever in, close the lid, and plug in the heat switch."
-        };
+        self.list_checks(["Lid", "Lever", "Heat switch plug"].map(String::from));
+        let everything = "Take the cube out. Push the lever in, close the lid, and plug in the heat switch.";
         self.say(everything, Vec::new());
         self.until(|o| o.loop_closed() && o.has_power()).await?;
         self.cuts_power(0, "Open the lid. Leave the lever in.", "Close the lid again.").await?;
         self.cuts_power(1, "Pull the lever out. Leave the lid closed.", "Push the lever in again.").await?;
-        self.calibration.switches_tested_at = Some((self.clock)());
-        self.save_calibration();
-        if again {
-            let choices = vec![option("done", "Done"), option("heat", "Test the heat switch too")];
-            let question =
-                "Both cut the motor power. The heat switch needs a test only after work inside the base.";
-            if self.choose(question, choices).await? == "done" {
-                return Ok("The lid and the lever cut the motor power.".into());
-            }
-            self.session(|s| s.checks.push(CalibrationCheck { label: HEAT.into(), passed: None }));
-        }
         self.cuts_power(2, "Pull out the plug of the heat switch.", "Plug the heat switch in again.").await?;
         Ok("All three cut the motor power.".into())
     }
