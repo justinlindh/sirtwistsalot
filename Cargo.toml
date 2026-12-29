@@ -85,3 +85,5 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.twist-camera]
 opt-level = 3
+[profile.dev.package.twist-pico]
+opt-level = 3
