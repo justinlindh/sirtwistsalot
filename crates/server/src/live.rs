@@ -49,6 +49,8 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
         m.mark_unchanged();
     }
     let mut times = app.store.times_changed();
+    let mut mats = app.mats.clone();
+    mats.mark_unchanged();
     let (now, mut events) = app.machine.subscribe();
     if !send(&mut socket, &Event::State(app.state_of(now))).await {
         return;
@@ -75,6 +77,7 @@ async fn follow(app: Arc<App>, mut socket: WebSocket) {
                 }
                 Err(RecvError::Closed) => return,
             },
+            Ok(()) = mats.changed() => Event::Mats(mats.borrow_and_update().clone()),
             state = mock_changed => Event::Mock(state),
             Ok(()) = times.changed() => Event::TimesChanged,
             line = logs.recv() => match line {

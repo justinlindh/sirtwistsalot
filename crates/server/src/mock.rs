@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::watch;
 use twist_api::{MockAction, MockScenario, MockState, Problem, Tips};
-use twist_machine::hardware::{CameraSource, MotionLink};
+use twist_machine::hardware::{CameraSource, MatPort, MotionLink};
 use twist_sim::cameras::{self, MockCameras};
 use twist_sim::machine::MockMachine;
 use twist_sim::pi::{self, Said};
@@ -20,6 +20,7 @@ pub struct Mock {
     pub link: Arc<dyn MotionLink>,
     pub cameras: Arc<dyn CameraSource>,
     pub panel: Arc<dyn Panel>,
+    pub mat: Arc<dyn MatPort>,
     /// What the mock touchscreen hears of its Raspberry Pi.
     pub pi: watch::Receiver<Said>,
     /// What the guided steps would have found out about the mock cameras.
@@ -49,9 +50,11 @@ impl Panel for Hands {
 pub fn start(speed: f32) -> anyhow::Result<Mock> {
     let world = SharedWorld::new(World { speed, ..World::default() });
     let link = MockPico::start(world.clone());
+    let machine = MockMachine::start(world.clone(), link.clone());
     let config = cameras::default_config();
     Ok(Mock {
-        panel: Arc::new(Hands(MockMachine::start(world.clone(), link.clone()))),
+        mat: machine.mat(),
+        panel: Arc::new(Hands(machine)),
         link,
         pi: pi::start(world.clone()),
         cameras: Arc::new(MockCameras::new(world)),

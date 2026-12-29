@@ -1,4 +1,4 @@
-//! The three traits that the real machine and the mock both implement.
+//! The traits that the real machine and the mock both implement.
 
 use std::sync::Arc;
 
@@ -69,4 +69,12 @@ pub trait ScreenPort: Send + Sync {
     /// Waits until there is a wire, for as long as that takes. It is gone once reading ends or fails, or
     /// writing fails, and then this gives the next one.
     async fn open(&self) -> Box<dyn Wire>;
+}
+
+/// A jack for a speed mat. The mat only talks, so its wire is only read.
+#[async_trait]
+pub trait MatPort: Send + Sync {
+    /// Waits until there is a wire, for as long as that takes, whether or not a mat is at its end. The wire
+    /// is gone once reading ends or fails, and then this gives the next one.
+    async fn open(&self) -> Box<dyn AsyncRead + Send + Unpin>;
 }

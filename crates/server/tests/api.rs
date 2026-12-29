@@ -14,7 +14,10 @@ use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
-use twist_api::{CameraId, MockAction, MockScenario, MockState, Mode, Press, Problem, Time, TimeSource};
+use twist_api::{
+    CameraId, MockAction, MockMatAction, MockMatKind, MockScenario, MockState, Mode, Press, Problem,
+    Time, TimeSource,
+};
 use twist_cube::Cube;
 use twist_machine::Machine;
 use twist_machine::brains::Planner;
@@ -23,11 +26,13 @@ use twist_machine::store::Store;
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{Choice, FromScreen, PROTOCOL_VERSION, ToScreen};
 use twist_server::logs::Logs;
+use twist_server::mats;
 use twist_server::screen::{self, About, socket::SocketPort};
 use twist_server::store::SqliteStore;
 use twist_server::store::times::NewTime;
 use twist_server::system::{Control, NoControl, Order, Vitals};
 use twist_server::{App, Panel, hands, router};
+use twist_sim::mat::MockMat;
 
 #[derive(Default)]
 struct Orders(Mutex<Vec<Order>>);
@@ -59,9 +64,24 @@ impl Panel for FakePanel {
     }
 }
 
+fn no_mat() -> twist_api::MockMat {
+    twist_api::MockMat {
+        plugged: false,
+        kind: MockMatKind::Full,
+        thousandths: true,
+        noisy: false,
+        hands: [false; 2],
+        ready: false,
+        running: false,
+        ms: 0,
+    }
+}
+
 struct Site {
     rig: Rig,
     store: Arc<SqliteStore>,
+    /// Not plugged in.
+    mat: Arc<MockMat>,
     /// Without a handle, the machine would end tidily, which a power cut doesn't let it.
     _machine: Machine,
     address: String,
@@ -106,8 +126,10 @@ impl Site {
             }
             None => watch::channel(None).1,
         };
+        let mat = MockMat::new();
         let app = App {
             screen,
+            mats: mats::start(vec![mat.clone()], Arc::new(mats::add_time)),
             machine: machine.clone(),
             store: store.clone(),
             logs: Logs::default(),
@@ -127,7 +149,7 @@ impl Site {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let server = tokio::spawn(async move { axum::serve(listener, router(Arc::new(app))).await.unwrap() });
-        Site { rig, store, _machine: machine, address, client: reqwest::Client::new(), server }
+        Site { rig, store, mat, _machine: machine, address, client: reqwest::Client::new(), server }
     }
 
     async fn new(folder: &Path) -> Site {
@@ -150,6 +172,7 @@ impl Site {
             scenario: None,
             pi_on: true,
             start_trouble: None,
+            mat: no_mat(),
         };
         let panel = Arc::new(FakePanel(watch::channel(blank).0));
         Site::with(folder, Arc::new(NoControl), Some(panel)).await
@@ -774,6 +797,36 @@ async fn the_mock_panel_works_and_shows_in_the_state() {
     assert_eq!(socket.until("mock").await["lid_closed"], true);
     assert_eq!(site.get("/mock").await["lid_closed"], true);
     assert_eq!(site.get("/mock/scenarios").await[0]["id"], "first");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mat_shows_on_every_open_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    let mut socket = site.socket().await;
+    assert_eq!(site.get("/state").await["mats"], json!([]));
+    site.mat.act(&MockMatAction::Plug { plugged: true });
+    let reset = json!([{"jack": 1, "phase": "reset", "ms": 0, "thousandths": true}]);
+    assert_eq!(socket.until("mats").await, reset);
+    assert_eq!(site.get("/state").await["mats"], reset);
+
+    site.mat.act(&MockMatAction::Touch { hands: [true; 2] });
+    wait(1000).await;
+    site.mat.act(&MockMatAction::Touch { hands: [false; 2] });
+    let running = socket.until("mats").await;
+    assert_eq!(running[0]["phase"], "running");
+    wait(3000).await;
+    site.mat.act(&MockMatAction::Touch { hands: [true; 2] });
+    let stopped = loop {
+        let mats = socket.until("mats").await;
+        if mats[0]["phase"] == "stopped" {
+            break mats;
+        }
+    };
+    assert_eq!(stopped[0]["ms"], site.mat.look().ms);
+
+    site.mat.act(&MockMatAction::Plug { plugged: false });
+    assert_eq!(socket.until("mats").await, json!([]));
 }
 
 type Wire = WebSocketStream<MaybeTlsStream<TcpStream>>;

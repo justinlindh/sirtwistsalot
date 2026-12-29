@@ -41,6 +41,8 @@ pub struct Shown {
 pub struct Time {
     pub ms: u32,
     pub thousandths: bool,
+    /// When its first frame came, which is a moment after the hands came down.
+    pub at: Duration,
 }
 
 /// Follows one mat. Moments are measured from any fixed point.
@@ -55,6 +57,8 @@ pub struct Mat {
 struct Now {
     at: Duration,
     frame: Frame,
+    /// When the present time came first.
+    since: Duration,
     /// How many times more the present time came.
     again: u32,
     /// How often it rose since it last stood still.
@@ -74,6 +78,7 @@ impl Now {
         Now {
             at,
             frame,
+            since: at,
             again: 0,
             rises: 0,
             said_running,
@@ -91,7 +96,7 @@ impl Now {
             // The clock starts.
             Now { rises: 1, ..Now::new(at, frame) }
         } else {
-            Now { again: 0, rises: self.rises + 1, said_stopped: false, ..self }
+            Now { since: at, again: 0, rises: self.rises + 1, said_stopped: false, ..self }
         };
         (next.at, next.frame) = (at, frame);
         next.said_running |= frame.sign == Sign::Running;
@@ -157,7 +162,7 @@ impl Mat {
             return None;
         }
         now.counted = true;
-        Some(Time { ms: frame.ms, thousandths: frame.thousandths })
+        Some(Time { ms: frame.ms, thousandths: frame.thousandths, at: now.since })
     }
 
     /// Notices whether the mat is gone by the moment `at`.

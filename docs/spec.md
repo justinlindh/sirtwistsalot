@@ -38,6 +38,7 @@ Not goals: logins or user accounts, access from outside the home network, cubes 
                               │  solver    stickers → turns
                               ├──► camera workers ──► top camera, lower camera
                               ├──serial──► touchscreen (its own program)
+                              ◄──serial─── speed mats (two jacks, listening only)
                               └──serial──► Pico 2 (Rust)
                                             controller  safety rules
                                             motion      step timing
@@ -58,6 +59,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/protocol` | Messages between Pi and Pico, and their framing | yes |
 | `crates/screen` | Messages between Pi and touchscreen | yes |
 | `crates/screen-core` | The touchscreen's logic, for the screen itself and for the mock | yes |
+| `crates/mats` | Speed mats: their frames, and what they mean. Has a program to try a real one | |
 | `crates/startup` | A small program that tells the touchscreen how the Pi's start goes on, before `sirtwist` runs | |
 | `crates/motion` | Speed profiles and step timing | yes |
 | `crates/controller` | The safety state machine, square tracking, ring colors | yes |
@@ -384,6 +386,7 @@ The page for daily use.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
+- While a speed mat is plugged in, its clock stands above all this (section 8.5). Without one, there is no trace of it.
 
 ### 6.3 Times
 
@@ -531,7 +534,7 @@ Motor current is set by hand on the drivers. The page shows the target of 0.75 V
 
 ### 8.1 Hardware traits
 
-Everything above these three traits is the same code in the mock and on the real machine. Signatures are a guide, and the crate is the authority.
+Everything above these traits is the same code in the mock and on the real machine. Signatures are a guide, and the crate is the authority.
 
 ```rust
 pub trait MotionLink: Send + Sync {
@@ -549,6 +552,11 @@ pub trait CameraSource: Send + Sync {
 pub trait ScreenPort: Send + Sync {
     /// Waits until there is a wire to the touchscreen. It lasts until reading or writing fails.
     async fn open(&self) -> Box<dyn Wire>; // AsyncRead + AsyncWrite
+}
+
+pub trait MatPort: Send + Sync {
+    /// The same for a speed mat, whose wire is only read. There is a wire whether or not a mat is at its end.
+    async fn open(&self) -> Box<dyn AsyncRead>;
 }
 ```
 
@@ -636,7 +644,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `/api/mock/...` | Mock only (section 9). Absent on the real machine |
 | `GET /api/mock/screen` | The wire of the mock touchscreen, as a WebSocket (section 13.5) |
 
-WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `log`, `times_changed`.
+WebSocket events: `state` (full, on connecting), `status`, `run_started`, `stage`, `step_done`, `run_ended`, `reading`, `settings`, `calibration`, `mats`, `log`, `times_changed`.
 
 Errors have a fixed code, a sentence for the user, and what to do about it. The page shows the sentence and never a bare code.
 
@@ -663,6 +671,57 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 - A time is on disk before anything shows it.
 - These times and the machine's runs stay apart.
 
+### 8.5 Speed mats
+
+**What the person does:** plugs the mat into the machine. Its clock appears on the page, runs along, and shows the time. Unplugging needs nothing either.
+
+**The wire.** Most timers with a socket send their display as text, over and over, about nine times a second: 1200 baud, 8 data bits, no parity, one stop bit.
+
+```
+ I 0 1 2 3 4 J LF CR        0:12.34, in hundredths
+ I 0 1 2 3 4 5 O LF CR      0:12.345, in thousandths
+```
+
+A letter, the digits, a checksum of 64 plus the sum of the digits, and a line end in either order. The letters are `I` for reset, `L`, `R` and `C` for the left, right and both hands, `A` for ready, a space for running, and `S` for stopped.
+
+The signal rests low, so it's upside down for the Pi's serial port. One transistor per mat turns it round, and keeps the mat's voltage away from the Pi.
+
+```
+ mat's jack                          3.3 V
+   tip ──[10 k]──┬── base              │
+                 │     ┌── collector ──┼─[10 k]
+              [10 k]   │               │
+                 │   NPN (BC337)       └── to the Pi's receive pin
+   sleeve ───────┴── emitter ── ground
+   ring: not connected
+```
+
+| | First mat | Second mat |
+|---|---|---|
+| Pi | UART 2, GPIO 5, pin 29 | UART 3, GPIO 9, pin 21 |
+| Overlay | `uart2-pi5` | `uart3-pi5` |
+| Port | `/dev/ttyAMA2` | `/dev/ttyAMA3` |
+
+- Two 3.5 mm panel jacks at the back of the case. Speed Stacks timers need a cable from 2.5 to 3.5 mm.
+- With nothing plugged in, the line rests as a serial port expects, so nothing has to detect a plug. A mat is there when whole frames come, and gone after a second without one.
+- The Pi only listens. A port that is missing is looked for again every 2 s, and nothing else depends on it.
+- `sirtwist serve --mat <port>` listens to another port instead, such as a USB adapter's. With a mock, that is in addition to the mat in the mock panel.
+
+**What it means.** The letters alone don't tell. Some mats say `I` while a finished time stands on the display, and some say `S` while they count. So the digits decide, and a letter only makes it quicker.
+
+| The mat sends | The page shows |
+|---|---|
+| Hands, ready, running, stopped | Red, then green, a running clock, the time |
+| Running and stopped | A running clock, the time |
+| Only a time | A clock while it rises, and the time once it stands still |
+
+- The clock on the page runs by itself and is corrected with every frame. It appears within about 0.3 s after the hands leave the mat, since that's how long the mat takes to say so. The time that counts is always the mat's own, to its last digit.
+- A time counts once it came twice from a mat that said that it stopped, or three times from any other. That takes up to 0.4 s, and keeps out a frame that was damaged without spoiling its checksum.
+- It counts once, and only after it was seen rising. So an old time still on the display adds nothing, and neither does leafing through old times.
+- A frame that doesn't go with the ones before counts only if the next one goes with it.
+
+**To try a real mat:** `cargo run -p twist-mats --example listen -- <port>` prints what comes. With `--sound` it listens to a sound input, so a plain cable will do. `--help` shows what to wire.
+
 ## 9. Mock mode
 
 `sirtwist serve --mock` runs everything on a normal computer.
@@ -676,6 +735,7 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 | Vision, on rendered pictures | Cameras and lights |
 | Safety rules: the same `controller` crate | The cube and the user's hands |
 | Pi–Pico messages, encoded and decoded | The serial cable |
+| What the frames of a speed mat mean | The mat, and its cable |
 
 The two halves can be mixed: `--motion mock --cameras real`, and the reverse. That allows bench tests with part of the hardware. With any mock half, `--screen` chooses between the real touchscreen and the one in the mock panel.
 
@@ -707,6 +767,8 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │         [Dim lights] [Cut lights] [Misread sticker] [Freeze Pi link] │
 │         [Odd left tip] [Cut power now]                               │
 │ Scenario [First power-up ▼] [Play]                                   │
+│ Speed mat   [Plug in mat] [Tells start and stop ▼] [Thousandths]     │
+│             [Noisy cable] [Reset]   (two pads and a display)         │
 │ Touchscreen [Plug in] [Switch off and on] [Restart Pi] [Shut down Pi]│
 │             [The next start works ▼]   (its picture)                 │
 └──────────────────────────────────────────────────────────────────────┘
@@ -714,6 +776,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 
 - START works like the real one: click to tap, press and hold to scramble, and press during a run to stop.
 - A **MOCK** badge is always visible in the top bar.
+- The speed mat sends the bytes of a real one, as slowly. Hold it with the mouse, a finger or the space bar until it's green, and let go to start. It can be any of the three kinds in section 8.5, count hundredths, have a noisy cable, and be pulled out at any time.
 - A cube goes in any way round. What isn't chosen is picked at random.
 - The tips can be swapped, and their color changed, only while the lid and lever are open and there is no cube inside. The software finds out from the pictures.
 - *Demo* loads a scrambled cube any way round, closes the lever and lid and presses Start, so a visitor sees a solve with one click.

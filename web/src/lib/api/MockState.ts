@@ -2,6 +2,7 @@
 import type { Face } from "./Face";
 import type { Filament } from "./Filament";
 import type { MockFault } from "./MockFault";
+import type { MockMat } from "./MockMat";
 import type { MockStartTrouble } from "./MockStartTrouble";
 import type { Tips } from "./Tips";
 
@@ -27,4 +28,4 @@ pi_on: boolean,
 /**
  * What goes wrong whenever it starts.
  */
-start_trouble: MockStartTrouble | null, };
+start_trouble: MockStartTrouble | null, mat: MockMat, };

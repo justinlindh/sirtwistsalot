@@ -11,6 +11,7 @@
   import { app } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
   import { hold } from './hold.ts';
+  import MockMat from './MockMat.svelte';
   import Ring from './Ring.svelte';
   import Touchscreen from './Touchscreen.svelte';
 
@@ -156,6 +157,8 @@
         <button class="button small">Turn by hand</button>
       </form>
     </fieldset>
+
+    <MockMat mat={mock.mat} />
 
     {#if app.state?.mode.mock_screen}<Touchscreen {mock} />{/if}
 

@@ -28,6 +28,7 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `crates/protocol` | Messages between Pi and Pico, and their framing | `no_std` |
 | `crates/screen` | Messages between Pi and touchscreen | `no_std` |
 | `crates/screen-core` | The touchscreen's logic | `no_std`. Runs on the screen and in the mock |
+| `crates/mats` | Speed mats: bytes to frames, and frames to a state and times | No I/O but opening a port. `examples/listen.rs` tries a real one |
 | `crates/startup` | What the touchscreen hears while the Pi starts, before `sirtwist` runs | A small static program |
 | `crates/motion` | How long turns take, and when each step happens | `no_std` |
 | `crates/controller` | Safety rules, square tracking, ring colors | `no_std`. Runs on the Pico and in the mock |

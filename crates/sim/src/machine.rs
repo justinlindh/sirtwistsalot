@@ -10,6 +10,7 @@ use tokio::task::JoinHandle;
 use twist_api::{Face, MockAction, MockFault, MockScenario, MockState, Problem, Ring, SafetyState, Tips};
 use twist_cube::{Amount, Cube, Turn, notation};
 
+use crate::mat::MockMat;
 use crate::pico::MockPico;
 use crate::world::{SharedWorld, World};
 
@@ -21,6 +22,7 @@ const SCRIPT_LOOK: Duration = Duration::from_millis(5);
 pub struct MockMachine {
     world: SharedWorld,
     pico: Arc<MockPico>,
+    mat: Arc<MockMat>,
     state: watch::Sender<MockState>,
     script: Mutex<Option<Script>>,
     /// To hand to scripts, which outlive the call that starts them.
@@ -35,10 +37,12 @@ struct Script {
 impl MockMachine {
     /// Must be called inside a Tokio runtime. `world` is the one that the Pico and the cameras share.
     pub fn start(world: SharedWorld, pico: Arc<MockPico>) -> Arc<Self> {
-        let state = watch::channel(describe(&world.snapshot(), None)).0;
+        let mat = MockMat::new();
+        let state = watch::channel(describe(&world.snapshot(), &mat, None)).0;
         let machine = Arc::new_cyclic(|me| MockMachine {
             world,
             pico,
+            mat,
             state,
             script: Mutex::new(None),
             me: me.clone(),
@@ -49,6 +53,10 @@ impl MockMachine {
 
     pub fn state(&self) -> watch::Receiver<MockState> {
         self.state.subscribe()
+    }
+
+    pub fn mat(&self) -> Arc<MockMat> {
+        self.mat.clone()
     }
 
     pub fn scenarios() -> Vec<MockScenario> {
@@ -65,7 +73,9 @@ impl MockMachine {
         match &action {
             MockAction::Scenario { id } => self.play(id)?,
             MockAction::Demo => self.play(DEMO)?,
-            MockAction::Speed { .. } | MockAction::StartTrouble { .. } => self.perform(&action)?,
+            MockAction::Speed { .. } | MockAction::StartTrouble { .. } | MockAction::Mat { .. } => {
+                self.perform(&action)?;
+            }
             _ => {
                 self.stop_script();
                 self.perform(&action)?;
@@ -76,9 +86,16 @@ impl MockMachine {
     }
 
     fn perform(&self, action: &MockAction) -> Result<(), Problem> {
-        if matches!(action, MockAction::Drain) {
-            self.pico.board(|b| b.drain());
-            return Ok(());
+        match action {
+            MockAction::Drain => {
+                self.pico.board(|b| b.drain());
+                return Ok(());
+            }
+            MockAction::Mat { action } => {
+                self.mat.act(action);
+                return Ok(());
+            }
+            _ => {}
         }
         let mut world = self.world.lock();
         match action {
@@ -138,14 +155,14 @@ impl MockMachine {
             MockAction::ShutDownPi => world.pi_on = false,
             MockAction::StartTrouble { trouble } => world.start_trouble = *trouble,
             // Done above, or played by `act` and never part of a script.
-            MockAction::Drain | MockAction::Scenario { .. } | MockAction::Demo => {}
+            MockAction::Drain | MockAction::Mat { .. } | MockAction::Scenario { .. } | MockAction::Demo => {}
         }
         Ok(())
     }
 
     fn publish(&self) {
         let playing = self.script().as_ref().map(|s| s.id.clone());
-        let state = describe(&self.world.snapshot(), playing);
+        let state = describe(&self.world.snapshot(), &self.mat, playing);
         self.state.send_if_modified(|old| {
             let changed = key(old) != key(&state);
             *old = state;
@@ -279,7 +296,7 @@ async fn watch_world(machine: Weak<MockMachine>) {
     }
 }
 
-fn describe(world: &World, scenario: Option<String>) -> MockState {
+fn describe(world: &World, mat: &MockMat, scenario: Option<String>) -> MockState {
     MockState {
         lid_closed: world.lid_closed,
         lever_closed: world.lever_closed,
@@ -295,22 +312,17 @@ fn describe(world: &World, scenario: Option<String>) -> MockState {
         scenario,
         pi_on: world.pi_on,
         start_trouble: world.start_trouble,
+        mat: mat.look(),
     }
 }
 
 /// Everything in a state, to compare two of them.
 fn key(s: &MockState) -> impl PartialEq + '_ {
     let switches = (s.lid_closed, s.lever_closed, s.heat_tripped, s.power_on);
-    (
-        switches,
-        &s.cube,
-        (s.up, s.front, s.tips, s.filament),
-        &s.faults,
-        s.speed,
-        &s.scenario,
-        s.pi_on,
-        s.start_trouble,
-    )
+    // A running display changes all the time, and the page counts along by itself.
+    let mat = twist_api::MockMat { ms: if s.mat.running { 0 } else { s.mat.ms }, ..s.mat.clone() };
+    let cube = (&s.cube, s.up, s.front, s.tips, s.filament);
+    (switches, cube, &s.faults, s.speed, &s.scenario, s.pi_on, s.start_trouble, mat)
 }
 
 fn problem(code: &str, message: &str, fix: &str) -> Problem {

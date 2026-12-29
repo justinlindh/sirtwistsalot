@@ -14,6 +14,8 @@ fn seeded() -> StdRng {
     StdRng::seed_from_u64(seed)
 }
 
+/// A time, and whether it's in thousandths.
+type Shows = (u32, bool);
 type Wire = Box<dyn FnMut(&mut Vec<u8>)>;
 
 /// A mat, its wire, and whoever follows it.
@@ -23,7 +25,7 @@ struct Bench {
     next_frame: Duration,
     decoder: Decoder,
     follower: Mat,
-    times: Vec<Time>,
+    times: Vec<Shows>,
     /// Every phase, without repeats.
     phases: Vec<Option<Phase>>,
     /// Does to the bytes what the wire does.
@@ -58,7 +60,8 @@ impl Bench {
 
     fn receive(&mut self, bytes: &[u8]) {
         for frame in self.decoder.frames(bytes) {
-            self.times.extend(self.follower.hear(self.at, frame));
+            let time: Option<Time> = self.follower.hear(self.at, frame);
+            self.times.extend(time.map(|t| (t.ms, t.thousandths)));
         }
         self.follower.pass(self.at);
         let phase = self.follower.shown().map(|s| s.phase);
@@ -72,7 +75,7 @@ impl Bench {
     }
 
     /// Everything from the reset to a second after the hands came down. Gives what the display shows.
-    fn solve(&mut self, rng: &mut StdRng, longest_ms: u64) -> Time {
+    fn solve(&mut self, rng: &mut StdRng, longest_ms: u64) -> Shows {
         let some = |rng: &mut StdRng, from, to| Duration::from_millis(rng.random_range(from..to));
         self.mat.reset(self.at);
         self.wait(some(rng, 300, 900));
@@ -93,7 +96,7 @@ impl Bench {
         self.wait(some(rng, 0, 80));
         self.touch(false, false);
         self.wait(Duration::from_secs(1));
-        Time { ms: self.mat.ms(self.at), thousandths: self.mat.thousandths }
+        (self.mat.ms(self.at), self.mat.thousandths)
     }
 }
 
@@ -106,7 +109,7 @@ fn a_hundred_solves_arrive_exactly_as_shown() {
     let mut rng = seeded();
     for (kind, thousandths) in every_mat() {
         let mut bench = Bench::new(kind, thousandths);
-        let shown: Vec<Time> = (0..100).map(|_| bench.solve(&mut rng, 90_000)).collect();
+        let shown: Vec<Shows> = (0..100).map(|_| bench.solve(&mut rng, 90_000)).collect();
         assert_eq!(bench.times, shown, "{kind:?}");
     }
 }
@@ -129,7 +132,7 @@ fn a_hundred_solves_arrive_over_a_noisy_wire() {
                 }
             }
         });
-        let shown: Vec<Time> = (0..100).map(|_| bench.solve(&mut rng, 20_000)).collect();
+        let shown: Vec<Shows> = (0..100).map(|_| bench.solve(&mut rng, 20_000)).collect();
         assert_eq!(bench.times, shown, "{kind:?}");
     }
 }
@@ -184,7 +187,7 @@ fn an_old_time_on_the_display_counts_for_nothing() {
             bench.wait(Duration::from_secs(5));
         }
         assert_eq!(bench.times, [shown], "{kind:?}");
-        let stands = Shown { phase: Phase::Stopped, ms: shown.ms, thousandths };
+        let stands = Shown { phase: Phase::Stopped, ms: shown.0, thousandths };
         assert_eq!(bench.follower.shown(), Some(stands));
     }
 }
@@ -219,7 +222,7 @@ fn plugging_in_during_a_solve_still_gets_the_time() {
         bench.wait(Duration::from_secs(2));
         bench.touch(true, true);
         bench.wait(Duration::from_secs(1));
-        assert_eq!(bench.times, [Time { ms: 9000, thousandths }], "{kind:?}");
+        assert_eq!(bench.times, [(9000, thousandths)], "{kind:?}");
     }
 }
 
@@ -256,7 +259,7 @@ fn frames_that_are_read_late_change_nothing() {
             bench.at = end;
             bench.receive(&bytes);
             bench.wait(Duration::from_secs(1));
-            let shown = Time { ms: bench.mat.ms(bench.at), thousandths };
+            let shown = (bench.mat.ms(bench.at), thousandths);
             assert_eq!(bench.times, [shown], "{kind:?} {late_ms}");
         }
     }
@@ -304,4 +307,22 @@ fn long_noise_makes_no_time() {
     }
     // Hours of it may contain a frame by chance, but never a solve.
     assert!(frames < 200, "{frames}");
+}
+
+#[test]
+fn a_time_ends_when_the_hands_came_down() {
+    for (kind, thousandths) in every_mat() {
+        let (mut mat, mut follower, mut times) = (Pretend::new(kind, thousandths), Mat::new(), Vec::new());
+        mat.touch(Duration::ZERO, [true, true]);
+        mat.touch(Duration::from_secs(1), [false, false]);
+        for at in (10..70).map(|i| EVERY * i) {
+            if at >= Duration::from_secs(5) {
+                mat.touch(at, [true, true]);
+            }
+            times.extend(follower.hear(at, mat.frame(at)));
+        }
+        let [time] = times[..] else { panic!("{times:?}") };
+        // The first frame at or after 5 s.
+        assert_eq!(time.at, EVERY * 45, "{kind:?}");
+    }
 }
