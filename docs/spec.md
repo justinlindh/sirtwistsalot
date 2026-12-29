@@ -1052,6 +1052,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 
 - START works like the real one: click to tap, press and hold to scramble, and press during a run to stop.
 - *New famous solve* acts as if the library had been updated. A mock asks nobody on the network, unless the program is started with `--famous-updates on`. A few solves with made-up names stand in its library, so that there are some with turns.
+- **The power switch and the Pi** act like the real ones. When the power goes, the machine's part of the program ends in the middle of whatever it does, and nothing of that is stored. With the power back it begins anew from what is stored, once the mock's Raspberry Pi has started, in about 7 s. *Restart Pi* and *Shut down Pi* let it end tidily first. The server and the page with this panel go on, and say "The machine is switched off." or "The machine is starting." A race whose machine part is over goes on afterwards. Any other race, and a duel, are gone. *Blow MOTORS fuse* only takes the motors' power.
 - A **MOCK** badge is always visible in the top bar.
 - The speed mat sends the bytes of a real one, as slowly. Hold it with the mouse, a finger or the space bar until it's green, and let go to start. It can be any of the three kinds in section 8.5, count hundredths, have a noisy cable, and be pulled out at any time.
 - A cube goes in any way round. What isn't chosen is picked at random.
@@ -1235,7 +1236,7 @@ Serial on the Pi's pins 32 and 33, `/dev/ttyAMA4`, at 921 600 baud. The messages
 
 The mock panel has a **Touchscreen** that runs the real core and pages as WebAssembly. It talks to the program over `/api/mock/screen`, a WebSocket that carries the bytes of the wire. It can be unplugged there. There is one screen at a time, and a second one takes over. So only the board's own part stays untested without the hardware.
 
-The mock's Raspberry Pi starts whenever the power comes on, in about a third of the real time. Until its program would run, the touchscreen hears only what the real one would. The rest of the mock goes on meanwhile. The panel can make any step slow, fail or fall silent, and can restart the Pi or shut it down.
+The mock's Raspberry Pi starts whenever the power comes on, in about a third of the real time. Until its program would run, the touchscreen hears only what the real one would, and the machine's part of the program doesn't run either (section 9.3). The panel can make any step slow, fail or fall silent, and can restart the Pi or shut it down.
 
 It is done when:
 

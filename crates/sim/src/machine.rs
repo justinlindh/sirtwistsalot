@@ -614,12 +614,12 @@ static SCENARIOS: [Scenario; 11] = [
     Scenario {
         id: "power_cut",
         name: "Power cut during a turn",
-        about: "The plug is pulled and put back. The machine knows that it was interrupted.",
+        about: "The plug is pulled and put back. The machine starts again, and knows that it was interrupted.",
         script: &[
             LOAD,
             TAP,
             TURNING,
-            &[Do(Power { on: false }), Wait(4000), Do(Power { on: true }), Wait(3000)],
+            &[Do(Power { on: false }), Wait(4000), Do(Power { on: true }), Wait(10_000)],
             OPEN_AND_CLOSE,
         ],
     },

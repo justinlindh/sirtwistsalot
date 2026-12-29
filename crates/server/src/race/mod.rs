@@ -74,6 +74,8 @@ enum Ask {
     /// The person's other cube is in.
     Swapped(Reply),
     Skip(Reply),
+    /// The machine begins anew.
+    Anew,
     /// A clock started at this moment.
     Started(TimeSource, Instant),
     Stopped,
@@ -154,6 +156,11 @@ impl Races {
 
     pub async fn swapped(&self) -> Result<(), Problem> {
         self.ask(Ask::Swapped).await
+    }
+
+    /// Like a start of the program: only a race whose machine is done goes on.
+    pub fn begin_anew(&self) {
+        let _ = self.inbox.send(Ask::Anew);
     }
 
     pub async fn skip(&self) -> Result<(), Problem> {
@@ -342,6 +349,10 @@ impl Table {
             Ask::Beat(start, reply) => drop(reply.send(self.beat(start).await)),
             Ask::Swapped(reply) => drop(reply.send(self.swapped().await)),
             Ask::Skip(reply) => drop(reply.send(self.skip().await)),
+            Ask::Anew => {
+                self.race = None;
+                self.pick_up().await;
+            }
             Ask::Started(source, at) => {
                 tracing::debug!("the clock of {source:?} has run for {:?}", at.elapsed());
                 self.clock_started(at).await;

@@ -48,6 +48,27 @@ pub fn link_down() -> Problem {
     )
 }
 
+/// The history says this of a run whose end nobody saw.
+pub fn interrupted() -> Problem {
+    Problem {
+        code: "interrupted".into(),
+        message: "The program stopped in the middle of this run, for example because the power went.".into(),
+        fix: None,
+    }
+}
+
+pub fn switched_off() -> Problem {
+    problem("switched_off", "The machine is switched off.", "Switch the power on.")
+}
+
+pub fn shut_down() -> Problem {
+    problem("shut_down", "The Raspberry Pi is off.", "Switch the power off and on again.")
+}
+
+pub fn starting() -> Problem {
+    problem("starting", "The machine is starting.", "Wait a few seconds.")
+}
+
 pub fn firmware_mismatch() -> Problem {
     problem(
         "firmware_mismatch",

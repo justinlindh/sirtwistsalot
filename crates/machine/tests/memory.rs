@@ -257,3 +257,29 @@ async fn a_cube_with_equal_caps_keeps_its_notice_and_its_setting() {
     wait(500).await;
     assert_eq!(b.blocked().as_deref(), Some("loading_not_seen"));
 }
+
+/// The power goes, but whoever holds the handle goes on.
+#[tokio::test(start_paused = true)]
+async fn a_halted_machine_does_nothing_and_begins_anew_from_what_is_stored() {
+    let mut b = Bench::ready(scrambled("R U F")).await;
+    let speed = serde_json::json!("Careful");
+    b.set("motion.profile", speed.clone()).await.unwrap();
+    let finished = |b: &Bench| b.store.memory().runs.len();
+    let runs = finished(&b);
+    b.machine.act(Action::Solve).await.unwrap();
+    b.machine.halt(twist_machine::problem::switched_off()).await;
+    b.rig.truth().commands.clear();
+    wait(3000).await;
+    assert!(b.rig.truth().commands.is_empty(), "not even a heartbeat");
+    assert_eq!(finished(&b), runs, "nothing was stored any more");
+    assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "switched_off");
+    assert!(b.machine.backup().await.is_err());
+
+    b.machine.begin_anew().await.unwrap();
+    wait(1000).await;
+    assert_eq!(b.machine.snapshot().settings.values["motion.profile"], speed);
+    b.load(scrambled("R U")).await;
+    assert_eq!(b.blocked(), None);
+    b.events = b.machine.subscribe().1;
+    assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
+}

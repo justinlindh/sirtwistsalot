@@ -10,6 +10,7 @@
   import type { CameraId } from '../api/CameraId';
   import { lastUrl, streamUrl } from '../client.ts';
   import { app } from '../state/app.svelte.ts';
+  import { asleep } from '../state/describe.ts';
   import { view } from '../state/view.svelte.ts';
   import LightsButton from './LightsButton.svelte';
 
@@ -54,6 +55,7 @@
 
   const missing = $derived.by(() => {
     if (!app.live) return 'No connection';
+    if (source === 'live' && asleep(app.state)) return `${name} is off.`;
     if (source === 'live' && !up) return `${name} isn't answering. Check its cable.`;
     if (source !== 'live' && reading === null) return 'Nothing has been read yet.';
     if (source !== 'live' && photo === null) return 'This picture is gone. Read the cube again.';
