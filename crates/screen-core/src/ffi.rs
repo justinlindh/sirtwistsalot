@@ -10,12 +10,12 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use twist_screen::{List, Name};
 
-use crate::{Core, Look, ScreenAct, ScreenFlash, ScreenList, words};
+use crate::{Core, Look, ScreenAct, ScreenFlash, ScreenList, SolveRow, words};
 
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
     use ScreenAct as A;
-    const ALL: [A; 12] = [
+    const ALL: [A; 20] = [
         A::OpenMore,
         A::OpenPatterns,
         A::OpenSpeed,
@@ -28,6 +28,14 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::Speed,
         A::Stop,
         A::Dismiss,
+        A::OpenTimer,
+        A::OpenYours,
+        A::OpenHealth,
+        A::Rest,
+        A::Race,
+        A::DeleteLast,
+        A::Delete,
+        A::Undo,
     ];
     let number = number as usize;
     if number < ALL.len() { Some(ALL[number]) } else { None }
@@ -130,6 +138,18 @@ pub extern "C" fn screen_press(now: u64) -> bool {
     with(false, |core| core.press(now))
 }
 
+/// The finger lifted. Call it before the pages hear of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn screen_lift(now: u64) {
+    with((), |core| core.lift(now));
+}
+
+/// The finger is gone without having lifted.
+#[unsafe(no_mangle)]
+pub extern "C" fn screen_lose_finger() {
+    with((), Core::lose_finger);
+}
+
 /// Something was tapped. `act` is a `ScreenAct`. For an entry of a list, `revision` and `index` say which one
 /// was drawn there, and otherwise they are 0.
 #[unsafe(no_mangle)]
@@ -181,6 +201,21 @@ pub unsafe extern "C" fn screen_entry(list: u8, index: u8, name: *mut u8, len: u
     })
 }
 
+/// Fills in one of the last times that were taken by hand. Returns false if there is no such entry.
+///
+/// # Safety
+/// `row` is NULL or points to a `SolveRow` that can be written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn screen_solve(index: u8, row: *mut SolveRow) -> bool {
+    let Some(found) = with(None, |core| core.solve(index)) else { return false };
+    if row.is_null() {
+        return false;
+    }
+    // SAFETY: the caller promises that it can be written, and nobody else has it meanwhile.
+    unsafe { row.write(found) };
+    true
+}
+
 /// Nothing here should ever panic. If it does, the board restarts and the page in the browser stops.
 #[cfg(all(feature = "panic-handler", not(test)))]
 #[panic_handler]
@@ -204,10 +239,7 @@ mod tests {
     #[test]
     fn numbers_stand_for_their_own_act_or_for_none() {
         for number in 0..=u8::MAX {
-            assert_eq!(
-                act_of(number).map(|a| a as u8),
-                (number <= ScreenAct::Dismiss as u8).then_some(number)
-            );
+            assert_eq!(act_of(number).map(|a| a as u8), (number <= ScreenAct::Undo as u8).then_some(number));
         }
     }
 
@@ -236,7 +268,10 @@ mod tests {
                 assert!(!screen_entry(list, 0, bytes.as_mut_ptr(), bytes.len()));
             }
             assert!(!screen_entry(0, 0, core::ptr::null_mut(), 3));
+            assert!(!screen_solve(0, core::ptr::null_mut()));
         }
+        screen_lift(10);
+        screen_lose_finger();
         assert!(screen_press(10));
         for act in 0..=u8::MAX {
             screen_act(10, act, 1, 2);

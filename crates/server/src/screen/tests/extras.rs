@@ -1,0 +1,198 @@
+//! Races, times by hand, and what the screen hears of the machine's health.
+
+use super::*;
+
+impl Screen {
+    async fn yours(&mut self, fits: impl Fn(&Yours) -> bool) -> Yours {
+        self.find(|m| match m {
+            ToScreen::Yours(yours) if fits(&yours) => Some(yours),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn health(&mut self, fits: impl Fn(&Health) -> bool) -> Health {
+        self.find(|m| match m {
+            ToScreen::Health(health) if fits(&health) => Some(health),
+            _ => None,
+        })
+        .await
+    }
+
+    async fn find<T>(&mut self, pick: impl Fn(ToScreen) -> Option<T>) -> T {
+        for _ in 0..2000 {
+            if let Some(found) = pick(self.next().await) {
+                return found;
+            }
+            self.send(FromScreen::Heartbeat).await;
+        }
+        panic!("nothing like that comes")
+    }
+}
+
+fn cube(m: &Mocked) -> String {
+    m.panel.state().borrow().cube.clone().unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_race_scrambles_solves_and_scrambles_the_same_way_again() {
+    let m = Mocked::used("R U2 F'").await;
+    let mut s = m.screen().await;
+    let before = m.machine.snapshot().last_run.unwrap().id;
+    assert_eq!(s.ask(FromScreen::Choose(Choice::Race)).await, None);
+    let mut details = Vec::new();
+    let mut modes = BTreeSet::new();
+    let yours = loop {
+        let view = s.view(|_| true).await;
+        s.send(FromScreen::Heartbeat).await;
+        match view.race {
+            Some(Race::Machine) => {
+                modes.insert(format!("{:?}", view.mode));
+                let detail = view.detail.to_string();
+                if details.last() != Some(&detail) {
+                    details.push(detail);
+                }
+            }
+            Some(Race::Yours { machine_ms }) => break (machine_ms, view),
+            None => {}
+        }
+    };
+    let expected = ["Race: the scramble", "Race: the machine's turn", "Race: the same scramble for you"];
+    assert_eq!(details, expected);
+    assert!(!modes.contains("Done") && !modes.contains("Ready"), "it looks like one thing: {modes:?}");
+    assert_eq!(yours.1.mode, Mode::Done);
+
+    m.machine.flush().await;
+    let run = |id| m.store.run(before + id).unwrap().unwrap();
+    let [first, solve, again] = [1, 2, 3].map(run);
+    assert_eq!(solve.summary.times.total_ms, Some(yours.0));
+    assert_eq!((&first.goal, &solve.start), (&solve.start, &again.goal));
+    assert_eq!(solve.goal, Some(Cube::solved().to_string()));
+    assert!(!m.is_solved().await);
+
+    // The person takes the cube out, solves it, and the time is compared with the machine's.
+    m.lid(false).await;
+    s.mode(Mode::Blocked).await;
+    let time = FromScreen::ByHand { number: 1, ms: 24_310 };
+    assert_eq!(s.ask(time.clone()).await, None);
+    let kept = s.yours(|y| y.solves == 1).await.recent[0];
+    assert_eq!((kept.ms, kept.machine_ms), (24_310, Some(yours.0)));
+    assert_eq!(s.view(|_| true).await.race, None);
+    // A repeat is the same time, and one that was deleted may be tried again.
+    assert_eq!(s.ask(time).await, None);
+    assert_eq!(s.yours(|_| true).await.solves, 1);
+    assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: false }).await, None);
+    assert_eq!(s.yours(|y| y.solves == 0).await, Yours::default());
+    assert_eq!(s.view(|v| v.race.is_some()).await.race, Some(Race::Yours { machine_ms: yours.0 }));
+    assert_eq!(s.ask(FromScreen::Keep { id: kept.id, keep: true }).await, None);
+    s.view(|v| v.race.is_none()).await;
+    assert_eq!(s.yours(|y| y.solves == 1).await.recent[0], kept);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_ends_a_race_for_good() {
+    let m = Mocked::used("R U2 F'").await;
+    for round in ["Race: the scramble", "Race: the machine's turn"] {
+        let mut s = m.screen().await;
+        s.ask(FromScreen::Choose(Choice::Race)).await;
+        s.view(|v| v.detail == round && v.steps_done == 1).await;
+        s.send(FromScreen::Stop).await;
+        s.view(|v| v.race.is_none()).await;
+        let last = m.machine.snapshot().last_run.unwrap().id;
+        s.collect(10_000).await;
+        let now = m.machine.snapshot();
+        assert_eq!((now.last_run.unwrap().id, now.run.is_none()), (last, true));
+        assert_eq!(cube(&m).len(), 54);
+        // Makes it ready again.
+        m.lid(false).await;
+        m.lid(true).await;
+        m.until(|now| now.machine.blocked.is_none()).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stop_between_two_runs_of_a_race_ends_it_as_well() {
+    let m = Mocked::used("R U2 F'").await;
+    let mut s = m.screen().await;
+    let mut events = m.machine.subscribe().1;
+    s.ask(FromScreen::Choose(Choice::Race)).await;
+    let mut run = None;
+    while run.is_none() {
+        if let Event::RunEnded(ended) = events.recv().await.unwrap() {
+            run = Some(ended.id);
+        }
+    }
+    s.send(FromScreen::Stop).await;
+    s.collect(10_000).await;
+    let now = m.machine.snapshot();
+    assert!(now.run.is_none() && now.last_run.as_ref().unwrap().id <= run.unwrap() + 1, "{now:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_run_ends_a_race() {
+    let m = Mocked::used("R U2 F'").await;
+    let mut s = m.screen().await;
+    s.ask(FromScreen::Choose(Choice::Race)).await;
+    s.view(|v| matches!(v.race, Some(Race::Yours { .. }))).await;
+    m.solve(async {}).await;
+    assert_eq!(s.view(|v| v.mode == Mode::Done && v.race.is_none()).await.title, "Solved");
+    // Without a race the time stands alone.
+    s.ask(FromScreen::ByHand { number: 1, ms: 30_000 }).await;
+    assert_eq!(s.yours(|y| y.solves == 1).await.recent[0].machine_ms, None);
+    // And a second race works like the first.
+    s.ask(FromScreen::Choose(Choice::Race)).await;
+    s.view(|v| matches!(v.race, Some(Race::Yours { .. }))).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_race_that_cannot_start_is_refused() {
+    let b = Bench::ready("R").await;
+    b.rig.open();
+    let mut s = b.screen().await;
+    assert!(s.ask(FromScreen::Choose(Choice::Race)).await.unwrap().message.starts_with("The lid"));
+    assert_eq!(s.view(|_| true).await.race, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn times_by_hand_come_again_and_impossible_ones_are_refused() {
+    let b = Bench::ready("R").await;
+    let mut s = b.screen().await;
+    for ms in [0, 999, 3_600_001, u32::MAX] {
+        assert!(s.ask(FromScreen::ByHand { number: 1, ms }).await.is_some());
+    }
+    s.ask(FromScreen::ByHand { number: 2, ms: 20_000 }).await;
+    s.yours(|y| y.solves == 1).await;
+    let all = s.collect(12_000).await;
+    let repeats = all.iter().filter(|(_, m)| matches!(m, ToScreen::Yours(y) if y.best_ms == Some(20_000)));
+    assert!((2..=3).contains(&repeats.count()));
+    // There is no such time, which does no harm.
+    assert_eq!(s.ask(FromScreen::Keep { id: 99, keep: false }).await, None);
+    // Another connection hears of it at once.
+    drop(s);
+    let mut s = b.screen().await;
+    assert_eq!(s.yours(|_| true).await.solves, 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_screen_hears_how_the_machine_is() {
+    let m = Mocked::used("R U2 F'").await;
+    let mut s = m.screen().await;
+    assert_eq!(s.view(|_| true).await.clock, Some(Clock { minute: 1309, twelve: true }));
+    let health = s.health(|h| h.runs == 2).await;
+    assert_eq!(
+        (health.controller, health.top_camera, health.lower_camera),
+        (Controller::Answers, true, true)
+    );
+    assert!(health.loop_closed && (23_000..25_000).contains(&health.motor_mv), "{health:?}");
+    assert_eq!((health.turns, health.version.as_str()), (3, "1.2.3"));
+    assert!(health.free_mb > 0);
+    m.lid(false).await;
+    let asked = Instant::now();
+    s.health(|h| !h.loop_closed).await;
+    assert!(asked.elapsed() < Duration::from_millis(1500), "{:?}", asked.elapsed());
+    // The motors' power fades slowly.
+    s.collect(60_000).await;
+    let quiet = s.collect(20_000).await;
+    let count = quiet.iter().filter(|(_, m)| matches!(m, ToScreen::Health(_))).count();
+    assert!((3..=8).contains(&count), "{count} in twenty quiet seconds");
+}

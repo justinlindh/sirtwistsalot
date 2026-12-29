@@ -44,7 +44,7 @@ static void draw(void) {
     old = look;
     screen_look(time_now, &look);
     bool lit = time_now / BLINK_MS % 2 == 0;
-    if (pages[look.page].move) pages[look.page].move(time_now);
+    if (pages[look.page].move && look.light > 0) pages[look.page].move(time_now);
     if (filled && lit == was_lit && memcmp(&look, &old, sizeof look) == 0) return;
     if (look.page != old.page || look.notice != old.notice) drop_finger();
     filled = true;
@@ -96,6 +96,7 @@ void ui_run(uint64_t now) {
 void ui_touch(uint64_t now, bool down, int32_t x, int32_t y) {
     time_now = now;
     if (down && !finger_down) finger_ignored = !screen_press(now);
+    if (!down && finger_down) screen_lift(now);
     finger_down = down;
     finger_at.x = LV_CLAMP(0, x, UI_WIDTH - 1);
     finger_at.y = LV_CLAMP(0, y, UI_HEIGHT - 1);
@@ -106,8 +107,9 @@ void ui_touch(uint64_t now, bool down, int32_t x, int32_t y) {
 
 void ui_touch_lost(uint64_t now) {
     time_now = now;
+    screen_lose_finger();
     drop_finger();
     finger_down = false;
 }
 
-bool ui_dimmed(void) { return look.dimmed; }
+int ui_light(void) { return look.light; }

@@ -2,21 +2,9 @@
 
 #include <string.h>
 
-#include "ui.h"
+lv_obj_t *page(void) { return box(lv_screen_active(), 0, 0, UI_WIDTH, UI_HEIGHT); }
 
-#define ARRAY(a) (a), (int)(sizeof(a) / sizeof *(a))
-
-/* With the lever open, its handle hangs over the top 60 pixels from 400 to 640 across. So pages keep their
- * names short of it, and begin below it. */
-#define BODY_X (MARGIN + TOUCH + 28)
-#define BODY_Y 72
-#define BODY_W (UI_WIDTH - MARGIN - BODY_X)
-#define BODY_H (UI_HEIGHT - BODY_Y)
-
-static lv_obj_t *page(void) { return box(lv_screen_active(), 0, 0, UI_WIDTH, UI_HEIGHT); }
-
-/* A page that a touch opened, with its name and the way back. */
-static lv_obj_t *sub_page(const char *name) {
+lv_obj_t *sub_page(const char *name) {
     lv_obj_t *root = page();
     text_button(root, MARGIN, MARGIN, TOUCH, TOUCH, PLAIN, SCREEN_ACT_BACK, TEXT_30, "Back");
     label(root, BODY_X, 20, 0, WIDE_26, INK, name);
@@ -208,7 +196,6 @@ static struct {
 } home;
 
 static void draw_net(lv_event_t *event) {
-    static const uint32_t COLORS[] = {0xf4f2ec, 0xc8202f, 0x1f9d55, 0xf7d02c, 0xff8a1f, 0x2458c5, 0x4a4640};
     /* Where each face begins, in stickers. */
     static const uint8_t AT[6][2] = {{3, 0}, {6, 3}, {3, 3}, {3, 6}, {0, 3}, {9, 3}};
     lv_layer_t *layer = lv_event_get_layer(event);
@@ -218,7 +205,7 @@ static void draw_net(lv_event_t *event) {
     lv_draw_rect_dsc_init(&dsc);
     dsc.radius = 5;
     for (int i = 0; i < 54; i++) {
-        dsc.bg_color = tone(COLORS[home.cube[i]]);
+        dsc.bg_color = tone(STICKERS[home.cube[i]]);
         lv_area_t a;
         a.x1 = net.x1 + (AT[i / 9][0] + i % 3) * STICKER + 1;
         a.y1 = net.y1 + (AT[i / 9][1] + i % 9 / 3) * STICKER + 1;
@@ -331,41 +318,57 @@ static void running_fill(const ScreenLook *look, bool lit) {
 
 /* More */
 
-static struct {
-    lv_obj_t *patterns, *speed, *times;
-} more;
+enum { MORE_TIMER, MORE_TIMES, MORE_PATTERNS, MORE_SPEED, MORE_HEALTH, MORE_CONNECT, MORE_TILES };
 
-static lv_obj_t *tile(lv_obj_t *root, int i, ScreenAct act, const char *name, const char *text) {
-    int32_t w = (BODY_W - GAP) / 2, h = (BODY_H - MARGIN - GAP) / 2;
-    lv_obj_t *obj = button(root, BODY_X + i % 2 * (w + GAP), BODY_Y + i / 2 * (h + GAP), w, h, PLAIN, act);
-    lv_obj_t *words = column(obj, 15, 19, w - 40, 10);
-    label(words, 0, 0, w - 40, WIDE_30, INK, name);
-    return label(words, 0, 0, w - 40, TEXT_26, MUTED, text);
-}
+static lv_obj_t *more[MORE_TILES];
 
 static lv_obj_t *more_make(void) {
+    static const struct {
+        ScreenAct act;
+        const char *name, *text;
+    } TILES_OF[MORE_TILES] = {
+        [MORE_TIMER] = {SCREEN_ACT_OPEN_TIMER, "Timer", ""},
+        [MORE_TIMES] = {SCREEN_ACT_OPEN_TIMES, "Times", ""},
+        [MORE_PATTERNS] = {SCREEN_ACT_OPEN_PATTERNS, "Patterns", ""},
+        [MORE_SPEED] = {SCREEN_ACT_OPEN_SPEED, "Speed and tips", ""},
+        [MORE_HEALTH] = {SCREEN_ACT_OPEN_HEALTH, "Health", ""},
+        [MORE_CONNECT] = {SCREEN_ACT_OPEN_CONNECT, "Connect", "The web page, on a phone"},
+    };
     lv_obj_t *root = sub_page("More");
-    more.patterns = tile(root, 0, SCREEN_ACT_OPEN_PATTERNS, "Patterns", "");
-    more.speed = tile(root, 1, SCREEN_ACT_OPEN_SPEED, "Speed and tips", "");
-    more.times = tile(root, 2, SCREEN_ACT_OPEN_TIMES, "Times", "");
-    tile(root, 3, SCREEN_ACT_OPEN_CONNECT, "Connect", "The web page, on a phone or computer");
+    /* Two rows below the way back, with room for eight. */
+    int32_t columns = (MORE_TILES + 1) / 2, top = MARGIN + TOUCH + GAP;
+    int32_t w = (UI_WIDTH - 2 * MARGIN - (columns - 1) * GAP) / columns, h = (UI_HEIGHT - top - MARGIN - GAP) / 2;
+    for (int i = 0; i < MORE_TILES; i++) {
+        lv_obj_t *obj = button(root, MARGIN + i % columns * (w + GAP), top + i / columns * (h + GAP), w, h, PLAIN,
+                               TILES_OF[i].act);
+        lv_obj_t *words = column(obj, 13, 17, w - 34, 10);
+        label(words, 0, 0, w - 34, WIDE_26, INK, TILES_OF[i].name);
+        more[i] = label(words, 0, 0, w - 34, TEXT_24, MUTED, TILES_OF[i].text);
+    }
     return root;
 }
 
 static void more_fill(const ScreenLook *look, bool lit) {
     (void)lit;
     char text[80];
+    if (look->your_solves > 0) {
+        lv_snprintf(text, sizeof text, "Your best: %s", str(look->your_best));
+    } else {
+        lv_snprintf(text, sizeof text, "Race the machine");
+    }
+    set_text(more[MORE_TIMER], text);
+    lv_snprintf(text, sizeof text, "Best: %s", str(look->best));
+    set_text(more[MORE_TIMES], text);
     if (look->patterns.count > 0) {
         lv_snprintf(text, sizeof text, "%u to pick from", look->patterns.count);
     } else {
         lv_snprintf(text, sizeof text, "Loading");
     }
-    set_text(more.patterns, text);
+    set_text(more[MORE_PATTERNS], text);
     const char *tips = look->tips == SCREEN_TIPS_CORNER ? "Standard tips" : "Robot tips";
     lv_snprintf(text, sizeof text, "%s%s%s", str(look->speed_name), look->speed_name[0] ? "\n" : "", tips);
-    set_text(more.speed, text);
-    lv_snprintf(text, sizeof text, "Best %s", str(look->best));
-    set_text(more.times, text);
+    set_text(more[MORE_SPEED], text);
+    set_text(more[MORE_HEALTH], str(look->health_words));
 }
 
 /* Lists */
@@ -514,36 +517,50 @@ static void speed_fill(const ScreenLook *look, bool lit) {
 
 /* Times */
 
+enum { LAST, BEST, AVERAGE, SOLVES, TIMES };
+
 static struct {
-    lv_obj_t *last, *best, *average, *solves;
+    lv_obj_t *machine[TIMES], *you[TIMES], *yours;
 } times;
 
+#define TIMES_NAME_W 212
+#define TIMES_W ((BODY_W - TIMES_NAME_W) / 2)
+
 static lv_obj_t *times_make(void) {
+    static const char *const NAMES[TIMES] = {"Last", "Best", "Average of five", "Solves"};
     lv_obj_t *root = sub_page("Times");
-    static const char *const NAMES[] = {"Last", "Best", "Average of five", "Solves"};
-    lv_obj_t **values[] = {&times.last, &times.best, &times.average, &times.solves};
-    int32_t w = (BODY_W - GAP) / 2, h = (BODY_H - MARGIN - GAP) / 2;
-    for (int i = 0; i < 4; i++) {
-        lv_obj_t *cell = box(root, BODY_X + i % 2 * (w + GAP), BODY_Y + i / 2 * (h + GAP), w, h);
-        lv_obj_set_style_border_width(cell, 2, 0);
-        lv_obj_set_style_border_color(cell, LINE, 0);
-        lv_obj_set_style_border_side(cell, LV_BORDER_SIDE_TOP, 0);
-        label(cell, 0, 20, 0, TEXT_26, MUTED, NAMES[i]);
-        *values[i] = label(cell, 0, 66, w, WIDE_60, INK, "");
+    int32_t machine = BODY_X + TIMES_NAME_W, you = machine + TIMES_W;
+    label(root, machine, BODY_Y, 0, TEXT_26, MUTED, "The machine");
+    label(root, you, BODY_Y, 0, TEXT_26, MUTED, "You");
+    for (int i = 0; i < TIMES; i++) {
+        lv_obj_t *row = box(root, BODY_X, BODY_Y + 40 + i * 60, BODY_W, 60);
+        lv_obj_set_style_border_width(row, 2, 0);
+        lv_obj_set_style_border_color(row, LINE, 0);
+        lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_align(label(row, 0, 0, 0, TEXT_26, MUTED, NAMES[i]), LV_ALIGN_LEFT_MID, 0, 0);
+        times.machine[i] = label(row, 0, 0, 0, WIDE_36, INK, "");
+        times.you[i] = label(row, 0, 0, 0, WIDE_36, INK, "");
+        lv_obj_align(times.machine[i], LV_ALIGN_LEFT_MID, TIMES_NAME_W, 0);
+        lv_obj_align(times.you[i], LV_ALIGN_LEFT_MID, TIMES_NAME_W + TIMES_W, 0);
     }
+    times.yours = text_button(root, you, UI_HEIGHT - MARGIN - TOUCH, TIMES_W, TOUCH, PLAIN, SCREEN_ACT_OPEN_YOURS,
+                              TEXT_30, "Your times");
     return root;
 }
 
 static void times_fill(const ScreenLook *look, bool lit) {
     (void)lit;
-    static const Font SIZES[] = {WIDE_60, WIDE_44, WIDE_36, WIDE_26};
-    int32_t w = (BODY_W - GAP) / 2 - 20;
-    fit_text(times.last, str(look->time), w, 80, ARRAY(SIZES));
-    fit_text(times.best, str(look->best), w, 80, ARRAY(SIZES));
-    fit_text(times.average, str(look->average), w, 80, ARRAY(SIZES));
-    char text[12];
-    lv_snprintf(text, sizeof text, "%lu", (unsigned long)look->solves);
-    fit_text(times.solves, text, w, 80, ARRAY(SIZES));
+    static const Font SIZES[] = {WIDE_36, WIDE_30, WIDE_26, TEXT_24};
+    char solves[2][12];
+    lv_snprintf(solves[0], sizeof solves[0], "%lu", (unsigned long)look->solves);
+    lv_snprintf(solves[1], sizeof solves[1], "%lu", (unsigned long)look->your_solves);
+    const char *machine[TIMES] = {str(look->time), str(look->best), str(look->average), solves[0]};
+    const char *you[TIMES] = {str(look->your_last), str(look->your_best), str(look->your_average), solves[1]};
+    for (int i = 0; i < TIMES; i++) {
+        fit_text(times.machine[i], machine[i], TIMES_W - 12, 56, ARRAY(SIZES));
+        fit_text(times.you[i], you[i], TIMES_W, 56, ARRAY(SIZES));
+    }
+    set_shown(times.yours, look->yours.count > 0);
 }
 
 /* Connect */
@@ -630,4 +647,8 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_SPEED] = {speed_make, speed_fill, NULL},
     [SCREEN_PAGE_TIMES] = {times_make, times_fill, NULL},
     [SCREEN_PAGE_CONNECT] = {connect_make, connect_fill, NULL},
+    [SCREEN_PAGE_TIMER] = {timer_make, timer_fill, NULL},
+    [SCREEN_PAGE_YOURS] = {yours_make, yours_fill, NULL},
+    [SCREEN_PAGE_HEALTH] = {health_make, health_fill, NULL},
+    [SCREEN_PAGE_IDLE] = {idle_make, idle_fill, idle_move},
 };

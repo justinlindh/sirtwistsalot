@@ -7,20 +7,28 @@
 use heapless::Vec;
 use twist_protocol::frame::{self, Decoder};
 use twist_screen::{
-    Choice, FromScreen, List, Mode, Name, PROTOCOL_VERSION, Pick, Progress, Refused, SILENCE_MS, Step,
-    ToScreen, View,
+    Choice, FromScreen, Health, List, Mode, Name, PROTOCOL_VERSION, Pick, Progress, Race, Refused,
+    SILENCE_MS, Step, ToScreen, View, Yours,
 };
+use twist_types::Ring;
 
 pub mod ffi;
+mod health;
 mod list;
 mod look;
 mod startup;
+mod timer;
 mod update;
 mod words;
 
 use list::Names;
-pub use look::{Look, ScreenAct, ScreenList, ScreenMode, ScreenPage, ScreenRing, ScreenStep, ScreenTips};
+use look::ListState;
+pub use look::{
+    HealthRow, Look, ScreenAct, ScreenHealth, ScreenList, ScreenMode, ScreenPage, ScreenRing, ScreenStep,
+    ScreenTimer, ScreenTips, SolveRow,
+};
 use startup::Startup;
+use timer::Timer;
 pub use update::ScreenFlash;
 use update::Updates;
 
@@ -34,12 +42,29 @@ const ASKING_MS: u64 = 300;
 /// A list with gaps is asked for again after this, and only so many times.
 const LIST_MS: u64 = 1500;
 const LIST_TRIES: u8 = 5;
-/// Without a touch or a run for this long, the screen dims.
-const DIM_MS: u64 = 5 * 60 * 1000;
+/// Without a touch or a run for this long, the turning cube comes up and the light goes down a little.
+const IDLE_MS: u64 = 3 * 60 * 1000;
+/// Then it goes down further, and in the end out. So nothing glows all night, or burns into the panel.
+const DIM_MS: u64 = 20 * 60 * 1000;
+const DARK_MS: u64 = 60 * 60 * 1000;
+/// How bright each of these looks, in percent.
+const IDLE_LIGHT: u8 = 70;
+const DIM_LIGHT: u8 = 30;
 /// After a page came up by itself, a touch may still be meant for the one before.
 const GUARD_MS: u64 = 400;
 /// A counted time may run ahead of the Pi's by this much, and then waits for it instead of jumping back.
 const AHEAD_MS: u32 = 500;
+
+/// What the turning cube looks like until the machine has seen one: solved.
+const SOLVED: [u8; 54] = {
+    let mut cube = [0; 54];
+    let mut i = 0;
+    while i < 54 {
+        cube[i] = (i / 9) as u8;
+        i += 1;
+    }
+    cube
+};
 
 /// Room for a few messages that haven't been picked up yet.
 const OUT: usize = 512;
@@ -103,6 +128,17 @@ pub struct Core {
     notice: Option<Refused>,
     /// The page that touches have led to. Others may cover it.
     open: ScreenPage,
+    timer: Timer,
+    yours: Option<Yours>,
+    /// Counts the changes to `yours`, so that a tap never deletes what has moved under the finger.
+    yours_revision: u16,
+    /// The page that led to the last times.
+    yours_from: ScreenPage,
+    /// The solve that was deleted last, until its page closes.
+    left_out: Option<u32>,
+    health: Option<Health>,
+    /// As the machine last knew it, however long ago.
+    cube: [u8; 54],
     /// The last touch or run.
     awake: u64,
     /// When a page last came up by itself.
@@ -138,6 +174,13 @@ impl Core {
             request: None,
             notice: None,
             open: ScreenPage::Home,
+            timer: Timer::new(),
+            yours: None,
+            yours_revision: 0,
+            yours_from: ScreenPage::Timer,
+            left_out: None,
+            health: None,
+            cube: SOLVED,
             awake: 0,
             moved: None,
             updates: Updates::new(),
@@ -152,6 +195,9 @@ impl Core {
         self.decoder = Decoder::new();
         self.out.clear();
         self.forget();
+        self.open = ScreenPage::Home;
+        self.timer = Timer::new();
+        self.cube = SOLVED;
         self.heard = now;
         self.startup.begin(now);
         self.hello_at = None;
@@ -185,14 +231,20 @@ impl Core {
                 self.send(&FromScreen::Heartbeat);
             }
             self.mend_lists(now);
+            if let Some((number, ms)) = self.timer.due(now) {
+                self.send(&FromScreen::ByHand { number, ms });
+                self.timer.sent(self.seq, now);
+            }
         } else if self.hello_at.is_none_or(|at| now.saturating_sub(at) >= HELLO_MS) {
             self.hello(now);
         }
         let busy = self.seen.as_ref().is_some_and(|s| is_running(s.view.mode));
-        if busy {
+        self.timer.give_up(now);
+        let solving = self.timer.is_busy();
+        if busy || solving {
             self.awake = now;
         }
-        self.updates.tick(now, busy);
+        self.updates.tick(now, busy || solving);
         self.note_move(now, before);
     }
 
@@ -219,9 +271,27 @@ impl Core {
 
     /// A finger came down. False if the pages must not hear of it, until it lifts again.
     pub fn press(&mut self, now: u64) -> bool {
-        let dimmed = self.dimmed(now);
+        // Wherever it is.
+        if self.timer.stop(now, self.seen.as_ref().map(|s| &s.view), self.yours.as_ref()) {
+            self.awake = now;
+            return false;
+        }
+        let asleep = self.light(now) < 100;
         self.awake = now;
-        !dimmed && self.moved.is_none_or(|at| now.saturating_sub(at) >= GUARD_MS)
+        !asleep && self.moved.is_none_or(|at| now.saturating_sub(at) >= GUARD_MS)
+    }
+
+    /// The finger lifted.
+    pub fn lift(&mut self, now: u64) {
+        self.timer.lift(now);
+        if self.timer.is_solving() {
+            self.left_out = None;
+        }
+    }
+
+    /// The finger is gone, but nobody has lifted it.
+    pub fn lose_finger(&mut self) {
+        self.timer.lose();
     }
 
     /// Something on the page was tapped. `revision` and `index` name the entry of a list as it was drawn.
@@ -243,7 +313,42 @@ impl Core {
             (P::More, A::OpenSpeed) => self.open = P::Speed,
             (P::More, A::OpenTimes) => self.open = P::Times,
             (P::More, A::OpenConnect) => self.open = P::Connect,
-            (P::Patterns | P::Speed | P::Times | P::Connect, A::Back) => self.open = P::More,
+            (P::More, A::OpenTimer) => self.open = P::Timer,
+            (P::More, A::OpenHealth) => self.open = P::Health,
+            (P::Timer | P::Times, A::OpenYours) => {
+                self.yours_from = self.open;
+                self.open = P::Yours;
+            }
+            (P::Yours, A::Back) => {
+                self.left_out = None;
+                self.open = self.yours_from;
+            }
+            (P::Timer, A::Back) => {
+                self.left_out = None;
+                self.timer.clear();
+                self.open = P::More;
+            }
+            (P::Patterns | P::Speed | P::Times | P::Connect | P::Health, A::Back) => self.open = P::More,
+            (P::Timer, A::Rest) => self.timer.rest(now),
+            (P::Timer, A::Race) => self.choose(now, Choice::Race),
+            (P::Timer, A::DeleteLast) => {
+                if let Some(id) = self.timer.shown_id() {
+                    self.leave_out(now, id);
+                }
+            }
+            (P::Yours, A::Delete) if revision == self.yours_revision => {
+                let entry = self.yours.as_ref().and_then(|y| y.recent.get(usize::from(index)));
+                if let Some(id) = entry.map(|s| s.id) {
+                    self.leave_out(now, id);
+                }
+            }
+            (P::Timer | P::Yours, A::Undo) => {
+                if let Some(id) = self.left_out
+                    && self.ask(now, &FromScreen::Keep { id, keep: true })
+                {
+                    self.left_out = None;
+                }
+            }
             (P::Patterns, A::Pattern) => {
                 if self.still_there(List::Patterns, revision, index) {
                     self.choose(now, Choice::Pattern(Pick { revision, index }));
@@ -258,6 +363,21 @@ impl Core {
 
     /// The page to show.
     pub fn page(&self, now: u64) -> ScreenPage {
+        use ScreenPage as P;
+        // It needs nobody, and nobody may disturb it.
+        if self.timer.is_busy() {
+            return P::Timer;
+        }
+        match self.page_in_use(now) {
+            // The timer works without the Pi as well.
+            P::Silent if self.open == P::Timer => P::Timer,
+            page @ (P::Startup | P::Silent | P::Mismatch | P::Running) => page,
+            _ if self.idle_for(now) >= IDLE_MS => P::Idle,
+            page => page,
+        }
+    }
+
+    fn page_in_use(&self, now: u64) -> ScreenPage {
         let silent = self.silent(now);
         let seen = self.seen.as_ref().filter(|_| !silent && self.link == Link::Greeted);
         match seen.map(|s| s.view.mode) {
@@ -270,15 +390,26 @@ impl Core {
         }
     }
 
-    pub fn dimmed(&self, now: u64) -> bool {
-        now.saturating_sub(self.awake) >= DIM_MS
+    fn idle_for(&self, now: u64) -> u64 {
+        now.saturating_sub(self.awake)
+    }
+
+    /// How bright the panel is to look, in percent.
+    pub fn light(&self, now: u64) -> u8 {
+        match self.idle_for(now) {
+            // In the dark, a start that needs somebody would look like a machine without power.
+            DARK_MS.. if !self.startup.is_under_way() => 0,
+            DIM_MS.. => DIM_LIGHT,
+            IDLE_MS.. => IDLE_LIGHT,
+            _ => 100,
+        }
     }
 
     /// Fills in everything that the pages show.
     pub fn look(&self, now: u64, look: &mut Look) {
         *look = Look::EMPTY;
         look.page = self.page(now);
-        look.dimmed = self.dimmed(now);
+        look.light = self.light(now);
         look.asking = self.request.as_ref().is_some_and(|r| now.saturating_sub(r.at) >= ASKING_MS);
         look.patterns = self.patterns.state();
         look.speeds = self.speeds.state();
@@ -290,7 +421,8 @@ impl Core {
             self.startup.look(now, look);
         }
         words::copy(&mut look.address, &self.address);
-        if let Some(notice) = &self.notice {
+        let asleep = look.page == ScreenPage::Idle;
+        if let Some(notice) = self.notice.as_ref().filter(|_| !asleep && !self.timer.is_busy()) {
             look.notice = true;
             words::copy(&mut look.notice_message, &notice.message);
             words::copy(&mut look.notice_fix, &notice.fix);
@@ -298,7 +430,42 @@ impl Core {
         if let Some(seen) = &self.seen {
             let speed = seen.view.speed.and_then(|i| self.speeds.get(i));
             look.fill(&seen.view, seen.time_ms(now), speed);
+            if let Some(health) = &self.health {
+                health::look(health, &seen.view, look);
+            }
+            if let Some(clock) = seen.view.clock {
+                words::copy(&mut look.idle_clock, &words::clock(clock));
+            }
+            if seen.view.mode == Mode::Blocked && seen.view.ring == Ring::Red {
+                words::copy(&mut look.idle_trouble, &seen.view.title);
+            }
         }
+        if asleep {
+            look.has_cube = true;
+            look.cube = self.cube;
+        }
+        if let Some(yours) = &self.yours {
+            look.yours = ListState { revision: self.yours_revision, count: yours.recent.len() as u8 };
+            look.your_solves = yours.solves;
+            words::copy(&mut look.your_last, &words::by_hand(yours.recent.first().map(|s| s.ms)));
+            words::copy(&mut look.your_best, &words::by_hand(yours.best_ms));
+            words::copy(&mut look.your_average, &words::by_hand(yours.average_of_5_ms));
+        }
+        if look.page == ScreenPage::Timer {
+            self.timer.look(now, self.seen.as_ref().map(|s| &s.view), self.left_out, look);
+        }
+        look.can_undo = self.left_out.is_some();
+    }
+
+    /// One of the last times that were taken by hand.
+    pub fn solve(&self, index: u8) -> Option<SolveRow> {
+        let solve = self.yours.as_ref()?.recent.get(usize::from(index))?;
+        let mut row = SolveRow { time: [0; 25], machine: [0; 49] };
+        words::copy(&mut row.time, &words::by_hand(Some(solve.ms)));
+        if let Some(ms) = solve.machine_ms {
+            words::join(&mut row.machine, &["Race. The machine: ", &words::time(Some(ms))]);
+        }
+        Some(row)
     }
 
     /// The name of an entry, while its list is whole.
@@ -326,7 +493,12 @@ impl Core {
         self.address.clear();
         self.request = None;
         self.notice = None;
-        self.open = ScreenPage::Home;
+        self.yours = None;
+        self.health = None;
+        self.left_out = None;
+        if self.open != ScreenPage::Timer {
+            self.open = ScreenPage::Home;
+        }
     }
 
     fn note_move(&mut self, now: u64, before: ScreenPage) {
@@ -367,8 +539,12 @@ impl Core {
                 names.add(revision, index, count, name);
             }
             ToScreen::Address { url } => self.address = url,
+            ToScreen::Yours(yours) => self.on_yours(yours),
+            ToScreen::Health(health) => self.health = Some(health),
             ToScreen::Answer { to, refused } => {
-                if self.request.as_ref().is_some_and(|r| r.seq == to) {
+                if self.timer.answered(to) {
+                    self.notice = refused;
+                } else if self.request.as_ref().is_some_and(|r| r.seq == to) {
                     self.request = None;
                     self.notice = refused;
                 }
@@ -386,6 +562,7 @@ impl Core {
         // Only a program that runs has shown the machine to this screen.
         if !matches!(progress, Progress::Starting(s) if s.program == Step::Done) {
             self.forget();
+            self.open = ScreenPage::Home;
         } else if self.link != Link::Greeting {
             self.heard = now;
         }
@@ -430,18 +607,51 @@ impl Core {
             (Some(shown), Some(time)) if shown > time && shown - time <= AHEAD_MS => shown,
             _ => 0,
         };
-        let new_problem = view.mode == Mode::Blocked
-            && old.is_some_and(|s| s.view.mode != Mode::Blocked || s.view.title != view.title);
+        let is_news = old.is_some_and(|s| s.view.mode != view.mode || s.view.title != view.title);
+        let new_problem = is_news && view.mode == Mode::Blocked;
         let covers = is_running(view.mode) && !same_page(old, &view);
+        let failed = view.mode == Mode::Failed && !same_page(old, &view);
+        let raced = old.is_some_and(|s| s.view.race == Some(Race::Machine));
+        if is_news {
+            self.awake = now;
+        }
         if covers {
             // What was asked for has happened, or no longer matters.
             self.request = None;
         }
         if covers || new_problem {
             self.notice = None;
+            // Whoever solves by hand opens the lid, and may let the machine scramble in between.
+            if self.open != ScreenPage::Timer {
+                self.open = ScreenPage::Home;
+            }
+        }
+        if failed {
             self.open = ScreenPage::Home;
         }
+        if raced && matches!(view.race, Some(Race::Yours { .. })) {
+            self.open = ScreenPage::Timer;
+            self.timer.clear();
+            self.left_out = None;
+        }
+        if let Some(cube) = look::cube_of(&view) {
+            self.cube = cube;
+        }
         self.seen = Some(Seen { view, at: now, floor });
+    }
+
+    fn on_yours(&mut self, yours: Yours) {
+        if self.yours.as_ref() != Some(&yours) {
+            self.yours_revision = self.yours_revision.wrapping_add(1);
+        }
+        self.timer.on_yours(&yours);
+        self.yours = Some(yours);
+    }
+
+    fn leave_out(&mut self, now: u64, id: u32) {
+        if self.left_out != Some(id) && self.ask(now, &FromScreen::Keep { id, keep: false }) {
+            self.left_out = Some(id);
+        }
     }
 
     /// Asks for everything again if part of a list got lost.
@@ -471,12 +681,14 @@ impl Core {
         }
     }
 
-    /// Sends a request that gets an answer, unless another one is still without.
-    fn ask(&mut self, now: u64, message: &FromScreen) {
-        if self.request.is_none() {
+    /// Sends a request that gets an answer. False if another one is still without, or nobody is there.
+    fn ask(&mut self, now: u64, message: &FromScreen) -> bool {
+        let free = self.request.is_none() && self.link == Link::Greeted && !self.silent(now);
+        if free {
             self.send(message);
             self.request = Some(Request { seq: self.seq, at: now });
         }
+        free
     }
 
     fn hello(&mut self, now: u64) {

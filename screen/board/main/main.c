@@ -81,11 +81,28 @@ static void speak(void) {
     for (size_t n; (n = screen_send(bytes, sizeof bytes)) > 0;) uart_write_bytes(WIRE, bytes, n);
 }
 
+/* How long the pages take, with the wait for the panel. */
+static int64_t busiest_us, busy_us, pictures;
+
+static void draw(uint64_t now) {
+    int64_t begun = esp_timer_get_time();
+    ui_run(now);
+    int64_t took = esp_timer_get_time() - begun;
+    /* Most of the time there is nothing to draw. */
+    if (took < 1000) return;
+    busiest_us = LV_MAX(busiest_us, took);
+    busy_us += took;
+    pictures++;
+}
+
 /* How much is left, for whoever reads the log. */
 static void report(uint64_t now) {
     static uint64_t next = 5000;
     if (now < next) return;
     next = now + REPORT_MS;
+    ESP_LOGI(TAG, "%lld pictures, %lld ms each, %lld ms at most", pictures, busy_us / LV_MAX(pictures, 1) / 1000,
+             busiest_us / 1000);
+    busiest_us = busy_us = pictures = 0;
     ESP_LOGI(TAG, "Least free so far: %u KB of internal memory, %u KB of PSRAM, %u bytes of the stack",
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024,
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024,
@@ -113,8 +130,8 @@ static void run(void *unused) {
         if (now >= next) {
             next = now + STEP_MS;
             touch_run(now);
-            ui_run(now);
-            panel_light(!ui_dimmed());
+            draw(now);
+            panel_light(ui_light());
             report(now);
         }
         speak();

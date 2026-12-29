@@ -65,6 +65,7 @@ One task does everything, about every 10 ms: it reads the wire, asks the touch c
 | GPIO 54 | Holds the radio's chip in reset |
 
 - **Updates** go into the place that isn't running, and the core checks them. ESP-IDF checks them again, with their hash and the chip's revision. The new program is on trial until it has met the Pi. If it doesn't within 90 s, crashes, hangs or loses power before that, the old one comes back.
+- **Its log** says once a minute how many pictures it drew, how long each took with the wait for the panel, and how much memory is left.
 - **A hang** for 5 s, or a crash, restarts the program.
 - **Two kinds of chip.** ESP-IDF builds either for chips before revision 3 or for later ones. `sdkconfig.rev1` and `sdkconfig.rev3` hold the difference.
 - **The version** in the program is the last commit that touched the screen's sources. The Pi compares it, so commit before you build for the machine.

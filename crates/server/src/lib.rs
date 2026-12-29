@@ -16,6 +16,7 @@ pub mod storage;
 pub mod store;
 pub mod system;
 mod systemd;
+pub mod time_of_day;
 mod web;
 
 use std::path::PathBuf;

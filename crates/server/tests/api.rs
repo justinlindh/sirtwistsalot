@@ -90,7 +90,15 @@ impl Site {
         let screen = match &mock_screen {
             Some(port) => {
                 let url = "http://127.0.0.1".into();
-                let about = About { version: "1.2.3".into(), url, mock: true, programs: None };
+                let about = About {
+                    version: "1.2.3".into(),
+                    url,
+                    mock: true,
+                    time_of_day: Arc::new(|| None),
+                    vitals: Vitals::start(),
+                    data: folder.into(),
+                    programs: None,
+                };
                 screen::start(machine.clone(), store.clone(), port.clone(), about)
             }
             None => watch::channel(None).1,

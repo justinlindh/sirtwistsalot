@@ -17,12 +17,12 @@ import zlib
 
 QEMU = os.environ.get("QEMU", "/opt/qemu/bin/qemu-system-riscv32")
 FLASH_SIZE = 16 * 1024 * 1024
-PROTOCOL = 4
+PROTOCOL = 5
 CHUNK = 256
 VIEW = {
     "mode": "Ready", "ring": "blue", "title": "Ready", "detail": "", "cube": None, "steps_done": 0, "steps": 0,
     "time_ms": None, "counting": False, "tips": "claw", "speed": 0, "solves": 0,
-    "best_ms": None, "average_of_5_ms": None, "mock": False, "starting": False,
+    "best_ms": None, "average_of_5_ms": None, "mock": False, "starting": False, "clock": None, "race": None,
 }  # fmt: skip
 
 folder, stand_in = pathlib.Path(sys.argv[1]), sys.argv[2]

@@ -24,6 +24,10 @@ lv_color_t tone(uint32_t rgb);
 #define TROUBLE tone(0xff6a5e)
 #define STOP tone(0xc62a21)
 #define STOP_PRESSED tone(0xd93a30)
+#define GOOD tone(0x45d287)
+
+/* The stickers as up, right, front, down, left and back, and one that isn't known. */
+extern const uint32_t STICKERS[7];
 
 /* A button's smallest side. 12 mm are just under 102 pixels here. */
 #define TOUCH 104
@@ -32,6 +36,7 @@ lv_color_t tone(uint32_t rgb);
 
 /* Wide and heavy like the web page's titles, or plain. The numbers are heights in pixels. */
 typedef enum {
+    WIDE_160,
     WIDE_104,
     WIDE_72,
     WIDE_60,

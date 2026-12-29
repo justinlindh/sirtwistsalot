@@ -11,11 +11,13 @@ static const struct {
     bool wide;
     int32_t size;
 } SIZES[FONTS] = {
-    [WIDE_104] = {true, 104}, [WIDE_72] = {true, 72}, [WIDE_60] = {true, 60},  [WIDE_44] = {true, 44},
+    [WIDE_160] = {true, 160}, [WIDE_104] = {true, 104}, [WIDE_72] = {true, 72}, [WIDE_60] = {true, 60},  [WIDE_44] = {true, 44},
     [WIDE_36] = {true, 36},   [WIDE_30] = {true, 30}, [WIDE_26] = {true, 26},  [TEXT_30] = {false, 30},
     [TEXT_26] = {false, 26},  [TEXT_24] = {false, 24},
 };
 #define LINE_SPACE 4
+
+const uint32_t STICKERS[7] = {0xf4f2ec, 0xc8202f, 0x1f9d55, 0xf7d02c, 0xff8a1f, 0x2458c5, 0x4a4640};
 
 static lv_font_t *fonts[FONTS];
 static lv_image_dsc_t logos[2];

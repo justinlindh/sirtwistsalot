@@ -4,7 +4,7 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
-use twist_screen::{Starting, Trouble};
+use twist_screen::{ByHand, Clock, Controller, Starting, Trouble};
 use twist_types::{Face, Ring, Tips};
 
 use super::*;
@@ -12,6 +12,7 @@ use crate::ScreenAct as A;
 use crate::ScreenPage as P;
 use crate::update::TRIAL_MS;
 
+mod extras;
 mod startup;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
@@ -45,6 +46,8 @@ fn view(mode: Mode) -> View {
         average_of_5_ms: None,
         mock: false,
         starting: false,
+        clock: None,
+        race: None,
     }
 }
 
@@ -312,6 +315,8 @@ fn touches_lead_to_every_page_and_back() {
         (A::OpenSpeed, P::Speed),
         (A::OpenTimes, P::Times),
         (A::OpenConnect, P::Connect),
+        (A::OpenTimer, P::Timer),
+        (A::OpenHealth, P::Health),
     ] {
         desk.tap(A::OpenMore);
         assert_eq!(desk.page(), P::More);
@@ -604,30 +609,6 @@ fn times_read_like_on_the_web_page() {
 }
 
 // Touch
-
-#[test]
-fn it_dims_and_the_waking_touch_does_nothing_else() {
-    let mut desk = Desk::ready();
-    assert!(desk.core.press(desk.now));
-    desk.pass_with(DIM_MS - 500, &view(Mode::Ready));
-    assert!(!desk.look().dimmed);
-    desk.pass_with(500, &view(Mode::Ready));
-    assert!(desk.look().dimmed);
-    assert!(!desk.core.press(desk.now));
-    assert!(!desk.look().dimmed);
-    assert!(desk.core.press(desk.now));
-}
-
-#[test]
-fn it_stays_bright_during_a_run_and_wakes_for_one() {
-    let mut desk = Desk::ready();
-    desk.pass_with(DIM_MS, &view(Mode::Ready));
-    assert!(desk.look().dimmed);
-    desk.pass_with(DIM_MS * 2, &view(Mode::Turning));
-    assert!(!desk.look().dimmed);
-    desk.pass_with(DIM_MS - 1000, &view(Mode::Done));
-    assert!(!desk.look().dimmed);
-}
 
 #[test]
 fn a_touch_meant_for_the_page_before_does_nothing() {
@@ -1018,7 +999,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         Mode::Failed,
     ];
     let steps = [Step::Waiting, Step::UnderWay, Step::Done, Step::Trouble];
-    match rng.random_range(0..22) {
+    match rng.random_range(0..26) {
         0 => ToScreen::Hello {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
@@ -1057,6 +1038,33 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
                 trouble: rng.random_bool(0.3).then(|| Trouble { message: anything(rng), fix: anything(rng) }),
             }),
         }),
+        16..18 => ToScreen::Yours(Yours {
+            solves: rng.random(),
+            best_ms: rng.random_bool(0.8).then(|| rng.random()),
+            average_of_5_ms: rng.random_bool(0.8).then(|| rng.random()),
+            recent: (0..rng.random_range(0..=8))
+                .map(|_| ByHand {
+                    id: rng.random_range(0..9),
+                    ms: rng.random(),
+                    machine_ms: rng.random_bool(0.3).then(|| rng.random()),
+                })
+                .collect(),
+        }),
+        18..20 => ToScreen::Health(Health {
+            temperature_c: rng.random_bool(0.8).then(|| rng.random()),
+            low_power: rng.random(),
+            controller: *[Controller::Answers, Controller::OtherProgram, Controller::Missing]
+                .choose(rng)
+                .unwrap(),
+            motor_mv: rng.random(),
+            loop_closed: rng.random(),
+            top_camera: rng.random(),
+            lower_camera: rng.random(),
+            runs: rng.random(),
+            turns: rng.random(),
+            free_mb: rng.random(),
+            version: anything(rng),
+        }),
         _ => ToScreen::View(View {
             mode: *modes.choose(rng).unwrap(),
             ring: Ring::BlueBlink,
@@ -1077,6 +1085,12 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             average_of_5_ms: rng.random_bool(0.8).then(|| rng.random()),
             mock: rng.random(),
             starting: rng.random(),
+            clock: rng.random_bool(0.8).then(|| Clock { minute: rng.random(), twelve: rng.random() }),
+            race: match rng.random_range(0..4) {
+                0 => Some(Race::Machine),
+                1 => Some(Race::Yours { machine_ms: rng.random() }),
+                _ => None,
+            },
         }),
     }
 }
@@ -1106,12 +1120,20 @@ fn anything_can_happen() {
         A::Speed,
         A::Stop,
         A::Dismiss,
+        A::OpenTimer,
+        A::OpenYours,
+        A::OpenHealth,
+        A::Rest,
+        A::Race,
+        A::DeleteLast,
+        A::Delete,
+        A::Undo,
     ];
     let mut last_request = None;
     let mut look = Look::EMPTY;
     for _ in 0..60_000 {
         now += match rng.random_range(0..200) {
-            0 => rng.random_range(0..DIM_MS * 2),
+            0 => rng.random_range(0..DARK_MS * 2),
             1..5 => rng.random_range(0..5000),
             _ => rng.random_range(0..60),
         };
@@ -1137,7 +1159,11 @@ fn anything_can_happen() {
                     rng.random_range(0..4),
                 );
             }
-            _ => {}
+            _ => match rng.random_range(0..3) {
+                0 => core.lose_finger(),
+                1 => core.lift(now),
+                _ => {}
+            },
         }
         core.tick(now);
         core.look(now, &mut look);
@@ -1148,7 +1174,12 @@ fn anything_can_happen() {
         assert!(look.steps_done <= look.steps && look.cube.iter().all(|c| *c < 6));
         let start = [&look.start_title[..], &look.start_text];
         let others = [&look.title[..], &look.detail, &look.address, &look.notice_message, &look.time];
-        for bytes in start.into_iter().chain(others) {
+        let timer = [&look.timer_digits[..], &look.timer_words, &look.timer_machine, &look.timer_why];
+        let rest = [&look.your_best[..], &look.health_words, &look.idle_clock, &look.idle_trouble];
+        let rows: StdVec<_> = (0..look.yours.count).map(|i| core.solve(i).unwrap()).collect();
+        let rows = rows.iter().flat_map(|r| [&r.time[..], &r.machine]);
+        let health = look.health.iter().flat_map(|r| [&r.name[..], &r.value]);
+        for bytes in start.into_iter().chain(others).chain(timer).chain(rest).chain(rows).chain(health) {
             let end = bytes.iter().position(|b| *b == 0).expect("a zero at the end");
             assert!(!std::str::from_utf8(&bytes[..end]).unwrap().contains(char::is_control));
         }
@@ -1156,7 +1187,7 @@ fn anything_can_happen() {
         let n = core.take(&mut some);
         for frame in some[..n].iter().filter_map(|b| ears.push::<FromScreen>(*b)) {
             let Frame { seq, message } = frame.unwrap();
-            if matches!(message, FromScreen::Choose(_) | FromScreen::SetSpeed(_)) {
+            if matches!(message, FromScreen::Choose(_) | FromScreen::SetSpeed(_) | FromScreen::Keep { .. }) {
                 assert_ne!(last_request.replace(seq), Some(seq));
                 assert!(core.request.as_ref().is_some_and(|r| r.seq == seq && r.at == now));
             }
