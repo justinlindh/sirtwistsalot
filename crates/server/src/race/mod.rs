@@ -214,6 +214,8 @@ struct On {
     /// A run has been asked for, and hasn't ended.
     running: bool,
     skip: bool,
+    /// With two cubes: the person can have theirs by now.
+    taken: bool,
     /// With two cubes: the other one has its scramble.
     other_in: bool,
     /// With two cubes: the machine began together with the person.
@@ -271,6 +273,7 @@ impl Table {
                 event = events.recv() => match event {
                     Ok(Event::Run(run)) => self.on_run(run.action).await,
                     Ok(Event::RunEnded(run)) => self.on_ended(run).await,
+                    Ok(Event::Machine(now)) if !now.inputs.loop_closed => self.on_opened(),
                     Ok(_) => {}
                     Err(RecvError::Lagged(_)) => self.over().await,
                     Err(RecvError::Closed) => return,
@@ -341,6 +344,9 @@ impl Table {
             Ask::Scramble(number, text) => {
                 if let Some(race) = self.race.as_mut().filter(|r| r.number == number) {
                     race.now.scramble = Some(text);
+                    if race.taken {
+                        self.lend(false);
+                    }
                 }
             }
         }
@@ -408,6 +414,7 @@ impl Table {
             run: Some(first).filter(|a| !matches!(a, Action::Scramble { cube: None })),
             running: true,
             skip: false,
+            taken: false,
             other_in: false,
             together: false,
             clock: None,
@@ -455,8 +462,15 @@ impl Table {
         if let Some(race) = &mut self.race {
             race.now.note = None;
         }
-        self.lend(false);
         Ok(())
+    }
+
+    /// With two cubes, the person takes the first one out. From here on, its first turn may come at any moment.
+    fn on_opened(&mut self) {
+        let swap = |r: &&mut On| r.now.phase == RacePhase::Swap && !r.taken;
+        let Some(race) = self.race.as_mut().filter(swap) else { return };
+        race.taken = true;
+        self.lend(false);
     }
 
     /// Whatever goes into the machine next, the person's solve is about the scramble of this race.
@@ -612,6 +626,7 @@ impl Table {
             run: None,
             running: false,
             skip: false,
+            taken: false,
             other_in: false,
             together: false,
             clock: None,

@@ -415,6 +415,27 @@ async fn closing_the_lid_again_moves_nothing_until_somebody_asks() {
     b.until(RacePhase::Ready).await;
 }
 
+/// A smart cube asks at its first turn which scramble it had. It can come at any moment after the swap.
+#[tokio::test(start_paused = true)]
+async fn the_persons_scramble_is_known_at_every_moment_of_the_swap() {
+    let folder = folder();
+    let b = Bench::new(folder.path(), Tips::Claw).await;
+    b.race(RaceLevel::Even, true).await;
+    let scramble = b.until(RacePhase::Swap).await.scramble;
+    b.other_cube().await;
+    let races = b.races.clone();
+    let swap = tokio::spawn(async move { races.swapped().await });
+    while b.phase() != Some(RacePhase::Ready) {
+        assert_eq!(b.store.scramble_in_hand((b.clock)()).unwrap(), scramble, "in {:?}", b.phase());
+        // Every task gets one step.
+        tokio::task::yield_now().await;
+        if swap.is_finished() {
+            sleep(Duration::from_millis(5)).await;
+        }
+    }
+    swap.await.unwrap().unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_wrong_cube_is_noticed() {
     let folder = folder();
