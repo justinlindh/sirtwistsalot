@@ -2,6 +2,7 @@
 
 pub mod cameras;
 pub mod machine;
+pub mod mat;
 pub mod pi;
 pub mod pico;
 pub mod world;

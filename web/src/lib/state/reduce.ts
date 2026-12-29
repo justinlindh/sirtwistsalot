@@ -31,6 +31,8 @@ export function reduce(state: State | null, event: Event): State | null {
       return { ...state, settings: event.data };
     case 'calibration':
       return { ...state, calibration: event.data };
+    case 'mats':
+      return { ...state, mats: event.data };
     case 'mock':
       return { ...state, mock: event.data };
     case 'log':

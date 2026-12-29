@@ -2,6 +2,7 @@
   import { app } from './lib/state/app.svelte.ts';
   import { PAGES, view } from './lib/state/view.svelte.ts';
   import Bar from './lib/ui/Bar.svelte';
+  import MatClock from './lib/ui/MatClock.svelte';
   import MockPanel from './lib/ui/MockPanel.svelte';
   import Trouble from './lib/ui/Trouble.svelte';
   import Calibrate from './pages/Calibrate.svelte';
@@ -42,6 +43,8 @@
       <p><strong>No connection to the machine.</strong> It may still be moving. If you need to stop it, press Start on the machine or lift the lid. Trying to connect again.</p>
     </div>
   {/if}
+
+  {#if app.live && app.state && (page === 'machine' || page === 'times')}<MatClock mats={app.state.mats} />{/if}
 
   {#if app.notice}
     <div class="notice" role={app.notice.tone === 'wrong' ? 'alert' : 'status'}>

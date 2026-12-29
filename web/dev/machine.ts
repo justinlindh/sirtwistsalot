@@ -9,9 +9,12 @@ import type { Event } from '../src/lib/api/Event';
 import type { Face } from '../src/lib/api/Face';
 import type { LogLine } from '../src/lib/api/LogLine';
 import type { MachineStatus } from '../src/lib/api/MachineStatus';
+import type { Mat } from '../src/lib/api/Mat';
 import type { MockAction } from '../src/lib/api/MockAction';
 import type { MockFault } from '../src/lib/api/MockFault';
 import type { MockScenario } from '../src/lib/api/MockScenario';
+import type { MockMat } from '../src/lib/api/MockMat';
+import type { MockMatAction } from '../src/lib/api/MockMatAction';
 import type { MockState } from '../src/lib/api/MockState';
 import type { Orientation } from '../src/lib/api/Orientation';
 import type { Pattern } from '../src/lib/api/Pattern';
@@ -172,6 +175,7 @@ export class Machine {
       scenario: null,
       pi_on: true,
       start_trouble: null,
+      mat: { plugged: false, kind: 'start_stop', thousandths: true, noisy: false, hands: [false, false], ready: false, running: false, ms: 0 },
     };
     this.seen = fresh ? null : this.held;
     this.notice = options.notice ?? null;
@@ -243,6 +247,7 @@ export class Machine {
       reading: this.reading,
       settings: this.settings,
       calibration: this.calibration(),
+      mats: this.mats,
       mock: this.mockState,
     };
   }
@@ -1007,6 +1012,8 @@ export class Machine {
       case 'fault':
         this.setFault(action.fault, action.on);
         break;
+      case 'mat':
+        return this.useMat(action.action);
       case 'speed':
         this.mockState = { ...m, speed: action.factor };
         break;
@@ -1023,6 +1030,79 @@ export class Machine {
       this.stop('power_lost');
     }
     this.mockChanged();
+  }
+
+  // The speed mat. It tells the page every tenth of a second, as the real program does.
+  private mats: Mat[] = [];
+  private matSince = 0;
+
+  private useMat(action: MockMatAction): void {
+    const mat = this.mockState.mat;
+    const set = (more: Partial<MockMat>) => (this.mockState = { ...this.mockState, mat: { ...mat, ...more } });
+    switch (action.kind) {
+      case 'plug':
+        set({ plugged: action.plugged });
+        break;
+      case 'reset':
+        set({ ms: 0, running: false, ready: false });
+        break;
+      case 'swap':
+        set({ kind: action.to, thousandths: action.thousandths, ms: 0, running: false, ready: false });
+        break;
+      case 'noise':
+        set({ noisy: action.on });
+        break;
+      case 'touch': {
+        const { hands } = action;
+        const both = hands.every(Boolean);
+        if (mat.running) {
+          set(both ? { hands, running: false, ms: this.matMs() } : { hands });
+        } else if (mat.ready && !both) {
+          this.matSince = Date.now();
+          set({ hands, ready: false, running: true });
+          this.matTicks();
+        } else {
+          set({ hands });
+          if (both && mat.ms === 0) this.later(550, () => this.matReady());
+        }
+      }
+    }
+    this.matChanged();
+  }
+
+  private matMs(): number {
+    const { running, thousandths, ms } = this.mockState.mat;
+    const now = running ? Date.now() - this.matSince : ms;
+    return thousandths ? now : Math.floor(now / 10) * 10;
+  }
+
+  private matReady(): void {
+    const mat = this.mockState.mat;
+    if (!mat.hands.every(Boolean) || mat.running || mat.ms > 0) return;
+    this.mockState = { ...this.mockState, mat: { ...mat, ready: true } };
+    this.matChanged();
+  }
+
+  private matTicks(): void {
+    this.later(100, () => {
+      if (!this.mockState.mat.running) return;
+      this.tellMats();
+      this.matTicks();
+    });
+  }
+
+  private matChanged(): void {
+    this.emit({ event: 'mock', data: this.mockState });
+    this.tellMats();
+  }
+
+  private tellMats(): void {
+    const mat = this.mockState.mat;
+    const ms = this.matMs();
+    const waiting = mat.kind !== 'full' ? 'reset' : mat.ready ? 'ready' : mat.hands.some(Boolean) ? 'hands' : 'reset';
+    const phase = ms === 0 ? waiting : mat.running ? 'running' : 'stopped';
+    this.mats = mat.plugged ? [{ jack: 1, phase, ms, thousandths: mat.thousandths }] : [];
+    this.emit({ event: 'mats', data: this.mats });
   }
 
   /** Hands get to the cube only with everything open. */

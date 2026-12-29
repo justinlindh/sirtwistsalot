@@ -40,7 +40,32 @@ api! {
         pub reading: Option<Reading>,
         pub settings: Settings,
         pub calibration: Calibration,
+        /// The speed mats that are plugged in. Usually none.
+        pub mats: Vec<Mat>,
         pub mock: Option<MockState>,
+    }
+
+    /// A speed mat, and what its display shows.
+    #[derive(PartialEq, Eq)]
+    pub struct Mat {
+        /// Which jack it's in, from 1.
+        pub jack: u8,
+        pub phase: MatPhase,
+        pub ms: u32,
+        /// Whether it counts thousandths. If not, it counts hundredths.
+        pub thousandths: bool,
+    }
+
+    /// Many mats don't tell about hands, so `hands` and `ready` may never come.
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum MatPhase {
+        Reset,
+        Hands,
+        Ready,
+        Running,
+        /// A time stands on the display. It may be an old one.
+        Stopped,
     }
 
     /// Which way round a cube is in the machine: the colors that point up and to the front, by their
@@ -577,6 +602,46 @@ api! {
         pub pi_on: bool,
         /// What goes wrong whenever it starts.
         pub start_trouble: Option<MockStartTrouble>,
+        pub mat: MockMat,
+    }
+
+    /// The speed mat in the mock panel.
+    #[derive(PartialEq, Eq)]
+    pub struct MockMat {
+        pub plugged: bool,
+        pub kind: MockMatKind,
+        pub thousandths: bool,
+        /// The wire damages some of what it carries.
+        pub noisy: bool,
+        /// On the left and the right pad.
+        pub hands: [bool; 2],
+        /// The green light.
+        pub ready: bool,
+        pub running: bool,
+        /// On the display. While it runs, only as of the last change of anything else.
+        pub ms: u32,
+    }
+
+    /// What it tells over its wire.
+    #[serde(rename_all = "snake_case")]
+    #[derive(Copy, PartialEq, Eq)]
+    pub enum MockMatKind {
+        /// Hands, ready, running and stopped.
+        Full,
+        /// Running and stopped.
+        StartStop,
+        TimeOnly,
+    }
+
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum MockMatAction {
+        Plug { plugged: bool },
+        /// Which hands are on it from now on.
+        Touch { hands: [bool; 2] },
+        Reset,
+        /// Another mat, with its display at zero.
+        Swap { to: MockMatKind, thousandths: bool },
+        Noise { on: bool },
     }
 
     #[serde(rename_all = "snake_case")]
@@ -663,6 +728,7 @@ api! {
         /// From the next start of the Raspberry Pi on.
         StartTrouble { trouble: Option<MockStartTrouble> },
         Scenario { id: String },
+        Mat { action: MockMatAction },
         /// Load a scrambled cube, close everything and press Start.
         Demo,
     }
@@ -691,6 +757,7 @@ api! {
         Reading(Reading),
         Settings(Settings),
         Calibration(Calibration),
+        Mats(Vec<Mat>),
         Mock(MockState),
         Log(LogLine),
         /// Something about times or sessions is different. Ask for them again.

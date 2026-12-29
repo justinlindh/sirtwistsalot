@@ -6,6 +6,7 @@ mod clock;
 pub mod hands;
 mod live;
 pub mod logs;
+pub mod mats;
 pub mod mock;
 mod origin;
 mod pictures;
@@ -25,7 +26,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::watch;
-use twist_api::{MockAction, MockScenario, MockState, Mode, Problem, ScreenInfo, State};
+use twist_api::{Mat, MockAction, MockScenario, MockState, Mode, Problem, ScreenInfo, State};
 use twist_machine::Machine;
 
 pub use api::router;
@@ -52,6 +53,8 @@ pub struct App {
     pub panel: Option<Arc<dyn Panel>>,
     /// The touchscreen, while one is connected.
     pub screen: watch::Receiver<Option<ScreenInfo>>,
+    /// The speed mats that are plugged in.
+    pub mats: watch::Receiver<Vec<Mat>>,
     /// Where the one in the mock panel plugs in.
     pub mock_screen: Option<Arc<screen::socket::SocketPort>>,
 }
@@ -68,6 +71,7 @@ impl App {
             reading: now.reading,
             settings: now.settings,
             calibration: now.calibration,
+            mats: self.mats.borrow().clone(),
             mock: self.panel.as_ref().map(|p| p.state().borrow().clone()),
         }
     }

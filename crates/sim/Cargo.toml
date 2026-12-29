@@ -13,6 +13,7 @@ twist-api.workspace = true
 twist-controller.workspace = true
 twist-cube.workspace = true
 twist-machine.workspace = true
+twist-mats.workspace = true
 twist-motion.workspace = true
 twist-protocol.workspace = true
 twist-screen.workspace = true

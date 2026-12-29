@@ -1,0 +1,17 @@
+[package]
+name = "twist-mats"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustix.workspace = true
+
+[dev-dependencies]
+clap.workspace = true
+rand.workspace = true
+rustix = { workspace = true, features = ["event"] }

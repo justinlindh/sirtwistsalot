@@ -18,7 +18,7 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 |---|---|---|---|
 | 1 | Times: storage, sessions, averages, graph. **Built** | 1, 2 | Nothing new |
 | 2 | Practice: cases on the real cube, "solve up to here" | 7, 8 | Nothing new |
-| 3 | Speed mats | 20 | A jack, a transistor and three resistors per mat |
+| 3 | Speed mats. **Built**, and not yet tried with a real one | 20 | A jack, a transistor and three resistors per mat |
 | 4 | Smart cube: connection and a live cube on the screen | (groundwork) | A GAN cube |
 | 5 | A clock that runs by itself, and a solve in four bars | 11, 12 | Steps 1 and 4 |
 | 6 | Watch yourself, then Puppet | 13, 15 | Step 4, a new message to the Pico |
@@ -80,51 +80,9 @@ Next to **Solve**, a choice of where to stop: cross, one to three pairs, F2L, or
 
 ## 7. Step 3: Speed mats
 
-**What the person does:** plugs the mat into the machine. That's all. Its clock appears on the timer page, runs along, and the time goes into the session. Unplugging needs nothing either.
-
-### 7.1 The wire
-
-Most timers with a socket send their display as text, over and over: 1200 baud, one state letter, the digits, a checksum and a line end. The signal rests low, so it's upside down for an ordinary serial port. One transistor per mat turns it round and keeps the mat's voltage away from the Pi.
-
-```
- mat's jack                          3.3 V
-   tip ──[10 k]──┬── base              │
-                 │     ┌── collector ──┼─[10 k]
-              [10 k]   │               │
-                 │   NPN (BC337)       └── to the Pi's receive pin
-   sleeve ───────┴── emitter ── ground
-   ring: not connected
-```
-
-| | First mat | Second mat |
-|---|---|---|
-| Pi | UART 2, GPIO 5, pin 29 | UART 3, GPIO 9, pin 21 |
-| Overlay | `uart2-pi5` | `uart3-pi5` |
-
-- A 3.5 mm panel jack per mat, on the case. Speed Stacks timers need a 2.5 to 3.5 mm cable.
-- With nothing plugged in, the line rests as a serial port expects, so no detection is needed. A mat is there when valid frames come, and gone after a second without one.
-- The circuit is drawn from other people's measurements. Before it's soldered for good, the signal of each mat gets looked at with a scope: levels, and which states it sends.
-
-### 7.2 What each mat can show
-
-Not every mat says when hands are on it, and some only send a time. So the timer page shows what the mat gives, and never pretends:
-
-| The mat sends | The timer page shows |
-|---|---|
-| Hands, ready, running, stopped | Red, then green, a running clock, the time |
-| Running and stopped | A running clock, the time |
-| Only a time | A clock while it rises, and the time once it stands still |
-
-- The clock on the screen runs by itself and is corrected with every frame. The time that's kept is always the mat's own, to its last digit.
-- It appears within about 0.3 s after the hands come down. That's how long the mat takes to say it.
-- A time is only kept after it was seen running. So plugging in a mat that still shows an old time adds nothing.
-- Anything that fails its checksum is ignored.
-
-### 7.3 Others
+Built. It's in section 8.5 of the main spec. Still to be done: each mat's signal gets looked at with a scope before the circuit is soldered for good, and 100 times in a row have to arrive exactly as the mat shows them.
 
 Bluetooth timers from GAN use an open, unencrypted protocol and can come later. For those from QiYi, the cable is the way.
-
-**Done when** 100 times in a row arrive exactly as the mat shows them, for each mat that's supported, and plugging in and out never needs a restart. The mock gets a mat too, with each of the three kinds above.
 
 ## 8. Step 4: Smart cubes
 

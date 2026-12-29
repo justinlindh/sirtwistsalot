@@ -11,10 +11,12 @@ use tokio::sync::watch;
 use twist_api::{CalibrationStep, Mode, Tips};
 use twist_machine::brains::{RealPlanner, RealReader};
 use twist_machine::calibration::{CalibrationData, PROVEN, STEPS};
+use twist_machine::hardware::MatPort;
 use twist_machine::store::Store;
 use twist_machine::{Machine, Parts, settings, wall_clock};
 
 use crate::logs::Logs;
+use crate::mats::{self, serial::SerialMat};
 use crate::mock::{self, Mock};
 use crate::screen::About;
 use crate::screen::herald::Herald;
@@ -46,6 +48,10 @@ pub struct Options {
     /// it's always the real one. Either may be missing
     #[arg(long, value_enum, default_value = "real")]
     screen: Half,
+    /// A serial port with a speed mat. Give it again for a second one. By default the two jacks of the
+    /// machine, or with a mock the mat in the mock panel, which also stays beside any port given here
+    #[arg(long, value_name = "PORT")]
+    mat: Vec<PathBuf>,
     /// How many times faster than real time the mock machine runs
     #[arg(long, default_value_t = 1.0, value_parser = speed)]
     mock_speed: f32,
@@ -148,6 +154,12 @@ async fn run(
         _ => real::cameras()?,
     };
 
+    let mut jacks = match options.mat {
+        ports if ports.is_empty() && !any_mock => real::mats(),
+        ports => ports.into_iter().map(|port| Arc::new(SerialMat::new(port)) as Arc<dyn MatPort>).collect(),
+    };
+    jacks.extend(mock.as_ref().map(|m| m.mat.clone()));
+
     let word = |half| if half == Half::Mock { "mock" } else { "real" };
     let store = SqliteStore::open(&data, &format!("{} motors and {} cameras", word(motion), word(cameras)))?;
     let storage = Storage::here();
@@ -178,7 +190,7 @@ async fn run(
         planner: Arc::new(planner),
         reader: Arc::new(RealReader),
         store: store.clone(),
-        clock,
+        clock: clock.clone(),
     })?;
     hands::follow(machine.clone(), store.clone());
 
@@ -208,6 +220,7 @@ async fn run(
     };
     let app = App {
         screen,
+        mats: mats::start(jacks, mats::keep_in(store.clone()), clock),
         machine: machine.clone(),
         store,
         logs,

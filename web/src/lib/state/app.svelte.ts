@@ -12,6 +12,7 @@ import { describe, whyNot } from './describe.ts';
 import { Once } from './once.ts';
 import { reduce } from './reduce.ts';
 import { situation } from './situation.ts';
+import { Standing } from './standing.ts';
 
 const LOG_LINES = 500;
 
@@ -36,6 +37,8 @@ class App {
   schema = $state.raw<SettingDef[]>([]);
   /** Goes up whenever times or sessions may be different. */
   timesRevision = $state(0);
+  /** Times that stay on the display of a mat. */
+  readonly standing = new Standing();
   now = $state(performance.now());
 
   private up = $derived(this.state?.orientation?.up);
@@ -98,6 +101,9 @@ class App {
     this.now = performance.now();
     if (this.notice?.about != null && this.notice.about !== this.situation) this.clear();
     if (event.event === 'state' || event.event === 'settings') void this.loadSchema(this.state?.settings.version);
+    if (event.event === 'state') this.standing.hear(event.data.mats, this.now, true);
+    if (event.event === 'mats') this.standing.hear(event.data, this.now, false);
+    if (event.event === 'times_changed') this.standing.timesChanged(this.now);
     if (event.event === 'state' || event.event === 'times_changed') this.timesRevision++;
     if (event.event === 'log') this.log = [...this.log.slice(1 - LOG_LINES), event.data];
     if (this.state?.run && this.state.run.id !== before?.run?.id) this.runSince = this.now;

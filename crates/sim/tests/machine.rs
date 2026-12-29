@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep};
-use twist_api::{MockAction, MockFault};
+use tokio::time::{Instant, sleep, timeout};
+use twist_api::{MockAction, MockFault, MockMatAction};
 use twist_cube::{Amount, Cube, Step, Turn};
 use twist_machine::hardware::MotionLink;
 use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, ResetReason, Speed, ToPico};
@@ -345,4 +345,20 @@ async fn turning_by_hand_reads_turns_as_people_write_them() {
     turn("R U F D").unwrap();
     assert_eq!(world.snapshot().cube, Some(Cube::solved().turned(TURNS)));
     assert_eq!(turn("R Q").unwrap_err().code, "bad_turns");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mat_leaves_the_machine_alone() {
+    let mock = mock();
+    let mat = |action| mock.machine.act(MockAction::Mat { action }).unwrap();
+    let mut state = mock.machine.state();
+    mock.machine.act(MockAction::Demo).unwrap();
+    mat(MockMatAction::Plug { plugged: true });
+    mat(MockMatAction::Touch { hands: [true; 2] });
+    assert!(state.borrow_and_update().scenario.is_some());
+    // The page hears of the green light by itself, and nothing while the display counts.
+    timeout(Duration::from_secs(1), state.wait_for(|s| s.mat.ready)).await.unwrap().unwrap();
+    mat(MockMatAction::Touch { hands: [false; 2] });
+    sleep(Duration::from_secs(2)).await;
+    assert!(mock.machine.state().borrow().mat.running);
 }
