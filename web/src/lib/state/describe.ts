@@ -26,12 +26,27 @@ export const STAGES: Readonly<Record<Stage, string>> = {
   rest: 'Resting',
 };
 
+/** In the mock the page goes on while the machine is off or starts. */
+export function asleep(state: State | null): 'Off' | 'Starting' | null {
+  switch (state?.machine.blocked?.code) {
+    case 'switched_off':
+    case 'shut_down':
+      return 'Off';
+    case 'starting':
+      return 'Starting';
+    default:
+      return null;
+  }
+}
+
 export function describe(state: State | null, link: Link): Status {
   if (state === null || link === 'connecting') return { label: 'Connecting', ring: null };
   if (link === 'lost') return { label: 'Not connected', ring: null };
   const { machine, run } = state;
   const { safety, ring } = machine;
   const label = () => {
+    const sleeping = asleep(state);
+    if (sleeping) return sleeping;
     if (!machine.link_up) return 'Pico not answering';
     if (safety === 'switch_stuck') return 'Unplug the machine';
     if (run?.countdown) return `Starts in ${run.countdown}`;

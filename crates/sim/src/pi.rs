@@ -1,5 +1,5 @@
-//! The mock machine's Raspberry Pi, as far as its touchscreen can tell: it starts when the power comes on,
-//! and it ends. The program itself never stops here, and knows nothing of this.
+//! The mock machine's Raspberry Pi: it starts when the power comes on, and it ends. What it says goes to the
+//! touchscreen, and tells the server when the machine's part of the program runs.
 
 use std::time::Duration;
 
@@ -14,6 +14,9 @@ use crate::world::SharedWorld;
 #[derive(Clone, Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)] // There is one at a time.
 pub enum Said {
+    /// It has no power.
+    Off,
+    /// It's on, but hasn't got that far, or got stuck.
     Nothing,
     /// Repeated about once a second.
     Words(Progress),
@@ -21,7 +24,8 @@ pub enum Said {
     Program,
 }
 
-const LOOK: Duration = Duration::from_millis(50);
+/// How soon it notices. The program shouldn't see much of a world without power.
+const LOOK: Duration = Duration::from_millis(10);
 
 /// Milliseconds on the machine's clock. About a third of what a real start takes.
 const FIRST_WORD: u32 = 3500;
@@ -85,7 +89,7 @@ impl Pi {
     async fn obey(&mut self, before: Orders) -> Result<(), Interrupted> {
         let was_on = before.power_on && before.pi_on;
         if !self.orders.power_on {
-            self.say(Said::Nothing);
+            self.say(Said::Off);
         } else if !self.orders.pi_on {
             self.say(Said::Words(Progress::ShuttingDown));
             self.pass(GOES_DOWN).await?;

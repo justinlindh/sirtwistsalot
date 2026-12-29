@@ -378,16 +378,6 @@ impl SqliteStore {
             );
         }
 
-        let cut = Problem {
-            code: "interrupted".into(),
-            message: "The program stopped in the middle of this run, for example because the power went."
-                .into(),
-            fix: None,
-        };
-        db.execute(
-            "UPDATE runs SET outcome = 'failed', problem = ?1 WHERE outcome IS NULL",
-            [serde_json::to_string(&cut)?],
-        )?;
         let mut store = SqliteStore {
             db: Mutex::new(db),
             mode: made_for,
@@ -399,10 +389,21 @@ impl SqliteStore {
             times_changed: watch::Sender::new(0),
             practice_changed: watch::Sender::new(0),
         };
+        store.begin_anew()?;
         let restored = store.restore_copy()?;
         store.notice = (damaged || restored).then(|| problem::data_lost(restored));
         store.clean_up();
         Ok(store)
+    }
+
+    /// What every start of the machine finds: no run goes on, and nobody has been given anything.
+    pub fn begin_anew(&self) -> anyhow::Result<()> {
+        *self.hands() = Hands::default();
+        self.db().execute(
+            "UPDATE runs SET outcome = 'failed', problem = ?1 WHERE outcome IS NULL",
+            [serde_json::to_string(&problem::interrupted())?],
+        )?;
+        Ok(())
     }
 
     /// Puts the copied settings and calibration into a database that has none.

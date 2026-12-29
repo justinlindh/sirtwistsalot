@@ -27,9 +27,9 @@ use crate::actions::{self, Aim, Prepared};
 use crate::brains::{Planner, Reader, Seen, Watch};
 use crate::calibration::CalibrationData;
 use crate::guide::GO;
-use crate::handle::{Clock, Command, Machine, Parts, Reply, Shared, Snapshot, lock};
+use crate::handle::{Clock, Command, Life, Machine, Parts, Reply, Shared, Snapshot, blank_status, lock};
 use crate::hardware::{CameraConfig, CameraError, CameraSource, LinkError, MotionLink};
-use crate::memory::{Expected, Memory};
+use crate::memory::{Expected, KnownCube, Memory};
 use crate::movement::Movement;
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
@@ -37,7 +37,7 @@ use crate::puppet::{Chase, Hand, HandNews};
 use crate::run::{Armed, Early, Waiting};
 use crate::selftest::{Light, SelfTest};
 use crate::settings::{self, Tuning};
-use crate::store::StoreError;
+use crate::store::{Saved, Store, StoreError};
 use crate::tips::{TipsSeen, with_tips_of};
 use crate::writer::Writer;
 
@@ -370,10 +370,19 @@ pub(crate) struct Owner {
     pub answers: VecDeque<CalibrationInput>,
 }
 
-impl Machine {
-    /// Starts the machine's task. It ends when the last handle is dropped.
-    pub fn start(parts: Parts) -> Result<Machine, StoreError> {
-        let saved = parts.store.load()?;
+/// What a start of the program finds.
+struct Found {
+    settings: Settings,
+    calibration: CalibrationData,
+    cube: Option<KnownCube>,
+    next_run: i64,
+    next_reading: i64,
+    notice: Option<Problem>,
+}
+
+impl Found {
+    fn in_store(store: &dyn Store) -> Result<(Self, Snapshot, Tuning), StoreError> {
+        let saved = store.load()?;
         let named = saved.settings.as_ref().and_then(settings::named_tips);
         let mut settings = saved.settings.map_or_else(settings::defaults, settings::repair);
         let mut calibration = saved.calibration.unwrap_or_default();
@@ -383,36 +392,8 @@ impl Machine {
         if calibration.tips.is_some() && !settings::suits_tips(&settings, tips) {
             settings.values = settings::change_tips(&settings, tips, &calibration).values;
         }
-        let (commands, command_queue) = mpsc::channel(32);
-        let (photo_done, photos) = mpsc::unbounded_channel();
-        let (dark_done, dark) = mpsc::unbounded_channel();
-        let (outbox, sending) = mpsc::unbounded_channel();
-        let (refusals, refused) = mpsc::unbounded_channel();
-        let (ways, found) = mpsc::unbounded_channel();
-        let pico = parts.link.events();
-        let link_up = parts.link.is_up();
-        let camera_up = [CameraId::Top, CameraId::Lower].map(|c| parts.cameras.is_up(c));
-        let writer = Writer::start(parts.store.clone());
-        let picture_writer = Writer::start(parts.store.clone());
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let blank = MachineStatus {
-            link_up: *link_up.borrow(),
-            top_camera_up: false,
-            lower_camera_up: false,
-            inputs: PicoInputs::default(),
-            safety: SafetyState::Open,
-            ring: Ring::Dark,
-            motors_on: false,
-            lights_on: false,
-            square_known: false,
-            tips,
-            blocked: Some(problem::link_down()),
-            notice: None,
-        };
-        let tuning = Tuning::new(&settings, &calibration);
         let snapshot = Snapshot {
-            machine: blank,
+            machine: blank_status(tips),
             cube: None,
             orientation: None,
             run: None,
@@ -427,14 +408,63 @@ impl Machine {
             run_ms: None,
             just_ended: false,
         };
-        let shared = Arc::new(Shared::new(snapshot, tuning));
+        let tuning = Tuning::new(&settings, &calibration);
+        let Saved { cube, next_run, next_reading, notice, .. } = saved;
+        Ok((Found { settings, calibration, cube, next_run, next_reading, notice }, snapshot, tuning))
+    }
+}
+
+impl Machine {
+    /// Starts the machine's task. It ends when the last handle is dropped.
+    pub fn start(parts: Parts) -> Result<Machine, StoreError> {
+        let (found, mut snapshot, tuning) = Found::in_store(&*parts.store)?;
+        snapshot.machine.link_up = *parts.link.is_up().borrow();
+        let machine = Machine {
+            life: Arc::default(),
+            shared: Arc::new(Shared::new(snapshot, tuning)),
+            link: parts.link,
+            cameras: parts.cameras,
+            planner: parts.planner,
+            reader: parts.reader,
+            writer: Writer::start(parts.store.clone()),
+            picture_writer: Writer::start(parts.store.clone()),
+            store: parts.store,
+            clock: parts.clock,
+        };
+        machine.live(found);
+        Ok(machine)
+    }
+
+    /// Begins again after [`halt`](Self::halt), from what is stored, like a new start of the program. Everybody who
+    /// follows the machine hears of it.
+    pub async fn begin_anew(&self) -> Result<(), StoreError> {
+        self.flush().await;
+        let (found, mut snapshot, tuning) = Found::in_store(&*self.store)?;
+        snapshot.machine.link_up = *self.link.is_up().borrow();
+        self.shared.begin_anew(snapshot, tuning);
+        self.live(found);
+        Ok(())
+    }
+
+    fn live(&self, saved: Found) {
+        let (commands, command_queue) = mpsc::channel(32);
+        let (photo_done, photos) = mpsc::unbounded_channel();
+        let (dark_done, dark) = mpsc::unbounded_channel();
+        let (outbox, sending) = mpsc::unbounded_channel();
+        let (refusals, refused) = mpsc::unbounded_channel();
+        let (ways, found) = mpsc::unbounded_channel();
+        let pico = self.link.events();
+        let link_up = self.link.is_up();
+        let camera_up = [CameraId::Top, CameraId::Lower].map(|c| self.cameras.is_up(c));
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let alive = Arc::new(Mutex::new(Instant::now()));
         let mut helpers = JoinSet::new();
-        helpers.spawn(send_in_order(parts.link.clone(), sending));
-        helpers.spawn(beat(parts.link.clone(), alive.clone()));
+        helpers.spawn(send_in_order(self.link.clone(), sending));
+        helpers.spawn(beat(self.link.clone(), alive.clone()));
         let up = *link_up.borrow();
         let cameras_were_up = [*camera_up[0].borrow(), *camera_up[1].borrow()];
-        let watch = Some(parts.reader.watch());
+        let watch = Some(self.reader.watch());
         let owner = Owner {
             inputs: Inputs {
                 commands: Some(command_queue),
@@ -449,13 +479,13 @@ impl Machine {
                 found,
                 tick,
             },
-            shared: shared.clone(),
-            cameras: parts.cameras.clone(),
-            planner: parts.planner.clone(),
-            reader: parts.reader,
-            writer: writer.clone(),
-            picture_writer: picture_writer.clone(),
-            clock: parts.clock.clone(),
+            shared: self.shared.clone(),
+            cameras: self.cameras.clone(),
+            planner: self.planner.clone(),
+            reader: self.reader.clone(),
+            writer: self.writer.clone(),
+            picture_writer: self.picture_writer.clone(),
+            clock: self.clock.clone(),
             link_up,
             camera_up,
             outbox,
@@ -465,8 +495,8 @@ impl Machine {
             ways,
             alive,
             helpers,
-            settings,
-            calibration,
+            settings: saved.settings,
+            calibration: saved.calibration,
             failures: BTreeMap::new(),
             status: None,
             mismatch: false,
@@ -528,18 +558,8 @@ impl Machine {
             session: None,
             answers: VecDeque::new(),
         };
-        tokio::spawn(owner.work(up));
-        Ok(Machine {
-            commands,
-            shared,
-            link: parts.link,
-            cameras: parts.cameras,
-            planner: parts.planner,
-            store: parts.store,
-            writer,
-            picture_writer,
-            clock: parts.clock,
-        })
+        let task = tokio::spawn(owner.work(up));
+        *lock(&self.life) = Some(Life { commands, task });
     }
 }
 

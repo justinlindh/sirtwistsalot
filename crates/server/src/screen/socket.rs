@@ -90,7 +90,7 @@ async fn connect_to_pi(
         let said = pi.borrow_and_update().clone();
         let mut again = Duration::MAX;
         match said {
-            Said::Nothing => {}
+            Said::Off | Said::Nothing => {}
             Said::Words(words) => {
                 seq = seq.wrapping_add(1);
                 let Ok(frame) = encode(seq, &ToScreen::Progress(words)) else { return };
