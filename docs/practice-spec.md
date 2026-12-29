@@ -18,7 +18,7 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 |---|---|---|---|
 | 1 | Times: storage, sessions, averages, graph | 1, 2 | Nothing new |
 | 2 | Practice: cases on the real cube, "solve up to here" | 7, 8 | Nothing new |
-| 3 | Speed mats | 20 | A small adapter |
+| 3 | Speed mats | 20 | A jack, a transistor and three resistors per mat |
 | 4 | Smart cube: connection and a live cube on the screen | (groundwork) | A GAN cube |
 | 5 | A clock that runs by itself, and a solve in four bars | 11, 12 | Steps 1 and 4 |
 | 6 | Watch yourself, then Puppet | 13, 15 | Step 4, a new message to the Pico |
@@ -119,15 +119,49 @@ Next to **Solve**, a choice of where to stop: cross, one to three pairs, F2L, or
 
 **What the person does:** plugs the mat into the machine. That's all. Its clock appears on the timer page, runs along, and the time goes into the session. Unplugging needs nothing either.
 
-What the mats can send, and how to wire them, is being looked into. This section gets its details when that's back and it's known which mats are to be used. Fixed already:
+### 7.1 The wire
 
-- A jack on the case, so that nothing has to be opened.
-- The time shown is the mat's own, to its last digit.
-- If a mat says that hands are on it, the timer page shows that, with the colors that cubers know: red, then green.
-- Anything that sounds like a mat but fails its checksum is ignored.
-- Two mats at once must be possible later, without new wiring inside.
+Most timers with a socket send their display as text, over and over: 1200 baud, one state letter, the digits, a checksum and a line end. The signal rests low, so it's upside down for an ordinary serial port. One transistor per mat turns it round and keeps the mat's voltage away from the Pi.
 
-**Done when** 100 times in a row arrive exactly as the mat shows them, for each mat that's supported, and plugging in and out never needs a restart.
+```
+ mat's jack                          3.3 V
+   tip ──[10 k]──┬── base              │
+                 │     ┌── collector ──┼─[10 k]
+              [10 k]   │               │
+                 │   NPN (BC337)       └── to the Pi's receive pin
+   sleeve ───────┴── emitter ── ground
+   ring: not connected
+```
+
+| | First mat | Second mat |
+|---|---|---|
+| Pi | UART 2, GPIO 5, pin 29 | UART 3, GPIO 9, pin 21 |
+| Overlay | `uart2-pi5` | `uart3-pi5` |
+
+- A 3.5 mm panel jack per mat, on the case. Speed Stacks timers need a 2.5 to 3.5 mm cable.
+- With nothing plugged in, the line rests as a serial port expects, so no detection is needed. A mat is there when valid frames come, and gone after a second without one.
+- The circuit is drawn from other people's measurements. Before it's soldered for good, the signal of each mat gets looked at with a scope: levels, and which states it sends.
+
+### 7.2 What each mat can show
+
+Not every mat says when hands are on it, and some only send a time. So the timer page shows what the mat gives, and never pretends:
+
+| The mat sends | The timer page shows |
+|---|---|
+| Hands, ready, running, stopped | Red, then green, a running clock, the time |
+| Running and stopped | A running clock, the time |
+| Only a time | A clock while it rises, and the time once it stands still |
+
+- The clock on the screen runs by itself and is corrected with every frame. The time that's kept is always the mat's own, to its last digit.
+- It appears within about 0.3 s after the hands come down. That's how long the mat takes to say it.
+- A time is only kept after it was seen running. So plugging in a mat that still shows an old time adds nothing.
+- Anything that fails its checksum is ignored.
+
+### 7.3 Others
+
+Bluetooth timers from GAN use an open, unencrypted protocol and can come later. For those from QiYi, the cable is the way.
+
+**Done when** 100 times in a row arrive exactly as the mat shows them, for each mat that's supported, and plugging in and out never needs a restart. The mock gets a mat too, with each of the three kinds above.
 
 ## 8. Step 4: Smart cubes
 
@@ -185,7 +219,7 @@ A simulated cube that speaks the real packets. It's turned in the mock panel, or
 |---|---|---|
 | T. Times | `times` table and `add_time` in `server`, the page *Times*, averages | The touchscreen, until its present changes are merged |
 | P. Practice | A new crate `practice`, the actions, the page *Practice* | `vision`, `controller` |
-| M. Mats | A new crate `mats`, the adapter's program if there is one | – |
+| M. Mats | A new crate `mats`, the mat in the mock | `deploy`, but lists the overlays and rights it needs |
 | C. Smart cubes | A new crate `smartcube`, the connection, the simulated cube, the live cube | `deploy`, but lists what the package for the Pi needs |
 | S. Touchscreen | The pages of all four on the touchscreen, one after the other | – |
 | B. Bars and playback | Steps 5 and 6 | Starts when T and C are merged |
@@ -197,4 +231,4 @@ Section 4 comes first, as a small change of its own, since T, P, M and C all rel
 1. **The mat's time or the cube's,** if both are there? Proposed: the mat's, as in competitions.
 2. **Should practice say the case's name** before the solve? Proposed: no, but one tap shows it.
 3. **The cross:** white, or another color?
-4. **Which mats?** Brand and model, and whether they have a round socket for a cable.
+4. **Which mats?** Brand and model, and whether they have a round socket for a cable. That decides the cable, and what the timer page can show.
