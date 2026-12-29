@@ -73,9 +73,9 @@ def two_versions(folder):
             stdout=subprocess.DEVNULL)
 
 
-def prepare(network=None, files=(), less=FAST):
+def prepare(network=None, files=(), less=FAST, gigabytes=16):
     """`network` is what Raspberry Pi Imager writes about the Wi-Fi, and `files` are pairs of a path on the Pi and
-    its content."""
+    its content. `gigabytes` is the size of the card."""
     say("Writing the card, as Raspberry Pi Imager does")
     with open(STOCK, "wb") as image:
         run("xz", "-dc", "/image.img.xz", stdout=image)
@@ -92,7 +92,7 @@ def prepare(network=None, files=(), less=FAST):
         for number, (path, content) in enumerate(files):
             (folder / f"file{number}").write_text(content)
             debugfs(STOCK, f"write {folder}/file{number} {path}\n")
-        os.truncate(STOCK, 16 << 30)
+        os.truncate(STOCK, gigabytes << 30)
         say("First start")
         pi = Pi(STOCK, WORK / "prepare", less="").start()
         pi.until_ssh()

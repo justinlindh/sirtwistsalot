@@ -329,6 +329,7 @@ def story(first=0):
 
 if __name__ == "__main__":
     if sys.argv[1] == "prepare":
-        prepare(FROM_IMAGER, FILES, NEEDED)
+        # The data partition takes a smaller part of a large card, so making room moves less.
+        prepare(FROM_IMAGER, FILES, NEEDED, gigabytes=64)
     else:
         story(*(int(a) for a in sys.argv[2:3]))
