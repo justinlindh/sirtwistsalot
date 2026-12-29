@@ -185,6 +185,7 @@ fn source(time: &Time) -> &'static str {
         TimeSource::Mat => "Mat",
         TimeSource::SmartCube => "Smart cube",
         TimeSource::Typed => "Typed",
+        TimeSource::Page => "Web page",
     }
 }
 
