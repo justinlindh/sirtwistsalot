@@ -22,7 +22,8 @@ fn parts_of_a_program() -> (Rig, Machine, TempDir, Arc<SqliteStore>, About) {
     let (folder, store) = open_store();
     let rig = Rig::default();
     let machine = rig.machine(Arc::new(MemoryStore::calibrated()));
-    (rig, machine, folder, store, about("1.2.3", false))
+    let about = about("1.2.3", false, &machine, &store);
+    (rig, machine, folder, store, about)
 }
 
 #[tokio::test(start_paused = true)]
@@ -206,7 +207,7 @@ impl Panel {
             clock: wall_clock(),
         })
         .unwrap();
-        let about = about("1", true);
+        let about = about("1", true, &machine, &store);
         herald.hand_over(machine.clone(), store, about);
         let wire = port.plug_in();
         let mut p = Panel {

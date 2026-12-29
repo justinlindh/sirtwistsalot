@@ -1,7 +1,7 @@
 //! Practice, solving a part, and what was used last.
 
 use twist_api::{PracticeChoice, TimeSource};
-use twist_screen::{Again, AgainPage, Left, LeftBy, Mark, Practice, Set, Solved, Stop};
+use twist_screen::{AgainPage, Left, LeftBy, Mark, Near, Practice, Set, Solved, Stop};
 
 use super::*;
 use crate::store::times::NewTime;
@@ -17,18 +17,6 @@ impl Screen {
 
     async fn left(&mut self, fits: impl Fn(&Left) -> bool) -> Left {
         self.practice(|p| p.left.as_ref().is_some_and(&fits)).await.left.unwrap()
-    }
-
-    async fn again(&mut self, name: &str) -> Again {
-        self.find(|m| match m {
-            ToScreen::Again(Some(again)) if again.name == name => Some(again),
-            _ => None,
-        })
-        .await
-    }
-
-    async fn choose(&mut self, choice: Choice) -> Option<Refused> {
-        self.ask(FromScreen::Choose(choice)).await
     }
 }
 
@@ -58,7 +46,8 @@ async fn one_tap_brings_a_case_and_the_time_for_it_comes_back() {
     let new = |ms| NewTime::new(TimeSource::Mat, b.machine.now() + 60_000, ms);
     b.store.add_time(&new(2840)).unwrap();
     let left = s.left(|l| l.solved.is_some()).await;
-    let expected = Solved { ms: 2840, solves: 1, best_ms: Some(2840), average_of_5_ms: None };
+    let expected =
+        Solved { ms: 2840, near: Near::Exact, solves: 1, best_ms: Some(2840), average_of_5_ms: None };
     assert_eq!(left.solved, Some(expected));
 }
 

@@ -184,7 +184,7 @@ static void mismatch_fill(const ScreenLook *look, bool lit) {
 #define STOP_Y 360
 
 static struct {
-    lv_obj_t *title, *stage, *time, *turns, *track, *bar;
+    lv_obj_t *title, *stage, *time, *under, *turns, *track, *bar;
     CubeView cube;
 } running;
 
@@ -193,6 +193,7 @@ static lv_obj_t *running_make(void) {
     running.title = label(root, RUN_X, 18, RUN_LEFT, WIDE_28, INK, "");
     running.stage = label(root, RUN_X, 0, RUN_LEFT, TEXT_21, MUTED, "");
     running.time = label(root, RUN_X, 0, 0, WIDE_84, INK, "");
+    running.under = label(root, RUN_X, 0, RUN_LEFT, TEXT_21, MUTED, "");
     cube_view_make(&running.cube, root, UI_WIDTH - RUN_X - RUN_CUBE - 16, 2, RUN_CUBE);
     running.track = box(root, RUN_X, 338, RUN_W, 8);
     paint(running.track, PRESSED, 4);
@@ -214,11 +215,20 @@ static void running_fill(const ScreenLook *look, bool lit) {
     /* What it's about counts more than what it does for it. */
     fit_text(running.title, str(look->detail), RUN_LEFT, 74, ARRAY(TITLE));
     set_text(running.stage, str(look->title));
-    fit_text(running.time, look->has_time ? str(look->time) : "", RUN_LEFT + 20, 110, ARRAY(TIME));
+    static const Font WORD[] = {WIDE_160, WIDE_112, WIDE_84};
+    if (look->big_word[0]) {
+        fit_text(running.time, str(look->big_word), RUN_LEFT, 180, ARRAY(WORD));
+    } else {
+        fit_text(running.time, look->has_time ? str(look->time) : "", RUN_LEFT + 20, 110, ARRAY(TIME));
+    }
     lv_obj_update_layout(running.title);
     int32_t y = lv_obj_get_y2(running.title);
     lv_obj_set_y(running.stage, y);
     lv_obj_set_y(running.time, y + 34);
+    lv_obj_update_layout(running.time);
+    set_text(running.under, str(look->under));
+    /* Right above the bar, if the word is tall. */
+    lv_obj_set_y(running.under, LV_MIN(lv_obj_get_y2(running.time) + 4, 330 - lv_obj_get_height(running.under)));
     cube_view_fill(&running.cube, look);
 
     bool counted = look->steps > 0;
@@ -243,5 +253,8 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_TIMES] = {times_make, times_fill, NULL},
     [SCREEN_PAGE_PLAY] = {play_make, play_fill, NULL},
     [SCREEN_PAGE_PATTERNS] = {patterns_make, patterns_fill, NULL},
+    [SCREEN_PAGE_FAMOUS] = {famous_make, famous_fill, NULL},
+    [SCREEN_PAGE_SHOWN] = {shown_make, shown_fill, NULL},
+    [SCREEN_PAGE_BEAT] = {beat_make, timer_fill, NULL},
     [SCREEN_PAGE_IDLE] = {idle_make, idle_fill, idle_move},
 };

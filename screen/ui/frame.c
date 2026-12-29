@@ -64,7 +64,7 @@ static void rail_fill(const ScreenLook *look) {
 static struct {
     lv_obj_t *root;
     lv_obj_t *word, *mat, *cube, *text;
-    lv_obj_t *aside;
+    lv_obj_t *aside, *aside_dot;
     lv_obj_t *signs, *mock, *cube_sign, *battery, *mat_sign, *mats;
 } strip;
 
@@ -89,6 +89,8 @@ static void strip_make(lv_obj_t *parent) {
 
     strip.aside = label(strip.root, 0, 0, 0, TEXT_SMALL, MUTED, "");
     lv_obj_align(strip.aside, LV_ALIGN_LEFT_MID, 4, 0);
+    strip.aside_dot = box(strip.root, PAGE_X - EDGE_X, (STRIP_H - 10) / 2, 10, 10);
+    paint(strip.aside_dot, ACCENT, LV_RADIUS_CIRCLE);
 
     strip.signs = box(strip.root, 0, 0, LV_SIZE_CONTENT, STRIP_H);
     lv_obj_align(strip.signs, LV_ALIGN_RIGHT_MID, 0, 0);
@@ -127,8 +129,11 @@ static void strip_fill(const ScreenLook *look) {
     }
     char text[40] = "";
     if (look->updating) lv_snprintf(text, sizeof text, "Updating this screen, %u %%", look->updated_percent);
-    set_text(strip.aside, text);
+    bool dotted = !look->updating && look->aside_is_new;
+    set_text(strip.aside, look->updating ? text : str(look->aside));
+    lv_obj_align(strip.aside, LV_ALIGN_LEFT_MID, dotted ? PAGE_X - EDGE_X + 18 : 4, 0);
     set_shown(strip.aside, !any);
+    set_shown(strip.aside_dot, dotted && !any);
 
     /* A message may need the room of these two, which are always the same. */
     set_shown(strip.mock, look->mock && !any);

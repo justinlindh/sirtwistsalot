@@ -1,10 +1,12 @@
-//! Fits text into the screen's messages. Its fonts have ASCII and Latin-1.
+//! Fits text into the screen's messages. Its fonts have the letters of most languages that use Latin ones.
 
 use heapless::String;
 
 fn push<const N: usize>(out: &mut String<N>, c: char) -> bool {
     match c {
-        ' '..='~' | '\u{a0}'..='\u{ff}' => out.push(c).is_ok(),
+        ' '..='~' | '\u{a0}'..='\u{17f}' | 'ơ' | 'Ơ' | 'ư' | 'Ư' | 'Ș'..='ț' | 'Ạ'..='ỹ' => {
+            out.push(c).is_ok()
+        }
         '“' | '”' => out.push('"').is_ok(),
         '‘' | '’' => out.push('\'').is_ok(),
         '–' | '—' => out.push('-').is_ok(),
@@ -59,5 +61,6 @@ mod tests {
     fn letters_that_the_screen_lacks_are_replaced() {
         assert_eq!(name::<32>("Für “schnell” … 速"), "Für \"schnell\" ... ?");
         assert_eq!(name::<4>("aöö"), "aö");
+        assert_eq!(name::<32>("Kolasiński, Nguyễn, Șerban"), "Kolasiński, Nguyễn, Șerban");
     }
 }

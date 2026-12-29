@@ -59,6 +59,12 @@ lv_obj_t *play_make(void);
 void play_fill(const ScreenLook *look, bool lit);
 lv_obj_t *patterns_make(void);
 void patterns_fill(const ScreenLook *look, bool lit);
+lv_obj_t *famous_make(void);
+void famous_fill(const ScreenLook *look, bool lit);
+lv_obj_t *shown_make(void);
+void shown_fill(const ScreenLook *look, bool lit);
+/* The timer's page as well, against somebody's solve. */
+lv_obj_t *beat_make(void);
 lv_obj_t *idle_make(void);
 void idle_fill(const ScreenLook *look, bool lit);
 void idle_move(uint64_t now);
@@ -78,6 +84,8 @@ typedef struct {
     int32_t lanes, w, h;
     /* Items after the last one of the list, such as a button for a new one. */
     int32_t extra;
+    /* Something after all of them, or NULL. It has to be made in `area`, for a list that goes down. */
+    lv_obj_t *tail;
     lv_obj_t *(*make)(lv_obj_t *parent);
     /* `row` is NULL while it isn't here, and for an extra item. */
     void (*fill)(lv_obj_t *item, const ScreenRow *row, uint16_t index, const ScreenLook *look);

@@ -6,11 +6,11 @@ As parts are built, their text moves to `spec.md` and goes from here.
 
 ## 1. Places
 
-Built, with Home, Solve part of it, *Again*, Settings, Practice, Pick cases, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
+Built, with Home, Solve part of it, *Again*, Settings, Practice, Pick cases, Famous solves, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
 
 | Place | Gets |
 |---|---|
-| **Play** | Famous solves, the levels of a race, Duel, Watch yourself, Puppet |
+| **Play** | The levels of a race, Duel, Watch yourself, Puppet |
 
 - **Home is for the cube.** Nothing else is offered there. *Again* is the one exception.
 - **A place stays free** until what belongs there works, so nothing moves later. What is built but can't be used now says what it needs, such as "Needs a smart cube", and keeps its spot.
@@ -22,20 +22,15 @@ A library of well-known solves that the machine repeats turn for turn.
 
 ### 2.1 The library
 
-Built. Section 8.6 of the [main spec](spec.md) says what is in it, where it comes from and how it's checked, and section 6.12 describes its page on the web. New entries carry a dot for a week, on the touchscreen too.
+Built. Section 8.6 of the [main spec](spec.md) says what is in it, where it comes from and how it's checked, and section 6.12 describes its page on the web. New entries carry a dot for a week.
 
 ### 2.2 The page
-One page with five ways to look at it (Records, Players, Competitions, Years, Yours), the groups, the solves of the group, and the chosen solve. Another way keeps the chosen solve. It opens where it was left, at first on the newest record. *Surprise me* picks one with turns and plays it.
 
-- **Watch it:** the cube gets the scramble, 3, 2, 1, then the solve in its real total time with a large clock. The turns are spread evenly over that time. Pauses aren't known, and none are made up.
-- **Slow motion:** a quarter of the speed, with each turn's name and what the motors do.
-- **Beat it:** the same scramble, then the timer. Both times side by side.
-- **The machine's way** is offered afterwards.
-- Middle and wide turns and turning the whole cube become turns of the outer sides, as everywhere.
+Built. Section 13.9 of the [main spec](spec.md) says how.
 
 ## 3. Runs that end at a given time
 
-Built, with repeating a solve. Sections 4.9 and 4.10 of the [main spec](spec.md) say how. The page shows the time it really took if there was too little: "9.80, as fast as these tips go".
+Built, with repeating a solve. Sections 4.9 and 4.10 of the [main spec](spec.md) say how.
 
 ## 4. Race the machine
 

@@ -61,6 +61,8 @@ pub struct Lists {
     speeds: Known,
     sessions: Known,
     cases: Known,
+    groups: Known,
+    solves: Known,
     times: Times,
     /// What the first revision was.
     first: u16,
@@ -109,6 +111,8 @@ impl Lists {
             // These follow from the store.
             sessions: known(Entries::default()),
             cases: known(Entries::default()),
+            groups: known(Entries::default()),
+            solves: known(Entries::default()),
             times: Times { session: 0, count: 0, version: 0 },
             first,
         }
@@ -120,6 +124,8 @@ impl Lists {
             List::Speeds => Some(&self.speeds),
             List::Sessions => Some(&self.sessions),
             List::Cases => Some(&self.cases),
+            List::Groups => Some(&self.groups),
+            List::Solves => Some(&self.solves),
             List::Times => None,
         }
     }
@@ -188,6 +194,14 @@ impl Lists {
         self.cases.change(new)
     }
 
+    pub fn change_groups(&mut self, new: Entries) -> bool {
+        self.groups.change(new)
+    }
+
+    pub fn change_solves(&mut self, new: Entries) -> bool {
+        self.solves.change(new)
+    }
+
     pub fn change_times(&mut self, new: Times) -> bool {
         let changed = new != self.times;
         self.times = new;
@@ -220,6 +234,7 @@ fn row(time: &Time) -> Row {
         name: name(time.case.as_deref().unwrap_or(source(time))),
         note: time.machine_ms.map(machine).unwrap_or_default(),
         ms: Some(time.ms),
+        near: super::yours::near(time.unsure_ms),
         ..Row::default()
     }
 }

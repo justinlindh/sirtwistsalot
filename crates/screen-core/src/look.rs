@@ -27,6 +27,12 @@ pub enum ScreenPage {
     Times,
     Play,
     Patterns,
+    /// The library of famous solves.
+    Famous,
+    /// What the machine has just shown.
+    Shown,
+    /// A person against a solve of the library.
+    Beat,
     /// Comes up by itself after a while without a touch or a run.
     Idle,
 }
@@ -50,7 +56,7 @@ impl ScreenPage {
             P::Home | P::Settings | P::Part => ScreenPlace::Home,
             P::Practice | P::Pick => ScreenPlace::Practice,
             P::Timer | P::Times => ScreenPlace::Timer,
-            P::Play | P::Patterns => ScreenPlace::Play,
+            P::Play | P::Patterns | P::Famous | P::Shown | P::Beat => ScreenPlace::Play,
             P::Startup | P::Silent | P::Mismatch | P::Running | P::Idle => ScreenPlace::Nowhere,
         }
     }
@@ -74,6 +80,7 @@ pub enum ScreenAct {
     OpenPick,
     OpenTimes,
     OpenPatterns,
+    OpenFamous,
     Solve,
     Scramble,
     /// An entry of the patterns.
@@ -105,6 +112,22 @@ pub enum ScreenAct {
     /// An entry of the cases.
     Case,
     ClearCases,
+    /// How to look at the library, by its place on the page.
+    Way,
+    /// An entry of the groups.
+    Group,
+    /// An entry of the solves.
+    FamousSolve,
+    /// Says how to add one.
+    AddSolve,
+    Surprise,
+    Watch,
+    Slow,
+    Beat,
+    /// Shows the same once more.
+    Repeat,
+    /// The machine's way instead of the person's, or the other way round, or another surprise.
+    Other,
 }
 
 #[repr(u8)]
@@ -147,6 +170,8 @@ pub enum ScreenList {
     Sessions,
     Times,
     Cases,
+    Groups,
+    Solves,
 }
 
 #[repr(u8)]
@@ -244,7 +269,7 @@ impl ListState {
 pub struct RowLook {
     pub name: [u8; 49],
     pub note: [u8; 25],
-    pub time: [u8; 17],
+    pub time: [u8; 18],
     pub has_picture: bool,
     /// Nine stickers of a cube's front, as in `Look`.
     pub picture: [u8; 9],
@@ -253,18 +278,26 @@ pub struct RowLook {
     pub picked: bool,
     /// Some of what it stands for is picked.
     pub partly: bool,
+    /// It came since last week.
+    pub is_new: bool,
+    /// What sets a solve apart. `is_first` if that is a record of its own.
+    pub tag: [u8; 17],
+    pub is_first: bool,
 }
 
 impl RowLook {
     pub const EMPTY: RowLook = RowLook {
         name: [0; 49],
         note: [0; 25],
-        time: [0; 17],
+        time: [0; 18],
         has_picture: false,
         picture: [0; 9],
         deleted: false,
         picked: false,
         partly: false,
+        is_new: false,
+        tag: [0; 17],
+        is_first: false,
     };
 }
 
@@ -318,6 +351,12 @@ pub struct Look {
     /// A message at the bottom of the page, which goes by itself. `word_about` says what it is about.
     pub word: [u8; 194],
     pub word_about: ScreenWord,
+    /// There as long as the page is, if there is no message.
+    pub aside: [u8; 65],
+    pub aside_is_new: bool,
+    /// Large, instead of the time of a run, and what stands below it.
+    pub big_word: [u8; 9],
+    pub under: [u8; 65],
     /// Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
     pub cube: [u8; 54],
     pub has_cube: bool,
@@ -334,6 +373,8 @@ pub struct Look {
     pub sessions: ListState,
     pub times: ListState,
     pub cases: ListState,
+    pub groups: ListState,
+    pub solves: ListState,
     /// Changes whenever a row does, so that the pages ask for them again.
     pub rows: u32,
     pub address: [u8; 97],
@@ -351,9 +392,14 @@ pub struct Look {
     pub start_title: [u8; 97],
     pub start_text: [u8; 97],
     pub timer: ScreenTimer,
-    pub timer_digits: [u8; 17],
+    pub timer_digits: [u8; 18],
+    /// A smart cube runs the clock, or will with its first turn.
+    pub stops_by_itself: bool,
+    pub cube_is_ready: bool,
     /// In a race, the machine's time.
     pub timer_machine: [u8; 17],
+    /// Whose time that is, if it isn't the machine's.
+    pub rival: [u8; 41],
     /// What there is to say about the last time, or about the next. May be empty.
     pub timer_words: [u8; 97],
     /// Where the time of the last solve went. `parts` says how many there are.
@@ -376,6 +422,27 @@ pub struct Look {
     pub left_is_time: bool,
     /// Somebody could ask which case it is.
     pub can_tell: bool,
+    /// The way to look at the library, by its place on the page.
+    pub way: u8,
+    pub can_surprise: bool,
+    /// How to add a solve stands where the chosen one would.
+    pub adding: bool,
+    /// The chosen solve, or the one that was just shown.
+    pub has_solve: bool,
+    pub solve_who: [u8; 41],
+    pub solve_place: [u8; 65],
+    pub solve_time: [u8; 17],
+    pub solve_turns: [u8; 49],
+    pub solve_by: [u8; 50],
+    pub solve_sign: [u8; 25],
+    pub solve_has_turns: bool,
+    pub solve_has_scramble: bool,
+    pub notice: [u8; 241],
+    /// The third button after a solve was shown.
+    pub other: [u8; 17],
+    pub has_other: bool,
+    /// What was used last was to beat a solve.
+    pub can_beat_again: bool,
     pub has_again: bool,
     pub again_name: [u8; 33],
     pub again_note: [u8; 25],
@@ -399,7 +466,11 @@ pub struct Look {
 
 /// Only a whole cube has a place for every color.
 pub(crate) fn cube_of(view: &View) -> Option<[u8; 54]> {
-    let faces = <&[Face; 54]>::try_from(view.cube.as_deref()?).ok()?;
+    whole(view.cube.as_ref()?)
+}
+
+pub(crate) fn whole(cube: &heapless::Vec<Face, 54>) -> Option<[u8; 54]> {
+    let faces = <&[Face; 54]>::try_from(cube.as_slice()).ok()?;
     Some(faces.map(|f| f.index() as u8))
 }
 
@@ -419,6 +490,10 @@ impl Look {
         detail: [0; 97],
         word: [0; 194],
         word_about: ScreenWord::Nothing,
+        aside: [0; 65],
+        aside_is_new: false,
+        big_word: [0; 9],
+        under: [0; 65],
         cube: [0; 54],
         has_cube: false,
         steps_done: 0,
@@ -433,6 +508,8 @@ impl Look {
         sessions: ListState::NONE,
         times: ListState::NONE,
         cases: ListState::NONE,
+        groups: ListState::NONE,
+        solves: ListState::NONE,
         rows: 0,
         address: [0; 97],
         updating: false,
@@ -444,8 +521,11 @@ impl Look {
         start_title: [0; 97],
         start_text: [0; 97],
         timer: ScreenTimer::Ready,
-        timer_digits: [0; 17],
+        timer_digits: [0; 18],
+        stops_by_itself: false,
+        cube_is_ready: false,
         timer_machine: [0; 17],
+        rival: [0; 41],
         timer_words: [0; 97],
         splits: [SplitRow::EMPTY; 8],
         parts: 0,
@@ -460,6 +540,22 @@ impl Look {
         left_text: [0; 145],
         left_is_time: false,
         can_tell: false,
+        way: 0,
+        can_surprise: false,
+        adding: false,
+        has_solve: false,
+        solve_who: [0; 41],
+        solve_place: [0; 65],
+        solve_time: [0; 17],
+        solve_turns: [0; 49],
+        solve_by: [0; 50],
+        solve_sign: [0; 25],
+        solve_has_turns: false,
+        solve_has_scramble: false,
+        notice: [0; 241],
+        other: [0; 17],
+        has_other: false,
+        can_beat_again: false,
         has_again: false,
         again_name: [0; 33],
         again_note: [0; 25],
@@ -498,6 +594,8 @@ impl Look {
         self.steps = view.steps;
         self.steps_done = view.steps_done.min(view.steps);
         self.has_time = time_ms.is_some();
+        words::copy(&mut self.big_word, &view.word);
+        words::copy(&mut self.under, &view.aside);
         words::copy(&mut self.time, &words::time(time_ms));
         words::copy(&mut self.best, &words::time(view.best_ms));
         self.has_best = view.best_ms.is_some();

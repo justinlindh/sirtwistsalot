@@ -15,7 +15,7 @@ use crate::{Core, Look, RowLook, ScreenAct, ScreenFlash, ScreenList};
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
     use ScreenAct as A;
-    const ALL: [A; 28] = [
+    const ALL: [A; 39] = [
         A::GoHome,
         A::GoPractice,
         A::GoTimer,
@@ -25,6 +25,7 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::OpenPick,
         A::OpenTimes,
         A::OpenPatterns,
+        A::OpenFamous,
         A::Solve,
         A::Scramble,
         A::Pattern,
@@ -44,6 +45,16 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::Which,
         A::Case,
         A::ClearCases,
+        A::Way,
+        A::Group,
+        A::FamousSolve,
+        A::AddSolve,
+        A::Surprise,
+        A::Watch,
+        A::Slow,
+        A::Beat,
+        A::Repeat,
+        A::Other,
     ];
     let number = number as usize;
     if number < ALL.len() { Some(ALL[number]) } else { None }
@@ -198,6 +209,8 @@ pub unsafe extern "C" fn screen_row(now: u64, list: u8, index: u16, row: *mut Ro
         l if l == ScreenList::Sessions as u8 => List::Sessions,
         l if l == ScreenList::Times as u8 => List::Times,
         l if l == ScreenList::Cases as u8 => List::Cases,
+        l if l == ScreenList::Groups as u8 => List::Groups,
+        l if l == ScreenList::Solves as u8 => List::Solves,
         _ => return false,
     };
     let Some(found) = with(None, |core| core.row(now, list, index)) else { return false };
@@ -232,10 +245,7 @@ mod tests {
     #[test]
     fn numbers_stand_for_their_own_act_or_for_none() {
         for number in 0..=u8::MAX {
-            assert_eq!(
-                act_of(number).map(|a| a as u8),
-                (number <= ScreenAct::ClearCases as u8).then_some(number)
-            );
+            assert_eq!(act_of(number).map(|a| a as u8), (number <= ScreenAct::Other as u8).then_some(number));
         }
     }
 
