@@ -71,6 +71,25 @@ pub struct Angles {
     pub faces: [Option<f32>; 6],
 }
 
+/// A tip never stands further from its face than this, whatever the slack. If it seems to, its angle is wrong.
+const MOST_APART: f32 = 12.0;
+const QUARTER: f32 = 90.0;
+
+impl Angles {
+    /// Far into a turn, a tip shows its camera another edge and can seem to stand nearly square. The lines
+    /// between the pieces show how the face stands at any angle, so a tip that contradicts its face counts as
+    /// not measured.
+    pub fn agreeing(mut tips: [Option<f32>; 6], faces: [Option<f32>; 6]) -> Self {
+        for (tip, face) in tips.iter_mut().zip(faces) {
+            if let (Some(t), Some(f)) = (*tip, face) {
+                let apart = t - f;
+                *tip = tip.filter(|_| (apart - (apart / QUARTER).round() * QUARTER).abs() <= MOST_APART);
+            }
+        }
+        Angles { tips, faces }
+    }
+}
+
 /// Everything here takes long enough to need its own thread.
 pub trait Reader: Send + Sync {
     /// Stickers by their own color. The cube is relative to the machine.
@@ -195,10 +214,10 @@ impl Reader for RealReader {
     }
 
     fn angles(&self, frames: &ReadingFrames, calibration: &Calibration) -> Angles {
-        Angles {
-            tips: twist_vision::tip_errors(frames, calibration),
-            faces: twist_vision::face_errors(frames, calibration),
-        }
+        Angles::agreeing(
+            twist_vision::tip_errors(frames, calibration),
+            twist_vision::face_errors(frames, calibration),
+        )
     }
 
     fn recognize(
@@ -243,5 +262,23 @@ impl Reader for RealReader {
         calibration: &Calibration,
     ) -> Result<Calibration, Unreadable> {
         twist_vision::learn_colors(frames, calibration)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tip_that_contradicts_its_face_is_not_measured() {
+        let agree = |tip, face| {
+            let one = |it| [it, None, None, None, None, None];
+            Angles::agreeing(one(tip), one(face)).tips[0].is_some()
+        };
+        // Within the slack, also across the middle of a turn.
+        assert!(agree(Some(5.0), Some(-2.0)) && agree(Some(44.0), Some(-43.0)));
+        assert!(!agree(Some(1.3), Some(-41.9)) && !agree(Some(-27.6), Some(18.2)));
+        // Without a face there is nothing to compare it with.
+        assert!(agree(Some(20.0), None) && !agree(None, Some(0.0)));
     }
 }

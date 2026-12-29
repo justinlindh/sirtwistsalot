@@ -115,8 +115,16 @@ pub fn pose(frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 
     }
     // Perhaps one face was left between two positions. Then its neighbors can't be made out either.
     let Some(start) = search.far_off() else { return loose };
-    let far = search.sure(&start, &search.settle(&start));
-    if far.iter().flatten().count() > loose.iter().flatten().count() { far } else { loose }
+    let one = search.sure(&start, &search.settle(&start));
+    if one.iter().all(Option::is_some) {
+        return one;
+    }
+    // Or two that turned at once.
+    let start = search.opposite_too(start);
+    let two = search.sure(&start, &search.settle(&start));
+    // The last of the best counts, so the simplest.
+    let known = |pose: &[Option<f32>; 6]| pose.iter().flatten().count();
+    [two, one, loose].into_iter().max_by_key(known).unwrap_or(loose)
 }
 
 /// The best guess for a cube whose faces are only loose. That is enough to find its stickers, since a wrong
@@ -214,6 +222,23 @@ impl<'a> Search<'a> {
             .map(|pose| (clearness(&self.every, &pose, self.ratio), pose))
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, pose)| pose)
+    }
+
+    /// Adds the best angle of the face across from the one that is far off. No piece belongs to both, so each has
+    /// lines of its own.
+    fn opposite_too(&self, mut pose: Pose) -> Pose {
+        let Some(far) = pose.iter().position(|p| p.abs() >= FAR_OFF) else { return pose };
+        let across = Face::ALL[far].opposite().index();
+        let count = (QUARTER_DEG / 2.0 / COARSE_DEG) as i32;
+        let tries = (-count..=count).map(|n| n as f32 * COARSE_DEG).filter(|turn| turn.abs() >= FAR_OFF);
+        let clear = |turn: f32| {
+            let mut pose = pose;
+            pose[across] = turn;
+            clearness(&self.layers[across], &pose, self.ratio)
+        };
+        let best = tries.map(|turn| (clear(turn), turn)).max_by(|a, b| a.0.total_cmp(&b.0));
+        pose[across] = best.map_or(0.0, |(_, turn)| turn);
+        pose
     }
 }
 

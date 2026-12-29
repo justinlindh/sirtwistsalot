@@ -295,11 +295,8 @@ impl Board {
     }
 
     fn unplug(&mut self, world: &mut World) {
-        if let Some(chip) = self.chip.take() {
-            if chip.write.is_some() {
-                // Half written.
-                self.flash = None;
-            }
+        // A write that was under way is lost with it, and what flash held before still counts.
+        if self.chip.take().is_some() {
             self.commit(world);
         }
         world.lights_on = false;
@@ -592,6 +589,11 @@ impl MockPico {
     /// What someone standing at the machine sees. `None` while unplugged.
     pub fn status(&self) -> Option<Status> {
         self.shared.line().board.status()
+    }
+
+    /// Another Pico, on which nothing was ever stored. Takes effect at the next power-up.
+    pub fn replace(&self) {
+        self.board(Board::erase_flash);
     }
 
     /// Direct access to the hardware, for the hands of the mock's user.

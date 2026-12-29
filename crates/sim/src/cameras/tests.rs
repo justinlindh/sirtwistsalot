@@ -1460,3 +1460,59 @@ fn movement_is_told_from_noise() {
         }
     }
 }
+
+/// However long drawing takes, since a computer may be busy.
+#[tokio::test(start_paused = true)]
+async fn pictures_take_as_long_as_real_ones_by_the_clock_of_the_simulation() {
+    let cameras = MockCameras::with_seed(SharedWorld::new(closed(Kind::DEMO, Cube::solved())), 1);
+    let config = default_config();
+    let began = tokio::time::Instant::now();
+    cameras.read().await.unwrap();
+    let exposures = Duration::from_micros(u64::from(config.short_us + config.long_us));
+    let extra = began.elapsed().checked_sub(exposures + FRAME_TIME * 2).expect("it came too soon");
+    assert!(extra < Duration::from_millis(5), "{extra:?} too late");
+}
+
+/// The power may go in the middle of a turn. What the pictures say about that side then has to be right, or
+/// nothing at all.
+#[test]
+fn a_side_in_the_middle_of_a_turn_never_seems_square() {
+    use twist_machine::brains::{Reader, RealReader};
+    for tips in Tips::ALL {
+        let calibration = super::calibration(tips);
+        for (n, degrees) in (5..90).step_by(8).enumerate() {
+            let face = Face::MOTORS[n % 6];
+            let mut world = closed(Kind::DEMO, Cube::solved());
+            world.fit(tips);
+            world.turning[face.motor()] = degrees as f32;
+            let angles = RealReader.angles(&shoot(&world, n as u64), &calibration);
+            let wrong_by = |angle: f32| (angle - degrees as f32 + 45.0).rem_euclid(90.0) - 45.0;
+            let (tip, side) = (angles.tips[face.motor()], angles.faces[face.motor()]);
+            assert!(
+                side.is_some_and(|a| wrong_by(a).abs() < 1.5),
+                "{tips:?} {face:?} at {degrees}: {side:?}"
+            );
+            assert!(tip.is_none_or(|a| wrong_by(a).abs() < 12.0), "{tips:?} {face:?} at {degrees}: {tip:?}");
+        }
+    }
+}
+
+/// Robot tips turn two opposite sides at once, so both can be left anywhere.
+#[test]
+fn two_opposite_sides_in_the_middle_of_a_turn_are_both_measured() {
+    use twist_machine::brains::{Reader, RealReader};
+    let calibration = super::calibration(Tips::Claw);
+    for (n, degrees) in (-75..90).step_by(15).enumerate() {
+        let face = [Face::R, Face::U, Face::F][n % 3];
+        for other in [degrees, -degrees, 2 * degrees] {
+            let mut world = closed(Kind::DEMO, Cube::solved());
+            let sides = [(face, degrees), (face.opposite(), other)];
+            sides.iter().for_each(|(side, at)| world.turning[side.motor()] = *at as f32);
+            let faces = RealReader.angles(&shoot(&world, n as u64), &calibration).faces;
+            for (side, at) in sides {
+                let off = faces[side.motor()].map(|a| (a - at as f32 + 45.0).rem_euclid(90.0) - 45.0);
+                assert!(off.is_some_and(|off| off.abs() < 1.5), "{side:?} at {at}, {sides:?}: {faces:?}");
+            }
+        }
+    }
+}

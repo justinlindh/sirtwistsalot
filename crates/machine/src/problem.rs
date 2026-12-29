@@ -401,7 +401,7 @@ pub fn data_in_memory() -> Problem {
 pub fn finding_square(all: bool) -> Problem {
     if all {
         let message = "The machine is finding square for all six motors, as after a power cut.";
-        problem("finding_square", message, "This takes about half a minute. Nothing is wrong.")
+        problem("finding_square", message, "This takes up to half a minute. Nothing is wrong.")
     } else {
         let message = "The machine is finding square again.";
         problem("finding_square", message, "This takes a few seconds.")
@@ -413,6 +413,15 @@ pub fn square_not_found() -> Problem {
         "square_not_found",
         "The machine couldn't bring every tip back to square.",
         "A tip is probably loose or cracked, or the cube is stuck. Open the lid and check them.",
+    )
+}
+
+/// Neither a tip nor its face can be measured, so nobody knows which way is square.
+pub fn stands_anywhere(face: Face) -> Problem {
+    problem(
+        "stands_anywhere",
+        format!("The cameras can't see how the {} side stands, so the machine left it alone.", side(face)),
+        "Open the lid, turn that side straight by hand, close the lid and start again.",
     )
 }
 

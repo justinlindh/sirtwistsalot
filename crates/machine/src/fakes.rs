@@ -628,8 +628,10 @@ impl CameraSource for Rig {
             };
             for (i, shaft) in t.shafts.into_iter().enumerate() {
                 let code = |degrees: f32| ((degrees * 100.0).round() as i16).to_le_bytes();
-                let seen = t.shows_faces && t.cube.is_some() && shaft.face.abs() <= 10.0;
-                let face = if seen { code(shaft.face) } else { UNKNOWN.to_le_bytes() };
+                let seen = t.shows_faces && t.cube.is_some();
+                // From the nearest quarter turn, at any angle.
+                let off = shaft.face - (shaft.face / 90.0).round() * 90.0;
+                let face = if seen { code(off) } else { UNKNOWN.to_le_bytes() };
                 // Close to halfway, a tip can't be told from the next square position.
                 let tip = if shaft.tip.abs() < 29.0 { code(shaft.tip) } else { UNKNOWN.to_le_bytes() };
                 bytes[TIPS + 2 * i..][..2].copy_from_slice(&tip);
