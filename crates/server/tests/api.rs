@@ -14,6 +14,7 @@ use tokio::time::sleep;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tracing_subscriber::prelude::*;
 use twist_api::{
     CameraId, MockAction, MockMatAction, MockMatKind, MockScenario, MockState, Mode, Press, Problem, Time,
     TimeSource,
@@ -36,7 +37,10 @@ use twist_server::store::SqliteStore;
 use twist_server::store::times::NewTime;
 use twist_server::system::{Control, NoControl, Order, Vitals};
 use twist_server::{App, Panel, hands, router, solves};
+use twist_sim::air::{MockAir, PASSWORD};
 use twist_sim::mat::MockMat;
+use twist_sim::world::{SharedWorld, World};
+use twist_wifi::{Keeper, Times};
 
 #[derive(Default)]
 struct Orders(Mutex<Vec<Order>>);
@@ -91,6 +95,7 @@ struct Site {
     address: String,
     client: reqwest::Client,
     server: tokio::task::JoinHandle<()>,
+    logs: Logs,
 }
 
 fn scrambled(text: &str) -> Cube {
@@ -102,7 +107,12 @@ async fn wait(ms: u64) {
 }
 
 impl Site {
-    async fn with(folder: &Path, control: Arc<dyn Control>, panel: Option<Arc<dyn Panel>>) -> Site {
+    async fn with(
+        folder: &Path,
+        control: Arc<dyn Control>,
+        panel: Option<Arc<dyn Panel>>,
+        wifi: Option<Keeper>,
+    ) -> Site {
         let store = Arc::new(SqliteStore::open(folder, "test").unwrap());
         if store.load().unwrap().calibration.is_none() {
             let ready = MemoryStore::calibrated();
@@ -137,6 +147,7 @@ impl Site {
         let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
         let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
         let races = Races::start(machine.clone(), store.clone());
+        let logs = Logs::default();
         let app = App {
             screen,
             clocks: solves::follow(&cubes, store.clone(), races.clone()).0,
@@ -146,7 +157,7 @@ impl Site {
             machine: machine.clone(),
             store: store.clone(),
             famous: Famous::open(store.clone(), Arc::new(|| 1_000_000), mock::lists()).unwrap(),
-            logs: Logs::default(),
+            logs: logs.clone(),
             mode: Mode {
                 mock_motion: true,
                 mock_cameras: true,
@@ -159,7 +170,7 @@ impl Site {
             storage: Default::default(),
             data: folder.into(),
             panel,
-            wifi: None,
+            wifi,
             url: "http://127.0.0.1".into(),
             mock_screen,
             receivers,
@@ -167,11 +178,11 @@ impl Site {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let server = tokio::spawn(async move { axum::serve(listener, router(Arc::new(app))).await.unwrap() });
-        Site { rig, store, mat, _machine: machine, address, client: reqwest::Client::new(), server }
+        Site { rig, store, mat, _machine: machine, address, client: reqwest::Client::new(), server, logs }
     }
 
     async fn new(folder: &Path) -> Site {
-        Site::with(folder, Arc::new(NoControl), None).await
+        Site::with(folder, Arc::new(NoControl), None, None).await
     }
 
     async fn with_panel(folder: &Path) -> Site {
@@ -195,7 +206,7 @@ impl Site {
             smart: Vec::new(),
         };
         let panel = Arc::new(FakePanel(watch::channel(blank).0));
-        Site::with(folder, Arc::new(NoControl), Some(panel)).await
+        Site::with(folder, Arc::new(NoControl), Some(panel), None).await
     }
 
     /// With a cube inside, closed.
@@ -883,7 +894,7 @@ async fn system_orders_are_refused_on_a_mock_and_while_running() {
 
     let folder = tempfile::tempdir().unwrap();
     let orders = Arc::new(Orders::default());
-    let site = Site::with(folder.path(), orders.clone(), None).await;
+    let site = Site::with(folder.path(), orders.clone(), None, None).await;
     site.load(scrambled("R U")).await;
     assert_eq!(site.send(Method::POST, "/system/restart", None).await.0, StatusCode::ACCEPTED);
     site.rig.truth().troubles.push_back(Trouble::Pause(0));
@@ -1150,4 +1161,116 @@ async fn smart_cubes_are_part_of_the_state_and_unknown_ones_are_refused() {
     }
     let (status, _) = site.post("/smart-cubes/somewhere/take", json!(null)).await;
     assert!(status.is_client_error());
+}
+
+fn wifi(away: bool) -> (Arc<MockAir>, Keeper) {
+    let world = SharedWorld::new(World::default());
+    let air = Arc::new(MockAir::new(world.clone()));
+    world.lock().away = away;
+    (air.clone(), Keeper::start(air, Times::default()))
+}
+
+#[tokio::test(start_paused = true)]
+async fn joining_a_wifi_from_the_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let (_, keeper) = wifi(false);
+    let site = Site::with(folder.path(), Arc::new(NoControl), None, Some(keeper)).await;
+    wait(3000).await;
+    let now = site.get("/wifi").await;
+    assert_eq!(now["now"], json!({"kind": "joined", "name": "Twist Home", "strength": 88}));
+    assert_eq!((&now["url"], &now["ip"]), (&json!("http://127.0.0.1"), &json!("192.168.1.23")));
+    assert_eq!(now["known"], json!(["Twist Home", "Grandma"]));
+
+    let short = json!({"name": "Neighbor's Wi-Fi", "password": "short"});
+    assert_problem(&site.post("/wifi/join", short).await, StatusCode::UNPROCESSABLE_ENTITY, "invalid_wifi");
+    let wish = json!({"name": "Neighbor's Wi-Fi", "password": PASSWORD});
+    assert_eq!(site.post("/wifi/join", wish.clone()).await.0, StatusCode::ACCEPTED);
+    wait(200).await;
+    assert_eq!(site.get("/wifi").await["now"], json!({"kind": "joining", "name": "Neighbor's Wi-Fi"}));
+    assert_problem(&site.post("/wifi/join", wish).await, StatusCode::CONFLICT, "busy");
+    wait(5000).await;
+    assert_eq!(site.get("/wifi").await["now"]["name"], "Neighbor's Wi-Fi");
+
+    let forget = |name: &str| json!({"name": name});
+    let answer = site.post("/wifi/forget", forget("Neighbor's Wi-Fi")).await;
+    assert_problem(&answer, StatusCode::CONFLICT, "wifi_in_use");
+    assert_eq!(site.post("/wifi/forget", forget("Grandma")).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(site.get("/wifi").await["known"], json!(["Neighbor's Wi-Fi", "Twist Home"]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn wifi_passwords_go_nowhere() {
+    let folder = tempfile::tempdir().unwrap();
+    let (air, keeper) = wifi(true);
+    let site = Site::with(folder.path(), Arc::new(NoControl), None, Some(keeper)).await;
+    // Down to the finest level, which hardly anybody ever switches on.
+    let _guard = tracing_subscriber::registry().with(site.logs.clone()).set_default();
+    wait(70_000).await;
+    let mut said = String::new();
+    for body in [
+        json!({"name": "Cube Shop", "password": "wrong-secret"}),
+        json!({"name": "Cube Shop", "password": 11_223_344_556_677_u64}),
+        json!({"name": "Cube Shop", "password": ["odd-secret"]}),
+        json!({"name": "Cube Shop", "password": PASSWORD}),
+    ] {
+        said += &site.post("/wifi/join", body).await.1.to_string();
+        wait(200).await;
+        said += &site.get("/wifi").await.to_string();
+        wait(10_000).await;
+        said += &site.get("/wifi").await.to_string();
+    }
+    assert_eq!(site.get("/wifi").await["now"]["name"], "Cube Shop");
+    let own = air.card().own_password.expect("it had a network of its own");
+    said += &serde_json::to_string(&site.logs.recent()).unwrap();
+    for path in ["/state", "/system", "/system/log", "/runs"] {
+        said += &site.get(path).await.to_string();
+    }
+    for path in ["/system/report", "/system/backup"] {
+        // The zip file isn't compressed.
+        let answer = site.client.get(format!("http://{}/api{path}", site.address)).send().await.unwrap();
+        said += &String::from_utf8_lossy(&answer.bytes().await.unwrap());
+    }
+    assert!(
+        said.contains("Going back") && said.contains("wifi_password"),
+        "the test looks at the wrong things"
+    );
+    for secret in ["wrong-secret", "11223344556677", "odd-secret", PASSWORD, &own] {
+        assert!(!said.contains(secret), "{secret} got out");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn phones_in_its_own_network_are_led_to_the_wifi_page() {
+    let folder = tempfile::tempdir().unwrap();
+    let (air, keeper) = wifi(true);
+    air.own_ip([10, 42, 0, 1].into());
+    let site = Site::with(folder.path(), Arc::new(NoControl), None, Some(keeper)).await;
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap();
+    let ask = async |host: &str, path: &str| {
+        let request = client.get(format!("http://{}{path}", site.address)).header("host", host);
+        let answer = request.send().await.unwrap();
+        let to = answer.headers().get("location").map(|l| l.to_str().unwrap().to_string());
+        (answer.status(), to)
+    };
+    // Nobody is led anywhere before the network is open.
+    assert_eq!(ask("captive.apple.com", "/api/patterns").await, (StatusCode::OK, None));
+    wait(70_000).await;
+    let way = Some("http://10.42.0.1/#/wifi".to_string());
+    for (host, path) in
+        [("captive.apple.com", "/hotspot-detect.html"), ("connectivitycheck.gstatic.com", "/generate_204")]
+    {
+        assert_eq!(ask(host, path).await, (StatusCode::FOUND, way.clone()));
+    }
+    for host in ["10.42.0.1", "sirtwist.local"] {
+        assert_eq!(ask(host, "/api/wifi").await, (StatusCode::OK, None));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_whose_wifi_is_none_of_its_business() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = Site::new(folder.path()).await;
+    assert_problem(&site.send(Method::GET, "/wifi", None).await, StatusCode::NOT_FOUND, "not_found");
+    let answer = site.post("/wifi/join", json!({"name": "Shop", "password": "12345678"})).await;
+    assert_problem(&answer, StatusCode::NOT_FOUND, "not_found");
 }

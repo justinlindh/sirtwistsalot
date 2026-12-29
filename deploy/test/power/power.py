@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from pi import KEY, WORK, Pi, layer_over, output, partitions, run
+from pi import FAST, KEY, WORK, Pi, layer_over, output, partitions, run
 
 STOCK, READY, PROTECTED = WORK / "stock.img", WORK / "ready.img", WORK / "protected.img"
 PACKAGES = "/home/pi/packages"
@@ -73,7 +73,9 @@ def two_versions(folder):
             stdout=subprocess.DEVNULL)
 
 
-def prepare():
+def prepare(network=None, files=(), less=FAST):
+    """`network` is what Raspberry Pi Imager writes about the Wi-Fi, and `files` are pairs of a path on the Pi and
+    its content."""
     say("Writing the card, as Raspberry Pi Imager does")
     with open(STOCK, "wb") as image:
         run("xz", "-dc", "/image.img.xz", stdout=image)
@@ -82,10 +84,17 @@ def prepare():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         (folder / "user-data").write_text(USER.format(key=KEY.with_suffix(".pub").read_text().strip()))
-        run("mcopy", "-o", "-i", f"{STOCK}@@{partitions(STOCK)[0]['start'] * 512}", folder / "user-data", "::")
+        given = [folder / "user-data"]
+        if network:
+            given.append(folder / "network-config")
+            given[-1].write_text(network)
+        run("mcopy", "-o", "-i", f"{STOCK}@@{partitions(STOCK)[0]['start'] * 512}", *given, "::")
+        for number, (path, content) in enumerate(files):
+            (folder / f"file{number}").write_text(content)
+            debugfs(STOCK, f"write {folder}/file{number} {path}\n")
         os.truncate(STOCK, 16 << 30)
         say("First start")
-        pi = Pi(STOCK, WORK / "prepare", fast=False).start()
+        pi = Pi(STOCK, WORK / "prepare", less="").start()
         pi.until_ssh()
         pi.ssh("cloud-init status --wait", check=False)
         pi.shut_down()
@@ -99,15 +108,15 @@ write {folder}/2.deb {PACKAGES}/2.deb
 write /deploy/on-pi.sh {PACKAGES}/on-pi.sh
 write {folder}/offline /etc/apt/apt.conf.d/99offline
 """)
-    install()
+    install(less)
 
 
-def install():
+def install(less=FAST):
     card = WORK / "card.img"
     run("cp", "--sparse=always", STOCK, card)
     command = f"sudo bash {PACKAGES}/on-pi.sh install {PACKAGES}/1.deb"
     for number in range(5):
-        pi = Pi(card, WORK / "prepare").start()
+        pi = Pi(card, WORK / "prepare", less).start()
         pi.until_ssh()
         text = pi.ssh(f'{command}; echo "result=$?"')
         result = int(re.findall(r"result=(\d+)", text)[-1])

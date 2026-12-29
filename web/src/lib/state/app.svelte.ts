@@ -25,6 +25,16 @@ export interface Notice {
   loading: string | null;
 }
 
+export interface Moving {
+  /** The new network, and the one that the machine goes back to if that doesn't work. */
+  to: string;
+  back: string | null;
+  url: string;
+}
+
+/** Trying takes 30 s, and so does going back. */
+const LONGEST_MOVE_MS = 90_000;
+
 class App {
   state = $state.raw<State | null>(null);
   link = $state<Link>('connecting');
@@ -44,6 +54,8 @@ class App {
   /** The same for what was chosen to practice. */
   practiceRevision = $state(0);
   now = $state(performance.now());
+  /** The Wi-Fi that the machine was asked to join. Until it's there, or back, the page may lose it. */
+  moving = $state.raw<Moving | null>(null);
 
   private up = $derived(this.state?.orientation?.up);
   private front = $derived(this.state?.orientation?.front);
@@ -151,6 +163,14 @@ class App {
   /** Takes the message away. Call it for anything the user does. */
   clear(): void {
     this.notice = null;
+  }
+
+  private moveEnds: ReturnType<typeof setTimeout> | undefined;
+
+  move(moving: Moving | null): void {
+    clearTimeout(this.moveEnds);
+    this.moving = moving;
+    if (moving) this.moveEnds = setTimeout(() => (this.moving = null), LONGEST_MOVE_MS);
   }
 
   /** Says something calm that stays until the next action or the next connection. */

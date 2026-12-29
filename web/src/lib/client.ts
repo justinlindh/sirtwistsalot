@@ -31,6 +31,8 @@ import type { SystemInfo } from './api/SystemInfo';
 import type { Time } from './api/Time';
 import type { TimesOverview } from './api/TimesOverview';
 import type { TimeSummary } from './api/TimeSummary';
+import type { Wifi } from './api/Wifi';
+import type { WifiJoin } from './api/WifiJoin';
 
 /** A solve as somebody types it in. */
 export interface TypedSolve {
@@ -183,6 +185,10 @@ export const client = {
   restoreBackup: async (file: Blob) => {
     await request('POST', '/api/system/backup', file, 60_000, 'application/octet-stream');
   },
+
+  wifi: () => get<Wifi>('/api/wifi', 3000),
+  joinWifi: (wish: WifiJoin) => post('/api/wifi/join', wish),
+  forgetWifi: (name: string) => post('/api/wifi/forget', { name }),
 
   scenarios: () => get<MockScenario[]>('/api/mock/scenarios'),
   /** Lets the mock find out that there is a new famous solve. */

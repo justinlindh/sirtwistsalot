@@ -1,5 +1,6 @@
 //! The mock Wi-Fi: made-up networks at home and somewhere else. Nothing here touches this computer's own.
 
+use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -82,6 +83,7 @@ struct Air {
     card: Card,
     guests: usize,
     cable: bool,
+    own_ip: Option<IpAddr>,
 }
 
 pub struct MockAir {
@@ -111,6 +113,7 @@ impl MockAir {
             card,
             guests: 0,
             cable: false,
+            own_ip: None,
         };
         MockAir { world, air: Mutex::new(air) }
     }
@@ -137,6 +140,11 @@ impl MockAir {
 
     pub fn plug_cable(&self, cable: bool) {
         self.air().cable = cable;
+    }
+
+    /// For tests, as if the machine could be reached in its own network.
+    pub fn own_ip(&self, ip: IpAddr) {
+        self.air().own_ip = Some(ip);
     }
 
     pub fn guests(&self, guests: usize) {
@@ -289,7 +297,7 @@ impl Radio for MockAir {
         let mut air = self.air();
         let password = air.card.own_password.get_or_insert_with(|| Password::random().0).clone();
         air.link = Link::Own;
-        Ok(Own { name: twist_wifi::OWN_NAME.into(), password: Password(password), ip: None })
+        Ok(Own { name: twist_wifi::OWN_NAME.into(), password: Password(password), ip: air.own_ip })
     }
 
     async fn close(&self) -> Result<(), RadioError> {

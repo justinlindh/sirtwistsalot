@@ -11,6 +11,7 @@
   import Log from '../lib/ui/Log.svelte';
   import SmartCubeList from '../lib/ui/SmartCubeList.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
+  import Wifi from '../lib/ui/Wifi.svelte';
 
   let { state: machine }: { state: State } = $props();
 
@@ -112,7 +113,9 @@
   {/if}
 
   <div class="layout">
-    <section class="stack" aria-labelledby="health">
+    <div class="stack column">
+      <Wifi />
+      <section class="stack" aria-labelledby="health">
       <h2 id="health">Health</h2>
       <dl>
         {@render row('Version', info?.version ?? machine.mode.version)}
@@ -127,7 +130,8 @@
         {@render row('Touchscreen', info ? touchscreen(info.screen) : '–', info?.screen?.matches === false)}
         {#each info?.receivers ?? [] as { name, trouble } (name)}{@render row(name, trouble ?? 'ready')}{/each}
       </dl>
-    </section>
+      </section>
+    </div>
 
     <section class="stack" aria-labelledby="power">
       {#if machine.run}<p>A run is going. The buttons here work again when it has ended.</p>{/if}
@@ -182,6 +186,9 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     gap: 40px 72px;
+  }
+  .column {
+    gap: 40px;
   }
   .layout h2:not(:first-child) {
     margin-top: 16px;
