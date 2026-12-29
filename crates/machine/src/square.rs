@@ -38,11 +38,15 @@ const DOUBTFUL: f32 = 3.0;
 /// How often to look for square before giving up.
 const TRIES: u32 = 3;
 
-/// Takes a tip that stands halfway between two square positions close enough to one of them.
-const HALFWAY: f32 = 22.0;
 /// With fewer faces measured than this, the cameras can't measure them at all.
 const FEW: usize = 3;
 const MOST_LOOKS: u32 = 3;
+/// How closely a tip must stand a full step off square, and then at square, to show where its motor is. Less than
+/// half a step, so that it can't be the other phase.
+const A_STEP_OFF: f32 = 0.9;
+const CAME_BACK: f32 = 0.8;
+/// A step turns two faces at most.
+const AT_REST: usize = 4;
 
 /// What the angles after a turn mean for the next one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,11 +222,11 @@ impl Owner {
         Err(Halt::Failed(problem::square_not_found()))
     }
 
-    /// Brings a motor and its face to square, given how its tip stands. The same as [`Self::center`] and
+    /// Brings a motor and its face to square, once its tip is about there. The same as [`Self::center`] and
     /// then [`Self::settle`], but with moves put together where nobody looks in between.
-    async fn square_up(&mut self, face: Face, tip: f32) -> Result<(), Halt> {
+    async fn square_up(&mut self, face: Face) -> Result<(), Halt> {
         let reach = self.run_up();
-        for part in [self.microsteps(-tip) - reach, 2 * reach, -reach] {
+        for part in [-reach, 2 * reach, -reach] {
             self.jog(face, part).await?;
         }
         let from_above = self.tip_of(face).await?;
@@ -307,18 +311,64 @@ impl Owner {
         }
     }
 
-    /// A tip about halfway between two square positions can't be measured. So move it out of there, and
-    /// say how it stands then.
-    async fn bring_into_sight(&mut self, face: Face) -> Result<f32, Halt> {
-        for degrees in [HALFWAY, -2.0 * HALFWAY] {
-            self.jog(face, self.microsteps(degrees)).await?;
-            // It isn't where it was, whatever comes of this.
-            self.suspect([face]);
-            if let Some(tip) = self.angles_now().await?.tips[face.motor()] {
-                return Ok(tip);
+    /// Brings the tips in question to about square before any face is pushed past square, and returns their faces,
+    /// the one that was furthest off first.
+    ///
+    /// A tip that its motor holds off square would catch the layers that turn beside it, or keep its own layer in
+    /// their way. So the ones that are least off come first. They move within their slack, which turns no face. A
+    /// layer that was stopped in the middle of a turn comes last, when all others are out of its way.
+    async fn clear_the_way(&mut self) -> Result<(Vec<Face>, Angles), Halt> {
+        let mut first = None;
+        for _ in 0..MOST_LOOKS {
+            let angles = self.angles_now().await?;
+            let mut stand = [0.0; 6];
+            for face in Face::MOTORS {
+                let i = face.motor();
+                // A tip that can't be measured stands about where its face does.
+                stand[i] = angles.tips[i]
+                    .or(angles.faces[i])
+                    .ok_or_else(|| Halt::Failed(problem::stands_anywhere(face)))?;
+            }
+            let off = |f: &Face| stand[f.motor()].abs().max(angles.faces[f.motor()].unwrap_or(0.0).abs());
+            let (faces, _) = first.get_or_insert_with(|| {
+                let doubtful = |f: &Face| {
+                    let lost = angles.faces[f.motor()].is_some_and(|e| e.abs() > FACE_FINE);
+                    let suspected = self.suspects.as_ref().is_none_or(|s| s.contains(f));
+                    lost || suspected || stand[f.motor()].abs() > TIP_LIMIT
+                };
+                let mut faces: Vec<Face> = Face::MOTORS.into_iter().filter(doubtful).collect();
+                faces.sort_by(|a, b| off(b).total_cmp(&off(a)));
+                (faces, angles)
+            });
+            for face in faces.clone().into_iter().rev() {
+                let by = stand[face.motor()];
+                if by.abs() > CLOSE {
+                    self.jog(face, self.microsteps(-by)).await?;
+                }
+            }
+            if angles.tips.iter().all(Option::is_some) {
+                break;
             }
         }
-        Err(Halt::Failed(tip_not_seen(face)))
+        Ok(first.unwrap_or_default())
+    }
+
+    /// The faces whose motors were at rest when the power went, now that their tips are back at square.
+    ///
+    /// The Pico then holds each motor a full step to one side of square, since it can't know which of two phases
+    /// is right. A tip that stood that far off and came back with its motor shows which one it is, and
+    /// `ConfirmSquare` goes by that. If fewer do than one step of a run leaves alone, something else has happened,
+    /// and none counts.
+    async fn were_at_rest(&mut self, before: &Angles) -> Result<Vec<Face>, Halt> {
+        let now = self.angles_now().await?;
+        let rested = |f: &Face| {
+            let i = f.motor();
+            before.tips[i].is_some_and(|t| (t.abs() - DEGREES_PER_FULL_STEP).abs() <= A_STEP_OFF)
+                && before.faces[i].is_some_and(|e| e.abs() <= FACE_FINE)
+                && now.tips[i].is_some_and(|t| t.abs() <= CAME_BACK)
+        };
+        let faces: Vec<Face> = Face::MOTORS.into_iter().filter(rested).collect();
+        Ok(if faces.len() >= AT_REST { faces } else { Vec::new() })
     }
 
     /// Returns a face that still isn't square in the end.
@@ -328,24 +378,13 @@ impl Owner {
         }
         // The cameras can only judge tips that the motors have held.
         self.jog(Face::U, 0).await?;
-        let mut angles = self.angles_now().await?;
-        for face in Face::MOTORS {
-            if angles.tips[face.motor()].is_none() {
-                angles.tips[face.motor()] = Some(self.bring_into_sight(face).await?);
-            }
+        let (mut faces, before) = self.clear_the_way().await?;
+        if self.suspects.is_none() {
+            let rested = self.were_at_rest(&before).await?;
+            faces.retain(|f| !rested.contains(f));
         }
-        let off = |f: Face| {
-            let tip = angles.tips[f.motor()].unwrap_or(0.0).abs();
-            let face = angles.faces[f.motor()].unwrap_or(0.0).abs();
-            (tip > TIP_LIMIT || face > FACE_FINE, tip.max(face))
-        };
-        let suspects = self.suspects.clone();
-        let mut faces: Vec<Face> = Face::MOTORS.into();
-        faces.retain(|f| off(*f).0 || suspects.as_ref().is_none_or(|s| s.contains(f)));
-        // The worst first, since a face in between two positions blocks its neighbors.
-        faces.sort_by(|a, b| off(*b).1.total_cmp(&off(*a).1));
         for face in faces {
-            self.square_up(face, angles.tips[face.motor()].unwrap_or(0.0)).await?;
+            self.square_up(face).await?;
         }
         match judge(&self.angles_now().await?, None) {
             Verdict::Fine | Verdict::Nudge(..) => {}

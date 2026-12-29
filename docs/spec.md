@@ -176,7 +176,15 @@ A tip or face that isn't square blocks its neighbors. So the machine looks befor
 | Claw tip more than 5° off, and all six faces measured within 5° | The motor missed steps, but nothing is stuck. As above |
 | Tip more than 5° off otherwise, or out of sight | A jam. Stop at once, and let nothing move until the lid has been opened. Ask the user to look for loose pieces, since a jam can break a finger of a corner tip |
 
-To find square after a stop, look at the tip of each face that may have been cut short, then approach from both sides. The motor stands halfway between the two results, because the tip lags by the same amount either way. If a tip then still stands crooked, the slack must have changed, so measure it again.
+**Finding square** after a stop, a power cut or a jam goes in this order, so that no layer is pushed against one beside it that is held off square:
+
+1. Switch the motors on and look, without turning anything.
+2. Bring the tips that may be off back to square, the ones that are least off first. They move within their slack, so no face turns. A layer that was stopped in the middle of a turn comes last. How far it has to go shows in the lines between the pieces, since the angle of its tip can't be trusted that far from square. Then look again.
+3. Approach each of these faces from both sides. The motor stands halfway between the two results, because the tip lags by the same amount either way. If a tip then still stands crooked, the slack must have changed, so measure it again.
+
+If neither a tip nor its face can be measured, the machine leaves that side alone, and asks for it to be turned straight by hand.
+
+**After a power cut in the middle of a run** nobody knows how many turns were done, and that's one of two places for each motor, 3.6° apart. The Pico holds each of them halfway, 1.8° off (rule S5), and the first picture shows to which side. So the motors that were at rest are done after step 2, and only the side that was turning needs step 3. It takes about 2 to 8 s until the first turn. Tips without a rubber ring hang back and don't show it, so with them all six go through step 3, which takes about half a minute.
 
 ### 4.4 Keeping the calibration right
 
@@ -349,7 +357,7 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | S2 | A stop is the loop opening, a driver fault, the motor voltage falling below 19.5 V, or Start being pressed while the ring is white. On a stop, motors go off, every queued turn is forgotten, and nothing moves until somebody asks again. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
 | S3 | If the loop has been open for 5 s and the motor voltage is still above 19.5 V, the motor switch is stuck. Show red and refuse to start until power is removed |
 | S4 | Each motor's square position is a saved electrical phase plus a count of odd quarter turns. An odd count moves square by half a cycle |
-| S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
+| S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. If the power went during a run, the odd counts are unknown, so step each to halfway between its two possible phases. Then none jumps by more than 1.8°. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
 | S6 | A stop during a turn, except in the self-test, a missing count, or a tip seen out of square is a slip. After a slip, only slow square-finding moves are allowed until the cameras confirm square. The hardware watchdog is always on |
 | S7 | One step at a time. A step turns one face, or two opposite faces. With corner tips, always one face |
 | S8 | Motors go off after every run, and after 2 s without movement. In a run, they go off at once if the next step is more than 2 s away |
@@ -409,7 +417,7 @@ The web page uses the same colors for the same states.
 
 ### 5.6 Where this differs from the build guide
 
-- **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving.
+- **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving. It writes to two places in turn, so if the power fails during a write, the one before still counts. Otherwise all six squares would be lost.
 - **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
 - **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, until nothing has moved in the pictures for 2 minutes. So there is time to swap six tips. After that the cameras look once a second without the lights. If something moves by the light of the room, or somebody presses Start or chooses something, the lights come back. All of it ends 20 minutes after the machine was opened. The Pi renews the lights, and the Pico still turns them off by itself after 2 minutes.
 

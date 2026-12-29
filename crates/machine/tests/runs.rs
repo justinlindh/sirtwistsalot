@@ -565,6 +565,24 @@ async fn finds_square_after_a_stop_and_then_solves() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_side_that_nobody_can_see_is_named_and_not_turned() {
+    let mut b = Bench::ready(scrambled("R U F")).await;
+    b.rig.truth().troubles.push_back(Trouble::Stop(1, StopReason::Requested));
+    b.run(Action::Solve).await;
+    b.rig.truth().twist(Face::B, 40.0);
+    b.rig.truth().shows_faces = false;
+    b.rig.truth().commands.clear();
+    let run = b.press(Press::Tap).await;
+    let problem = run.problem.unwrap();
+    println!("{} {}", problem.message, problem.fix.unwrap());
+    assert_eq!((run.outcome, &*problem.code), (Outcome::Failed, "stands_anywhere"));
+    assert!(problem.message.contains("back"));
+    // The motors only held what they had.
+    let moved = |c: &ToPico| matches!(c, ToPico::Jog { microsteps, .. } if *microsteps != 0);
+    assert!(!b.rig.truth().commands.iter().any(moved));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_crooked_tip_is_straightened_before_turning() {
     let mut b = Bench::ready(scrambled("R")).await;
     b.rig.truth().twist(Face::L, 9.0);

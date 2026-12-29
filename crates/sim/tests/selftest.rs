@@ -6,9 +6,13 @@ use std::time::Duration;
 
 use tokio::sync::broadcast::Receiver;
 use tokio::time::{Instant, sleep};
-use twist_api::{Action, CameraId, Event, MachineStatus, MockAction, MockFault, Outcome, Ring, SafetyState};
+use twist_api::{
+    Action, CameraId, Event, MachineStatus, MockAction, MockFault, Outcome, Ring, RunSummary, SafetyState,
+    Stage,
+};
 use twist_cube::{Amount, Cube, Face, Turn};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
+use twist_machine::calibration::Slack;
 use twist_machine::fakes::MemoryStore;
 use twist_machine::orientation::Orientation;
 use twist_machine::{Machine, Parts};
@@ -625,4 +629,176 @@ async fn tips_swapped_while_the_power_was_off_are_seen_before_anything_else() {
             assert_eq!(b.world.lock().jams, 0);
         }
     }
+}
+
+// Power that goes at a bad moment, or a Pico that knows nothing.
+
+impl Bench {
+    /// Has a cube inside and does these turns until the motors have gone on, and longer if asked to.
+    async fn turning(tips: Tips, ring: bool, text: &str) -> (Self, Receiver<Event>) {
+        let b = Bench::switched_on(tips, |w| {
+            close(w, false);
+            w.cube = Some(Cube::solved().turned([Turn::new(Face::R, Amount::Cw)]));
+            w.ring_carries = ring;
+        })
+        .await;
+        if !ring {
+            // As the Square step finds it.
+            let mut data = b.machine.backup().await.unwrap();
+            let set = data.calibration.set_mut(tips);
+            set.slack = Some(Slack { overshoot_deg: 8.0, return_deg: 10.0 });
+            set.carried = Some(false);
+            b.machine.restore(data).await.unwrap();
+        }
+        ms(2500).await;
+        close(&mut b.world.lock(), true);
+        ms(1000).await;
+        let events = b.machine.subscribe().1;
+        b.machine.act(Action::Turns { text: text.into() }).await.unwrap();
+        b.begun().await;
+        (b, events)
+    }
+
+    /// The power goes now, and comes back later. Somebody shows the cube, and has it solved. Says how far from
+    /// square the motors took the tips when they went on.
+    async fn cut_and_solve(&mut self, what: &str) -> f32 {
+        self.world.lock().switch(false);
+        ms(20_000).await;
+        close(&mut self.world.lock(), false);
+        self.world.lock().switch(true);
+        self.machine = Bench::program(&self.world, &self.pico, &self.store);
+        ms(3500).await;
+        close(&mut self.world.lock(), true);
+        ms(1500).await;
+        let mut events = self.machine.subscribe().1;
+        self.machine.act(Action::Solve).await.unwrap();
+        self.begun().await;
+        ms(3).await;
+        let jump = Face::MOTORS.into_iter().map(|f| self.tip(f).abs()).fold(0.0, f32::max);
+        assert_eq!(Bench::ended(&mut events).await, Outcome::Done, "{what}");
+        assert!(self.is_solved(), "{what}");
+        assert_eq!(self.world.lock().jams, 0, "{what}");
+        jump
+    }
+}
+
+/// The run is over, and the Pico is storing where the motors stand.
+#[tokio::test(start_paused = true)]
+async fn power_that_goes_while_the_pico_saves_costs_no_square() {
+    for text in ["D B", "R U F L D B"] {
+        let (mut b, _events) = Bench::turning(Tips::Corner, true, text).await;
+        while b.motors_on() {
+            sleep(Duration::from_micros(500)).await;
+        }
+        let jump = b.cut_and_solve(text).await;
+        println!("{text}: the tips jumped by up to {jump}°");
+        assert!(jump < 2.0, "{text}: {jump}");
+    }
+}
+
+/// The switch may be flipped at any moment: before the first turn, at rest, and early, halfway and late in one.
+#[tokio::test(start_paused = true)]
+async fn after_a_run_that_the_power_cut_off_no_layer_catches_another() {
+    let moments = [
+        (Tips::Claw, [0, 1250, 1790, 4500].as_slice()),
+        (Tips::Corner, [0, 1450, 2900, 5800, 14_740].as_slice()),
+    ];
+    for (tips, moments) in moments {
+        for after in moments {
+            let it =
+                Bench::cut_after(tips, true, Duration::from_millis(*after)).await.expect("still turning");
+            let what = format!("{tips:?}, cut after {after} ms, first turn after {:?}", it.waited);
+            println!("{what}, {} jams", it.jams);
+            assert_eq!((it.run.outcome, it.jams), (Outcome::Done, 0), "{what}: {:?}", it.run.problem);
+            assert!(it.waited < Duration::from_secs(10), "{what}");
+        }
+    }
+}
+
+/// Every motor jumps to a place that has nothing to do with its tip.
+#[tokio::test(start_paused = true)]
+async fn a_new_pico_finds_square_without_pushing_a_finger_into_a_layer() {
+    let (mut b, mut events) = Bench::turning(Tips::Corner, true, "U D' B2 L F").await;
+    assert_eq!(Bench::ended(&mut events).await, Outcome::Done);
+    b.pico.replace();
+    b.cut_and_solve("a new Pico").await;
+}
+
+const TWENTY: &str = "R U' F2 D B' L2 U R2 F D' B2 L U2 R' D2 F' L' B U D'";
+
+/// What came of a run after the power had been cut.
+struct After {
+    run: RunSummary,
+    jams: u32,
+    /// From the request to the first turn.
+    waited: Duration,
+    /// The machine asked for the lid to be opened first.
+    opened: bool,
+}
+
+impl Bench {
+    /// Cuts the power this long after somebody asked for twenty turns. `None` if they were over by then.
+    /// Whoever switches it on again leaves the lid closed unless the machine asks for it, and has the cube solved.
+    async fn cut_after(tips: Tips, ring: bool, after: Duration) -> Option<After> {
+        let (b, _events) = Bench::turning(tips, ring, TWENTY).await;
+        sleep(after).await;
+        if !b.motors_on() {
+            return None;
+        }
+        b.off_and_on(|_| {}).await;
+        ms(5500).await;
+        let opened = b.status().blocked.is_some();
+        if opened {
+            close(&mut b.world.lock(), false);
+            ms(3000).await;
+            close(&mut b.world.lock(), true);
+            ms(1500).await;
+        }
+        let since = Instant::now();
+        let mut events = b.machine.subscribe().1;
+        b.machine.act(Action::Solve).await.unwrap();
+        let mut waited = None;
+        loop {
+            match events.recv().await.unwrap() {
+                Event::Run(progress) if progress.stage == Stage::Turn => {
+                    waited.get_or_insert(since.elapsed());
+                }
+                Event::RunEnded(run) => {
+                    assert_eq!(run.outcome == Outcome::Done, b.is_solved());
+                    let waited = waited.unwrap_or_default();
+                    return Some(After { run, jams: b.world.lock().jams, waited, opened });
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `TIPS=corner` for those, and `RING=0` without rubber rings. `PARTS` programs can share the `CUTS`, each with its own `PART`.
+#[tokio::test(start_paused = true)]
+#[ignore = "takes minutes: cargo test -p twist-sim --test selftest -- --ignored --nocapture cut_off_at_any_moment"]
+async fn a_run_cut_off_at_any_moment_is_put_right_without_a_jam() {
+    let from_env = |name: &str, usual: u32| {
+        std::env::var(name).ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(usual)
+    };
+    let (tips, lasts) = match std::env::var("TIPS").as_deref() {
+        Ok("corner") => (Tips::Corner, Duration::from_secs(29)),
+        _ => (Tips::Claw, Duration::from_secs(5)),
+    };
+    let (cuts, part, parts) = (from_env("CUTS", 120), from_env("PART", 0), from_env("PARTS", 1));
+    let ring = from_env("RING", 1) == 1;
+    let (mut bad, mut seen) = (0, 0);
+    for n in (part..cuts).step_by(parts as usize) {
+        let after = lasts * n / cuts;
+        let Some(it) = Bench::cut_after(tips, ring, after).await else { continue };
+        let problem = it.run.problem.as_ref().map(|p| &*p.message);
+        println!(
+            "{tips:?}, cut after {after:?}: {:?}, {} jams, {:?} until the first turn, opened {}, {problem:?}",
+            it.run.outcome, it.jams, it.waited, it.opened
+        );
+        seen += 1;
+        bad += u32::from(it.jams > 0 || it.run.outcome != Outcome::Done);
+    }
+    println!("{tips:?}: {bad} of {seen} went wrong");
+    assert_eq!(bad, 0);
 }

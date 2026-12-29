@@ -161,7 +161,8 @@ impl CameraSource for MockCameras {
     }
 
     async fn read(&self) -> Result<ReadingFrames, CameraError> {
-        let began = Instant::now();
+        // The clock of the simulation. A test whose clock stands still must not see how long drawing takes.
+        let began = tokio::time::Instant::now();
         let world = self.0.world.snapshot();
         if let Some(id) = self.0.notice_faults(&world) {
             return Err(CameraError::Missing(id));
