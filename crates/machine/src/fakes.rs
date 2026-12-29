@@ -907,7 +907,7 @@ impl MemoryStore {
 
     /// Set up with corner tips.
     pub fn with_corner_tips() -> Self {
-        Self::set_up(Tips::Corner, crate::settings::CORNER_TIPS)
+        Self::set_up(Tips::Corner, crate::settings::STANDARD_TIPS)
     }
 
     pub fn memory(&self) -> MutexGuard<'_, Memory> {

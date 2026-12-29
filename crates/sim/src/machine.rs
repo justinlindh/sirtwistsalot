@@ -471,7 +471,7 @@ static SCENARIOS: [Scenario; 11] = [
     },
     Scenario {
         id: "corner_tips",
-        name: "Corner tips and an ordinary cube",
+        name: "Standard tips and an ordinary cube",
         about: "Swaps the tips and solves a cube without robot caps, slowly. The machine sees which tips it has.",
         script: &[
             &[

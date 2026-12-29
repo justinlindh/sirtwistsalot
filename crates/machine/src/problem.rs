@@ -132,10 +132,11 @@ pub fn matching_cube(tips: Tips) -> &'static str {
     }
 }
 
+/// As people read it. The API has names of its own.
 pub fn tips_name(tips: Tips) -> &'static str {
     match tips {
-        Tips::Claw => "claw",
-        Tips::Corner => "corner",
+        Tips::Claw => "robot",
+        Tips::Corner => "standard",
     }
 }
 

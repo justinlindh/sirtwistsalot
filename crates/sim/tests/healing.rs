@@ -311,7 +311,7 @@ async fn quietly(tips: Tips, profile: &str, wear: Wear, seed: u64, runs: u32) ->
 
 #[tokio::test(start_paused = true)]
 async fn tips_that_creep_are_followed() {
-    let (bench, good, end) = quietly(Tips::Corner, "Corner tips", Wear::Creep(0.2), 5, 16).await;
+    let (bench, good, end) = quietly(Tips::Corner, "Standard tips", Wear::Creep(0.2), 5, 16).await;
     assert_eq!((good, &*end), (16, ""));
     let most = bench.world.lock().mount.map(f32::abs).into_iter().fold(0.0, f32::max);
     assert!(most > 2.0, "only {most}");
@@ -331,7 +331,7 @@ async fn a_speed_that_is_too_much_is_left_and_remembered() {
 
 #[tokio::test(start_paused = true)]
 async fn a_tip_that_slips_with_every_turn_is_put_right_or_named() {
-    let (_, good, end) = quietly(Tips::Corner, "Corner tips", Wear::LooseTip(3.0), 7, 3).await;
+    let (_, good, end) = quietly(Tips::Corner, "Standard tips", Wear::LooseTip(3.0), 7, 3).await;
     assert!(good == 3 || ["loose_tip", "motor_slips", "jam"].contains(&&*end), "{good} {end}");
 }
 
@@ -359,13 +359,13 @@ macro_rules! soaks {
 
 soaks! {
     soak_nothing_claw: Tips::Claw, "Careful", Wear::Nothing;
-    soak_nothing_corner: Tips::Corner, "Corner tips", Wear::Nothing;
+    soak_nothing_corner: Tips::Corner, "Standard tips", Wear::Nothing;
     soak_creep_claw: Tips::Claw, "Careful", Wear::Creep(0.15);
-    soak_creep_corner: Tips::Corner, "Corner tips", Wear::Creep(0.15);
+    soak_creep_corner: Tips::Corner, "Standard tips", Wear::Creep(0.15);
     soak_slack_claw: Tips::Claw, "Careful", Wear::Slack(0.05, 4.0);
-    soak_slack_corner: Tips::Corner, "Corner tips", Wear::Slack(0.05, 4.0);
+    soak_slack_corner: Tips::Corner, "Standard tips", Wear::Slack(0.05, 4.0);
     soak_loose_claw: Tips::Claw, "Careful", Wear::LooseTip(0.3);
-    soak_loose_corner: Tips::Corner, "Corner tips", Wear::LooseTip(0.3);
+    soak_loose_corner: Tips::Corner, "Standard tips", Wear::LooseTip(0.3);
     soak_colors: Tips::Claw, "Careful", Wear::Colors(0.02, 0.4);
     soak_second_cube: Tips::Claw, "Careful", Wear::SecondCube(0.35);
     soak_slips_careful: Tips::Claw, "Careful", Wear::Slips(600.0);

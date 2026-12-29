@@ -84,7 +84,7 @@ A cube may be put in any way round. The cameras watch it go in and see which col
 
 Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
 
-There are two sets of tips. Claws hold robot caps, and corner tips hold the center pieces of an ordinary cube. They can be printed in most colors (section 4.7). They hide different places and turn at different speeds, so the software looks which are fitted (section 4.7).
+There are two sets of tips. Claws hold robot caps, and corner tips hold the center pieces of an ordinary cube. Whoever uses the machine reads their names by the cube they're for: claws are called **Robot tips**, and corner tips **Standard tips**. The code, the API and this document call them claw and corner. They can be printed in most colors (section 4.7). They hide different places and turn at different speeds, so the software looks which are fitted (section 4.7).
 
 The tips also cover part of the two edge stickers beside each hidden corner, and the rim of the deck's opening covers the lower camera's view of the corner `URF`. What is left of each sticker follows from the camera's position and the sizes in `crates/vision/src/design.rs`, which come from the 3D design.
 
@@ -368,7 +368,8 @@ The page for daily use.
 │                                   │  [ Scramble ]  [ Set to... ]     │
 │          3D cube, live            │  [ Pattern  ]  [ Turn faces ]    │
 │       drag to look around         │                                  │
-│                                   │  Speed  Careful ▼   Tips  Claw   │
+│                                   │  Speed  Careful ▼                │
+│                                   │  Robot tips, for cubes with r…   │
 │                                   ├──────────────────────────────────┤
 │                                   │  Top camera     Lower camera     │
 │                                   │  [ picture ]    [ picture ]      │
@@ -487,12 +488,12 @@ Built-in profiles. The numbers are starting points from the design's estimate, t
 | Profile | Speed | Acceleration | Settle | Quarter turn |
 |---|---|---|---|---|
 | First run | 180 °/s | 1000 °/s² | 350 ms | 0.68 s |
-| Corner tips | 200 °/s | 800 °/s² | 80 ms | 0.70 s |
+| Standard tips | 200 °/s | 800 °/s² | 80 ms | 0.70 s |
 | Careful | 720 °/s | 8000 °/s² | 60 ms | 0.22 s |
 | Fast | 2400 °/s | 60 000 °/s² | 15 ms | 0.08 s |
 | Full | 4500 °/s | 220 000 °/s² | 8 ms | 0.04 s |
 
-The times are for the quarter turn alone, without overshoot, return and settling. With them, *Corner tips* does a little less than one quarter turn per second.
+The times are for the quarter turn alone, without overshoot, return and settling. With them, *Standard tips* does a little less than one quarter turn per second. In stored settings, *Corner tips* means the same profile.
 
 With corner tips the firmware limits speed to 360 °/s, and always turns one face at a time. Only profiles within the limits of the fitted tips can be chosen.
 
@@ -644,7 +645,7 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Power [on|off]    Ring ●                                             │
 │ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
 │ Load it  Up [any ▼]  Front [any ▼]                                   │
-│ Tips [claw|corner]  Printed in [orange or yellow ▼]                  │
+│ Tips [robot|standard]  Printed in [orange or yellow ▼]               │
 │ Faults  [Stall Right] [Trip driver] [Blow MOTORS fuse]               │
 │         [Stick motor switch] [Unplug top camera] [Cover top camera]  │
 │         [Dim lights] [Cut lights] [Misread sticker] [Freeze Pi link] │

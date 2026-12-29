@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 use twist_api::{
     Action, CameraId, Event, Outcome, Plan, Problem, Reading, RunDetail, RunProgress, RunSummary, Settings,
@@ -168,7 +168,7 @@ impl Owner {
     /// For the history, where the tips matter as much as any setting.
     fn settings_used(&self) -> BTreeMap<String, Value> {
         let mut values = self.settings.values.clone();
-        values.insert("tips".into(), problem::tips_name(self.tips()).into());
+        values.insert("tips".into(), json!(self.tips()));
         values
     }
 

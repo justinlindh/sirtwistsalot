@@ -47,7 +47,7 @@ async fn other_tips_bring_their_own_speed_and_slack_without_a_word() {
     assert_eq!(b.blocked(), None);
     assert!(b.machine.snapshot().machine.notice.is_none());
     let run = b.run(Action::Solve).await;
-    assert_eq!((run.outcome, run.profile.as_str(), code(&run.problem)), (Outcome::Done, "Corner tips", ""));
+    assert_eq!((run.outcome, run.profile.as_str(), code(&run.problem)), (Outcome::Done, "Standard tips", ""));
     let used = speed(&b);
     assert_eq!((used.speed, used.overshoot_deg, used.return_deg), (200.0, 8.0, 13.0));
     assert!(b.truth().is_solved());
@@ -69,8 +69,8 @@ async fn one_odd_tip_is_named_and_nothing_moves() {
     tips[Face::L.motor()] = Some(Tips::Claw);
     swap(&b, tips, scrambled("R")).await;
     let said = b.machine.snapshot().machine.blocked.unwrap();
-    assert_eq!(said.message, "The left side has a claw tip, and the others have corner tips.");
-    assert_eq!(said.fix.unwrap(), "Open the machine and put a corner tip there.");
+    assert_eq!(said.message, "The left side has a robot tip, and the others have standard tips.");
+    assert_eq!(said.fix.unwrap(), "Open the machine and put a standard tip there.");
     assert_eq!(b.machine.act(Action::Solve).await.unwrap_err().code, "odd_tip");
     assert!(!moved(&b));
 
@@ -104,7 +104,7 @@ async fn a_jam_with_the_wrong_tips_is_no_jam_and_teaches_nothing() {
     b.rig.truth().tips = CORNERS;
     let run = b.ended().await;
     assert_eq!((run.outcome, code(&run.problem)), (Outcome::Done, ""));
-    assert_eq!((run.profile.as_str(), speed(&b).speed), ("Corner tips", 200.0));
+    assert_eq!((run.profile.as_str(), speed(&b).speed), ("Standard tips", 200.0));
     assert!(b.truth().is_solved());
 
     let after = b.machine.backup().await.unwrap().calibration.sets;
@@ -147,7 +147,7 @@ async fn tips_that_were_swapped_while_the_machine_was_off_are_noticed_when_it_st
     let machine = rig.machine(std::sync::Arc::new(MemoryStore::calibrated()));
     rig.truth().tips = CORNERS;
     wait(500).await;
-    assert_eq!(machine.snapshot().settings.values["motion.profile"], "Corner tips");
+    assert_eq!(machine.snapshot().settings.values["motion.profile"], "Standard tips");
 }
 
 #[tokio::test(start_paused = true)]
@@ -156,7 +156,7 @@ async fn a_backup_from_the_time_of_other_tips_changes_nothing_on_the_motors() {
     let backup = b.machine.backup().await.unwrap();
     swap(&b, CORNERS, scrambled("R")).await;
     b.machine.restore(backup).await.unwrap();
-    assert_eq!(b.run(Action::Solve).await.profile, "Corner tips");
+    assert_eq!(b.run(Action::Solve).await.profile, "Standard tips");
     swap(&b, CLAWS, scrambled("R")).await;
     assert_eq!(b.run(Action::Solve).await.profile, "Careful");
 }
@@ -169,5 +169,5 @@ async fn earlier_settings_can_be_restored_with_other_tips_on() {
     b.set("button.hold_ms", 800.into()).await.unwrap();
     let restored = b.machine.restore_settings(version).await.unwrap();
     assert_eq!(restored.values["button.hold_ms"], 700);
-    assert_eq!(restored.values["motion.profile"], "Corner tips");
+    assert_eq!(restored.values["motion.profile"], "Standard tips");
 }

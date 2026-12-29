@@ -83,7 +83,7 @@ fn every_setting_of_the_spec_is_there_with_its_default() {
         assert!(defs.iter().find(|d| d.key == key).unwrap().confirm.is_some(), "{key}");
     }
     let names: Vec<_> = s.profiles.iter().map(|p| p.name.as_str()).collect();
-    assert_eq!(names, ["First run", "Corner tips", "Careful", "Fast", "Full"]);
+    assert_eq!(names, ["First run", "Standard tips", "Careful", "Fast", "Full"]);
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn each_set_of_tips_has_its_own_speed() {
             _ => Vec::new(),
         }
     };
-    assert_eq!(choices(Tips::Corner), ["First run", "Corner tips"]);
+    assert_eq!(choices(Tips::Corner), ["First run", "Standard tips"]);
     assert_eq!(choices(Tips::Claw).len(), 5);
 
     let claws = edit(&defaults(), with("motion.profile", json!("Fast")), &set_up()).unwrap();
@@ -196,14 +196,34 @@ fn each_set_of_tips_has_its_own_speed() {
     let corner = change_tips(&claws, Tips::Corner, &data);
     assert_eq!(
         (&corner.values["motion.profile"], corner.version),
-        (&json!("Corner tips"), claws.version + 1)
+        (&json!("Standard tips"), claws.version + 1)
     );
     let mut s = corner.clone();
     s.values.insert("motion.profile".into(), json!("Fast"));
-    assert!(edit(&corner, s, &data).unwrap_err().message.contains("too fast for corner tips"));
+    assert!(edit(&corner, s, &data).unwrap_err().message.contains("too fast for standard tips"));
 
     data.sets.claw.profile = Some("Fast".into());
     assert_eq!(change_tips(&corner, Tips::Claw, &data).values["motion.profile"], "Fast");
+}
+
+#[test]
+fn stored_profiles_get_their_present_names() {
+    let mut old = with("motion.profile", json!("Measured, corner tips"));
+    old.profiles[1].name = "Corner tips".into();
+    old.profiles.push(fresh("Measured, corner tips", 250.0));
+    let new = repair(old.clone());
+    let names: Vec<_> = new.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names[..2], ["First run", "Standard tips"]);
+    assert_eq!((names.len(), names[5]), (6, "Measured, standard tips"));
+    assert_eq!(new.values["motion.profile"], "Measured, standard tips");
+    old.values.insert("motion.profile".into(), json!("Corner tips"));
+    assert_eq!(repair(old).values["motion.profile"], "Standard tips");
+
+    // The speed that comes back with a set of tips as well.
+    let mut data = fitted(Tips::Claw);
+    data.sets.corner.profile = Some("Measured, corner tips".into());
+    let data = data.sort_by_set(Tips::Claw);
+    assert_eq!(change_tips(&new, Tips::Corner, &data).values["motion.profile"], "Measured, standard tips");
 }
 
 /// Settings that were stored when somebody still had to say which tips are fitted.

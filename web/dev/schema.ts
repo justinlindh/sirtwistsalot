@@ -9,7 +9,7 @@ import type { Tips } from '../src/lib/api/Tips';
 import { correction, curve } from '../src/lib/motion.ts';
 import type { JsonValue } from '../src/lib/api/serde_json/JsonValue';
 
-export const CORNER = 'Corner tips';
+export const CORNER = 'Standard tips';
 
 export const PROFILES: Profile[] = [
   { name: 'First run', builtin: true, speed: 180, accel: 1000, settle_ms: 350, overshoot_deg: 0, return_deg: 0 },

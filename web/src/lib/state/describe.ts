@@ -98,8 +98,8 @@ export const OUTCOMES: Readonly<Record<Outcome, string>> = {
 
 /** The fitted tips, in words for someone who has never seen them. */
 export const TIPS: Readonly<Record<Tips, { name: string; use: string }>> = {
-  claw: { name: 'Claw tips', use: 'for a cube with robot caps' },
-  corner: { name: 'Corner tips', use: 'for ordinary cubes' },
+  claw: { name: 'Robot tips', use: 'for cubes with robot caps' },
+  corner: { name: 'Standard tips', use: 'for ordinary cubes' },
 };
 
 /**

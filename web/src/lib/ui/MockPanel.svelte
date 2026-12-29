@@ -117,7 +117,7 @@
           Power <b>{mock.power_on ? 'on' : 'off'}</b>
         </button>
         <button class="button small" disabled={!tipsInReach} aria-describedby="tips-reach" onclick={() => app.mock({ kind: 'fit_tips', tips: mock.tips === 'claw' ? 'corner' : 'claw' })}>
-          Swap tips <b>{mock.tips}</b>
+          Swap tips <b>{mock.tips === 'claw' ? 'robot' : 'standard'}</b>
         </button>
         <label class="filament">
           Printed in
