@@ -8,16 +8,26 @@
 
 #define ARRAY(a) (a), (int)(sizeof(a) / sizeof *(a))
 
-/* With the lever open, its handle hangs over the top 60 pixels from 400 to 640 across. So pages keep their
- * names short of it, and begin below it. */
-#define BODY_X (MARGIN + TOUCH + 28)
-#define BODY_Y 72
-#define BODY_W (UI_WIDTH - MARGIN - BODY_X)
-#define BODY_H (UI_HEIGHT - BODY_Y)
+/* The strip of places is at the left edge, and the one for messages at the bottom. A page has the rest. */
+#define EDGE_X 12
+#define RAIL_W 108
+#define PAGE_X 132
+#define PAGE_Y 10
+#define PAGE_W 656
+#define PAGE_H 412
+#define STRIP_Y 428
+#define STRIP_H 46
+#define GAP 10
 
+/* With the lever open, its handle hangs over the top 60 pixels from 400 to 640 across. Pages for a cube that comes
+ * out keep their texts out of it. In pixels of a page: */
+#define HANDLE_X (400 - PAGE_X)
+#define HANDLE_BOTTOM (60 - PAGE_Y)
+
+/* Covers everything. */
+lv_obj_t *whole_page(void);
+/* Leaves room for the two strips. */
 lv_obj_t *page(void);
-/* A page that a touch opened, with its name and the way back. */
-lv_obj_t *sub_page(const char *name);
 
 typedef struct {
     lv_obj_t *(*make)(void);
@@ -31,42 +41,52 @@ typedef struct {
 #define PAGES (SCREEN_PAGE_IDLE + 1)
 extern const Page pages[PAGES];
 
-/* These have files of their own. */
+lv_obj_t *home_make(void);
+void home_fill(const ScreenLook *look, bool lit);
+lv_obj_t *settings_make(void);
+void settings_fill(const ScreenLook *look, bool lit);
 lv_obj_t *timer_make(void);
 void timer_fill(const ScreenLook *look, bool lit);
-lv_obj_t *yours_make(void);
-void yours_fill(const ScreenLook *look, bool lit);
-lv_obj_t *sessions_make(void);
-void sessions_fill(const ScreenLook *look, bool lit);
-lv_obj_t *health_make(void);
-void health_fill(const ScreenLook *look, bool lit);
+lv_obj_t *times_make(void);
+void times_fill(const ScreenLook *look, bool lit);
+lv_obj_t *play_make(void);
+void play_fill(const ScreenLook *look, bool lit);
+lv_obj_t *patterns_make(void);
+void patterns_fill(const ScreenLook *look, bool lit);
 lv_obj_t *idle_make(void);
 void idle_fill(const ScreenLook *look, bool lit);
 void idle_move(uint64_t now);
 
-/* A list to choose from. */
+/* The two strips, around every page that has a place. */
+void frame_make(lv_obj_t *parent);
+void frame_fill(const ScreenLook *look);
+
+/* A list of any length. It has only as many items as fit into its area and a few more, and gives each of them the
+ * next row that comes into view. */
+#define MOST_ITEMS 20
 typedef struct {
+    /* Which list, and whether it goes sideways instead of down. */
     ScreenList list;
-    ScreenAct act;
-    int32_t columns, width;
-    lv_obj_t *area, *empty;
-    ScreenListState drawn;
-    /* The entry marked as the present one, or -1. */
-    int32_t marked;
-} Choices;
+    bool sideways;
+    /* So many items side by side, each of this size. */
+    int32_t lanes, w, h;
+    /* Items after the last one of the list, such as a button for a new one. */
+    int32_t extra;
+    lv_obj_t *(*make)(lv_obj_t *parent);
+    /* `row` is NULL while it isn't here, and for an extra item. */
+    void (*fill)(lv_obj_t *item, const ScreenRow *row, uint16_t index, const ScreenLook *look);
 
-void choices_make(Choices *c, lv_obj_t *root, int32_t x, int32_t y, int32_t w);
-void choices_fill(Choices *c, ScreenListState now, int32_t marked, bool enabled);
+    lv_obj_t *area, *end;
+    /* Of the area, along the list. */
+    int32_t room;
+    int items;
+    lv_obj_t *item[MOST_ITEMS];
+    /* What the page showed last. */
+    ScreenListState shown;
+    const ScreenLook *look;
+} Shelf;
 
-/* What is connected, in the corner of every page, and the notice about it. The top left has room for a notice
- * on every page, with nothing to tap below it. */
-lv_obj_t *signs_make(lv_obj_t *parent);
-void signs_fill(lv_obj_t *signs, const ScreenLook *look);
-lv_obj_t *news_make(lv_obj_t *parent);
-void news_fill(lv_obj_t *news, const ScreenLook *look);
-
-/* Covers any page. */
-lv_obj_t *notice_make(lv_obj_t *parent);
-void notice_fill(const ScreenLook *look);
+void shelf_make(Shelf *s, lv_obj_t *root, int32_t x, int32_t y, int32_t w, int32_t h);
+void shelf_fill(Shelf *s, ScreenListState now, const ScreenLook *look);
 
 #endif

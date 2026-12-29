@@ -20,7 +20,7 @@
 #define CUBE_Y ((UI_HEIGHT - CUBE_SIZE) / 2 + 6)
 #define SIDE_X 424
 #define SIDE_W (UI_WIDTH - WANDER - SIDE_X)
-#define SIDE_Y (BODY_Y + WANDER)
+#define SIDE_Y (72 + WANDER)
 #define WHOSE_W 146
 #define TIME_W (SIDE_W - WHOSE_W)
 
@@ -44,12 +44,12 @@ static lv_obj_t *best_line(int i, const char *whose) {
 }
 
 lv_obj_t *idle_make(void) {
-    lv_obj_t *root = page();
+    lv_obj_t *root = whole_page();
     idle.cube = lv_canvas_create(root);
     idle.side = box(root, SIDE_X, SIDE_Y, SIDE_W, UI_HEIGHT - 2 * SIDE_Y + 12);
     lv_obj_set_flex_flow(idle.side, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(idle.side, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    idle.clock = label(idle.side, 0, 0, 0, WIDE_104, INK, "");
+    idle.clock = label(idle.side, 0, 0, 0, WIDE_112, INK, "");
     idle.best = best_line(0, "Best");
     idle.your_best = best_line(1, "Your best");
     idle.trouble = label(idle.side, 0, 0, SIDE_W, TEXT_26, TROUBLE, "");
@@ -63,7 +63,7 @@ void idle_fill(const ScreenLook *look, bool lit) {
     bool best = look->has_best, yours = look->your_solves > 0;
     set_text(idle.clock, str(look->idle_clock));
     set_shown(idle.clock, look->idle_clock[0]);
-    static const Font TIMES[] = {WIDE_36, WIDE_30, WIDE_26, TEXT_24};
+    static const Font TIMES[] = {WIDE_36, WIDE_28, WIDE_24, TEXT_21};
     fit_text(idle.best, str(look->best), TIME_W, 48, ARRAY(TIMES));
     set_shown(idle.lines[0], best);
     fit_text(idle.your_best, str(look->your_best), TIME_W, 48, ARRAY(TIMES));
@@ -91,7 +91,7 @@ void idle_move(uint64_t now) {
     }
     float turn = (float)(now % TURN_MS) * 6.2831853f / TURN_MS;
     float tilt = (CUBE_TILT_LOW + CUBE_TILT_HIGH) / 2 + (CUBE_TILT_HIGH - CUBE_TILT_LOW) / 2 * swing(now, TILT_MS);
-    cube_draw(idle.picture, &idle.colors, turn, tilt);
+    cube_draw(idle.picture, CUBE_SIZE, &idle.colors, turn, tilt);
     int32_t x = (int32_t)(WANDER * swing(now, WANDER_X_MS)), y = (int32_t)(WANDER * swing(now, WANDER_Y_MS));
     lv_obj_set_pos(idle.cube, (idle.has_side ? CUBE_X : (UI_WIDTH - CUBE_SIZE) / 2) + x, CUBE_Y + y);
     lv_obj_set_pos(idle.side, SIDE_X + x, SIDE_Y + y);

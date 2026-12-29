@@ -10,35 +10,30 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use twist_screen::{List, Name};
 
-use crate::{Core, Look, ScreenAct, ScreenFlash, ScreenList, SolveRow, words};
+use crate::{Core, Look, RowLook, ScreenAct, ScreenFlash, ScreenList};
 
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
     use ScreenAct as A;
-    const ALL: [A; 23] = [
-        A::OpenMore,
-        A::OpenPatterns,
-        A::OpenSpeed,
+    const ALL: [A; 18] = [
+        A::GoHome,
+        A::GoTimer,
+        A::GoPlay,
+        A::OpenSettings,
         A::OpenTimes,
-        A::OpenConnect,
-        A::Back,
+        A::OpenPatterns,
         A::Solve,
         A::Scramble,
         A::Pattern,
         A::Speed,
         A::Stop,
-        A::Dismiss,
-        A::OpenTimer,
-        A::OpenYours,
-        A::OpenHealth,
+        A::Word,
         A::Rest,
         A::Race,
-        A::DeleteLast,
         A::Delete,
         A::Undo,
-        A::OpenSessions,
         A::Session,
-        A::News,
+        A::NewSession,
     ];
     let number = number as usize;
     if number < ALL.len() { Some(ALL[number]) } else { None }
@@ -156,7 +151,7 @@ pub extern "C" fn screen_lose_finger() {
 /// Something was tapped. `act` is a `ScreenAct`. For an entry of a list, `revision` and `index` say which one
 /// was drawn there, and otherwise they are 0.
 #[unsafe(no_mangle)]
-pub extern "C" fn screen_act(now: u64, act: u8, revision: u16, index: u8) {
+pub extern "C" fn screen_act(now: u64, act: u8, revision: u16, index: u16) {
     if let Some(act) = act_of(act) {
         with((), |core| core.act(now, act, revision, index));
     }
@@ -180,38 +175,21 @@ pub unsafe extern "C" fn screen_look(now: u64, look: *mut Look) {
     with((), |core| core.look(now, look));
 }
 
-/// Writes the name of an entry into `name`, with a zero at the end. `list` is a `ScreenList`. Returns false
-/// if there is no such entry.
+/// Fills in one row of a list, which is a `ScreenList`. Returns false if it isn't here yet, or there is none.
+/// If there is one, it's on its way from then on, and `Look.rows` changes once it's here.
 ///
 /// # Safety
-/// `name` points to `len` bytes that can be written and hold some value already, or `len` is 0.
+/// `row` is NULL or points to a `RowLook` that can be written.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn screen_entry(list: u8, index: u8, name: *mut u8, len: usize) -> bool {
+pub unsafe extern "C" fn screen_row(now: u64, list: u8, index: u16, row: *mut RowLook) -> bool {
     let list = match list {
         l if l == ScreenList::Patterns as u8 => List::Patterns,
         l if l == ScreenList::Speeds as u8 => List::Speeds,
         l if l == ScreenList::Sessions as u8 => List::Sessions,
+        l if l == ScreenList::Times as u8 => List::Times,
         _ => return false,
     };
-    if name.is_null() || len == 0 {
-        return false;
-    }
-    // SAFETY: the caller promises that these bytes can be written, and nobody else has them meanwhile.
-    let name = unsafe { slice::from_raw_parts_mut(name, len) };
-    with(false, |core| {
-        let entry = core.entry(list, index);
-        words::copy(name, entry.unwrap_or_default());
-        entry.is_some()
-    })
-}
-
-/// Fills in one of the last times that were taken by hand. Returns false if there is no such entry.
-///
-/// # Safety
-/// `row` is NULL or points to a `SolveRow` that can be written.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn screen_solve(index: u8, row: *mut SolveRow) -> bool {
-    let Some(found) = with(None, |core| core.solve(index)) else { return false };
+    let Some(found) = with(None, |core| core.row(now, list, index)) else { return false };
     if row.is_null() {
         return false;
     }
@@ -238,12 +216,15 @@ mod tests {
     use std::string::ToString;
 
     use super::*;
-    use crate::ScreenPage;
+    use crate::{ScreenPage, words};
 
     #[test]
     fn numbers_stand_for_their_own_act_or_for_none() {
         for number in 0..=u8::MAX {
-            assert_eq!(act_of(number).map(|a| a as u8), (number <= ScreenAct::News as u8).then_some(number));
+            assert_eq!(
+                act_of(number).map(|a| a as u8),
+                (number <= ScreenAct::NewSession as u8).then_some(number)
+            );
         }
     }
 
@@ -269,10 +250,8 @@ mod tests {
             screen_look(10, &mut look);
             assert_eq!(look.page, ScreenPage::Startup);
             for list in 0..=u8::MAX {
-                assert!(!screen_entry(list, 0, bytes.as_mut_ptr(), bytes.len()));
+                assert!(!screen_row(10, list, 0, core::ptr::null_mut()));
             }
-            assert!(!screen_entry(0, 0, core::ptr::null_mut(), 3));
-            assert!(!screen_solve(0, core::ptr::null_mut()));
         }
         screen_lift(10);
         screen_lose_finger();

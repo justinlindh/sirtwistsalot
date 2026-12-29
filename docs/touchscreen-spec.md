@@ -6,21 +6,17 @@ As parts are built, their text moves to `spec.md` and goes from here.
 
 ## 1. Places
 
-A strip at the left edge always shows four places, so any page can be left for any place with one tap. Inside a place, its button leads back up. While the machine turns or a clock runs, the strip is hidden.
+Built, with Home, Settings, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
 
-| Place | Holds |
+| Place | Gets |
 |---|---|
-| **Home** | Solve, Scramble, Solve part of it, a small button for *Settings* |
-| **Practice** | PLL, OLL, F2L, Cross, Last layer, picking cases |
-| **Timer** | The clock, and *Your times* with sessions |
-| **Play** | Famous solves, Race the machine, Duel, Patterns, Watch yourself, Puppet |
+| **Home** | Solve part of it, and *Again* |
+| **Practice** | All of it: PLL, OLL, F2L, Cross, Last layer, picking cases |
+| **Play** | Famous solves, the levels of a race, Duel, Watch yourself, Puppet |
 
 - **Home is for the cube.** Nothing else is offered there. *Again*, with the last thing used, is the one exception, and only appears once something was used. A solve or scramble doesn't count.
-- **Health** is on *Settings*, with speed and the web address. Home speaks of it only when something is wrong: one line, and *See why*.
+- **A place stays free** until what belongs there works, so nothing moves later. What is built but can't be used now says what it needs, such as "Needs a smart cube", and keeps its spot.
 - **At most two taps** from Home to any page. No menu inside a menu. No confirmations.
-- **Places stay.** What can't be used now says what it needs, such as "Needs a smart cube", and keeps its spot.
-- **Buttons** are at least 12 mm on each side.
-- **One strip along the bottom** holds all short messages, and at its right the signs of what's connected: cube with its battery, mat. Messages never cover anything, and never come up during a run or a running clock.
 
 ## 2. Famous solves
 

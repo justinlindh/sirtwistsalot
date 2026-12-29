@@ -8,22 +8,23 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
-use twist_api::{Action, Event, Problem, ScreenInfo, SettingKind, Statistics, TimeSource};
+use twist_api::{Action, Event, Problem, ScreenInfo, Statistics, TimeSource};
 use twist_machine::hardware::Wire;
 use twist_machine::problem::{internal, problem, storage};
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
-    Choice, FromScreen, Gadgets, Health, List, PROTOCOL_VERSION, Pick, Progress, SILENCE_MS, Starting,
+    Choice, FromScreen, Gadgets, Health, List, PROTOCOL_VERSION, Pick, Progress, Rows, SILENCE_MS, Starting,
     ToScreen, VIEW_EVERY_MS, View,
 };
 
 use super::About;
 use super::herald::{self, Ending};
+use super::lists::{self, Lists, PROFILE};
 use super::race::{self, Races, State, Told};
 use super::update::{Outcome, Program, Update};
 use super::view::{Extras, Facts, entry, health, is_idle, is_news, missing_parts, refusal, view};
-use super::yours::{self, Session};
+use super::yours;
 use crate::store::SqliteStore;
 use crate::store::times::{BELIEVABLE_MS, NewTime};
 
@@ -43,6 +44,9 @@ const STUCK: Duration = Duration::from_secs(2);
 /// Taps that are taken at once, and how long it takes until there is one more.
 const TAPS: u32 = 10;
 const TAP_EVERY: Duration = Duration::from_secs(2);
+/// Scrolling asks for rows faster than anybody taps.
+const WANTS: u32 = 40;
+const WANT_EVERY: Duration = Duration::from_millis(20);
 const STOP_GAP: Duration = Duration::from_millis(200);
 /// How often everything outside of the view is sent again, in case it got lost, and the computer is measured.
 const REPEAT: Duration = Duration::from_secs(5);
@@ -52,16 +56,6 @@ const CONNECTED_EVERY: Duration = Duration::from_secs(30);
 /// Tries per version, for a screen that never takes its new program.
 const MOST_TRIES: u32 = 5;
 const NEXT_TRY: Duration = Duration::from_secs(10);
-
-const PROFILE: &str = "motion.profile";
-/// Stands for the entry that makes a new session.
-const NEW: &str = "new";
-
-struct Entries {
-    revision: u16,
-    /// What an entry stands for, and its name.
-    entries: Vec<(String, String)>,
-}
 
 /// What outlives a connection.
 pub struct Memory {
@@ -80,51 +74,6 @@ impl Memory {
         race: watch::Receiver<Option<State>>,
     ) -> Self {
         Memory { lists: Lists::new(machine), tries: HashMap::new(), noted_at: None, ending, race }
-    }
-}
-
-/// What can be picked. A revision never means two things.
-struct Lists {
-    patterns: Entries,
-    speeds: Entries,
-    sessions: Entries,
-}
-
-fn speeds(machine: &Machine) -> Vec<(String, String)> {
-    let def = machine.schema().into_iter().find(|d| d.key == PROFILE);
-    match def.map(|d| d.kind) {
-        Some(SettingKind::Choice { options }) => options.into_iter().map(|o| (o.value, o.label)).collect(),
-        _ => Vec::new(),
-    }
-}
-
-impl Lists {
-    fn new(machine: &Machine) -> Self {
-        // Another number at each start, in case the screen still shows the lists from before.
-        let revision = twist_machine::wall_clock()() as u16;
-        let patterns = machine.patterns().into_iter().map(|p| (p.id, p.name)).collect();
-        Lists {
-            patterns: Entries { revision, entries: patterns },
-            speeds: Entries { revision, entries: speeds(machine) },
-            // They follow from the store.
-            sessions: Entries { revision, entries: Vec::new() },
-        }
-    }
-
-    fn of(&self, list: List) -> &Entries {
-        match list {
-            List::Patterns => &self.patterns,
-            List::Speeds => &self.speeds,
-            List::Sessions => &self.sessions,
-        }
-    }
-
-    fn pick(&self, list: List, pick: Pick) -> Result<&str, Problem> {
-        let list = self.of(list);
-        let found = list.entries.get(usize::from(pick.index)).filter(|_| pick.revision == list.revision);
-        found.map(|(key, _)| key.as_str()).ok_or_else(|| {
-            problem("not_found", "That list has changed in the meantime.", "Look at it again, then pick.")
-        })
     }
 }
 
@@ -230,6 +179,8 @@ enum News {
     Statistics(Statistics),
     /// `None` if they couldn't be read.
     Yours(Option<Box<yours::Now>>),
+    /// Rows of the times.
+    Rows(Box<Rows>),
     Facts(Facts),
     Program(Option<Program>),
 }
@@ -243,17 +194,23 @@ struct Screen {
 
 /// Lets something happen a few times at once, and then only now and then.
 struct Allowance {
+    most: u32,
+    every: Duration,
     left: u32,
     since: Instant,
 }
 
 impl Allowance {
+    fn new(most: u32, every: Duration, now: Instant) -> Self {
+        Allowance { most, every, left: most, since: now }
+    }
+
     fn take(&mut self, now: Instant) -> bool {
-        while self.left < TAPS && now >= self.since + TAP_EVERY {
+        while self.left < self.most && now >= self.since + self.every {
             self.left += 1;
-            self.since += TAP_EVERY;
+            self.since += self.every;
         }
-        if self.left == TAPS {
+        if self.left == self.most {
             self.since = now;
         }
         let ok = self.left > 0;
@@ -303,6 +260,9 @@ pub struct Link<'a> {
     facts_at: Option<Instant>,
     health: Option<(Health, Instant)>,
     taps: Allowance,
+    wants: Allowance,
+    /// When all tables last went out.
+    tables_at: Instant,
     damaged: u32,
     noted_at: Option<Instant>,
     update: Option<Update>,
@@ -353,7 +313,9 @@ impl<'a> Link<'a> {
             facts: None,
             facts_at: None,
             health: None,
-            taps: Allowance { left: TAPS, since: now },
+            taps: Allowance::new(TAPS, TAP_EVERY, now),
+            wants: Allowance::new(WANTS, WANT_EVERY, now),
+            tables_at: now,
             damaged: 0,
             noted_at: None,
             update: None,
@@ -417,20 +379,21 @@ impl<'a> Link<'a> {
         self.send(&ToScreen::Hello { protocol: PROTOCOL_VERSION, version: entry(&self.about.version) });
     }
 
-    fn send_list(&mut self, list: List) {
-        let Entries { revision, entries } = self.memory.lists.of(list);
-        let count = u8::try_from(entries.len()).unwrap_or(u8::MAX);
-        let all: Vec<_> = (0..count)
-            .zip(entries)
-            .map(|(index, (_, name))| ToScreen::Entry {
-                list,
-                revision: *revision,
-                index,
-                count,
-                name: entry(name),
-            })
-            .collect();
-        all.iter().for_each(|message| self.send(message));
+    /// Says how long this list is now. The screen asks for its rows.
+    fn send_table(&mut self, list: List) {
+        if self.screen.as_ref().is_some_and(|s| s.matches) {
+            self.send(&ToScreen::Table(self.memory.lists.table(list)));
+        }
+    }
+
+    fn send_tables(&mut self, now: Instant) {
+        self.tables_at = now;
+        for list in [List::Patterns, List::Speeds, List::Sessions, List::Times] {
+            // These wait for the store, right after the start.
+            if self.memory.lists.is_read(list) {
+                self.send_table(list);
+            }
+        }
     }
 
     /// Sends whatever is due, and says when to look again.
@@ -512,6 +475,9 @@ impl<'a> Link<'a> {
             self.send(&yours);
             splits.iter().for_each(|splits| self.send(splits));
         }
+        if is_due(Some(self.tables_at)) {
+            self.send_tables(now);
+        }
         if is_due(self.gadgets_at) {
             self.gadgets_at = Some(now);
             let gadgets = self.gadgets.borrow().clone();
@@ -546,17 +512,12 @@ impl<'a> Link<'a> {
     }
 
     fn look(&self, now: &Snapshot) -> View {
-        let value = |key: &str| now.settings.values.get(key).and_then(Value::as_str);
-        let speed =
-            self.memory.lists.speeds.entries.iter().position(|(key, _)| Some(key.as_str()) == value(PROFILE));
-        let patterns = &self.memory.lists.patterns.entries;
-        let pattern = |id: &str| patterns.iter().find(|(key, _)| key == id).map(|(_, name)| name.clone());
+        let pattern = |id: &str| self.memory.lists.pattern(id);
         view(
             now,
             &Extras {
                 statistics: &self.statistics,
                 tips: now.machine.tips,
-                speed: speed.and_then(|i| u8::try_from(i).ok()),
                 pattern: &pattern,
                 mock: self.about.mock,
                 clock: (self.about.time_of_day)(),
@@ -585,28 +546,8 @@ impl<'a> Link<'a> {
     }
 
     fn check_speeds(&mut self) {
-        let new = speeds(self.machine);
-        let list = &mut self.memory.lists.speeds;
-        if new != list.entries {
-            *list = Entries { revision: list.revision.wrapping_add(1), entries: new };
-            if self.screen.as_ref().is_some_and(|s| s.matches) {
-                self.send_list(List::Speeds);
-            }
-        }
-    }
-
-    fn check_sessions(&mut self, sessions: Vec<(Session, String)>) {
-        let key = |session| match session {
-            Session::Known(id) => id.to_string(),
-            Session::New => NEW.into(),
-        };
-        let new: Vec<_> = sessions.into_iter().map(|(session, name)| (key(session), name)).collect();
-        let list = &mut self.memory.lists.sessions;
-        if new != list.entries {
-            *list = Entries { revision: list.revision.wrapping_add(1), entries: new };
-            if self.screen.as_ref().is_some_and(|s| s.matches) {
-                self.send_list(List::Sessions);
-            }
+        if self.memory.lists.check_speeds(self.machine) {
+            self.send_table(List::Speeds);
         }
     }
 
@@ -621,8 +562,10 @@ impl<'a> Link<'a> {
             return;
         }
         self.reading_yours = Some(false);
-        self.ask_store("times by hand", |store| {
-            let read = yours::read(store).inspect_err(|e| tracing::warn!("the times couldn't be read: {e}"));
+        let version = *self.times.borrow();
+        self.ask_store("times by hand", move |store| {
+            let read = yours::read(store, version)
+                .inspect_err(|e| tracing::warn!("the times couldn't be read: {e}"));
             Ok(News::Yours(read.ok().map(Box::new)))
         });
     }
@@ -655,10 +598,20 @@ impl<'a> Link<'a> {
                     self.read_yours();
                 }
                 let Some(mut yours) = yours else { return };
-                self.check_sessions(std::mem::take(&mut yours.sessions));
+                if self.memory.lists.change_times(yours.times) {
+                    self.send_table(List::Times);
+                }
+                if self.memory.lists.change_sessions(std::mem::take(&mut yours.sessions)) {
+                    self.send_table(List::Sessions);
+                }
                 self.yours = Some(yours);
                 self.yours_at = None;
                 self.changed = true;
+            }
+            News::Rows(rows) => {
+                if rows.revision == self.memory.lists.table(List::Times).revision {
+                    self.send(&ToScreen::Rows(*rows));
+                }
             }
             News::Facts(facts) => self.facts = Some(facts),
             News::Program(program) => self.on_program(program),
@@ -711,11 +664,9 @@ impl<'a> Link<'a> {
                     Choice::Solve => Ok(Job::Choose(Action::Solve)),
                     Choice::Scramble => Ok(Job::Choose(Action::Scramble { cube: None })),
                     Choice::Race => Ok(Job::Race),
-                    Choice::Pattern(pick) => self
-                        .memory
-                        .lists
-                        .pick(List::Patterns, pick)
-                        .map(|id| Job::Choose(Action::Pattern { id: id.into() })),
+                    Choice::Pattern(pick) => {
+                        self.picked(List::Patterns, pick).map(|id| Job::Choose(Action::Pattern { id }))
+                    }
                 };
                 self.on_tap(now, seq, job);
             }
@@ -729,16 +680,41 @@ impl<'a> Link<'a> {
             }
             FromScreen::Keep { id, keep } => self.on_tap(now, seq, Ok(Job::Keep { id, keep })),
             FromScreen::SetSpeed(pick) => {
-                let job =
-                    self.memory.lists.pick(List::Speeds, pick).map(|name| Job::Set(PROFILE, json!(name)));
+                let job = self.picked(List::Speeds, pick).map(|name| Job::Set(PROFILE, json!(name)));
                 self.on_tap(now, seq, job);
             }
             FromScreen::SetSession(pick) => {
-                let picked = self.memory.lists.pick(List::Sessions, pick);
+                let picked = self.picked(List::Sessions, pick);
                 self.on_tap(now, seq, picked.map(|key| Job::Session(key.parse().ok())));
             }
+            FromScreen::NewSession => self.on_tap(now, seq, Ok(Job::Session(None))),
+            FromScreen::Want { list, revision, from } => self.on_want(now, list, revision, from),
             FromScreen::Heartbeat | FromScreen::Hello { .. } => {}
         }
+    }
+
+    fn picked(&self, list: List, pick: Pick) -> Result<String, Problem> {
+        let found = self.memory.lists.picked(list, pick.revision, pick.index);
+        found.map(String::from).ok_or_else(|| {
+            problem("not_found", "That list has changed in the meantime.", "Look at it again, then pick.")
+        })
+    }
+
+    fn on_want(&mut self, now: Instant, list: List, revision: u16, from: u16) {
+        if !self.wants.take(now) {
+            // It asks again soon.
+            return;
+        }
+        if revision != self.memory.lists.table(list).revision {
+            return self.send_table(list);
+        }
+        if let Some(rows) = self.memory.lists.rows(list, from) {
+            return self.send(&ToScreen::Rows(rows));
+        }
+        let session = self.memory.lists.session();
+        self.ask_store("times by hand", move |store| {
+            Ok(News::Rows(Box::new(lists::times(store, session, revision, from)?)))
+        });
     }
 
     fn on_tap(&mut self, now: Instant, seq: u16, job: Result<Job, Problem>) {
@@ -781,9 +757,7 @@ impl<'a> Link<'a> {
             if url.push_str(&self.about.url).is_ok() {
                 self.send(&ToScreen::Address { url });
             }
-            self.send_list(List::Patterns);
-            self.send_list(List::Speeds);
-            self.send_list(List::Sessions);
+            self.send_tables(now);
             self.view = None;
             self.health = None;
             self.gadgets_at = None;

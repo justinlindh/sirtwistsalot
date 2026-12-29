@@ -13,7 +13,7 @@ include = ["ScreenAct", "ScreenList"]
 [export.rename]
 "Look" = "ScreenLook"
 "ListState" = "ScreenListState"
-"SolveRow" = "ScreenSolve"
+"RowLook" = "ScreenRow"
 "HealthRow" = "ScreenHealthRow"
 "SplitRow" = "ScreenSplitRow"
 

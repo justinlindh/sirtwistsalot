@@ -15,31 +15,56 @@ pub enum ScreenPage {
     Mismatch,
     Home,
     Running,
-    More,
-    Patterns,
-    Speed,
-    Times,
-    Connect,
+    /// Speed, how the machine is, and its web address.
+    Settings,
     Timer,
-    /// The last times that were taken by hand.
-    Yours,
-    /// Where new times go.
-    Sessions,
-    Health,
+    /// The times of the chosen session, and the other sessions.
+    Times,
+    Play,
+    Patterns,
     /// Comes up by itself after a while without a touch or a run.
     Idle,
+}
+
+/// Where a page is. The strip at the left edge leads to each of these.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenPlace {
+    /// It covers everything, the strip included.
+    Nowhere,
+    Home,
+    Practice,
+    Timer,
+    Play,
+}
+
+impl ScreenPage {
+    pub(crate) fn place(self) -> ScreenPlace {
+        use ScreenPage as P;
+        match self {
+            P::Home | P::Settings => ScreenPlace::Home,
+            P::Timer | P::Times => ScreenPlace::Timer,
+            P::Play | P::Patterns => ScreenPlace::Play,
+            P::Startup | P::Silent | P::Mismatch | P::Running | P::Idle => ScreenPlace::Nowhere,
+        }
+    }
+
+    /// The first page of its place.
+    pub(crate) fn is_top(self) -> bool {
+        matches!(self, ScreenPage::Home | ScreenPage::Timer | ScreenPage::Play)
+    }
 }
 
 /// What can be tapped.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScreenAct {
-    OpenMore,
-    OpenPatterns,
-    OpenSpeed,
+    GoHome,
+    GoTimer,
+    GoPlay,
+    OpenSettings,
     OpenTimes,
-    OpenConnect,
-    Back,
+    OpenPatterns,
     Solve,
     Scramble,
     /// An entry of the patterns.
@@ -47,30 +72,27 @@ pub enum ScreenAct {
     /// An entry of the speeds.
     Speed,
     Stop,
-    /// Closes the notice.
-    Dismiss,
-    OpenTimer,
-    OpenYours,
-    OpenHealth,
+    /// The message at the bottom.
+    Word,
     /// A finger has come down where it starts the timer once it lifts.
     Rest,
     Race,
-    /// Deletes the time on the timer's page.
-    DeleteLast,
-    /// An entry of the last times.
+    /// An entry of the times.
     Delete,
     /// Takes back the last deletion.
     Undo,
-    OpenSessions,
     /// An entry of the sessions.
     Session,
-    /// The notice about a mat or a smart cube.
-    News,
+    NewSession,
 }
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScreenGadget {
+pub enum ScreenWord {
+    /// There is none.
+    Nothing,
+    /// Why something didn't work.
+    Refusal,
     Mat,
     SmartCube,
 }
@@ -102,6 +124,7 @@ pub enum ScreenList {
     Patterns,
     Speeds,
     Sessions,
+    Times,
 }
 
 #[repr(u8)]
@@ -179,21 +202,43 @@ impl From<Step> for ScreenStep {
     }
 }
 
-/// A list to choose from. `count` is 0 while it isn't whole.
+/// A list, without its rows. `chosen` is the place of the present one, or -1.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListState {
+    pub is_known: bool,
     pub revision: u16,
-    pub count: u8,
+    pub count: u16,
+    pub chosen: i32,
 }
 
-/// A time that was taken by hand.
+impl ListState {
+    pub const NONE: ListState = ListState { is_known: false, revision: 0, count: 0, chosen: -1 };
+}
+
+/// One row of a list. The texts may be empty.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SolveRow {
-    pub time: [u8; 25],
-    /// The machine's time for the same scramble, or the case that was practiced, or nothing.
-    pub about: [u8; 49],
+pub struct RowLook {
+    pub name: [u8; 49],
+    pub note: [u8; 25],
+    pub time: [u8; 17],
+    pub has_picture: bool,
+    /// Nine stickers of a cube's front, as in `Look`.
+    pub picture: [u8; 9],
+    /// It was just deleted, and can be taken back.
+    pub deleted: bool,
+}
+
+impl RowLook {
+    pub const EMPTY: RowLook = RowLook {
+        name: [0; 49],
+        note: [0; 25],
+        time: [0; 17],
+        has_picture: false,
+        picture: [0; 9],
+        deleted: false,
+    };
 }
 
 /// A part of a solve, as a bar.
@@ -228,6 +273,9 @@ impl HealthRow {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     pub page: ScreenPage,
+    pub place: ScreenPlace,
+    /// Not the first page of its place.
+    pub is_inside: bool,
     pub mode: ScreenMode,
     pub ring: ScreenRing,
     pub ring_blinks: bool,
@@ -240,28 +288,26 @@ pub struct Look {
     pub asking: bool,
     pub title: [u8; 49],
     pub detail: [u8; 97],
-    /// Covers the page until it is dismissed.
-    pub notice: bool,
-    pub notice_message: [u8; 97],
-    pub notice_fix: [u8; 97],
+    /// A message at the bottom of the page, which goes by itself. `word_about` says what it is about.
+    pub word: [u8; 194],
+    pub word_about: ScreenWord,
     /// Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
     pub cube: [u8; 54],
     pub has_cube: bool,
     pub steps_done: u8,
     pub steps: u8,
     pub has_time: bool,
-    /// Of the present run or the last one, in words. So are the two below.
+    /// Of the present run or the last one, in words. So is the machine's best.
     pub time: [u8; 25],
     pub best: [u8; 25],
-    pub average: [u8; 25],
     pub has_best: bool,
-    pub solves: u32,
     pub tips: ScreenTips,
-    /// The present entry of the speeds, or -1.
-    pub speed: i16,
-    pub speed_name: [u8; 33],
     pub patterns: ListState,
     pub speeds: ListState,
+    pub sessions: ListState,
+    pub times: ListState,
+    /// Changes whenever a row does, so that the pages ask for them again.
+    pub rows: u32,
     pub address: [u8; 97],
     /// A new program for the screen is coming in.
     pub updating: bool,
@@ -278,40 +324,26 @@ pub struct Look {
     pub start_text: [u8; 97],
     pub timer: ScreenTimer,
     pub timer_digits: [u8; 17],
-    /// The machine's time to compare with, and what kind of time that is. Both may be empty.
+    /// In a race, the machine's time.
     pub timer_machine: [u8; 17],
-    pub timer_machine_name: [u8; 25],
-    /// What there is to say about the last time, or about the next.
+    /// What there is to say about the last time, or about the next. May be empty.
     pub timer_words: [u8; 97],
-    /// Why there can't be a race now, or nothing.
-    pub timer_why: [u8; 97],
     /// Where the time of the last solve went. `parts` says how many there are.
     pub splits: [SplitRow; 8],
     pub parts: u8,
-    pub can_delete: bool,
-    pub can_undo: bool,
-    /// Where new times go, by name and by entry of the sessions. The entry is -1 if it isn't known.
-    pub session: i16,
+    /// Where new times go.
     pub session_name: [u8; 33],
-    pub sessions: ListState,
-    /// The last times that were taken by hand, newest first.
-    pub yours: ListState,
     pub your_solves: u32,
-    pub your_last: [u8; 25],
     pub your_best: [u8; 25],
-    pub your_average: [u8; 25],
-    /// The averages and the best in one line, as far as there are any.
+    /// Without a unit, or a dash if there is none.
+    pub your_numbers: [[u8; 17]; 3],
+    /// The same in one line, as far as there are any.
     pub your_averages: [u8; 97],
     /// Whether the Pi has said how the machine is. The rest needs that.
     pub health_known: bool,
     pub is_healthy: bool,
     pub health_words: [u8; 97],
     pub health: [HealthRow; 8],
-    /// A mat or a smart cube has come, or was lost. This goes by itself, and nothing waits for it.
-    pub news: bool,
-    pub news_about: ScreenGadget,
-    pub news_name: [u8; 17],
-    pub news_text: [u8; 33],
     /// What is connected, while there is room on the page to say so.
     pub signs: bool,
     pub mats: u8,
@@ -334,6 +366,8 @@ pub(crate) fn cube_of(view: &View) -> Option<[u8; 54]> {
 impl Look {
     pub const EMPTY: Look = Look {
         page: ScreenPage::Startup,
+        place: ScreenPlace::Nowhere,
+        is_inside: false,
         mode: ScreenMode::Blocked,
         ring: ScreenRing::Dark,
         ring_blinks: false,
@@ -343,9 +377,8 @@ impl Look {
         asking: false,
         title: [0; 49],
         detail: [0; 97],
-        notice: false,
-        notice_message: [0; 97],
-        notice_fix: [0; 97],
+        word: [0; 194],
+        word_about: ScreenWord::Nothing,
         cube: [0; 54],
         has_cube: false,
         steps_done: 0,
@@ -353,14 +386,13 @@ impl Look {
         has_time: false,
         time: [0; 25],
         best: [0; 25],
-        average: [0; 25],
         has_best: false,
-        solves: 0,
         tips: ScreenTips::Claw,
-        speed: -1,
-        speed_name: [0; 33],
-        patterns: ListState { revision: 0, count: 0 },
-        speeds: ListState { revision: 0, count: 0 },
+        patterns: ListState::NONE,
+        speeds: ListState::NONE,
+        sessions: ListState::NONE,
+        times: ListState::NONE,
+        rows: 0,
         address: [0; 97],
         updating: false,
         updated_percent: 0,
@@ -373,30 +405,18 @@ impl Look {
         timer: ScreenTimer::Ready,
         timer_digits: [0; 17],
         timer_machine: [0; 17],
-        timer_machine_name: [0; 25],
         timer_words: [0; 97],
-        timer_why: [0; 97],
         splits: [SplitRow::EMPTY; 8],
         parts: 0,
-        can_delete: false,
-        can_undo: false,
-        session: -1,
         session_name: [0; 33],
-        sessions: ListState { revision: 0, count: 0 },
-        yours: ListState { revision: 0, count: 0 },
         your_solves: 0,
-        your_last: [0; 25],
         your_best: [0; 25],
-        your_average: [0; 25],
+        your_numbers: [[0; 17]; 3],
         your_averages: [0; 97],
         health_known: false,
         is_healthy: false,
         health_words: [0; 97],
         health: [HealthRow::EMPTY; 8],
-        news: false,
-        news_about: ScreenGadget::Mat,
-        news_name: [0; 17],
-        news_text: [0; 33],
         signs: false,
         mats: 0,
         has_smart_cube: false,
@@ -406,8 +426,7 @@ impl Look {
         idle_trouble: [0; 49],
     };
 
-    /// `speed` is the name of the present one, if its list is here.
-    pub(crate) fn fill(&mut self, view: &View, time_ms: Option<u32>, speed: Option<&str>) {
+    pub(crate) fn fill(&mut self, view: &View, time_ms: Option<u32>) {
         self.mode = view.mode.into();
         (self.ring, self.ring_blinks) = match view.ring {
             Ring::Dark => (ScreenRing::Dark, false),
@@ -432,12 +451,6 @@ impl Look {
         words::copy(&mut self.time, &words::time(time_ms));
         words::copy(&mut self.best, &words::time(view.best_ms));
         self.has_best = view.best_ms.is_some();
-        words::copy(&mut self.average, &words::time(view.average_of_5_ms));
-        self.solves = view.solves;
         self.tips = view.tips.into();
-        if let (Some(index), Some(name)) = (view.speed, speed) {
-            self.speed = i16::from(index);
-            words::copy(&mut self.speed_name, name);
-        }
     }
 }

@@ -43,9 +43,9 @@ pub(crate) fn look(health: &Health, view: &View, look: &mut Look) {
     let full = h.free_mb < LITTLE_MB;
 
     let pi = match h.temperature_c {
-        Some(t) if h.low_power => write(format_args!("{t}\u{a0}°C, but too little power")),
+        Some(t) if h.low_power => write(format_args!("{t}\u{a0}°C, weak supply")),
         Some(t) => write(format_args!("{t}\u{a0}°C")),
-        None if h.low_power => write(format_args!("Gets too little power")),
+        None if h.low_power => write(format_args!("Weak supply")),
         None => write(format_args!("Works")),
     };
     let tenths = (u32::from(h.motor_mv) + 50) / 100;

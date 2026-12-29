@@ -3,20 +3,21 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, test } from 'node:test';
 
-import { HEALTH, MIXED, PATTERNS, start } from './pi.js';
+import { HEALTH, MIXED, PATTERNS, pictured, PROTOCOL, start } from './pi.js';
 
 /** Where to touch, in the screen's pixels. */
-const HOME = { solve: [180, 410], scramble: [480, 410], more: [700, 410] };
-const MORE = { timer: [130, 200], times: [400, 200], patterns: [660, 200], speed: [130, 380], health: [400, 380], connect: [660, 380] };
-const TIMER = { pad: [460, 200], race: [240, 410], delete: [460, 410], yours: [680, 410] };
-const UNDO = [60, 180];
-const SESSION = [70, 240];
-const NEWS = [260, 34];
-const BACK = [60, 60];
-const STOP = [640, 410];
-const OK = [230, 410];
-const FIRST = [300, 124];
-const TIPS = [620, 190];
+const PLACE = { home: [66, 60], timer: [66, 268], play: [66, 372] };
+const HOME = { solve: [268, 360], scramble: [506, 360], settings: [732, 60] };
+const PLAY = { race: [682, 75], patterns: [238, 355] };
+const TIMER = { pad: [460, 150], next: [340, 370], times: [690, 370] };
+/** On the page with the times. */
+const SESSION = [210, 60];
+const NEW_SESSION = [540, 60];
+const DELETE = [720, 240];
+const FIRST_SPEED = [210, 60];
+const FIRST_PATTERN = [210, 110];
+const WORD = [100, 450];
+const STOP = [670, 410];
 
 let all;
 let desk;
@@ -54,14 +55,14 @@ async function heartbeats() {
   }
 }
 
-/** The handle hangs over this part. */
+/** The handle of the open lever hangs over this part. There may be a color, but nothing to read. */
 async function handleIsClear(name) {
   const pixels = await desk.pixels();
-  const color = pixels.subarray(400 * 4, 400 * 4 + 4);
-  for (let y = 0; y < 60; y++) {
+  const at = (x, y) => (y * 800 + x) * 4;
+  const color = pixels.subarray(at(400, 30), at(400, 30) + 4);
+  for (let y = 14; y < 60; y++) {
     for (let x = 400; x < 640; x++) {
-      const at = (y * 800 + x) * 4;
-      assert.deepEqual(pixels.subarray(at, at + 4), color, `${name} draws at ${x}, ${y}`);
+      assert.deepEqual(pixels.subarray(at(x, y), at(x, y) + 4), color, `${name} draws at ${x}, ${y}`);
     }
   }
 }
@@ -75,12 +76,13 @@ async function changes(work) {
 
 async function picture(name) {
   await desk.shot(name);
-  await handleIsClear(name);
+  // The cube comes out while this page is up.
+  if (name.startsWith('timer') || name.startsWith('race')) await handleIsClear(name);
 }
 
 test('it greets the Pi and keeps in touch', async () => {
   await open();
-  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [7, 0]);
+  assert.deepEqual([desk.hello.protocol, desk.hello.chip], [PROTOCOL, 0]);
   const { hellos } = desk;
   await heartbeats();
   assert.equal(desk.hellos, hellos, 'once greeted, it says no more hellos');
@@ -175,7 +177,7 @@ test('silence after the program ran, and another version', async () => {
   desk.plug(true);
   assert.ok(await changes(() => desk.settle(2500)));
   await picture('back-after-silence');
-  desk.protocol = 8;
+  desk.protocol = PROTOCOL + 1;
   desk.greet();
   assert.ok(await changes(() => desk.settle(300)));
   await picture('mismatch');
@@ -223,90 +225,122 @@ test('scramble works at a small size', async () => {
   await asked({ Choose: 'Scramble' });
 });
 
-test('patterns scroll and can be picked', async () => {
+test('every place is one tap away', async () => {
   await open();
-  await desk.tap(...HOME.more);
-  await picture('more');
-  await desk.tap(...MORE.patterns);
-  await picture('patterns');
-  await desk.drag([300, 440], [300, 100]);
-  await picture('patterns-scrolled');
+  await desk.tap(...PLACE.play);
+  await picture('play');
+  await desk.tap(...PLACE.timer);
+  await picture('timer');
+  await desk.tap(...PLACE.home);
+  await desk.tap(...HOME.settings);
+  await picture('settings');
+  // The button of the place leads back up.
+  assert.ok(await changes(() => desk.tap(...PLACE.home)));
+  assert.equal(await changes(() => desk.tap(...PLACE.home)), false);
   await asked();
-  await desk.drag([300, 100], [300, 470]);
-  await desk.tap(...FIRST);
+});
+
+test('a tap shows its page at once, however slow the Pi is', async () => {
+  await open();
+  desk.slow = 1500;
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.patterns);
+  await picture('patterns-not-here-yet');
+  assert.ok(await changes(() => desk.settle(1700)), 'then the rows come');
+  await desk.settle(1500);
+  await picture('patterns');
+});
+
+test('patterns can be picked', async () => {
+  await open();
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.patterns);
+  await desk.tap(...FIRST_PATTERN);
   await asked({ Choose: { Pattern: { revision: 40, index: 0 } } });
 
   desk.show({ mode: 'Blocked', ring: 'dark', title: 'Close the lid', detail: '' });
   await desk.settle(600);
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.patterns);
+  await desk.tap(...PLACE.play);
+  await picture('play-blocked');
+  await desk.tap(...PLAY.patterns);
   await picture('patterns-blocked');
-  await desk.tap(...FIRST);
+  await desk.tap(...FIRST_PATTERN);
   assert.equal(desk.asked.length, 1);
+  desk.show({ mode: 'Ready' });
+  // More than fit on the page.
+  desk.change('Patterns', { rows: pictured([...PATTERNS, 'One more', 'Another one', 'And the longest name of all', 'Last']) });
+  await desk.drag([460, 380], [460, 120]);
+  await picture('patterns-scrolled');
+  await desk.tap(710, 350);
+  assert.deepEqual(desk.asked.at(-1), { Choose: { Pattern: { revision: 41, index: 15 } } });
 });
 
 test('a list that changes under a finger picks nothing old', async () => {
   await open();
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.patterns);
-  await desk.page.mouse.move(20 + FIRST[0], 20 + FIRST[1]);
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.patterns);
+  await desk.page.mouse.move(20 + FIRST_PATTERN[0], 20 + FIRST_PATTERN[1]);
   await desk.page.mouse.down();
-  desk.revision++;
-  desk.lists.Patterns = ['Another one', ...PATTERNS];
-  desk.sendList('Patterns');
+  desk.slow = 300;
+  desk.change('Patterns', { rows: pictured(['Another one', ...PATTERNS]) });
   await desk.settle();
   await desk.page.mouse.up();
   await desk.settle();
   await asked();
-  await desk.tap(...FIRST);
+  await desk.settle(400);
+  await desk.tap(...FIRST_PATTERN);
   await asked({ Choose: { Pattern: { revision: 41, index: 0 } } });
 });
 
-test('speed and tips', async () => {
+test('settings: speed, how the machine is, and its address', async () => {
   await open();
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.speed);
-  await picture('speed-and-tips');
-  await desk.tap(...FIRST);
+  await desk.tap(...HOME.settings);
+  await desk.tap(...FIRST_SPEED);
   await asked({ SetSpeed: { revision: 40, index: 0 } });
-  desk.show({ speed: 0 });
-  await desk.drag([300, 440], [300, 120]);
-  await picture('speed-scrolled');
-
-  assert.equal(await changes(() => desk.tap(...TIPS)), false, 'the tips are only shown');
-  desk.show({ tips: 'corner', speed: null });
-  await picture('speed-and-corner-tips');
+  desk.lists.Speeds.chosen = 0;
+  desk.sendList('Speeds');
+  await picture('settings-another-speed');
+  await desk.drag([600, 60], [200, 60]);
+  await picture('settings-speeds-scrolled');
+  await desk.drag([200, 60], [640, 60]);
+  desk.health = { ...HEALTH, controller: 'Missing', top_camera: false, lower_camera: false, low_power: true, temperature_c: 85, free_mb: 230 };
+  desk.address = `http://${'a-very-long-name.'.repeat(5)}home`.slice(0, 96);
+  desk.greet();
+  await picture('settings-bad');
+  desk.health = { ...HEALTH, loop_closed: false, motor_mv: 0, temperature_c: null, runs: 4_294_967_295, turns: 4_294_967_295, version: 'x'.repeat(32) };
+  desk.address = '';
+  desk.greet();
+  await picture('settings-with-the-lid-open');
   await asked({ SetSpeed: { revision: 40, index: 0 } });
 });
 
-test('times and the address', async () => {
-  await open({ time_ms: 3420, best_ms: 2980, average_of_5_ms: 3777, solves: 128 });
-  await desk.tap(...HOME.more);
-  await picture('more-with-times');
-  await desk.tap(...MORE.times);
-  await picture('times');
-  desk.show({ time_ms: 125_000, best_ms: 65_000, average_of_5_ms: null, solves: 4_000_000_000 });
-  await picture('times-long');
-  await desk.tap(...BACK);
-  await desk.tap(...MORE.connect);
-  await picture('connect');
-  desk.address = `http://${'a-very-long-name.'.repeat(5)}home`.slice(0, 96);
+test('home speaks of health only when something is wrong', async () => {
+  await open();
+  desk.health = { ...HEALTH, low_power: true };
   desk.greet();
-  await picture('connect-long');
-  desk.address = '';
+  await picture('home-see-why');
+  await desk.tap(...HOME.settings);
+  await picture('settings-low-power');
+  desk.health = HEALTH;
   desk.greet();
-  await picture('connect-without');
+  await desk.tap(...PLACE.home);
+  await picture('home-all-is-well');
   await asked();
 });
 
-test('a refusal and a missing answer are said', async () => {
+test('a refusal and a missing answer are said at the bottom', async () => {
   await open();
   desk.answer = { message: 'The Pico is not answering.', fix: 'Check its cable, or turn the machine off and on again.' };
   await desk.tap(...HOME.solve);
   await picture('refused');
-  assert.equal(await changes(() => desk.tap(...HOME.scramble)), false, 'the page below is covered');
-  await asked({ Choose: 'Solve' });
-  await desk.tap(...OK);
+  await desk.tap(...PLACE.play);
+  await picture('refused-elsewhere');
+  assert.ok(await changes(() => desk.tap(...WORD)), 'a tap makes it go');
+  await desk.tap(...PLACE.home);
+  desk.answer = { message: 'W'.repeat(96), fix: 'W'.repeat(96) };
+  await desk.tap(...HOME.solve);
+  await picture('refused-longest');
+  await desk.tap(...WORD);
   desk.answer = undefined;
   await desk.tap(...HOME.solve);
   await desk.settle(500);
@@ -314,9 +348,9 @@ test('a refusal and a missing answer are said', async () => {
   await desk.settle(1700);
   await picture('no-answer');
   await desk.settle(1500);
-  assert.equal(desk.asked.length, 2, 'it does not try again');
-  await desk.tap(...OK);
-  await picture('dismissed');
+  assert.equal(desk.asked.length, 3, 'it does not try again');
+  await desk.settle(3000);
+  await picture('refusal-gone');
 });
 
 test('noise on the wire changes nothing', async () => {
@@ -343,6 +377,8 @@ async function jump(minutes) {
 test('an unused screen shows the turning cube, dims and goes dark', async () => {
   await open({ best_ms: 1420, clock: { minute: 1309, twelve: false } }, { clock: true });
   desk.showYours([[24_310]]);
+  // A new time wakes the screen, so it has to be there before the clock jumps.
+  await desk.settle();
   assert.equal(await light(), '');
   await jump(3);
   await picture('idle');
@@ -397,10 +433,8 @@ async function solve(ms) {
 }
 
 test('the timer', async () => {
-  await open({ average_of_5_ms: 1420 });
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.timer);
-  await picture('timer');
+  await open();
+  await desk.tap(...PLACE.timer);
   await desk.finger(true, TIMER.pad);
   await desk.settle(100);
   await picture('timer-resting');
@@ -416,25 +450,26 @@ test('the timer', async () => {
   desk.show({ mode: 'Ready', title: 'Ready' });
   await desk.settle();
   // Where the buttons will be, so that the touch may do no more than stop it.
-  await desk.finger(true, TIMER.race);
-  await desk.finger(false, TIMER.race);
+  await desk.finger(true, TIMER.next);
+  await desk.finger(false, TIMER.next);
   for (let i = 0; i < 50 && desk.asked.length === 0; i++) await desk.settle(50);
   const { ms, number } = desk.asked[0].ByHand;
   assert.ok(number === 1 && ms > 1000 && ms < 5000, `${ms} ms`);
   desk.showYours([[ms], [30_000]], 26_000);
   await picture('timer-solved');
-  await desk.tap(...TIMER.delete);
-  await picture('timer-deleted');
-  assert.deepEqual(desk.asked.at(-1), { Keep: { id: 2, keep: false } });
-  await desk.tap(...TIMER.delete);
-  assert.deepEqual(desk.asked.at(-1), { Keep: { id: 2, keep: true } });
-  assert.equal(desk.asked.length, 3);
+  assert.equal(desk.asked.length, 1);
+  await desk.tap(...TIMER.next);
+  assert.deepEqual(desk.asked.at(-1), { Choose: 'Scramble' });
+  desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: 'Scramble', steps: 20, steps_done: 3, time_ms: 300, counting: true });
+  await desk.settle();
+  desk.show({ mode: 'Done', ring: 'green', title: 'Done', detail: 'Scramble', steps: 0, time_ms: 1200, counting: false });
+  await desk.settle(500);
+  await picture('timer-after-the-scramble');
 });
 
 test('the timer shows the averages, and the bars of a time from elsewhere', async () => {
-  await open({ average_of_5_ms: 1420 });
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.timer);
+  await open();
+  await desk.tap(...PLACE.timer);
   const before = [[21_000], [22_000]];
   const averages = { average_of_12_ms: 22_310, solves: 41 };
   desk.showYours(before, 21_070, averages);
@@ -454,34 +489,31 @@ test('the timer shows the averages, and the bars of a time from elsewhere', asyn
 
 test('sessions', async () => {
   await open();
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.timer);
-  await desk.tap(...SESSION);
-  await picture('sessions');
-  await desk.tap(...FIRST);
-  await asked({ SetSession: { revision: 40, index: 0 } });
-  await picture('timer-after-a-session');
-  desk.revision++;
-  desk.lists.Sessions = [...Array.from({ length: 40 }, (_, i) => `One-handed, every evening ${100 + i}`), 'New session'];
-  desk.sendList('Sessions');
-  desk.showYours([[41_000]], null, { session: 7, entry: 30 });
+  desk.showYours([[24_310], [31_050]], null);
+  await desk.tap(...PLACE.timer);
+  await desk.tap(...TIMER.times);
+  await desk.tap(SESSION[0] + 166, SESSION[1]);
+  await asked({ SetSession: { revision: 41, index: 1 } });
+  await desk.tap(...NEW_SESSION);
+  assert.equal(desk.asked.at(-1), 'NewSession');
+  const names = Array.from({ length: 60 }, (_, i) => ({ id: 0, name: `One-handed, every evening ${100 + i}`, note: '9 times', ms: null, picture: null }));
+  desk.change('Sessions', { rows: names, chosen: 30 });
+  desk.showYours([[41_000]], null, { session: 7, name: names[30].name });
+  await picture('times-of-one-of-many-sessions');
+  for (let i = 0; i < 9; i++) await desk.drag([760, 60], [140, 60]);
+  await picture('times-last-session');
+  await desk.tap(...PLACE.timer);
   await picture('timer-with-a-long-session');
-  await desk.tap(...SESSION);
-  await picture('sessions-many');
-  await desk.drag([300, 440], [300, 20]);
-  await desk.drag([300, 440], [300, 20]);
-  await picture('sessions-end');
-  await desk.tap(...BACK);
-  await asked({ SetSession: { revision: 40, index: 0 } });
+  assert.equal(desk.asked.length, 2);
 });
 
 test('what connects is said for a moment, and shown for good', async () => {
   await open();
   desk.connect([true, false]);
   await picture('news-mat');
-  await desk.tap(...NEWS);
-  await picture('news-tapped');
-  await desk.tap(...TIMER.pad);
+  await desk.tap(...WORD);
+  await picture('timer-after-a-tap-on-the-news');
+  await desk.tap(...PLACE.home);
   desk.connect([true, false], ['GAN i Carry 4', 100]);
   await picture('news-cube');
   await desk.settle(4200);
@@ -489,26 +521,21 @@ test('what connects is said for a moment, and shown for good', async () => {
   desk.connect([true, true], ['GAN i Carry 4', 9]);
   await picture('news-second-mat');
   await desk.settle(4200);
-  await picture('signs-battery-low');
   desk.show({ mock: true });
-  await desk.tap(...BACK);
-  await desk.tap(...BACK);
-  await picture('signs-on-home-of-the-mock');
+  await picture('signs-battery-low-of-the-mock');
   await asked();
 });
 
 test('a race', async () => {
   await open({ mode: 'Blocked', ring: 'dark', title: 'Close the lever and the lid' });
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.timer);
-  await picture('timer-with-the-lid-open');
-  assert.equal(await changes(() => desk.tap(...TIMER.race)), false);
+  await desk.tap(...PLACE.play);
+  assert.equal(await changes(() => desk.tap(...PLAY.race)), false);
   desk.show({ mode: 'Ready', ring: 'blue', title: 'Ready' });
   await desk.settle(600);
-  await desk.tap(...TIMER.race);
+  await desk.tap(...PLAY.race);
   await asked({ Choose: 'Race' });
   desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: "Race: the machine's turn", steps: 19, steps_done: 7, time_ms: 900, counting: true, race: 'Machine' });
-  await picture('race-running');
+  await desk.shot('running-race');
   desk.show({ mode: 'Done', ring: 'blue', title: 'Done', steps: 0, time_ms: 1420, counting: false, race: { Yours: { machine_ms: 1420 } } });
   await desk.settle(600);
   await picture('race-your-turn');
@@ -521,8 +548,7 @@ test('a race', async () => {
 
 test('the timer works at a small size, and without the Pi', async () => {
   await open({}, { width: 390 });
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.timer);
+  await desk.tap(...PLACE.timer);
   desk.plug(false);
   await desk.settle(4000);
   await solve(1200);
@@ -533,54 +559,52 @@ test('the timer works at a small size, and without the Pi', async () => {
 });
 
 test('your times', async () => {
-  await open({ time_ms: 3420, best_ms: 1420, average_of_5_ms: 1777, solves: 128 });
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.timer);
-  desk.showYours([[24_310, 1420], [31_050], [62_400], [28_000], [3_599_990, 65_000], [22_220]], 30_120);
+  await open();
+  await desk.tap(...PLACE.timer);
+  desk.showYours([[24_310, 1420], [31_050], [62_400], [28_000], [3_599_990, 65_000], [22_220]], 30_120, { average_of_12_ms: 31_000 });
   await picture('timer-with-times');
-  await desk.tap(...TIMER.yours);
-  await picture('yours');
-  await desk.drag([300, 440], [300, 200]);
-  await picture('yours-scrolled');
-  await desk.drag([300, 200], [300, 470]);
-  await desk.tap(700, 290);
+  await desk.tap(...TIMER.times);
+  await picture('times');
+  await desk.drag([300, 400], [300, 220]);
+  await picture('times-scrolled');
+  await desk.drag([300, 220], [300, 420]);
+  await desk.tap(DELETE[0], DELETE[1] + 108);
   await asked({ Keep: { id: 5, keep: false } });
-  desk.showYours([[24_310, 1420], [62_400], [28_000]]);
-  await picture('yours-deleted');
-  await desk.tap(...UNDO);
+  await picture('times-deleted');
+  desk.showYours([[24_310, 1420], [62_400], [28_000], [3_599_990, 65_000], [22_220]]);
+  const rows = desk.lists.Times.rows;
+  assert.equal(rows.length, 5);
+  await desk.settle(300);
+  await desk.tap(DELETE[0], DELETE[1] + 108);
   await asked({ Keep: { id: 5, keep: false } }, { Keep: { id: 5, keep: true } });
   desk.showYours([]);
-  await picture('yours-none');
+  await picture('times-none');
 });
 
-test('how the machine is', async () => {
+test('a long list stays quick to scroll', async () => {
   await open();
-  await desk.tap(...HOME.more);
-  await desk.tap(...MORE.health);
-  await picture('health');
-  desk.health = { ...HEALTH, controller: 'Missing', top_camera: false, lower_camera: false, low_power: true, temperature_c: 85, free_mb: 230 };
-  desk.address = `http://${'a-very-long-name.'.repeat(5)}home`.slice(0, 96);
-  desk.greet();
-  await picture('health-bad');
-  desk.health = { ...HEALTH, loop_closed: false, motor_mv: 0, temperature_c: null, runs: 4_294_967_295, turns: 4_294_967_295, version: 'x'.repeat(32) };
-  desk.address = '';
-  desk.greet();
-  await picture('health-with-the-lid-open');
-  await desk.tap(...BACK);
-  await picture('more-with-health');
-  await asked();
+  await desk.tap(...PLACE.timer);
+  desk.showYours(Array.from({ length: 2500 }, (_, i) => [20_000 + i]), 21_000);
+  await desk.tap(...TIMER.times);
+  await desk.settle(300);
+  const before = desk.wants;
+  for (let i = 0; i < 6; i++) await desk.drag([300, 410], [300, 200]);
+  await picture('times-far-down');
+  const wants = desk.wants - before;
+  assert.ok(wants >= 2 && wants < 20, `${wants} times`);
+  assert.equal(await changes(() => desk.settle(700)), false, 'nothing is missing');
 });
 
 test('a button shows that it is touched', async () => {
   await open();
   const before = await desk.pixels();
-  await desk.page.mouse.move(20 + HOME.more[0], 20 + HOME.more[1]);
+  await desk.page.mouse.move(20 + HOME.settings[0], 20 + HOME.settings[1]);
   await desk.page.mouse.down();
   await desk.settle(300);
   await picture('home-touched');
   assert.ok(!before.equals(await desk.pixels()));
   // Lifting elsewhere is a way out.
-  await desk.page.mouse.move(20 + HOME.more[0], 120, { steps: 5 });
+  await desk.page.mouse.move(20 + HOME.settings[0], 260, { steps: 5 });
   await desk.settle(300);
   await desk.page.mouse.up();
   await desk.settle(300);

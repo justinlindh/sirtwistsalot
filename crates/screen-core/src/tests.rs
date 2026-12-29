@@ -5,7 +5,8 @@ use std::{format, string::ToString, vec, vec::Vec as StdVec};
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use twist_protocol::frame::Frame;
 use twist_screen::{
-    ByHand, Clock, Controller, Gadgets, Mat, SmartCube, Split, Starting, Trouble, Whereabouts as W,
+    ByHand, Clock, Controller, Gadgets, Mat, Picture, ROWS, Row, Rows, SmartCube, Split, Starting, Trouble,
+    Whereabouts as W,
 };
 use twist_types::{Face, Ring, Tips};
 
@@ -16,10 +17,11 @@ use crate::update::TRIAL_MS;
 
 mod extras;
 mod gadgets;
+mod lists;
 mod startup;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
-const SESSIONS: [&str; 3] = ["New cube", "One-handed", "New session"];
+const SESSIONS: [&str; 2] = ["New cube", "One-handed"];
 const PATTERNS: [&str; 4] = ["Checkerboard", "Six spots", "Superflip", "Tetris"];
 
 /// The screen with a stand-in for the Pi on the other end of the wire.
@@ -28,8 +30,12 @@ struct Desk {
     now: u64,
     seq: u16,
     ears: Decoder,
-    /// Of the last list that was sent.
-    revision: u16,
+    /// What the Pi has in its lists.
+    lists: StdVec<(Table, StdVec<Row>)>,
+}
+
+fn row(name: &str) -> Row {
+    Row { name: name.try_into().unwrap(), ..Row::default() }
 }
 
 fn view(mode: Mode) -> View {
@@ -44,10 +50,7 @@ fn view(mode: Mode) -> View {
         time_ms: None,
         counting: false,
         tips: Tips::Claw,
-        speed: Some(1),
-        solves: 0,
         best_ms: None,
-        average_of_5_ms: None,
         mock: false,
         starting: false,
         clock: None,
@@ -68,7 +71,7 @@ impl Desk {
     fn alone() -> Desk {
         let mut core = Core::new();
         core.start(1000, "1.2.3".try_into().unwrap(), 301);
-        Desk { core, now: 1000, seq: 0, ears: Decoder::new(), revision: 7 }
+        Desk { core, now: 1000, seq: 0, ears: Decoder::new(), lists: vec![] }
     }
 
     /// Greeted, with lists and a view.
@@ -85,21 +88,57 @@ impl Desk {
     fn greet(&mut self) {
         self.send(ToScreen::Hello { protocol: PROTOCOL_VERSION, version: Name::new() });
         self.send(ToScreen::Address { url: "http://192.168.1.20".try_into().unwrap() });
-        self.send_list(List::Patterns, &PATTERNS);
-        self.send_list(List::Speeds, &SPEEDS);
-        self.send_list(List::Sessions, &SESSIONS);
+        self.send_names(List::Patterns, 7, &PATTERNS, None);
+        self.send_names(List::Speeds, 7, &SPEEDS, Some(1));
+        self.send_names(List::Sessions, 7, &SESSIONS, Some(0));
     }
 
-    fn send_list(&mut self, list: List, names: &[&str]) {
-        for (i, name) in names.iter().enumerate() {
-            self.send(ToScreen::Entry {
-                list,
-                revision: self.revision,
-                index: i as u8,
-                count: names.len() as u8,
-                name: (*name).try_into().unwrap(),
-            });
+    fn send_names(&mut self, list: List, revision: u16, names: &[&str], chosen: Option<u16>) {
+        let rows = names.iter().map(|n| row(n)).collect();
+        self.send_table(list, revision, 0, rows, chosen);
+    }
+
+    /// Tells of a list that is new or has changed.
+    fn send_table(&mut self, list: List, revision: u16, about: u32, rows: StdVec<Row>, chosen: Option<u16>) {
+        let table = Table { list, revision, count: rows.len() as u16, chosen, about };
+        self.lists.retain(|(t, _)| t.list != list);
+        self.lists.push((table, rows));
+        self.send(ToScreen::Table(table));
+    }
+
+    /// Answers what the screen wants to know of the lists, and gives everything else that it has said.
+    fn serve(&mut self) -> StdVec<FromScreen> {
+        let (wants, rest): (StdVec<_>, StdVec<_>) =
+            self.heard().into_iter().partition(|m| matches!(m, FromScreen::Want { .. }));
+        for want in wants {
+            let FromScreen::Want { list, revision, from } = want else { unreachable!() };
+            let (table, rows) = self.lists.iter().find(|(t, _)| t.list == list).cloned().unwrap();
+            if table.revision == revision {
+                let rows = rows.into_iter().skip(from.into()).take(ROWS).collect();
+                self.send(ToScreen::Rows(Rows { list, revision, from, rows }));
+            } else {
+                self.send(ToScreen::Table(table));
+            }
         }
+        rest
+    }
+
+    /// The rows of a list as the page draws them, once they are here.
+    fn rows(&mut self, list: List) -> StdVec<RowLook> {
+        let count = |desk: &Desk| match list {
+            List::Patterns => desk.look().patterns.count,
+            List::Speeds => desk.look().speeds.count,
+            List::Sessions => desk.look().sessions.count,
+            List::Times => desk.look().times.count,
+        };
+        // Each look asks for what is missing.
+        for _ in 0..count(self) {
+            for i in 0..count(self) {
+                self.core.row(self.now, list, i);
+            }
+            assert_eq!(self.serve(), []);
+        }
+        (0..count(self)).map(|i| self.core.row(self.now, list, i).unwrap()).collect()
     }
 
     fn send(&mut self, message: ToScreen) {
@@ -161,7 +200,7 @@ impl Desk {
         self.tap_entry(act, 0, 0);
     }
 
-    fn tap_entry(&mut self, act: A, revision: u16, index: u8) {
+    fn tap_entry(&mut self, act: A, revision: u16, index: u16) {
         self.core.act(self.now, act, revision, index);
     }
 
@@ -180,9 +219,10 @@ impl Desk {
         self.send(ToScreen::Answer { to: *seq, refused });
     }
 
-    fn notice(&self) -> Option<std::string::String> {
+    /// What the message at the bottom says, if it's about something that didn't work.
+    fn refusal(&self) -> Option<std::string::String> {
         let look = self.look();
-        look.notice.then(|| text(&look.notice_message).to_string())
+        (look.word_about == ScreenWord::Refusal).then(|| text(&look.word).to_string())
     }
 }
 
@@ -246,9 +286,9 @@ fn it_greets_a_pi_that_has_just_started_but_not_one_that_answers() {
 fn nothing_counts_before_the_greeting() {
     let mut desk = Desk::alone();
     desk.show(Mode::Turning);
-    desk.send_list(List::Speeds, &SPEEDS);
+    desk.send_names(List::Speeds, 7, &SPEEDS, None);
     assert_eq!(desk.page(), P::Startup);
-    assert_eq!(desk.look().speeds.count, 0);
+    assert!(!desk.look().speeds.is_known);
 }
 
 #[test]
@@ -276,7 +316,6 @@ fn silence_hides_all_that_was_known() {
     let known = View {
         cube: Some(core::iter::repeat_n(Face::U, 54).collect()),
         time_ms: Some(5000),
-        solves: 3,
         ..view(Mode::Done)
     };
     desk.send(ToScreen::View(known));
@@ -298,67 +337,98 @@ fn silence_hides_all_that_was_known() {
 #[test]
 fn silence_ends_a_page_and_a_request() {
     let mut desk = Desk::ready();
-    desk.go(&[A::OpenMore, A::OpenPatterns]);
+    desk.go(&[A::GoPlay, A::OpenPatterns]);
+    desk.rows(List::Patterns);
     desk.pass(3000);
     desk.tap_entry(A::Pattern, 7, 0);
     desk.pass(500);
     assert_eq!(desk.page(), P::Silent);
     desk.pass(5000);
-    assert_eq!(desk.notice(), None);
     desk.greet();
     desk.show(Mode::Ready);
-    assert_eq!(desk.page(), P::Home);
+    assert_eq!((desk.page(), desk.refusal()), (P::Home, None));
 }
 
 // Pages
 
-#[test]
-fn touches_lead_to_every_page_and_back() {
-    let mut desk = Desk::ready();
-    for (act, page) in [
-        (A::OpenPatterns, P::Patterns),
-        (A::OpenSpeed, P::Speed),
-        (A::OpenTimes, P::Times),
-        (A::OpenConnect, P::Connect),
-        (A::OpenTimer, P::Timer),
-        (A::OpenHealth, P::Health),
-    ] {
-        desk.tap(A::OpenMore);
-        assert_eq!(desk.page(), P::More);
-        desk.tap(act);
-        assert_eq!(desk.page(), page);
-        desk.tap(A::Back);
-        assert_eq!(desk.page(), P::More);
-        desk.tap(A::Back);
-        assert_eq!(desk.page(), P::Home);
+/// Every page that a touch can lead to, with the least taps from Home.
+fn ways() -> StdVec<(P, StdVec<A>)> {
+    let mut found = vec![(P::Home, vec![])];
+    let mut next = 0;
+    while let Some((_, way)) = found.get(next).cloned() {
+        next += 1;
+        for act in ALL_ACTS {
+            let mut desk = Desk::ready();
+            desk.go(&way);
+            desk.tap(act);
+            let page = desk.page();
+            if !found.iter().any(|(p, _)| *p == page) {
+                let mut way = way.clone();
+                way.push(act);
+                found.push((page, way));
+            }
+        }
     }
-    assert_eq!(desk.heard(), []);
+    found
+}
+
+#[test]
+fn no_page_is_more_than_two_taps_from_home() {
+    let ways = ways();
+    for (page, way) in &ways {
+        assert!(way.len() <= 2, "{page:?} takes {way:?}");
+    }
+    let pages: StdVec<_> = ways.into_iter().map(|(page, _)| page).collect();
+    for page in [P::Home, P::Settings, P::Timer, P::Times, P::Play, P::Patterns] {
+        assert!(pages.contains(&page), "nothing leads to {page:?}");
+    }
+    assert_eq!(pages.len(), 6);
+}
+
+#[test]
+fn every_page_leads_to_every_place_and_its_own_place_leads_back_up() {
+    for (page, way) in ways() {
+        for (act, top) in [(A::GoHome, P::Home), (A::GoTimer, P::Timer), (A::GoPlay, P::Play)] {
+            let mut desk = Desk::ready();
+            desk.go(&way);
+            let look = desk.look();
+            assert_eq!((look.page, look.is_inside), (page, page != P::Home && !page.is_top()));
+            assert_ne!(look.place, ScreenPlace::Nowhere);
+            desk.go(&[act]);
+            let look = desk.look();
+            assert_eq!((look.page, look.place, look.is_inside), (top, top.place(), false));
+        }
+    }
+}
+
+/// However slow the Pi is, the page of a tap is there in the next picture, with whatever is known.
+#[test]
+fn a_page_shows_at_once_without_a_word_from_the_pi() {
+    for (page, way) in ways() {
+        let mut desk = Desk::ready();
+        for act in way {
+            desk.tap(act);
+        }
+        assert_eq!(desk.look().page, page);
+        assert_eq!(desk.core.row(desk.now, List::Patterns, 0), None, "blank, and asked for");
+        assert!(matches!(desk.heard()[..], [FromScreen::Want { list: List::Patterns, .. }]));
+    }
 }
 
 #[test]
 fn a_run_comes_up_over_every_page() {
-    let ways: [&[A]; 6] = [
-        &[],
-        &[A::OpenMore],
-        &[A::OpenMore, A::OpenPatterns],
-        &[A::OpenMore, A::OpenSpeed],
-        &[A::OpenMore, A::OpenTimes],
-        &[A::OpenMore, A::OpenConnect],
-    ];
-    let modes = [
-        (Mode::Reading, P::Running),
-        (Mode::Planning, P::Running),
-        (Mode::Turning, P::Running),
-        (Mode::Checking, P::Running),
-    ];
-    for way in ways {
-        for (mode, page) in modes {
+    for (page, way) in ways() {
+        for mode in [Mode::Reading, Mode::Planning, Mode::Turning, Mode::Checking] {
             let mut desk = Desk::ready();
-            desk.go(way);
+            desk.go(&way);
             desk.show(mode);
-            assert_eq!(desk.page(), page);
+            let look = desk.look();
+            assert_eq!((look.page, look.place), (P::Running, ScreenPlace::Nowhere));
+            // Nothing leads away from it.
+            desk.go(&[A::GoHome, A::GoPlay, A::Rest]);
             desk.show(Mode::Done);
-            assert_eq!(desk.page(), P::Home);
+            let after = if page.place() == ScreenPlace::Timer { P::Timer } else { P::Home };
+            assert_eq!(desk.page(), after);
         }
     }
 }
@@ -366,13 +436,13 @@ fn a_run_comes_up_over_every_page() {
 #[test]
 fn a_new_problem_comes_up_once() {
     let mut desk = Desk::ready();
-    desk.go(&[A::OpenMore, A::OpenSpeed]);
+    desk.go(&[A::GoHome, A::OpenSettings]);
     desk.send(ToScreen::View(titled(Mode::Blocked, "Close the lid")));
     assert_eq!(desk.page(), P::Home);
     // The pages stay usable, since the lid may be open for a change of tips.
-    desk.go(&[A::OpenMore, A::OpenSpeed]);
+    desk.go(&[A::GoHome, A::OpenSettings]);
     desk.send(ToScreen::View(titled(Mode::Blocked, "Close the lid")));
-    assert_eq!(desk.page(), P::Speed);
+    assert_eq!(desk.page(), P::Settings);
     desk.send(ToScreen::View(titled(Mode::Blocked, "A driver reports a fault")));
     assert_eq!(desk.page(), P::Home);
 }
@@ -380,28 +450,56 @@ fn a_new_problem_comes_up_once() {
 #[test]
 fn ready_leaves_the_page_alone() {
     let mut desk = Desk::ready();
-    desk.go(&[A::OpenMore, A::OpenTimes]);
+    desk.go(&[A::GoPlay, A::OpenPatterns]);
     for mode in [Mode::Ready, Mode::Done, Mode::Failed] {
         desk.show(mode);
-        assert_eq!(desk.page(), P::Times);
+        assert_eq!(desk.page(), P::Patterns);
     }
 }
 
 // Requests
 
+/// A tap on something of a page, with the way there and the list that it is from.
+type Touch = (&'static [A], Option<List>, A);
+
+const TOUCHES: [Touch; 8] = [
+    (&[], None, A::Solve),
+    (&[], None, A::Scramble),
+    (&[A::GoTimer], None, A::Scramble),
+    (&[A::GoPlay], None, A::Race),
+    (&[A::GoPlay, A::OpenPatterns], Some(List::Patterns), A::Pattern),
+    (&[A::OpenSettings], Some(List::Speeds), A::Speed),
+    (&[A::GoTimer, A::OpenTimes], Some(List::Sessions), A::Session),
+    (&[A::GoTimer, A::OpenTimes], None, A::NewSession),
+];
+
+impl Desk {
+    /// Goes there and taps the second entry, or the button.
+    fn touch(&mut self, (way, list, act): Touch) {
+        self.go(way);
+        if let Some(list) = list {
+            self.rows(list);
+        }
+        self.tap_entry(act, 7, 1);
+    }
+}
+
 #[test]
 fn each_touch_sends_its_message() {
-    let pick = Pick { revision: 7, index: 2 };
-    let cases: [(&[A], A, FromScreen); 4] = [
-        (&[], A::Solve, FromScreen::Choose(Choice::Solve)),
-        (&[], A::Scramble, FromScreen::Choose(Choice::Scramble)),
-        (&[A::OpenMore, A::OpenPatterns], A::Pattern, FromScreen::Choose(Choice::Pattern(pick))),
-        (&[A::OpenMore, A::OpenSpeed], A::Speed, FromScreen::SetSpeed(pick)),
+    let pick = Pick { revision: 7, index: 1 };
+    let expected = [
+        FromScreen::Choose(Choice::Solve),
+        FromScreen::Choose(Choice::Scramble),
+        FromScreen::Choose(Choice::Scramble),
+        FromScreen::Choose(Choice::Race),
+        FromScreen::Choose(Choice::Pattern(pick)),
+        FromScreen::SetSpeed(pick),
+        FromScreen::SetSession(pick),
+        FromScreen::NewSession,
     ];
-    for (way, act, expected) in cases {
+    for (touch, expected) in TOUCHES.into_iter().zip(expected) {
         let mut desk = Desk::ready();
-        desk.go(way);
-        desk.tap_entry(act, 7, 2);
+        desk.touch(touch);
         assert_eq!(desk.heard(), [expected]);
     }
 }
@@ -439,29 +537,35 @@ fn only_one_request_at_a_time() {
 }
 
 #[test]
-fn every_refusal_is_shown_until_it_is_dismissed() {
-    let cases: [(&[A], A); 4] = [
-        (&[], A::Solve),
-        (&[], A::Scramble),
-        (&[A::OpenMore, A::OpenPatterns], A::Pattern),
-        (&[A::OpenMore, A::OpenSpeed], A::Speed),
-    ];
-    for (way, act) in cases {
+fn a_refusal_shows_at_the_bottom_and_goes_by_itself_or_with_a_tap() {
+    for touch in TOUCHES {
         let mut desk = Desk::ready();
-        desk.go(way);
-        desk.tap_entry(act, 7, 0);
-        desk.answer(Some(note("The lid is open.", "Close it.")));
-        let look = desk.look();
-        assert!(look.notice);
-        assert_eq!((text(&look.notice_message), text(&look.notice_fix)), ("The lid is open.", "Close it."));
-        // It covers the page, so nothing under it can be tapped.
+        desk.touch(touch);
         let page = desk.page();
-        desk.go(&[A::Solve, A::Back, A::OpenMore]);
-        assert_eq!(desk.page(), page);
-        desk.tap(A::Dismiss);
-        assert_eq!(desk.notice(), None);
-        assert_eq!(desk.page(), page);
+        desk.answer(Some(note("The lid is open.", "Close it.")));
+        assert_eq!((desk.page(), desk.refusal().as_deref()), (page, Some("The lid is open. Close it.")));
+        desk.pass_with(REFUSAL_MS - 500, &view(Mode::Ready));
+        assert!(desk.refusal().is_some());
+        desk.pass_with(500, &view(Mode::Ready));
+        assert_eq!(desk.refusal(), None);
+        // It covers nothing, so everything can still be tapped. A tap on it makes it go.
+        desk.core.refuse(desk.now, note("The lid is open.", "Close it."));
+        desk.tap(A::GoPlay);
+        assert_eq!((desk.page(), desk.refusal().is_some()), (P::Play, true));
+        desk.tap(A::Word);
+        assert_eq!((desk.page(), desk.refusal()), (P::Play, None));
     }
+}
+
+#[test]
+fn a_long_refusal_stays_for_longer() {
+    let mut desk = Desk::ready();
+    let long = "Nothing has looked into the machine since the lid was open, so it may hold any cube.";
+    desk.core.refuse(desk.now, note(long, "Wait a moment."));
+    desk.pass_with(REFUSAL_MS, &view(Mode::Ready));
+    assert!(desk.refusal().is_some());
+    desk.pass_with(LONG_REFUSAL_MS - REFUSAL_MS, &view(Mode::Ready));
+    assert_eq!(desk.refusal(), None);
 }
 
 #[test]
@@ -470,12 +574,13 @@ fn without_an_answer_it_says_so_and_does_not_try_again() {
     desk.tap(A::Solve);
     let seq = desk.frames().last().unwrap().seq;
     desk.pass_with(1500, &view(Mode::Ready));
-    assert_eq!(desk.notice(), None);
+    assert_eq!(desk.refusal(), None);
     desk.pass_with(500, &view(Mode::Ready));
-    assert_eq!(desk.notice().as_deref(), Some("That didn't work."));
+    let words = Some("That didn't work. The machine didn't answer. Try again.");
+    assert_eq!(desk.refusal().as_deref(), words);
     // Too late to matter.
     desk.send(ToScreen::Answer { to: seq, refused: Some(note("Late", "")) });
-    assert_eq!(desk.notice().as_deref(), Some("That didn't work."));
+    assert_eq!(desk.refusal().as_deref(), words);
     desk.pass_with(5000, &view(Mode::Ready));
     assert_eq!(desk.heard(), []);
 }
@@ -486,7 +591,8 @@ fn a_lost_answer_does_not_matter_once_the_run_begins() {
     desk.tap(A::Solve);
     desk.show(Mode::Reading);
     desk.pass_with(5000, &view(Mode::Reading));
-    assert_eq!(desk.notice(), None);
+    desk.show(Mode::Done);
+    assert_eq!(desk.refusal(), None);
 }
 
 #[test]
@@ -494,83 +600,10 @@ fn nothing_starts_while_the_machine_is_blocked() {
     let mut desk = Desk::ready();
     desk.show(Mode::Blocked);
     assert!(!desk.look().can_start);
-    desk.go(&[A::Solve, A::Scramble, A::OpenMore, A::OpenPatterns]);
+    desk.go(&[A::Solve, A::Scramble, A::GoTimer, A::Scramble, A::GoPlay, A::Race, A::OpenPatterns]);
+    desk.rows(List::Patterns);
     desk.tap_entry(A::Pattern, 7, 0);
     assert_eq!(desk.heard(), []);
-}
-
-// Lists
-
-#[test]
-fn an_entry_of_an_older_list_is_not_sent() {
-    for (list, page, act) in
-        [(List::Patterns, A::OpenPatterns, A::Pattern), (List::Speeds, A::OpenSpeed, A::Speed)]
-    {
-        let mut desk = Desk::ready();
-        desk.go(&[A::OpenMore, page]);
-        // The finger is on an entry when the list changes under it.
-        desk.revision = 8;
-        desk.send_list(list, &["Something else", "And another", "And a third"]);
-        desk.tap_entry(act, 7, 0);
-        assert_eq!(desk.heard(), []);
-        assert_eq!(desk.notice().as_deref(), Some("The list has just changed."));
-        desk.tap(A::Dismiss);
-        desk.tap_entry(act, 8, 0);
-        assert_eq!(desk.heard().len(), 1);
-    }
-}
-
-#[test]
-fn a_list_shows_only_when_it_is_whole() {
-    let mut desk = Desk::ready();
-    assert_eq!(desk.look().patterns, look::ListState { revision: 7, count: 4 });
-    assert_eq!(desk.core.entry(List::Patterns, 3), Some("Tetris"));
-    assert_eq!(desk.core.entry(List::Patterns, 4), None);
-    let entry = |index, name: &str| ToScreen::Entry {
-        list: List::Patterns,
-        revision: 9,
-        index,
-        count: 2,
-        name: name.try_into().unwrap(),
-    };
-    desk.send(entry(0, "One"));
-    assert_eq!(desk.look().patterns.count, 0);
-    assert_eq!(desk.core.entry(List::Patterns, 0), None);
-    desk.send(entry(1, "Two"));
-    assert_eq!(desk.look().patterns, look::ListState { revision: 9, count: 2 });
-    assert_eq!(desk.core.entry(List::Patterns, 1), Some("Two"));
-}
-
-#[test]
-fn a_lost_entry_is_asked_for_but_not_forever() {
-    let mut desk = Desk::ready();
-    let entry = |index| ToScreen::Entry {
-        list: List::Speeds,
-        revision: 8,
-        index,
-        count: 3,
-        name: "Some".try_into().unwrap(),
-    };
-    desk.send(entry(0));
-    desk.send(entry(2));
-    desk.pass_with(2000, &view(Mode::Ready));
-    assert_eq!(hellos(&desk.heard()), 1);
-    desk.pass_with(60_000, &view(Mode::Ready));
-    assert_eq!(hellos(&desk.heard()), usize::from(LIST_TRIES) - 1);
-    for i in 0..3 {
-        desk.send(entry(i));
-    }
-    assert_eq!(desk.look().speeds.count, 3);
-}
-
-#[test]
-fn a_speed_that_is_not_in_the_list_is_none() {
-    let mut desk = Desk::ready();
-    assert_eq!((desk.look().speed, text(&desk.look().speed_name)), (1, "Normal"));
-    for speed in [None, Some(3), Some(255)] {
-        desk.send(ToScreen::View(View { speed, ..view(Mode::Ready) }));
-        assert_eq!((desk.look().speed, text(&desk.look().speed_name)), (-1, ""));
-    }
 }
 
 // Times
@@ -626,7 +659,7 @@ fn a_touch_meant_for_the_page_before_does_nothing() {
     // Pages that a touch has opened can be used at once.
     desk.show(Mode::Ready);
     desk.pass(GUARD_MS);
-    desk.tap(A::OpenMore);
+    desk.tap(A::GoPlay);
     assert!(desk.core.press(desk.now));
 }
 
@@ -1023,13 +1056,29 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             to: rng.random_range(0..50),
             refused: rng.random_bool(0.5).then(|| Refused { message: anything(rng), fix: anything(rng) }),
         },
-        8..14 => ToScreen::Entry {
-            list: *[List::Patterns, List::Speeds, List::Sessions].choose(rng).unwrap(),
+        8..10 => ToScreen::Table(Table {
+            list: *ALL_LISTS.choose(rng).unwrap(),
             revision: rng.random_range(0..2),
-            index: if rng.random_bool(0.9) { rng.random_range(0..3) } else { rng.random() },
-            count: if rng.random_bool(0.9) { 2 } else { rng.random() },
-            name: anything(rng),
-        },
+            count: if rng.random_bool(0.9) { rng.random_range(0..9) } else { rng.random() },
+            chosen: rng.random_bool(0.5).then(|| rng.random_range(0..9)),
+            about: rng.random_range(0..2),
+        }),
+        10..14 => ToScreen::Rows(Rows {
+            list: *ALL_LISTS.choose(rng).unwrap(),
+            revision: rng.random_range(0..2),
+            from: if rng.random_bool(0.9) { rng.random_range(0..3) * 4 } else { rng.random() },
+            rows: (0..rng.random_range(0..=4))
+                .map(|_| Row {
+                    id: rng.random_range(0..9),
+                    name: anything(rng),
+                    note: anything(rng),
+                    ms: rng.random_bool(0.8).then(|| rng.random()),
+                    picture: rng
+                        .random_bool(0.3)
+                        .then(|| Picture::new([(); 9].map(|()| *Face::ALL.choose(rng).unwrap()))),
+                })
+                .collect(),
+        }),
         14..16 => ToScreen::Progress(match rng.random_range(0..10) {
             0 => Progress::Restarting,
             1 => Progress::ShuttingDown,
@@ -1049,15 +1098,13 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             average_of_5_ms: rng.random_bool(0.8).then(|| rng.random()),
             average_of_12_ms: rng.random_bool(0.8).then(|| rng.random()),
             session: rng.random_range(0..2),
-            entry: rng.random_range(0..4),
-            recent: (0..rng.random_range(0..=8))
-                .map(|_| ByHand {
-                    id: rng.random_range(0..9),
-                    ms: rng.random(),
-                    machine_ms: rng.random_bool(0.3).then(|| rng.random()),
-                    case: rng.random_bool(0.3).then(|| anything(rng)),
-                })
-                .collect(),
+            name: anything(rng),
+            newest: rng.random_bool(0.8).then(|| ByHand {
+                id: rng.random_range(0..9),
+                ms: rng.random(),
+                machine_ms: rng.random_bool(0.3).then(|| rng.random()),
+                case: rng.random_bool(0.3).then(|| anything(rng)),
+            }),
         }),
         28..32 => ToScreen::Gadgets(Gadgets {
             mats: [(); 2].map(|()| *[Mat::Absent, Mat::There, Mat::Running].choose(rng).unwrap()),
@@ -1109,10 +1156,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
             time_ms: rng.random_bool(0.8).then(|| rng.random()),
             counting: rng.random(),
             tips: if rng.random() { Tips::Claw } else { Tips::Corner },
-            speed: rng.random_bool(0.8).then(|| rng.random()),
-            solves: rng.random(),
             best_ms: rng.random_bool(0.8).then(|| rng.random()),
-            average_of_5_ms: rng.random_bool(0.8).then(|| rng.random()),
             mock: rng.random(),
             starting: rng.random(),
             clock: rng.random_bool(0.8).then(|| Clock { minute: rng.random(), twelve: rng.random() }),
@@ -1124,6 +1168,29 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         }),
     }
 }
+
+const ALL_LISTS: [List; 4] = [List::Patterns, List::Speeds, List::Sessions, List::Times];
+
+const ALL_ACTS: [A; 18] = [
+    A::GoHome,
+    A::GoTimer,
+    A::GoPlay,
+    A::OpenSettings,
+    A::OpenTimes,
+    A::OpenPatterns,
+    A::Solve,
+    A::Scramble,
+    A::Pattern,
+    A::Speed,
+    A::Stop,
+    A::Word,
+    A::Rest,
+    A::Race,
+    A::Delete,
+    A::Undo,
+    A::Session,
+    A::NewSession,
+];
 
 /// Whatever the Pi sends and whatever is tapped, it neither panics nor asks twice at once.
 #[test]
@@ -1137,31 +1204,6 @@ fn anything_can_happen() {
     core.start(now, Name::new(), 0);
     half(|h| h.room = 3000);
     core.allow_updates(now, FLASH, true);
-    let acts = [
-        A::OpenMore,
-        A::OpenPatterns,
-        A::OpenSpeed,
-        A::OpenTimes,
-        A::OpenConnect,
-        A::Back,
-        A::Solve,
-        A::Scramble,
-        A::Pattern,
-        A::Speed,
-        A::Stop,
-        A::Dismiss,
-        A::OpenTimer,
-        A::OpenYours,
-        A::OpenHealth,
-        A::Rest,
-        A::Race,
-        A::DeleteLast,
-        A::Delete,
-        A::Undo,
-        A::OpenSessions,
-        A::Session,
-        A::News,
-    ];
     let mut last_request = None;
     let mut look = Look::EMPTY;
     for _ in 0..60_000 {
@@ -1187,9 +1229,9 @@ fn anything_can_happen() {
                 core.press(now);
                 core.act(
                     now,
-                    *acts.choose(&mut rng).unwrap(),
+                    *ALL_ACTS.choose(&mut rng).unwrap(),
                     rng.random_range(0..2),
-                    rng.random_range(0..4),
+                    rng.random_range(0..9),
                 );
             }
             _ => match rng.random_range(0..3) {
@@ -1200,14 +1242,10 @@ fn anything_can_happen() {
         }
         core.tick(now);
         core.look(now, &mut look);
-        for list in [List::Patterns, List::Speeds, List::Sessions] {
-            let count = core.names(list).state().count;
-            assert!((0..count).all(|i| core.entry(list, i).is_some()));
-        }
         assert!(look.steps_done <= look.steps && look.cube.iter().all(|c| *c < 6));
         let start = [&look.start_title[..], &look.start_text];
-        let others = [&look.title[..], &look.detail, &look.address, &look.notice_message, &look.time];
-        let timer = [&look.timer_digits[..], &look.timer_words, &look.timer_machine, &look.timer_why];
+        let others = [&look.title[..], &look.detail, &look.address, &look.word, &look.time];
+        let timer = [&look.timer_digits[..], &look.timer_words, &look.timer_machine];
         let rest = [
             &look.your_averages[..],
             &look.session_name,
@@ -1217,8 +1255,12 @@ fn anything_can_happen() {
             &look.idle_trouble,
         ];
         assert!(look.parts <= 8 && look.splits.iter().all(|s| s.looking <= 100 && s.turning <= 100));
-        let rows: StdVec<_> = (0..look.yours.count).map(|i| core.solve(i).unwrap()).collect();
-        let rows = rows.iter().flat_map(|r| [&r.time[..], &r.about]);
+        let rows: StdVec<_> = ALL_LISTS
+            .iter()
+            .filter_map(|list| core.row(now, *list, rng.random_range(0..10)))
+            .inspect(|r| assert!(r.picture.iter().all(|c| *c < 6)))
+            .collect();
+        let rows = rows.iter().flat_map(|r| [&r.time[..], &r.name, &r.note]);
         let health = look.health.iter().flat_map(|r| [&r.name[..], &r.value]);
         for bytes in start.into_iter().chain(others).chain(timer).chain(rest).chain(rows).chain(health) {
             let end = bytes.iter().position(|b| *b == 0).expect("a zero at the end");
@@ -1233,6 +1275,7 @@ fn anything_can_happen() {
                 FromScreen::Choose(_)
                     | FromScreen::SetSpeed(_)
                     | FromScreen::SetSession(_)
+                    | FromScreen::NewSession
                     | FromScreen::Keep { .. }
             ) {
                 assert_ne!(last_request.replace(seq), Some(seq));

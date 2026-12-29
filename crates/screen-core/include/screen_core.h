@@ -20,17 +20,13 @@ enum ScreenPage
   SCREEN_PAGE_MISMATCH,
   SCREEN_PAGE_HOME,
   SCREEN_PAGE_RUNNING,
-  SCREEN_PAGE_MORE,
-  SCREEN_PAGE_PATTERNS,
-  SCREEN_PAGE_SPEED,
-  SCREEN_PAGE_TIMES,
-  SCREEN_PAGE_CONNECT,
+  // Speed, how the machine is, and its web address.
+  SCREEN_PAGE_SETTINGS,
   SCREEN_PAGE_TIMER,
-  // The last times that were taken by hand.
-  SCREEN_PAGE_YOURS,
-  // Where new times go.
-  SCREEN_PAGE_SESSIONS,
-  SCREEN_PAGE_HEALTH,
+  // The times of the chosen session, and the other sessions.
+  SCREEN_PAGE_TIMES,
+  SCREEN_PAGE_PLAY,
+  SCREEN_PAGE_PATTERNS,
   // Comes up by itself after a while without a touch or a run.
   SCREEN_PAGE_IDLE,
 };
@@ -39,6 +35,27 @@ enum ScreenPage
 typedef enum ScreenPage ScreenPage;
 #else
 typedef uint8_t ScreenPage;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+// Where a page is. The strip at the left edge leads to each of these.
+enum ScreenPlace
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // It covers everything, the strip included.
+  SCREEN_PLACE_NOWHERE,
+  SCREEN_PLACE_HOME,
+  SCREEN_PLACE_PRACTICE,
+  SCREEN_PLACE_TIMER,
+  SCREEN_PLACE_PLAY,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenPlace ScreenPlace;
+#else
+typedef uint8_t ScreenPlace;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -81,6 +98,26 @@ enum ScreenRing
 typedef enum ScreenRing ScreenRing;
 #else
 typedef uint8_t ScreenRing;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenWord
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  // There is none.
+  SCREEN_WORD_NOTHING,
+  // Why something didn't work.
+  SCREEN_WORD_REFUSAL,
+  SCREEN_WORD_MAT,
+  SCREEN_WORD_SMART_CUBE,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenWord ScreenWord;
+#else
+typedef uint8_t ScreenWord;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -157,34 +194,18 @@ typedef uint8_t ScreenHealth;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-enum ScreenGadget
-#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
-  : uint8_t
-#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
- {
-  SCREEN_GADGET_MAT,
-  SCREEN_GADGET_SMART_CUBE,
-};
-#ifndef __cplusplus
-#if __STDC_VERSION__ >= 202311L
-typedef enum ScreenGadget ScreenGadget;
-#else
-typedef uint8_t ScreenGadget;
-#endif // __STDC_VERSION__ >= 202311L
-#endif // __cplusplus
-
 // What can be tapped.
 enum ScreenAct
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-  SCREEN_ACT_OPEN_MORE,
-  SCREEN_ACT_OPEN_PATTERNS,
-  SCREEN_ACT_OPEN_SPEED,
+  SCREEN_ACT_GO_HOME,
+  SCREEN_ACT_GO_TIMER,
+  SCREEN_ACT_GO_PLAY,
+  SCREEN_ACT_OPEN_SETTINGS,
   SCREEN_ACT_OPEN_TIMES,
-  SCREEN_ACT_OPEN_CONNECT,
-  SCREEN_ACT_BACK,
+  SCREEN_ACT_OPEN_PATTERNS,
   SCREEN_ACT_SOLVE,
   SCREEN_ACT_SCRAMBLE,
   // An entry of the patterns.
@@ -192,25 +213,18 @@ enum ScreenAct
   // An entry of the speeds.
   SCREEN_ACT_SPEED,
   SCREEN_ACT_STOP,
-  // Closes the notice.
-  SCREEN_ACT_DISMISS,
-  SCREEN_ACT_OPEN_TIMER,
-  SCREEN_ACT_OPEN_YOURS,
-  SCREEN_ACT_OPEN_HEALTH,
+  // The message at the bottom.
+  SCREEN_ACT_WORD,
   // A finger has come down where it starts the timer once it lifts.
   SCREEN_ACT_REST,
   SCREEN_ACT_RACE,
-  // Deletes the time on the timer's page.
-  SCREEN_ACT_DELETE_LAST,
-  // An entry of the last times.
+  // An entry of the times.
   SCREEN_ACT_DELETE,
   // Takes back the last deletion.
   SCREEN_ACT_UNDO,
-  SCREEN_ACT_OPEN_SESSIONS,
   // An entry of the sessions.
   SCREEN_ACT_SESSION,
-  // The notice about a mat or a smart cube.
-  SCREEN_ACT_NEWS,
+  SCREEN_ACT_NEW_SESSION,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -228,6 +242,7 @@ enum ScreenList
   SCREEN_LIST_PATTERNS,
   SCREEN_LIST_SPEEDS,
   SCREEN_LIST_SESSIONS,
+  SCREEN_LIST_TIMES,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -254,11 +269,14 @@ typedef struct ScreenFlash {
   void (*go_back)(void);
 } ScreenFlash;
 
-// A list to choose from. `count` is 0 while it isn't whole.
+// A list, without its rows. `chosen` is the place of the present one, or -1.
 typedef struct ScreenListState {
+  bool is_known;
   uint16_t revision;
-  uint8_t count;
+  uint16_t count;
+  int32_t chosen;
 } ScreenListState;
+#define ScreenListState_NONE (ScreenListState){ .is_known = false, .revision = 0, .count = 0, .chosen = -1 }
 
 // A part of a solve, as a bar.
 typedef struct ScreenSplitRow {
@@ -278,6 +296,9 @@ typedef struct ScreenHealthRow {
 // Everything on the pages. All text is UTF-8 and ends in a zero.
 typedef struct ScreenLook {
   ScreenPage page;
+  ScreenPlace place;
+  // Not the first page of its place.
+  bool is_inside;
   ScreenMode mode;
   ScreenRing ring;
   bool ring_blinks;
@@ -290,28 +311,26 @@ typedef struct ScreenLook {
   bool asking;
   uint8_t title[49];
   uint8_t detail[97];
-  // Covers the page until it is dismissed.
-  bool notice;
-  uint8_t notice_message[97];
-  uint8_t notice_fix[97];
+  // A message at the bottom of the page, which goes by itself. `word_about` says what it is about.
+  uint8_t word[194];
+  ScreenWord word_about;
   // Colors by place, as U, R, F, D, L, B from 0 on. Only with `has_cube`.
   uint8_t cube[54];
   bool has_cube;
   uint8_t steps_done;
   uint8_t steps;
   bool has_time;
-  // Of the present run or the last one, in words. So are the two below.
+  // Of the present run or the last one, in words. So is the machine's best.
   uint8_t time[25];
   uint8_t best[25];
-  uint8_t average[25];
   bool has_best;
-  uint32_t solves;
   ScreenTips tips;
-  // The present entry of the speeds, or -1.
-  int16_t speed;
-  uint8_t speed_name[33];
   struct ScreenListState patterns;
   struct ScreenListState speeds;
+  struct ScreenListState sessions;
+  struct ScreenListState times;
+  // Changes whenever a row does, so that the pages ask for them again.
+  uint32_t rows;
   uint8_t address[97];
   // A new program for the screen is coming in.
   bool updating;
@@ -328,40 +347,26 @@ typedef struct ScreenLook {
   uint8_t start_text[97];
   ScreenTimer timer;
   uint8_t timer_digits[17];
-  // The machine's time to compare with, and what kind of time that is. Both may be empty.
+  // In a race, the machine's time.
   uint8_t timer_machine[17];
-  uint8_t timer_machine_name[25];
-  // What there is to say about the last time, or about the next.
+  // What there is to say about the last time, or about the next. May be empty.
   uint8_t timer_words[97];
-  // Why there can't be a race now, or nothing.
-  uint8_t timer_why[97];
   // Where the time of the last solve went. `parts` says how many there are.
   struct ScreenSplitRow splits[8];
   uint8_t parts;
-  bool can_delete;
-  bool can_undo;
-  // Where new times go, by name and by entry of the sessions. The entry is -1 if it isn't known.
-  int16_t session;
+  // Where new times go.
   uint8_t session_name[33];
-  struct ScreenListState sessions;
-  // The last times that were taken by hand, newest first.
-  struct ScreenListState yours;
   uint32_t your_solves;
-  uint8_t your_last[25];
   uint8_t your_best[25];
-  uint8_t your_average[25];
-  // The averages and the best in one line, as far as there are any.
+  // Without a unit, or a dash if there is none.
+  uint8_t your_numbers[3][17];
+  // The same in one line, as far as there are any.
   uint8_t your_averages[97];
   // Whether the Pi has said how the machine is. The rest needs that.
   bool health_known;
   bool is_healthy;
   uint8_t health_words[97];
   struct ScreenHealthRow health[8];
-  // A mat or a smart cube has come, or was lost. This goes by itself, and nothing waits for it.
-  bool news;
-  ScreenGadget news_about;
-  uint8_t news_name[17];
-  uint8_t news_text[33];
   // What is connected, while there is room on the page to say so.
   bool signs;
   uint8_t mats;
@@ -375,12 +380,17 @@ typedef struct ScreenLook {
   uint8_t idle_trouble[49];
 } ScreenLook;
 
-// A time that was taken by hand.
-typedef struct ScreenSolve {
-  uint8_t time[25];
-  // The machine's time for the same scramble, or the case that was practiced, or nothing.
-  uint8_t about[49];
-} ScreenSolve;
+// One row of a list. The texts may be empty.
+typedef struct ScreenRow {
+  uint8_t name[49];
+  uint8_t note[25];
+  uint8_t time[17];
+  bool has_picture;
+  // Nine stickers of a cube's front, as in `Look`.
+  uint8_t picture[9];
+  // It was just deleted, and can be taken back.
+  bool deleted;
+} ScreenRow;
 
 #ifdef __cplusplus
 extern "C" {
@@ -435,7 +445,7 @@ void screen_lose_finger(void);
 void screen_act(uint64_t now,
                 uint8_t act,
                 uint16_t revision,
-                uint8_t index);
+                uint16_t index);
 
 // Fills in what the pages show.
 //
@@ -443,21 +453,15 @@ void screen_act(uint64_t now,
 // `look` is NULL or points to a `Look` that can be written.
 void screen_look(uint64_t now, struct ScreenLook *look);
 
-// Writes the name of an entry into `name`, with a zero at the end. `list` is a `ScreenList`. Returns false
-// if there is no such entry.
+// Fills in one row of a list, which is a `ScreenList`. Returns false if it isn't here yet, or there is none.
+// If there is one, it's on its way from then on, and `Look.rows` changes once it's here.
 //
 // # Safety
-// `name` points to `len` bytes that can be written and hold some value already, or `len` is 0.
-bool screen_entry(uint8_t list,
-                  uint8_t index,
-                  uint8_t *name,
-                  size_t len);
-
-// Fills in one of the last times that were taken by hand. Returns false if there is no such entry.
-//
-// # Safety
-// `row` is NULL or points to a `SolveRow` that can be written.
-bool screen_solve(uint8_t index, struct ScreenSolve *row);
+// `row` is NULL or points to a `RowLook` that can be written.
+bool screen_row(uint64_t now,
+                uint8_t list,
+                uint16_t index,
+                struct ScreenRow *row);
 
 #ifdef __cplusplus
 }  // extern "C"

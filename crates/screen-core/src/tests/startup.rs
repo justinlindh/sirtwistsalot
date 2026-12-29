@@ -222,7 +222,7 @@ fn silence_after_the_program_ran_is_not_a_start() {
 #[test]
 fn a_program_that_starts_again_is_a_start() {
     let mut desk = Desk::ready();
-    desk.go(&[A::OpenMore]);
+    desk.go(&[A::GoPlay]);
     desk.say(program("Starting the program again."));
     assert_eq!(desk.steps(), [D, D, D, U, W, W]);
     // The old one still answers for a moment.
@@ -340,13 +340,13 @@ fn the_turning_cube_and_the_timer_wait_for_the_end_of_the_start() {
     let mut desk = Desk::alone();
     desk.keep_saying(400, &card("Repairing the data partition."));
     assert_eq!(desk.page(), P::Startup);
-    for act in [A::OpenMore, A::OpenTimer, A::OpenHealth, A::Rest] {
+    for act in [A::GoPlay, A::GoTimer, A::OpenSettings, A::Rest] {
         desk.tap(act);
     }
     assert_eq!((desk.page(), desk.look().timer), (P::Startup, crate::ScreenTimer::Ready));
     // A restart that begins on the timer's page shows the start, and then Home.
     let mut desk = Desk::ready();
-    desk.go(&[A::OpenMore, A::OpenTimer]);
+    desk.go(&[A::GoTimer]);
     desk.say(Progress::Restarting);
     assert_eq!(desk.page(), P::Startup);
     desk.pass(5000);

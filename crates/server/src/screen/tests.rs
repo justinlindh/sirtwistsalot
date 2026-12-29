@@ -22,7 +22,7 @@ use twist_machine::{Machine, Parts, Snapshot, wall_clock};
 use twist_protocol::frame::{Decoder, checksum, encode};
 use twist_screen::{
     Choice, Clock, Controller, FromScreen, Gadgets, Health, List, Mode, PROTOCOL_VERSION, Pick, Race,
-    Refused, ToScreen, View, Yours,
+    Refused, Row, Table, ToScreen, View, Yours,
 };
 
 use super::About;
@@ -254,22 +254,12 @@ struct Screen {
     seq: u16,
     version: String,
     chip: u16,
-    /// As they came last, with what picks them.
-    sessions: Vec<(Pick, String)>,
 }
 
 impl Screen {
     fn on((wire, present): (DuplexStream, oneshot::Receiver<()>)) -> Screen {
         let version = "0.9".into();
-        Screen {
-            wire,
-            _present: present,
-            decoder: Decoder::new(),
-            seq: 0,
-            version,
-            chip: 301,
-            sessions: Vec::new(),
-        }
+        Screen { wire, _present: present, decoder: Decoder::new(), seq: 0, version, chip: 301 }
     }
 
     async fn send(&mut self, message: FromScreen) -> u16 {
@@ -289,10 +279,6 @@ impl Screen {
             let byte = self.wire.read_u8().await.ok()?;
             if let Some(frame) = self.decoder.push(byte) {
                 let message = frame.expect("the Pi sends whole frames").message;
-                if let ToScreen::Entry { list: List::Sessions, revision, index, name, .. } = &message {
-                    self.sessions.truncate(usize::from(*index));
-                    self.sessions.push((Pick { revision: *revision, index: *index }, name.to_string()));
-                }
                 if let ToScreen::View(view) = &message {
                     // Such as a cube that is too far from solved for the pretend planner. It crashes in a task
                     // of its own, and whoever waits for its result would wait forever.
@@ -361,24 +347,46 @@ impl Screen {
         }
     }
 
-    /// A whole list, as of its last revision.
-    async fn list(&mut self, wanted: List) -> (u16, Vec<String>) {
+    /// The next table of this list that fits, with all of its rows.
+    async fn list_like(&mut self, wanted: List, fits: impl Fn(&Table) -> bool) -> (Table, Vec<Row>) {
         loop {
-            if let ToScreen::Entry { list, revision, index: 0, count, name } = self.next().await
-                && list == wanted
-            {
-                let mut names = vec![name.to_string()];
-                while names.len() < usize::from(count) {
-                    let ToScreen::Entry { index, name, revision: r, .. } = self.next().await else {
-                        continue;
-                    };
-                    assert_eq!((usize::from(index), r), (names.len(), revision));
-                    names.push(name.to_string());
+            let ToScreen::Table(table) = self.next().await else {
+                self.send(FromScreen::Heartbeat).await;
+                continue;
+            };
+            if table.list == wanted && fits(&table) {
+                let mut rows = Vec::new();
+                while rows.len() < usize::from(table.count) {
+                    rows.extend(self.rows(table, rows.len() as u16).await.expect("no newer list"));
                 }
-                return (revision, names);
+                return (table, rows);
             }
         }
     }
+
+    async fn list(&mut self, wanted: List) -> (Table, Vec<Row>) {
+        self.list_like(wanted, |_| true).await
+    }
+
+    /// `None` if the list has changed.
+    async fn rows(&mut self, table: Table, from: u16) -> Option<Vec<Row>> {
+        self.send(FromScreen::Want { list: table.list, revision: table.revision, from }).await;
+        loop {
+            match self.next().await {
+                ToScreen::Rows(r) if (r.list, r.revision, r.from) == (table.list, table.revision, from) => {
+                    return Some(r.rows.into_iter().collect());
+                }
+                ToScreen::Table(new) if new.list == table.list && new.revision != table.revision => {
+                    return None;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn names(rows: &[Row]) -> Vec<&str> {
+    rows.iter().map(|r| r.name.as_str()).collect()
 }
 
 fn views(all: &[(Instant, ToScreen)]) -> Vec<(Instant, View)> {
@@ -401,15 +409,16 @@ async fn a_greeting_brings_everything_that_the_screen_needs() {
     s.hello().await;
     assert!(hello(&s.next().await));
     assert_eq!(s.next().await, ToScreen::Address { url: "http://sirtwist.local".try_into().unwrap() });
-    assert_eq!(
-        s.list(List::Patterns).await.1,
-        FakePlanner.patterns().iter().map(|p| p.name).collect::<Vec<_>>()
-    );
-    let speeds = s.list(List::Speeds).await.1;
-    assert!(speeds.contains(&"Careful".into()), "{speeds:?}");
+    let patterns = s.list(List::Patterns).await.1;
+    assert_eq!(names(&patterns), FakePlanner.patterns().iter().map(|p| p.name).collect::<Vec<_>>());
+    // A half turn of U and D brings two rows from the back, and one of R brings a column of that cube.
+    let front = patterns[0].picture.and_then(|p| p.stickers()).unwrap();
+    assert_eq!(front.map(|f| f.letter()).iter().collect::<String>(), "BBFFFBBBF");
+    let (speeds, rows) = s.list(List::Speeds).await;
+    let chosen = speeds.chosen.unwrap();
+    assert_eq!(rows[usize::from(chosen)].name, "Careful");
     let view = s.view(|_| true).await;
     assert_eq!((view.mode, view.title.as_str(), view.mock), (Mode::Ready, "Ready", true));
-    assert_eq!(speeds[usize::from(view.speed.unwrap())], "Careful");
     let info = b.info.borrow().clone().unwrap();
     assert_eq!((info.version.as_str(), info.matches, info.updating), ("0.9", true, None));
 }
@@ -458,7 +467,7 @@ async fn a_choice_runs_at_once() {
     let checking = s.mode(Mode::Checking).await;
     assert_eq!((checking.steps_done, checking.counting), (3, false));
     assert!(checking.time_ms.unwrap() > turning.time_ms.unwrap());
-    let done = s.view(|v| v.mode == Mode::Done && v.solves == 2 && v.ring == Ring::Green).await;
+    let done = s.view(|v| v.mode == Mode::Done && v.best_ms == v.time_ms && v.ring == Ring::Green).await;
     assert_eq!((done.title.as_str(), done.counting, done.time_ms), ("Solved", false, done.best_ms));
     assert_eq!(done.time_ms, m.machine.snapshot().last_run.unwrap().times.total_ms);
     assert!(m.is_solved().await);
@@ -472,13 +481,13 @@ async fn a_pattern_is_picked_by_its_place_in_the_list() {
     let b = Bench::ready("R").await;
     let mut s = b.plug_in();
     s.hello().await;
-    let (revision, names) = s.list(List::Patterns).await;
+    let (Table { revision, .. }, rows) = s.list(List::Patterns).await;
     for pick in [Pick { revision: revision.wrapping_sub(1), index: 0 }, Pick { revision, index: 200 }] {
         assert!(s.ask(FromScreen::Choose(Choice::Pattern(pick))).await.is_some());
     }
     assert!(b.machine.snapshot().last_run.is_none());
     assert_eq!(s.ask(FromScreen::Choose(Choice::Pattern(Pick { revision, index: 0 }))).await, None);
-    assert_eq!(s.mode(Mode::Done).await.detail, *names[0]);
+    assert_eq!(s.mode(Mode::Done).await.detail, *rows[0].name);
 }
 
 #[tokio::test(start_paused = true)]
@@ -508,15 +517,14 @@ async fn tips_and_speed_go_through_the_same_checks_as_on_the_web_page() {
     let b = Bench::ready("R U F").await;
     let mut s = b.plug_in();
     s.hello().await;
-    let (revision, names) = s.list(List::Speeds).await;
-    let index = |name: &str| names.iter().position(|n| n == name).unwrap() as u8;
+    let (Table { revision, .. }, rows) = s.list(List::Speeds).await;
+    let index = |name: &str| rows.iter().position(|r| r.name == name).unwrap() as u16;
     let fast = Pick { revision, index: index("Fast") };
     let profile = |b: &Bench| b.machine.snapshot().settings.values["motion.profile"].clone();
     assert_eq!(s.ask(FromScreen::SetSpeed(fast)).await, None);
-    assert_eq!(
-        (profile(&b), s.view(|v| v.speed == Some(fast.index)).await.mode),
-        ("Fast".into(), Mode::Ready)
-    );
+    assert_eq!(profile(&b), "Fast");
+    let (table, _) = s.list_like(List::Speeds, |t| t.chosen == Some(fast.index)).await;
+    assert_eq!(table.revision, revision, "the same list, with another one chosen");
 
     let version = b.machine.snapshot().settings.version;
     assert_eq!(s.ask(FromScreen::SetSpeed(fast)).await, None);
@@ -536,8 +544,8 @@ async fn tips_and_speed_go_through_the_same_checks_as_on_the_web_page() {
     b.rig.open();
     b.rig.truth().tips = [Some(Tips::Corner); 6];
     // Other tips have other speeds, and the old list no longer counts.
-    let (newer, corner) = s.list(List::Speeds).await;
-    assert!(newer != revision && !corner.contains(&"Fast".into()), "{corner:?}");
+    let (_, corner) = s.list_like(List::Speeds, |t| t.revision != revision).await;
+    assert!(!names(&corner).contains(&"Fast"), "{corner:?}");
     assert!(s.ask(FromScreen::SetSpeed(fast)).await.is_some());
     assert_eq!(s.view(|_| true).await.tips, Tips::Corner);
 }
@@ -548,7 +556,7 @@ async fn a_screen_that_comes_later_offers_only_what_the_tips_can_do() {
     let b = Bench::ready("R U F").await;
     let mut s = b.plug_in();
     s.hello().await;
-    assert!(s.list(List::Speeds).await.1.contains(&"Fast".into()));
+    assert!(names(&s.list(List::Speeds).await.1).contains(&"Fast"));
     drop(s);
     wait(3000).await;
     b.rig.open();
@@ -556,7 +564,7 @@ async fn a_screen_that_comes_later_offers_only_what_the_tips_can_do() {
     wait(1000).await;
     let mut s = b.plug_in();
     s.hello().await;
-    assert_eq!(s.list(List::Speeds).await.1, ["First run", "Standard tips"]);
+    assert_eq!(names(&s.list(List::Speeds).await.1), ["First run", "Standard tips"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -655,7 +663,7 @@ async fn unplugging_the_screen_changes_nothing_about_a_run() {
     assert_undisturbed(&m, &run.await, &alone).await;
     assert!(m.info.borrow().is_none());
     // Plugged in again, it knows all about it.
-    let view = m.screen().await.view(|v| v.solves == 2).await;
+    let view = m.screen().await.view(|v| v.best_ms.is_some()).await;
     assert_eq!((view.mode, view.time_ms), (Mode::Done, view.best_ms));
 }
 

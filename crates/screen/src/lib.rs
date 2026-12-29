@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 7;
+pub const PROTOCOL_VERSION: u16 = 8;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -18,8 +18,8 @@ pub const VIEW_EVERY_MS: u32 = 1000;
 pub const SILENCE_MS: u32 = 3500;
 /// Bytes of a new program in one message.
 pub const CHUNK: usize = 256;
-/// So many of the person's last times come along.
-pub const RECENT: usize = 8;
+/// Rows of a list in one message.
+pub const ROWS: usize = 4;
 /// Parts of a solve.
 pub const SPLITS: usize = 8;
 
@@ -46,14 +46,9 @@ pub enum ToScreen {
     },
     UpdateEnd,
     View(View),
-    /// One entry of a list to choose from. Sent for the whole list after the greeting and on every change.
-    Entry {
-        list: List,
-        revision: u16,
-        index: u8,
-        count: u8,
-        name: Name,
-    },
+    /// How long a list is now. Sent for each of them after the greeting, on every change, and every few seconds
+    /// in case one got lost. The screen asks for the rows that it needs.
+    Table(Table),
     /// Where a browser finds the machine, for the QR code.
     Address {
         url: String<96>,
@@ -72,6 +67,60 @@ pub enum ToScreen {
     Splits(Splits),
     /// After the greeting, on every change, and every few seconds in case one got lost.
     Gadgets(Gadgets),
+    /// The answer to [`FromScreen::Want`].
+    Rows(Rows),
+}
+
+/// A list, without what is in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Table {
+    pub list: List,
+    /// Never means two things.
+    pub revision: u16,
+    pub count: u16,
+    /// The present one, if it's among them.
+    pub chosen: Option<u16>,
+    /// What the list is about, such as the session of the times. While that stays the same, the rows from before
+    /// may be shown until the new ones are here.
+    pub about: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rows {
+    pub list: List,
+    pub revision: u16,
+    /// The place of the first one in the list.
+    pub from: u16,
+    pub rows: Vec<Row, ROWS>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    /// What the Pi calls it, where that matters to the screen.
+    pub id: u32,
+    pub name: String<48>,
+    pub note: String<24>,
+    pub ms: Option<u32>,
+    pub picture: Option<Picture>,
+}
+
+/// The front of a cube.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture(u32);
+
+impl Picture {
+    pub fn new(stickers: [Face; 9]) -> Self {
+        Picture(stickers.iter().rev().fold(0, |all, f| all << 3 | f.index() as u32))
+    }
+
+    /// `None` if no cube looks like that.
+    pub fn stickers(self) -> Option<[Face; 9]> {
+        let mut out = [Face::U; 9];
+        for (i, face) in out.iter_mut().enumerate() {
+            *face = *Face::ALL.get((self.0 >> (3 * i) & 7) as usize)?;
+        }
+        Some(out)
+    }
 }
 
 /// What a person has done by hand, in the chosen session.
@@ -81,11 +130,10 @@ pub struct Yours {
     pub best_ms: Option<u32>,
     pub average_of_5_ms: Option<u32>,
     pub average_of_12_ms: Option<u32>,
-    /// What the Pi calls the session, and its entry of [`List::Sessions`].
+    /// What the Pi calls the session, and people.
     pub session: u32,
-    pub entry: u8,
-    /// The last ones, newest first.
-    pub recent: Vec<ByHand, RECENT>,
+    pub name: Name,
+    pub newest: Option<ByHand>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,28 +343,38 @@ pub enum FromScreen {
         /// How long ago it ended. The Pi may have been away.
         ago_ms: u32,
     },
-    /// Leaves one of [`Yours`] out of everything, or takes it back in.
+    /// Leaves one of [`List::Times`] out of everything, or takes it back in.
     Keep {
         id: u32,
         keep: bool,
     },
     /// An entry of [`List::Sessions`].
     SetSession(Pick),
+    NewSession,
+    /// The rows from this one on. It gets no [`ToScreen::Answer`], but the rows, or the new table if the list
+    /// has changed.
+    Want {
+        list: List,
+        revision: u16,
+        from: u16,
+    },
 }
 
 /// An entry of a list, and which version of the list it was picked from. The Pi refuses an old one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pick {
     pub revision: u16,
-    pub index: u8,
+    pub index: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum List {
     Patterns,
     Speeds,
-    /// Those with times. The last entry makes a new one.
+    /// Those with times, the last used first.
     Sessions,
+    /// Of the chosen session, newest first.
+    Times,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -383,11 +441,8 @@ pub struct View {
     pub time_ms: Option<u32>,
     pub counting: bool,
     pub tips: Tips,
-    /// Entry of [`List::Speeds`]. `None` if the present speed isn't in it.
-    pub speed: Option<u8>,
-    pub solves: u32,
+    /// The machine's own.
     pub best_ms: Option<u32>,
-    pub average_of_5_ms: Option<u32>,
     /// Shown as a small mark, so that nobody takes the mock for the machine.
     pub mock: bool,
     /// The program runs, but still waits for the motor controller or a camera. [`Progress`] says more.
@@ -430,10 +485,7 @@ mod tests {
             time_ms: Some(u32::MAX),
             counting: true,
             tips: Tips::Corner,
-            speed: Some(u8::MAX),
-            solves: u32::MAX,
             best_ms: Some(u32::MAX),
-            average_of_5_ms: Some(u32::MAX),
             mock: true,
             starting: true,
             clock: Some(Clock { minute: u16::MAX, twelve: true }),
@@ -446,8 +498,21 @@ mod tests {
             average_of_5_ms: Some(u32::MAX),
             average_of_12_ms: Some(u32::MAX),
             session: u32::MAX,
-            entry: u8::MAX,
-            recent: core::iter::repeat_n(solve, RECENT).collect(),
+            name: full(),
+            newest: Some(solve),
+        }));
+        let row = Row {
+            id: u32::MAX,
+            name: full(),
+            note: full(),
+            ms: Some(u32::MAX),
+            picture: Some(Picture(u32::MAX)),
+        };
+        round_trip(ToScreen::Rows(Rows {
+            list: List::Times,
+            revision: u16::MAX,
+            from: u16::MAX,
+            rows: core::iter::repeat_n(row, ROWS).collect(),
         }));
         let cube = SmartCube { id: u32::MAX, name: full(), battery: Some(u8::MAX), at: Whereabouts::Lost };
         round_trip(ToScreen::Gadgets(Gadgets {
@@ -485,6 +550,13 @@ mod tests {
             offset: u32::MAX,
             bytes: core::iter::repeat_n(0, CHUNK).collect(),
         });
+    }
+
+    #[test]
+    fn a_picture_keeps_every_sticker() {
+        let stickers = [0, 1, 2, 3, 4, 5, 5, 0, 3].map(|i| Face::ALL[i]);
+        assert_eq!(Picture::new(stickers).stickers(), Some(stickers));
+        assert_eq!(Picture(7).stickers(), None);
     }
 
     fn bytes(message: ToScreen) -> std::vec::Vec<u8> {
