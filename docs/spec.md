@@ -296,6 +296,7 @@ One action takes a scramble, a person's turns, their time and a name. It brings 
 - **The plan** lists the turns as they were written, in their short form such as `r'`, each with its number of steps, next to what the motors do. So a page can show both.
 - **Without turns** the machine shows its own way, as fast as it goes.
 - The result needn't be a solved cube. A preview tells how it ends.
+- **Solves of the library** (section 6.12) are repeated like this. Whoever worked out their turns is named wherever the turns are played.
 
 How fast a person's turns can be repeated depends on the profile and the tips. `cargo test -p twist-sim --test pacing -- --ignored --nocapture` works it out for 30, 45 and 60 turns. With half as much time again as the least, every turn begins in its place. Only middle turns with Standard tips need twice the time for that.
 
@@ -309,6 +310,7 @@ How fast a person's turns can be repeated depends on the profile and the tips. `
 - **Two cubes:** the machine scrambles the cube inside, which the person takes. The other cube goes in, and *My other cube is in* gives it the same scramble. Then the machine works out its solve, hands it to the Pico and waits (section 5.8). The person's clock starts both. The first motor turns within 150 ms after the program has heard of it. A mat only says so with its next frame, up to 0.2 s after the hands have left it. The machine's time counts from the real start all the same: it catches up in its pauses, and ends at the level's time after the hands have left. Once the person is done, the machine does the rest at full speed. Whoever wants the next race doesn't have to wait for that.
 - **Beating a solve** gives the person its scramble, and compares the times. The machine isn't in it, and Even stays as it is.
 - **Any clock will do:** the touchscreen's, a mat's, a smart cube's or the web page's (section 8.4). With one cube, one that only hands in its time is enough.
+- **Two clocks for one solve** give one time (section 8.4). If the better one comes second, it corrects the result and Even.
 - **Any other run ends a race,** and so does a stop. With one cube, a race that only waits for the person survives a restart for an hour.
 
 ## 5. Safety
@@ -470,8 +472,7 @@ The page for daily use.
 - **Set to...** opens the Cube page.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - **Race it** has the levels with their times, one cube or two, and a clock to start and stop with a tap.
-- **Repeat a solve** takes a name, a scramble, turns, a time and a pace. From there it's *Watch it*, *The machine's way* or *Beat it*. It says at once where a mistake is, or if the turns leave the cube unsolved.
-- A repeated solve shows its turns as they were written, and which motors turn.
+- A repeated solve shows its turns as they were written, which motors turn, and who worked the turns out. Its cube is held as the person held it, and turns as a whole where they turned it.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
 - While a speed mat is plugged in, its clock stands above all this, and above *Times* (section 8.5). Without one, there is no trace of it.
@@ -622,6 +623,7 @@ The library of section 8.6, and the solves that people added here.
 
 - **Five ways to look.** Records and Yours are one list each, the others have groups. Another way keeps the chosen solve. The page opens where it was left, at first on the newest record. On a phone, the list and the solve take turns, and going back finds the same place in the list.
 - **One solve** shows all that's known of it, and who worked out the turns. *Play here* plays it on the 3D cube in the time it really took, with a clock, or slowly. The turns are spread evenly over that time. Pauses aren't known, and none are made up. A smart cube knows them, so there they are right. The cube turns along with middle and wide turns, as in the person's hands.
+- **On the real cube:** *Watch it*, *Slow motion*, *Beat it* and *The machine's way* start at once and go to the Machine page (sections 4.10 and 4.11). If the tips or the speed don't allow the person's time, the page says so before the tap: "Takes about 40 s with Standard tips". The first two need the turns, and all of them the scramble.
 - **In a list,** a small play sign marks the solves that have turns. Averages and one-handed solves are marked in words.
 - **Without turns** a solve says *Turns not here yet*, and shows the scramble if there is one.
 - **Yours** has the best solve with a smart cube first, then those that were typed in. The form checks while somebody types, and says in a sentence what's missing or wrong. **Delete** asks nothing, and *Undo* stays for ten seconds.
@@ -783,6 +785,8 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `POST /api/race`, `/api/race/beat` | Race the machine at a level, or beat somebody's solve |
 | `POST /api/race/{swapped,skip,clock}` | The other cube is in, leave out the machine's part, and the web page's own clock |
 | `POST /api/smart-cubes/{id}/{take,forget,solved}` | Connect to a smart cube, let go of it, or say that it's solved |
+| `GET`, `POST /api/famous/{id}/play` | How long the machine would take to show a solve, and show it: `watch`, `slow` or `own` |
+| `POST /api/famous/{id}/beat` | Give somebody its scramble, with its time to beat |
 | `GET /api/famous`, `/api/famous/{id}` | The library with what's new since last week, and all of one solve |
 | `POST /api/famous/check`, `POST /api/famous` | Check typed turns, and add a solve of one's own |
 | `DELETE /api/famous/{id}`, `POST .../restore` | Delete a solve of one's own, or take it back |
@@ -817,7 +821,7 @@ The touchscreen, a mat and a smart cube all hand in a time through one function,
 - A source that repeats a time until it gets an answer gives it a number. The repeat makes no second time.
 - A time is on disk before anything shows it.
 - These times and the machine's runs stay apart.
-- **While a clock runs:** whatever measures a time also calls `Races::clock` in `crates/server/src/race/mod.rs` the moment its clock starts and the moment it stops. That starts a race with two cubes. With the start it says how long ago that was, as far as it can tell: a mat shows it in its frame, which is itself 0.1 s old by then. It returns at once and does nothing if no race waits. If several clocks measure the same solve, the first one to start counts. The time still goes through `add_time`.
+- **While a clock runs:** whatever measures a time also calls `Races::clock` in `crates/server/src/race/mod.rs` the moment its clock starts and the moment it stops. That starts a race with two cubes. With the start it says how long ago that was, as far as it can tell: a mat shows it in its frame, which is itself 0.1 s old by then. A smart cube starts it with its first turn. If that one was lost on the way and came together with later ones, the cube's own clock tells how long ago it was. It returns at once and does nothing if no race waits. If several clocks measure the same solve, the first one to start counts. The time still goes through `add_time`.
 
 ### 8.5 Speed mats
 

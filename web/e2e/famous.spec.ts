@@ -96,6 +96,7 @@ test.describe('on the real cube', () => {
   });
 
   test('says before the tap how long it takes with standard tips', async ({ page, standIn }) => {
+    standIn.famous.one('made-up-0')!.summary.ms = 5000;
     openUp(standIn);
     standIn.machine.mock({ kind: 'take_cube' });
     standIn.machine.mock({ kind: 'fit_tips', tips: 'corner' });
