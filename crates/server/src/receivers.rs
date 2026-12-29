@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use twist_api::Receiver;
 use twist_machine::hardware::MatPort;
-use twist_smartcube::radio::{Both, Radio, Watched};
+use twist_smartcube::radio::{Radio, Watched};
 
-use crate::cubes::NoRadio;
 use crate::mats::serial::SerialMat;
 
 /// A choice in `/etc/sirtwist.conf`.
@@ -54,13 +53,9 @@ impl Receivers {
         self.ports.iter().map(|port| port.clone() as Arc<dyn MatPort>).chain(mock).collect()
     }
 
-    pub fn radio(&self, mock: Option<Arc<dyn Radio>>) -> Arc<dyn Radio> {
-        match (self.radio.clone(), mock) {
-            (Some(real), Some(mock)) => Arc::new(Both::new(real, mock)),
-            (Some(real), None) => real,
-            (None, Some(mock)) => mock,
-            (None, None) => Arc::new(NoRadio),
-        }
+    /// The real one and that of the mock, as far as they are there.
+    pub fn radios(&self, mock: Option<Arc<dyn Radio>>) -> Vec<Arc<dyn Radio>> {
+        self.radio.iter().map(|real| real.clone() as Arc<dyn Radio>).chain(mock).collect()
     }
 
     pub fn describe(&self) -> Vec<Receiver> {

@@ -1,6 +1,5 @@
 //! What the rest needs of a Bluetooth radio. The real one is in `bluez`, and the mock has its own.
 
-use std::collections::HashSet;
 use std::future::pending;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -115,67 +114,6 @@ impl Radio for Watched {
     }
 }
 
-/// Two radios as one, such as the real one beside that of the mock. If one is missing, the other goes on.
-pub struct Both {
-    one: Arc<dyn Radio>,
-    other: Arc<dyn Radio>,
-    /// The cubes that `other` has heard last.
-    of_other: Mutex<HashSet<Address>>,
-}
-
-impl Both {
-    pub fn new(one: Arc<dyn Radio>, other: Arc<dyn Radio>) -> Self {
-        Both { one, other, of_other: Mutex::default() }
-    }
-
-    fn of_other(&self) -> MutexGuard<'_, HashSet<Address>> {
-        self.of_other.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-#[async_trait]
-impl Radio for Both {
-    async fn look(&self, found: mpsc::Sender<Found>) -> RadioError {
-        let ((to_one, mut from_one), (to_other, mut from_other)) = (mpsc::channel(16), mpsc::channel(16));
-        let (mut one, mut other) = (self.one.look(to_one), self.other.look(to_other));
-        let mut errors = [None, None];
-        loop {
-            let cube = tokio::select! {
-                e = &mut one, if errors[0].is_none() => {
-                    errors[0] = Some(e);
-                    None
-                }
-                e = &mut other, if errors[1].is_none() => {
-                    errors[1] = Some(e);
-                    None
-                }
-                Some(cube) = from_one.recv() => {
-                    self.of_other().remove(&cube.address);
-                    Some(cube)
-                }
-                Some(cube) = from_other.recv() => {
-                    self.of_other().insert(cube.address);
-                    Some(cube)
-                }
-            };
-            if let Some(cube) = cube
-                && found.send(cube).await.is_err()
-            {
-                return RadioError::Failed("nobody listens".into());
-            }
-            if let [Some(one), Some(other)] = &errors {
-                // Only without any radio is there none.
-                return if *one == RadioError::Missing { other.clone() } else { one.clone() };
-            }
-        }
-    }
-
-    async fn connect(&self, cube: &Found) -> Result<Link, RadioError> {
-        let of_other = self.of_other().contains(&cube.address);
-        if of_other { self.other.connect(cube).await } else { self.one.connect(cube).await }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,83 +122,29 @@ mod tests {
 
     use super::*;
 
-    /// Hears one cube all the time, unless it's unplugged.
-    struct Fake {
-        cube: u8,
-        plugged: AtomicBool,
-    }
-
-    impl Fake {
-        fn new(cube: u8, plugged: bool) -> Arc<Self> {
-            Arc::new(Fake { cube, plugged: AtomicBool::new(plugged) })
-        }
-
-        fn plug(&self, plugged: bool) {
-            self.plugged.store(plugged, Ordering::Relaxed);
-        }
-    }
-
-    fn cube(n: u8) -> Found {
-        Found { address: Address([n; 6]), name: "GAN".into(), signal: None, connected: false }
-    }
+    /// Hears nothing, and says whether it's plugged in.
+    struct Fake(AtomicBool);
 
     #[async_trait]
     impl Radio for Fake {
-        async fn look(&self, found: mpsc::Sender<Found>) -> RadioError {
-            while self.plugged.load(Ordering::Relaxed) {
-                let _ = found.send(cube(self.cube)).await;
-                sleep(Duration::from_millis(100)).await;
-            }
-            RadioError::Missing
+        async fn look(&self, _: mpsc::Sender<Found>) -> RadioError {
+            if self.0.load(Ordering::Relaxed) { pending().await } else { RadioError::Missing }
         }
 
-        /// Its error tells which one was asked.
         async fn connect(&self, _: &Found) -> Result<Link, RadioError> {
-            Err(RadioError::Failed(self.cube.to_string()))
+            Err(RadioError::Timeout)
         }
-    }
-
-    /// The cubes that are heard within two seconds, and the error if there was one.
-    async fn look(radio: &dyn Radio) -> (HashSet<u8>, Option<RadioError>) {
-        let (tx, mut rx) = mpsc::channel(1000);
-        let error = timeout(Duration::from_secs(2), radio.look(tx)).await.ok();
-        let mut heard = HashSet::new();
-        while let Ok(found) = rx.try_recv() {
-            heard.insert(found.address.0[0]);
-        }
-        (heard, error)
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn both_radios_are_heard_and_each_cube_is_connected_by_its_own() {
-        let both = Both::new(Fake::new(1, true), Fake::new(2, true));
-        assert_eq!(look(&both).await, (HashSet::from([1, 2]), None));
-        for n in [1, 2] {
-            let asked = both.connect(&cube(n)).await.err();
-            assert_eq!(asked, Some(RadioError::Failed(n.to_string())));
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_missing_radio_leaves_the_other_one_alone() {
-        let (one, other) = (Fake::new(1, false), Fake::new(2, true));
-        let both = Both::new(one.clone(), other.clone());
-        assert_eq!(look(&both).await, (HashSet::from([2]), None));
-        one.plug(true);
-        other.plug(false);
-        assert_eq!(look(&both).await, (HashSet::from([1]), None));
-        one.plug(false);
-        assert_eq!(look(&both).await, (HashSet::new(), Some(RadioError::Missing)));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_watched_radio_tells_what_is_wrong_until_it_works_again() {
-        let radio = Fake::new(1, false);
+        let radio = Arc::new(Fake(AtomicBool::new(false)));
         let watched = Watched::new(radio.clone());
-        look(&watched).await;
+        let look = || timeout(Duration::from_secs(2), watched.look(mpsc::channel(1).0));
+        assert_eq!(look().await, Ok(RadioError::Missing));
         assert_eq!(watched.trouble(), Some(RadioError::Missing));
-        radio.plug(true);
-        look(&watched).await;
+        radio.0.store(true, Ordering::Relaxed);
+        assert!(look().await.is_err(), "it goes on looking");
         assert_eq!(watched.trouble(), None);
     }
 }

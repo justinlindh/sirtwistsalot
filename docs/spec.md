@@ -843,7 +843,7 @@ The two halves can be mixed: `--motion mock --cameras real`, and the reverse. Th
 **Real mats and smart cubes beside the mock ones.** In the machine, both are on whatever the motors and cameras are. On any other computer they are off, so that a demo never uses its Bluetooth unasked. `--mats` and `--smart-cubes`, and `MATS` and `SMART_CUBES` in `/etc/sirtwist.conf`, take `auto`, `on` or `off`, and `auto` is the default. Smart cubes need a program built with `--features bluetooth`.
 
 - The real jacks come first, and the mock mat after them.
-- The two radios are searched at the same time, and each cube is connected over the one that heard it. If one radio is missing, the other goes on.
+- Each radio looks for its own cubes, by the rules of section 14.1. So a real cube never waits for a mock one, and if one radio is missing, the other goes on.
 - What is missing stands in the log once and on the System page, and nowhere else.
 
 ### 9.2 Virtual machine

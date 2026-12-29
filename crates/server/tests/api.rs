@@ -134,7 +134,7 @@ impl Site {
         // As on a machine where nothing of the kind is there. That may never disturb anything else.
         let ports = vec!["/no/such/port".into(), "/no/such/other".into()];
         let receivers = Receivers::new(ports, Some(Arc::new(NoRadio)));
-        let cubes = Cubes::start(receivers.radio(None), machine.clone(), store.clone());
+        let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
         let app = App {
             screen,
             mats: mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock()),

@@ -212,8 +212,8 @@ async fn run(
         tokio::spawn(updates::follow(famous.clone()));
     }
 
-    let radio = receivers.radio(mock.as_ref().map(|m| m.radio.clone()));
-    let cubes = Cubes::start(radio, machine.clone(), store.clone());
+    let radios = receivers.radios(mock.as_ref().map(|m| m.radio.clone()));
+    let cubes = Cubes::start(radios, machine.clone(), store.clone());
 
     let (heard, solving) = (cubes.events(), solves::follow(&cubes, store.clone()));
     let jacks = receivers.jacks(mock.as_ref().map(|m| m.mat.clone()));
