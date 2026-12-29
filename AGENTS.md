@@ -41,6 +41,10 @@ Read `docs/spec.md` before changing behavior. It is the authority on what the so
 | `screen/` | The touchscreen's pages, and its programs | C with LVGL. Logic belongs in `screen-core`. See its README |
 | `firmware/` | The Pico program | Thin. Logic belongs in the crates above |
 
+## What it's for
+
+It's a toy, and the point is ease of use and fun. Whatever makes it less of a joy to use needs the owner's okay before it's built: an extra press, a wait, a confirmation, a reminder, a chore, a warning to dismiss. Say what it costs and what it buys, and propose the smooth way. The machine notices and fixes problems by itself where it can, instead of asking the user to check.
+
 ## Rules that must hold
 
 - **Safety lives in `crates/controller`, and nowhere else.** No message may switch a rule off. Each rule has a test named after it, such as `s2_...`, that fails without the rule.
