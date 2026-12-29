@@ -116,8 +116,8 @@ void home_fill(const ScreenLook *look, bool lit) {
 static struct {
     lv_obj_t *dot, *words, *rest, *asking;
     lv_obj_t *dots[ROWS], *names[ROWS], *values[ROWS];
-    lv_obj_t *with, *code, *lines, *address, *phone, *without;
-    uint8_t shown[sizeof((ScreenLook *)0)->address];
+    lv_obj_t *with, *code, *lines, *address, *phone, *wifi, *without;
+    uint8_t shown[sizeof((ScreenLook *)0)->own_code];
 } settings;
 
 static lv_obj_t *speed_make(lv_obj_t *parent) {
@@ -173,6 +173,10 @@ lv_obj_t *settings_make(void) {
 
     int32_t x = PAGE_W - PAPER, y = LOW_Y - PAGE_Y;
     settings.with = box(root, x, y, PAPER, PAGE_H - y);
+    /* All of it leads to the page about the Wi-Fi. */
+    lv_obj_set_clickable(settings.with, true);
+    lv_obj_set_press_lock(settings.with, false);
+    set_act(settings.with, SCREEN_ACT_OPEN_WIFI);
     /* Phones read dark on light best, with a light edge around it. */
     lv_obj_t *paper = box(settings.with, 0, 0, PAPER, PAPER);
     paint(paper, lv_color_white(), 10);
@@ -183,7 +187,10 @@ lv_obj_t *settings_make(void) {
     lv_obj_center(settings.code);
     settings.lines = column(settings.with, 0, PAPER + 10, PAPER, 4);
     settings.address = label(settings.lines, 0, 0, PAPER, TEXT_21, INK, "");
-    settings.phone = label(settings.lines, 0, 0, PAPER, TEXT_SMALL, MUTED, "Everything else, on your phone");
+    settings.phone = label(settings.lines, 0, 0, PAPER, TEXT_SMALL, MUTED, "The rest, on your phone");
+    settings.wifi = label(settings.lines, 0, 0, PAPER, TEXT_SMALL, ACCENT, "");
+    lv_label_set_long_mode(settings.wifi, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(settings.wifi, lv_font_get_line_height(lv_obj_get_style_text_font(settings.wifi, LV_PART_MAIN)));
     settings.without = label(root, x, y, PAPER, TEXT_21, MUTED, "The machine has no network address yet.");
     return root;
 }
@@ -203,18 +210,30 @@ void settings_fill(const ScreenLook *look, bool lit) {
         fit_text(settings.values[i], str(look->health[i].value), ROW_W - 32, 27, SIZES + 2, 2);
     }
 
-    bool known = look->address[0];
-    if (known && strcmp(str(look->address), str(settings.shown)) != 0) {
-        memcpy(settings.shown, look->address, sizeof settings.shown);
+    /* In its own network, that is what a phone has to join first. */
+    static bool fits;
+    bool open = look->own_net_open, known = open || look->address[0];
+    const char *code = open ? str(look->own_code) : str(look->address);
+    set_shown(settings.with, known);
+    set_shown(settings.without, !known);
+    if (known && strcmp(code, str(settings.shown)) != 0) {
+        lv_snprintf((char *)settings.shown, sizeof settings.shown, "%s", code);
         uint32_t length = (uint32_t)strlen(str(settings.shown));
         set_shown(settings.code, lv_qrcode_update(settings.code, settings.shown, length) == LV_RESULT_OK);
         static const Font LINES[] = {TEXT_21, TEXT_SMALL};
-        fit_text(settings.address, str(settings.shown), PAPER, 27, ARRAY(LINES));
-        /* A long address needs all of the room. */
+        fit_text(settings.address, open ? str(look->own_net) : code, PAPER, 27, ARRAY(LINES));
+        set_text(settings.phone, open ? "Join it with your phone" : "The rest, on your phone");
+        fits = false;
+    }
+    char text[72] = "";
+    if (look->has_wifi) lv_snprintf(text, sizeof text, open ? "Its own Wi-Fi  >" : "Wi-Fi: %s  >", str(look->wifi_title));
+    if (!fits || strcmp(text, lv_label_get_text(settings.wifi)) != 0) {
+        fits = true;
+        set_text(settings.wifi, text);
+        set_shown(settings.wifi, text[0]);
+        /* Whatever is long needs all of the room. */
         set_shown(settings.phone, true);
         lv_obj_update_layout(settings.with);
         set_shown(settings.phone, lv_obj_get_y2(settings.lines) < lv_obj_get_height(settings.with));
     }
-    set_shown(settings.with, known);
-    set_shown(settings.without, !known);
 }

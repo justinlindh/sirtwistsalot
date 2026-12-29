@@ -54,6 +54,9 @@ pub(crate) fn open(page: AgainPage) -> ScreenPage {
         AgainPage::Shown => ScreenPage::Shown,
         AgainPage::Beat => ScreenPage::Beat,
         AgainPage::Race => ScreenPage::Race,
+        AgainPage::Puppet => ScreenPage::Puppet,
+        AgainPage::Yourself => ScreenPage::Yourself,
+        AgainPage::Duel => ScreenPage::Duel,
     }
 }
 

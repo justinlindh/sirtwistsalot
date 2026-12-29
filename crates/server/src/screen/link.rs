@@ -6,33 +6,42 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::time::{Instant, sleep, sleep_until};
 use twist_api::{
-    Action, Event, FamousSolve, PracticeSet, Problem, RaceStart, ScreenInfo, SmartClock, SmartClockPhase,
-    Stage, Statistics, TimeSource,
+    Action, DuelStart, Event, FamousSolve, PracticeSet, Problem, RaceStart, RepeatPace, ScreenInfo,
+    SmartClock, SmartClockPhase, Stage, Statistics, TimeSource,
 };
 use twist_machine::hardware::Wire;
 use twist_machine::problem::{internal, problem, storage};
 use twist_machine::{Machine, Snapshot};
 use twist_protocol::frame::{Decoder, encode};
 use twist_screen::{
-    Again, Choice, Contest, CubeClock, FromScreen, Gadgets, Health, How, List, PROTOCOL_VERSION, Pick,
-    Practice, Progress, Rows, SILENCE_MS, Shown, Starting, ToScreen, VIEW_EVERY_MS, View,
+    Again, Choice, Contest, CubeClock, Duel, FromScreen, Gadgets, Health, How, List, PROTOCOL_VERSION, Pace,
+    Pick, Practice, Progress, Puppet, Rows, SILENCE_MS, Shown, Starting, ToScreen, VIEW_EVERY_MS, View,
+    Yourself,
 };
+use twist_wifi::{Keeper, Status};
 
 use super::About;
 use super::again::{Last, Used};
 use super::contest::{RaceChoice, api_level, contest};
+use super::duel::{self, duel};
 use super::famous::{self, Page, Played};
 use super::herald::{self, Ending};
 use super::lists::{self, Lists, PROFILE};
 use super::practice::{self, set_of, stage_of};
+use super::puppet::puppet;
 use super::text::sentences;
 use super::update::{Outcome, Program, Update};
 use super::view::{Extras, Facts, entry, health, is_idle, is_news, missing_parts, refusal, view};
-use super::yours;
+use super::wifi::{self, wifi};
+use super::yours::{self, Picked};
+use crate::cubes::Cubes;
+use crate::duel::Duels;
 use crate::famous::Famous as Shelves;
+use crate::hands::ClockId;
 use crate::play;
 use crate::race::{PersonClock, Races};
 use crate::solves::Clocks;
@@ -119,6 +128,7 @@ enum Job {
         number: u16,
         ms: u32,
         ago_ms: u32,
+        side: Option<u8>,
     },
     Keep {
         id: u32,
@@ -130,8 +140,13 @@ enum Job {
     Look(famous::Change),
     Play(How, u32),
     Beat(u32),
+    PickTime(i64),
+    Yourself(RepeatPace, i64),
     SetRace(RaceChoice),
     OtherCube,
+    SecondCube,
+    LeaveDuel,
+    UseOwnNet,
 }
 
 /// Where somebody looks at the library, and what they have played.
@@ -139,6 +154,8 @@ enum Job {
 struct Library {
     page: Page,
     played: Option<Played>,
+    /// Of one's own.
+    picked: Option<Picked>,
 }
 
 /// To what is practiced.
@@ -208,6 +225,13 @@ async fn use_it(used: Used, worker: &mut Worker) -> Result<(), Problem> {
             worker.play(id, how, false).await
         }
         Used::Beat { id, .. } => worker.beat(id).await,
+        Used::Duel => {
+            worker.duels.begin(DuelStart::default()).await?;
+            worker.last.note(Used::Duel);
+            Ok(())
+        }
+        Used::Yourself { id, pace, .. } => worker.repeat(id, pace).await,
+        Used::Puppet => crate::puppet::start(&worker.machine, &worker.cubes).await,
         Used::Surprise => {
             let (shelves, mut page) = (worker.shelves.clone(), worker.library.borrow().page.clone());
             let found = on_disk(move || {
@@ -225,6 +249,9 @@ async fn use_it(used: Used, worker: &mut Worker) -> Result<(), Problem> {
 
 /// What the requests need.
 struct Worker {
+    duels: Duels,
+    wifi: Option<Keeper>,
+    cubes: Cubes,
     machine: Machine,
     store: Arc<SqliteStore>,
     last: Last,
@@ -265,6 +292,24 @@ impl Worker {
         Ok(())
     }
 
+    /// A solve that somebody here did.
+    async fn repeat(&self, id: i64, pace: RepeatPace) -> Result<(), Problem> {
+        let store = self.store.clone();
+        let time = on_disk(move || store.time(id)).await?.ok_or_else(|| {
+            problem("not_found", "That solve was deleted.", "Pick another one from your times.")
+        })?;
+        self.machine.act(play::again(&time, pace)?).await?;
+        self.last.note(Used::Yourself { id, ms: time.ms, pace });
+        self.pick(id).await
+    }
+
+    async fn pick(&self, id: i64) -> Result<(), Problem> {
+        let store = self.store.clone();
+        let newest = on_disk(move || store.newest_with_turns()).await?;
+        self.library.send_modify(|library| library.picked = Some(Picked { id, newest }));
+        Ok(())
+    }
+
     async fn beat(&self, id: String) -> Result<(), Problem> {
         let solve = self.solve(id.clone()).await?;
         self.races.beat(play::to_beat(&solve)?).await?;
@@ -282,6 +327,15 @@ fn cube_clock(clocks: &[SmartClock]) -> CubeClock {
         None if find(SmartClockPhase::Ready).is_some() => CubeClock::Ready,
         None => CubeClock::Off,
     }
+}
+
+/// Together with what the machine took for it just now, if its present speed is too slow for it.
+fn yourself(solve: Option<&yours::Own>, now: &Snapshot) -> Option<Yourself> {
+    let yours::Own { solve, scramble: of } = solve?;
+    let is_it = |action: &Action| matches!(action, Action::Repeat { scramble, done_ms: Some(_), pace: RepeatPace::Real, .. } if scramble == of);
+    let last = now.last_run.as_ref().filter(|r| now.run.is_none() && r.outcome == twist_api::Outcome::Done);
+    let clock = last.filter(|r| is_it(&r.action)).and_then(|r| r.times.clock).filter(|c| c.limited);
+    Some(Yourself { took_ms: clock.map(|c| c.ms).filter(|ms| *ms > solve.ms), ..solve.clone() })
 }
 
 /// The screen counts a running clock by itself.
@@ -308,6 +362,9 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Req
     tokio::spawn(used.clone().follow(machine.clone()));
     let library = Arc::new(watch::Sender::new(Library::default()));
     let mut worker = Worker {
+        duels: about.duels.clone(),
+        wifi: about.wifi.clone(),
+        cubes: about.cubes.clone(),
         machine: machine.clone(),
         store: store.clone(),
         last: used.clone(),
@@ -338,6 +395,8 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Req
                     Ok(id) => worker.beat(id).await,
                     Err(p) => Err(p),
                 },
+                Job::PickTime(id) => worker.pick(id).await,
+                Job::Yourself(pace, id) => worker.repeat(id, pace).await,
                 Job::Look(change) => {
                     let (shelves, mut page) = (worker.shelves.clone(), worker.library.borrow().page.clone());
                     let done = on_disk(move || {
@@ -349,6 +408,15 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Req
                 Job::SetRace(choice) => {
                     worker.race.send_replace(choice);
                     on_disk(move || store.remember(RACE, &choice)).await
+                }
+                Job::UseOwnNet => match &worker.wifi {
+                    Some(keeper) => keeper.use_own().await,
+                    None => Err(problem("not_found", "This machine's Wi-Fi isn't run from here.", "")),
+                },
+                Job::SecondCube => worker.duels.swapped().await,
+                Job::LeaveDuel => {
+                    worker.duels.leave();
+                    Ok(())
                 }
                 Job::OtherCube => worker.races.swapped().await,
                 Job::Again => match worker.last.get() {
@@ -365,9 +433,10 @@ pub fn requests(machine: Machine, store: Arc<SqliteStore>, about: &About) -> Req
                     });
                     done.await.map(drop)
                 }
-                Job::ByHand { number, ms, ago_ms } => {
+                Job::ByHand { number, ms, ago_ms, side } => {
                     let new = NewTime {
                         number: Some(number.into()),
+                        clock: side.map(|n| ClockId::Screen(n.into())),
                         ..NewTime::new(TimeSource::Touchscreen, machine.now() - i64::from(ago_ms), ms)
                     };
                     on_disk(move || store.add_time(&new)).await.map(drop)
@@ -491,7 +560,14 @@ pub struct Link<'a> {
     contest: Option<(Contest, Instant)>,
     clocks: Clocks,
     clock: Option<(CubeClock, Instant)>,
+    puppet: Option<(Puppet, Instant)>,
+    duels: Duels,
+    duel: Option<(Option<Duel>, Instant)>,
+    wifi: Option<watch::Receiver<Status>>,
+    /// When that last went out. `None` if it has changed since.
+    wifi_at: Option<Instant>,
     shown: Option<(Option<Shown>, Instant)>,
+    yourself: Option<(Option<Yourself>, Instant)>,
     /// A solve that is repeated, and since when it turns.
     turning: Option<(i64, Instant)>,
     gadgets: watch::Receiver<Gadgets>,
@@ -562,7 +638,13 @@ impl<'a> Link<'a> {
             contest: None,
             clocks: about.clocks.clone(),
             clock: None,
+            puppet: None,
+            duels: about.duels.clone(),
+            duel: None,
+            wifi: wifi::status(about.wifi.as_ref()),
+            wifi_at: None,
             shown: None,
+            yourself: None,
             turning: None,
             gadgets: about.gadgets.clone(),
             gadgets_at: None,
@@ -585,6 +667,7 @@ impl<'a> Link<'a> {
     pub async fn talk(mut self, wire: Box<dyn Wire>) {
         let (mut from, mut to) = tokio::io::split(wire);
         let mut events = self.machine.subscribe().1;
+        let mut turns = self.about.cubes.events();
         let mut bytes = [0; 512];
         self.idle = is_idle(&self.machine.snapshot());
         self.greet();
@@ -608,6 +691,8 @@ impl<'a> Link<'a> {
                     _ => return,
                 },
                 event = events.recv() => self.on_event(event.ok()),
+                // The hand is quicker than the view.
+                Ok(_) | Err(RecvError::Lagged(_)) = turns.recv() => self.send_puppet(Instant::now()),
                 Some(news) = self.inbox.recv() => self.on_news(news),
                 () = herald::next(&mut self.memory.ending) => {}
                 Ok(()) = self.memory.race.changed() => self.changed = true,
@@ -620,11 +705,14 @@ impl<'a> Link<'a> {
                 Ok(()) = self.memory.library.changed() => {
                     self.changed = true;
                     self.read_famous();
+                    self.read_yours();
                 }
                 _ = self.races.changed() => self.changed = true,
                 _ = self.clocks.changed() => self.changed = true,
+                _ = self.duels.changed() => self.changed = true,
                 Ok(()) = self.choice.changed() => self.read_yours(),
                 Ok(()) = self.memory.used.changed() => self.changed = true,
+                () = wifi::changed(&mut self.wifi) => (self.wifi_at, self.changed) = (None, true),
                 Ok(()) = self.gadgets.changed() => (self.gadgets_at, self.changed) = (None, true),
                 () = sleep_until(wake) => {}
             }
@@ -720,6 +808,8 @@ impl<'a> Link<'a> {
         let snapshot = self.machine.snapshot();
         // Before the view, or the page would show the cube from before the run for a moment.
         self.send_practice(now, &snapshot);
+        self.send_puppet(now);
+        self.send_duel(now);
         // A run is about to begin, or something short is going on. Only if it lasts is it worth a word.
         let busy = snapshot.run.is_none() && !is_idle(&snapshot) && snapshot.calibration.active.is_none();
         if busy && self.view.as_ref().is_some_and(|(_, at)| now < *at + LONGEST_GAP) {
@@ -740,6 +830,7 @@ impl<'a> Link<'a> {
     fn send_practice(&mut self, now: Instant, snapshot: &Snapshot) {
         let Some(yours) = &self.yours else { return };
         let new = practice::practice(snapshot, &yours.choice, yours.solved);
+        let own = yourself(yours.yourself.as_ref(), snapshot);
         if self.practice.as_ref().is_none_or(|(old, at)| *old != new || now >= *at + REPEAT) {
             self.send(&ToScreen::Practice(new.clone()));
             self.practice = Some((new, now));
@@ -751,6 +842,10 @@ impl<'a> Link<'a> {
         if self.again.as_ref().is_none_or(|(old, at)| *old != again || now >= *at + REPEAT) {
             self.send(&ToScreen::Again(again.clone()));
             self.again = Some((again, now));
+        }
+        if self.yourself.as_ref().is_none_or(|(old, at)| *old != own || now >= *at + REPEAT) {
+            self.send(&ToScreen::Yourself(own.clone()));
+            self.yourself = Some((own, now));
         }
         let shown = famous::shown(snapshot, self.memory.library.borrow().played.as_ref());
         if self.shown.as_ref().is_none_or(|(old, at)| *old != shown || now >= *at + REPEAT) {
@@ -768,6 +863,26 @@ impl<'a> Link<'a> {
         if self.clock.as_ref().is_none_or(|(old, at)| !same(old) || now >= *at + REPEAT) {
             self.send(&ToScreen::CubeClock(new));
             self.clock = Some((new, now));
+        }
+    }
+
+    fn send_puppet(&mut self, now: Instant) {
+        if !self.screen.as_ref().is_some_and(|s| s.matches) {
+            return;
+        }
+        let new = puppet(&self.machine.snapshot(), &self.about.cubes.describe());
+        if self.puppet.as_ref().is_none_or(|(old, at)| *old != new || now >= *at + REPEAT) {
+            self.send(&ToScreen::Puppet(new.clone()));
+            self.puppet = Some((new, now));
+        }
+    }
+
+    fn send_duel(&mut self, now: Instant) {
+        let new = self.duels.now().map(duel);
+        let same = |old: &Option<Duel>| duel::same_but_time(old.as_ref(), new.as_ref());
+        if self.duel.as_ref().is_none_or(|(old, at)| !same(old) || now >= *at + REPEAT) {
+            self.send(&ToScreen::Duel(new.clone()));
+            self.duel = Some((new, now));
         }
     }
 
@@ -789,6 +904,11 @@ impl<'a> Link<'a> {
         }
         if is_due(Some(self.tables_at)) {
             self.send_tables(now);
+        }
+        if is_due(self.wifi_at) {
+            self.wifi_at = Some(now);
+            let now = self.wifi.as_ref().map(|status| wifi(&status.borrow()));
+            self.send(&ToScreen::Wifi(now));
         }
         if is_due(self.gadgets_at) {
             self.gadgets_at = Some(now);
@@ -956,8 +1076,9 @@ impl<'a> Link<'a> {
         self.reading_yours = Some(false);
         let version = *self.times.borrow();
         let made = practice::made(&self.machine.snapshot());
+        let picked = self.memory.library.borrow().picked;
         self.ask_store("times by hand", move |store| {
-            let read = yours::read(store, version, made.as_ref())
+            let read = yours::read(store, version, made.as_ref(), picked)
                 .inspect_err(|e| tracing::warn!("the times couldn't be read: {e}"));
             Ok(News::Yours(read.ok().map(Box::new)))
         });
@@ -1072,9 +1193,20 @@ impl<'a> Link<'a> {
                     Choice::Practice(set) => Ok(Job::Use(Used::Practice { set: set_of(set) })),
                     Choice::SolveUpTo(stop) => Ok(Job::Use(Used::Part { stage: stage_of(stop) })),
                     Choice::Again => Ok(Job::Again),
+                    Choice::Puppet => Ok(Job::Use(Used::Puppet)),
                     Choice::OtherCube => Ok(Job::OtherCube),
+                    Choice::Duel => Ok(Job::Use(Used::Duel)),
+                    Choice::SecondCube => Ok(Job::SecondCube),
                     Choice::Play(how, number) => Ok(Job::Play(how, number)),
                     Choice::Beat(number) => Ok(Job::Beat(number)),
+                    Choice::Yourself(pace, id) => {
+                        let pace = match pace {
+                            Pace::Real => RepeatPace::Real,
+                            Pace::Slow => RepeatPace::Quarter,
+                            Pace::Double => RepeatPace::Double,
+                        };
+                        Ok(Job::Yourself(pace, id.into()))
+                    }
                     Choice::Surprise => Ok(Job::Use(Used::Surprise)),
                     Choice::Pattern(pick) => {
                         self.picked(List::Patterns, pick).map(|id| Job::Use(Used::Pattern { id }))
@@ -1082,9 +1214,9 @@ impl<'a> Link<'a> {
                 };
                 self.on_tap(now, seq, job);
             }
-            FromScreen::ByHand { number, ms, ago_ms } => {
+            FromScreen::ByHand { number, ms, ago_ms, side } => {
                 let job = if BELIEVABLE_MS.contains(&ms) {
-                    Ok(Job::ByHand { number, ms, ago_ms })
+                    Ok(Job::ByHand { number, ms, ago_ms, side })
                 } else {
                     Err(problem("bad_request", "That time can't be right.", "Solve the cube once more."))
                 };
@@ -1124,11 +1256,17 @@ impl<'a> Link<'a> {
                 tokio::spawn(async move { races.skip().await });
             }
             // Nothing comes before this. The machine may wait for it.
-            FromScreen::Clock { running, ago_ms } => {
+            FromScreen::Clock { running, ago_ms, side } => {
                 let ago = Duration::from_millis(ago_ms.into());
                 let clock = if running { PersonClock::Started { ago } } else { PersonClock::Stopped };
-                self.races.clock(TimeSource::Touchscreen, clock);
+                match side {
+                    Some(side) => self.duels.clock(ClockId::Screen(side.into()), clock),
+                    None => self.races.clock(TimeSource::Touchscreen, clock),
+                }
             }
+            FromScreen::LeaveDuel => self.on_tap(now, seq, Ok(Job::LeaveDuel)),
+            FromScreen::PickTime(id) => self.on_tap(now, seq, Ok(Job::PickTime(id.into()))),
+            FromScreen::UseOwnNet => self.on_tap(now, seq, Ok(Job::UseOwnNet)),
             FromScreen::PickAny => self.on_tap(now, seq, Ok(Job::Look(famous::Change::Any))),
             FromScreen::NewSession => self.on_tap(now, seq, Ok(Job::Session(None))),
             FromScreen::Want { list, revision, from } => self.on_want(now, list, revision, from),
@@ -1208,6 +1346,10 @@ impl<'a> Link<'a> {
             self.shown = None;
             self.contest = None;
             self.clock = None;
+            self.puppet = None;
+            self.duel = None;
+            self.yourself = None;
+            self.wifi_at = None;
             self.famous_at = None;
             self.read_famous();
             self.gadgets_at = None;

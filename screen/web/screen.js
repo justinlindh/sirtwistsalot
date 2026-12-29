@@ -41,7 +41,8 @@ export default async function createScreen({ canvas, send, small = 0 }) {
   let alive = true;
   let frame = 0;
   let last = 0;
-  let finger = null;
+  /** The pointers that are down, in the order in which they came. */
+  const fingers = [null, null];
 
   /** Calls into the program, and passes on what it has to say. */
   function call(work) {
@@ -79,29 +80,33 @@ export default async function createScreen({ canvas, send, small = 0 }) {
   function listen(name, work) {
     canvas.addEventListener(name, work, { signal: listeners.signal });
   }
-  function touch(event, down) {
+  function touch(event, n, down) {
     const at = canvas.getBoundingClientRect();
     const x = ((event.clientX - at.left) / at.width) * WIDTH;
     const y = ((event.clientY - at.top) / at.height) * HEIGHT;
-    call((now) => c.web_touch(now, down, x, y));
+    call((now) => c.web_touch(now, n, down, x, y));
   }
+  /** Which of the fingers this is, or -1. */
+  const fingerOf = (event) => fingers.indexOf(event.pointerId);
   listen('pointerdown', (event) => {
-    if (finger !== null || event.button !== 0) return;
-    finger = event.pointerId;
-    canvas.setPointerCapture(finger);
-    touch(event, true);
+    const n = fingers.indexOf(null);
+    if (n < 0 || event.button !== 0) return;
+    fingers[n] = event.pointerId;
+    canvas.setPointerCapture(event.pointerId);
+    touch(event, n, true);
   });
   listen('pointermove', (event) => {
-    if (event.pointerId === finger) touch(event, true);
+    if (fingerOf(event) >= 0) touch(event, fingerOf(event), true);
   });
   listen('pointerup', (event) => {
-    if (event.pointerId !== finger) return;
-    finger = null;
-    touch(event, false);
+    const n = fingerOf(event);
+    if (n < 0) return;
+    fingers[n] = null;
+    touch(event, n, false);
   });
   listen('pointercancel', (event) => {
-    if (event.pointerId !== finger) return;
-    finger = null;
+    if (fingerOf(event) < 0) return;
+    fingers.fill(null);
     call((now) => c.web_touch_lost(now));
   });
 

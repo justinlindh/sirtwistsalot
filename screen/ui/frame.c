@@ -157,8 +157,9 @@ void frame_make(lv_obj_t *parent) {
 }
 
 void frame_fill(const ScreenLook *look) {
-    /* Nothing is beside a running clock. */
-    bool shown = look->place != SCREEN_PLACE_NOWHERE && look->timer != SCREEN_TIMER_SOLVING;
+    /* Nothing is beside a running clock, or beside a machine that turns. */
+    bool dueling = look->page == SCREEN_PAGE_DUEL && (look->duel == SCREEN_DUEL_TURNING || look->duel == SCREEN_DUEL_RUNNING);
+    bool shown = look->place != SCREEN_PLACE_NOWHERE && look->timer != SCREEN_TIMER_SOLVING && !look->puppet_is_on && !dueling;
     set_shown(rail.root, shown);
     set_shown(strip.root, shown);
     if (!shown) return;

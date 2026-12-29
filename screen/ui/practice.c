@@ -128,13 +128,16 @@ void practice_fill(const ScreenLook *look, bool lit) {
 #define GROUPS_Y 86
 #define CLEAR_W STOP_W
 
-static lv_obj_t *case_make(lv_obj_t *parent, int32_t w) {
+#define LANE_W(n) ((PAGE_W - ((n) - 1) * GAP) / (n))
+
+static lv_obj_t *case_make(lv_obj_t *parent) {
+    int32_t w = LANE_W(6);
     lv_obj_t *obj = button(parent, 0, 0, w, TOUCH, PLAIN, SCREEN_ACT_CASE);
     lv_obj_t *lines = column(obj, 0, 0, w - 16, 2);
     lv_obj_center(lines);
     lv_obj_set_style_text_align(lines, LV_TEXT_ALIGN_CENTER, 0);
-    words(lines, 0, 0, w - 16, TEXT_21, "");
-    words(lines, 0, 0, w - 16, TEXT_SMALL, "");
+    words(lines, 0, 0, lv_pct(100), TEXT_21, "");
+    words(lines, 0, 0, lv_pct(100), TEXT_SMALL, "");
     return obj;
 }
 
@@ -151,18 +154,18 @@ static void case_fill(lv_obj_t *item, const ScreenRow *row, uint16_t index, cons
     }
 }
 
-#define LANE_W(n) ((PAGE_W - ((n) - 1) * GAP) / (n))
-static lv_obj_t *six_make(lv_obj_t *parent) { return case_make(parent, LANE_W(6)); }
-static lv_obj_t *two_make(lv_obj_t *parent) { return case_make(parent, LANE_W(2)); }
-static lv_obj_t *three_make(lv_obj_t *parent) { return case_make(parent, LANE_W(3)); }
+/* It has as many lanes as the names of the present kind leave room for. */
+static Shelf cases = {.list = SCREEN_LIST_CASES, .lanes = 6, .w = LANE_W(6), .h = TOUCH, .make = case_make,
+                      .fill = case_fill};
 
-/* One for each number of lanes. Only one shows. */
-static Shelf grids[] = {
-    {.list = SCREEN_LIST_CASES, .lanes = 6, .w = LANE_W(6), .h = TOUCH, .make = six_make, .fill = case_fill},
-    {.list = SCREEN_LIST_CASES, .lanes = 2, .w = LANE_W(2), .h = TOUCH, .make = two_make, .fill = case_fill},
-    {.list = SCREEN_LIST_CASES, .lanes = 3, .w = LANE_W(3), .h = TOUCH, .make = three_make, .fill = case_fill},
-};
-#define GRIDS ((int)(sizeof grids / sizeof *grids))
+static void change_lanes(int32_t lanes) {
+    int32_t y = lanes == 6 ? CASES_Y : GROUPS_Y;
+    shelf_arrange(&cases, lanes, LANE_W(lanes), y, ROW_2 - GAP - y);
+    for (int i = 0; i < cases.made; i++) {
+        lv_obj_set_width(cases.item[i], cases.w);
+        lv_obj_set_width(lv_obj_get_child(cases.item[i], 0), cases.w - 16);
+    }
+}
 
 static struct {
     lv_obj_t *title, *about, *next, *clear;
@@ -172,10 +175,7 @@ lv_obj_t *pick_make(void) {
     lv_obj_t *root = page();
     pick.title = label(root, 0, 0, HANDLE_X - 4, WIDE_28, INK, "");
     pick.about = label(root, 0, 0, 0, TEXT_21, MUTED, "");
-    for (int i = 0; i < GRIDS; i++) {
-        int32_t y = grids[i].lanes == 6 ? CASES_Y : GROUPS_Y;
-        shelf_make(&grids[i], root, 0, y, PAGE_W, ROW_2 - GAP - y);
-    }
+    shelf_make(&cases, root, 0, CASES_Y, PAGE_W, ROW_2 - GAP - CASES_Y);
     pick.next = text_button(root, 0, ROW_2, PAGE_W - CLEAR_W - GAP, TOUCH, MAIN, SCREEN_ACT_NEXT_CASE, WIDE_28, "");
     pick.clear = text_button(root, PAGE_W - CLEAR_W, ROW_2, CLEAR_W, TOUCH, PLAIN, SCREEN_ACT_CLEAR_CASES, TEXT_21, "Clear");
     return root;
@@ -197,10 +197,10 @@ void pick_fill(const ScreenLook *look, bool lit) {
                          : lanes == 6 ? "Tap the ones you want."
                                       : "Tap the groups you want. Single cases are on the web page.");
     lv_obj_set_y(pick.about, lanes == 6 ? 34 : HANDLE_BOTTOM + 2);
-    for (int i = 0; i < GRIDS; i++) {
-        bool now = grids[i].lanes == lanes;
-        set_shown(grids[i].area, now);
-        if (now) shelf_fill(&grids[i], look->cases, look);
+    set_shown(cases.area, lanes > 0);
+    if (lanes > 0) {
+        if (cases.lanes != lanes) change_lanes(lanes);
+        shelf_fill(&cases, look->cases, look);
     }
     set_text(lv_obj_get_child(pick.next, 0), SET[look->set].next);
     set_enabled(pick.next, look->can_start && !look->asking);

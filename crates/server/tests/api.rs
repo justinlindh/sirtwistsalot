@@ -131,6 +131,9 @@ impl Site {
         let cubes = Cubes::start(receivers.radios(None), machine.clone(), store.clone());
         let races = Races::start(machine.clone(), store.clone());
         let clocks = solves::follow(&cubes, store.clone(), races.cubes_clock()).0;
+        let mat = MockMat::new();
+        let mats = mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock());
+        let duels = Duels::start(machine.clone(), store.clone(), cubes.clone(), mats.clone());
         let mock_screen = panel.is_some().then(|| Arc::new(SocketPort::default()));
         let screen = match &mock_screen {
             Some(port) => {
@@ -139,6 +142,9 @@ impl Site {
                     famous: famous.clone(),
                     races: races.clone(),
                     clocks: clocks.clone(),
+                    cubes: cubes.clone(),
+                    duels: duels.clone(),
+                    wifi: None,
                     version: "1.2.3".into(),
                     url,
                     mock: true,
@@ -152,13 +158,11 @@ impl Site {
             }
             None => watch::channel(None).1,
         };
-        let mat = MockMat::new();
         let logs = Logs::default();
-        let mats = mats::start(receivers.jacks(Some(mat.clone())), mats::keep_in(store.clone()), rig.clock());
         let app = App {
             screen,
             clocks,
-            duels: Duels::start(machine.clone(), store.clone(), cubes.clone(), mats.clone()),
+            duels,
             mats,
             races,
             cubes,

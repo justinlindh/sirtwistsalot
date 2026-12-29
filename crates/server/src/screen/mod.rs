@@ -5,12 +5,14 @@
 
 mod again;
 mod contest;
+mod duel;
 mod famous;
 pub mod gadgets;
 pub mod herald;
 mod link;
 mod lists;
 mod practice;
+mod puppet;
 pub mod serial;
 pub mod socket;
 #[cfg(test)]
@@ -18,6 +20,7 @@ mod tests;
 mod text;
 mod update;
 mod view;
+mod wifi;
 mod yours;
 
 use std::path::PathBuf;
@@ -30,7 +33,10 @@ use twist_api::ScreenInfo;
 use twist_machine::Machine;
 use twist_machine::hardware::{ScreenPort, Wire};
 use twist_screen::{Clock, Gadgets};
+use twist_wifi::Keeper;
 
+use crate::cubes::Cubes;
+use crate::duel::Duels;
 use crate::famous::Famous;
 use crate::race::Races;
 use crate::solves::Clocks;
@@ -56,6 +62,10 @@ pub struct About {
     pub races: Races,
     /// Of the smart cubes.
     pub clocks: Clocks,
+    pub cubes: Cubes,
+    pub duels: Duels,
+    /// `None` where the network isn't the program's business.
+    pub wifi: Option<Keeper>,
     pub vitals: Vitals,
     /// Where the data is, for the free space.
     pub data: PathBuf,

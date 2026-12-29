@@ -9,9 +9,12 @@ import { HEALTH, MIXED, named, PATTERNS, pictured, PROTOCOL, READY, SHOWN, SOLVE
 const PLACE = { home: [66, 60], practice: [66, 164], timer: [66, 268], play: [66, 372] };
 const HOME = { solve: [268, 360], scramble: [506, 360], settings: [732, 60], part: [698, 360], again: [460, 371] };
 const PART = { onePair: [460, 262], f2l: [460, 372] };
+const WIFI = { code: [685, 220], own: [180, 372] };
 const PRACTICE = { pll: [193, 262], f2l: [459, 262], cross: [592, 262], next: [288, 372], which: [537, 372], pick: [707, 372] };
 const PICK = { first: [182, 146], next: [350, 372], clear: [682, 372] };
-const PLAY = { famous: [340, 150], race: [682, 75], patterns: [238, 355] };
+const PLAY = { famous: [340, 150], race: [682, 75], patterns: [238, 355], puppet: [682, 355], yourself: [460, 355], duel: [682, 210] };
+const YOURSELF = { watch: [238, 372], slow: [460, 372], fast: [682, 372] };
+const DUEL = { left: [290, 180], right: [625, 180], main: [349, 372], side: [682, 372] };
 const FAMOUS = {
   records: [182, 60], players: [288, 60], competitions: [407, 60], years: [526, 60], yours: [632, 60], surprise: [738, 60],
   second: [280, 280], watch: [502, 372], beat: [618, 372], slow: [734, 372],
@@ -86,7 +89,7 @@ async function changes(work) {
 async function picture(name) {
   await desk.shot(name);
   // The cube comes out while this page is up.
-  if (['timer', 'race', 'practice', 'pick', 'part', 'beat'].some((page) => name.startsWith(page))) await handleIsClear(name);
+  if (['timer', 'race', 'practice', 'pick', 'part', 'beat', 'duel'].some((page) => name.startsWith(page))) await handleIsClear(name);
 }
 
 test('it greets the Pi and keeps in touch', async () => {
@@ -580,6 +583,12 @@ for (const small of [18, 20, 22]) {
     await desk.settle(600);
     await desk.tap(...HOME.settings);
     await check('settings');
+    desk.showWifi({ own_open: true, failed: "The password for Home at last isn't right." });
+    await check('settings-own-wifi');
+    await desk.tap(...WIFI.code);
+    await check('wifi-its-own');
+    desk.showWifi({ name: 'The neighbors have a better one' });
+    await check('wifi');
     await desk.tap(...PLACE.home);
     await desk.tap(...HOME.part);
     desk.showPractice({ left: { ...CASE, by: { Stop: 'ThreePairs' }, case: null } });
@@ -612,6 +621,25 @@ for (const small of [18, 20, 22]) {
     await desk.tap(360, 380);
     await check('famous-where-from');
     await desk.tap(...PLACE.play);
+    await desk.tap(...PLAY.puppet);
+    desk.showPuppet({ is_on: true, inside: MIXED, behind: 200 });
+    desk.show({ mode: 'Turning', ring: 'white' });
+    await desk.settle(400);
+    await check('puppet');
+    await desk.tap(...PLACE.play);
+    await desk.tap(...PLAY.yourself);
+    await check('yourself-without-one');
+    desk.showYourself({ took_ms: 19_870, near: 'Tenths' });
+    await check('yourself');
+    await desk.tap(...PLACE.play);
+    await desk.tap(...PLAY.duel);
+    await check('duel');
+    desk.showDuel({ phase: 'Done', winner: 1, scramble: "R2 U' F2 D L2 B2 R' U2 F L' D2 B' R U F' D2 L B2 U' R2" }, { ms: 19_870, clock: 'Mat 1' }, { ms: 18_420, wins: 1, clock: 'Smart cube' });
+    await check('duel-done');
+    desk.showPuppet({});
+    desk.show({ mode: 'Ready' });
+    await desk.settle(600);
+    await desk.tap(...PLACE.play);
     await desk.tap(...PLAY.race);
     desk.showRace({ won: Array(10).fill(true), levels_ms: [61_000, 73_000, 48_800, 1900] }, { phase: 'Done', result: { ms: 58_120, won: true, even_ms: 58_600 } });
     await check('race');
@@ -629,6 +657,32 @@ for (const small of [18, 20, 22]) {
     assert.deepEqual(tight, []);
   });
 }
+
+test('the Wi-Fi, and the one of its own', async () => {
+  await open();
+  await desk.tap(...HOME.settings);
+  assert.equal(await changes(() => desk.tap(...WIFI.code)), false, 'it isn’t known yet');
+  desk.showWifi({});
+  await picture('settings-with-wifi');
+  await desk.tap(...WIFI.code);
+  await picture('wifi');
+  await desk.tap(...WIFI.own);
+  await asked('UseOwnNet');
+  await desk.tap(...PLACE.home);
+  desk.showWifi({ now: 'Own', name: '', ip: '', own_open: true, failed: "The password for Home at last isn't right." });
+  await picture('home-own-wifi');
+  await desk.tap(...WORD);
+  await picture('wifi-its-own');
+  await desk.tap(...PLACE.home);
+  await desk.tap(...HOME.settings);
+  await picture('settings-own-wifi');
+  await desk.tap(...WIFI.code);
+  for (const now of ['Missing', 'Alone', 'Joining']) {
+    desk.showWifi({ now, name: 'W'.repeat(32), ip: '', failed: 'W'.repeat(96) });
+    await picture(`wifi-${now.toLowerCase()}`);
+  }
+  await asked('UseOwnNet');
+});
 
 test('home speaks of health only when something is wrong', async () => {
   await open();
@@ -842,6 +896,124 @@ test('what connects is said for a moment, and shown for good', async () => {
   await asked();
 });
 
+test('the machine copies the cube in a hand', async () => {
+  await open();
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.puppet);
+  await picture('puppet-without-a-cube');
+  await desk.tap(...RACE.main);
+  await asked();
+  desk.showPuppet({});
+  await picture('puppet');
+  await desk.tap(...RACE.main);
+  await asked({ Choose: 'Puppet' });
+  desk.showPuppet({ is_on: true, inside: F.map((from) => MIXED[from]), behind: 3 });
+  desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: 'Puppet' });
+  await desk.settle(600);
+  await picture('puppet-behind');
+  assert.ok(await changes(async () => {
+    desk.showPuppet({ is_on: true, inside: MIXED, behind: 0 });
+    await desk.settle(400);
+  }));
+  await picture('puppet-alike');
+  await desk.tap(...RACE.main);
+  await asked({ Choose: 'Puppet' }, 'Stop');
+});
+
+test('the machine repeats one’s own solve', async () => {
+  await open();
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.yourself);
+  await picture('yourself-without-one');
+  await desk.tap(...YOURSELF.watch);
+  await asked();
+  desk.showYourself({});
+  await picture('yourself');
+  await desk.tap(...YOURSELF.watch);
+  await asked({ Choose: { Yourself: ['Real', 3] } });
+  await desk.tap(...YOURSELF.slow);
+  await desk.tap(...YOURSELF.fast);
+  await asked(...['Real', 'Slow', 'Double'].map((pace) => ({ Choose: { Yourself: [pace, 3] } })));
+  desk.showYourself({ took_ms: 19_870, ms: 754_320, near: 'Tenths', turns: 1048 });
+  await picture('yourself-took-longer');
+  // From the times as well.
+  desk.showYours([[20_334], [18_420], [17_000]]);
+  await desk.tap(...PLACE.timer);
+  await desk.tap(...TIMER.times);
+  await picture('times-one-to-watch');
+  desk.asked = [];
+  await desk.tap(592, 348);
+  await asked({ PickTime: 2 });
+  desk.showYourself({ id: 2 });
+  await picture('yourself-picked');
+});
+
+test('a duel with two fingers', async () => {
+  await open({ clock: { minute: 700, twelve: false } });
+  await desk.tap(...PLACE.play);
+  await picture('play-with-everything');
+  await desk.tap(...PLAY.duel);
+  await picture('duel');
+  await desk.tap(...DUEL.main);
+  await asked({ Choose: 'Duel' });
+  desk.showDuel({ phase: 'Scramble' });
+  desk.show({ mode: 'Turning', ring: 'white', title: 'Turning', detail: 'Scramble', steps: 20, steps_done: 5 });
+  await picture('duel-first-cube');
+  desk.show(READY);
+  desk.showDuel({ phase: 'Swap' });
+  await desk.settle(500);
+  await picture('duel-other-cube');
+  await desk.tap(...DUEL.main);
+  await asked({ Choose: 'Duel' }, { Choose: 'SecondCube' });
+  desk.showDuel({ phase: 'Ready' });
+  desk.show({ mode: 'Blocked', ring: 'blue', title: 'The lid is open', detail: '' });
+  await desk.settle(500);
+  await picture('duel-ready');
+  desk.asked = [];
+
+  const [left, right] = [[1, ...DUEL.left], [2, ...DUEL.right]];
+  await desk.fingers(left);
+  await desk.settle(300);
+  await desk.fingers(left, right);
+  await desk.settle(250);
+  await picture('duel-holding');
+  await desk.settle(400);
+  await desk.fingers(right);
+  await desk.fingers();
+  await asked(...[0, 1].map((side) => ({ Clock: { running: true, ago_ms: 0, side } })));
+  await desk.settle(1500);
+  await picture('duel-running');
+  // Anywhere in one's own half.
+  await desk.fingers([3, 700, 420]);
+  await desk.fingers();
+  await desk.settle(200);
+  const [, , stopped, time] = desk.asked;
+  assert.deepEqual(stopped, { Clock: { running: false, ago_ms: 0, side: 1 } });
+  assert.ok(time.ByHand.side === 1 && time.ByHand.ms > 1400, JSON.stringify(time));
+  desk.showDuel({ phase: 'Done', winner: 1, scramble: "R2 U' F2 D L2 B2 R' U2 F L' D2 B' R U F' D2 L B2 U' R2" }, { ms: 19_870 }, { ms: 18_420, wins: 1 });
+  await desk.settle(500);
+  await picture('duel-done');
+  await desk.tap(...DUEL.side);
+  assert.deepEqual(desk.asked.at(-1), 'LeaveDuel');
+});
+
+test('a duel with other clocks and long names', async () => {
+  await open();
+  desk.showDuel({ phase: null });
+  await desk.tap(...PLACE.play);
+  await desk.tap(...PLAY.duel);
+  await picture('duel-round-lost');
+  const [first, second] = [{ player: 'Bartholomew Featherstonehaugh', wins: 12 }, { player: 'W'.repeat(32), wins: 65_535 }];
+  desk.showDuel({ phase: 'Swap', note: 'That is still the first cube, which is for Bartholomew Featherstonehaugh. Put the other one in.' }, first, second);
+  await picture('duel-long-note');
+  desk.showDuel({ phase: 'Swap' }, first, second);
+  await picture('duel-long-names');
+  desk.showDuel({}, { ...first, running_ms: 754_320, clock: 'Mat 1' }, { ...second, ms: 65_430, clock: 'Smart cube', near: 'Tenths' });
+  await picture('duel-other-clocks');
+  assert.equal(await changes(() => desk.tap(...DUEL.side)), true, 'the clock counts on');
+  await asked();
+});
+
 test('a race with one cube', async () => {
   await open();
   await desk.tap(...PLACE.play);
@@ -870,7 +1042,7 @@ test('a race with one cube', async () => {
   await desk.settle(400);
   await picture('race-armed');
   await desk.finger(false, RACE.pad);
-  assert.deepEqual(desk.asked.at(-1), { Clock: { running: true, ago_ms: 0 } });
+  assert.deepEqual(desk.asked.at(-1), { Clock: { running: true, ago_ms: 0, side: null } });
   desk.showRace({}, { phase: 'Going', clock_ms: 50 });
   await desk.settle(1500);
   await picture('race-going');

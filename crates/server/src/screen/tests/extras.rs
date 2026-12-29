@@ -37,9 +37,9 @@ async fn times_by_hand_come_again_and_impossible_ones_are_refused() {
     let b = Bench::ready("R").await;
     let mut s = b.screen().await;
     for ms in [0, 999, 3_600_001, u32::MAX] {
-        assert!(s.ask(FromScreen::ByHand { number: 1, ms, ago_ms: 0 }).await.is_some());
+        assert!(s.ask(FromScreen::ByHand { number: 1, ms, ago_ms: 0, side: None }).await.is_some());
     }
-    s.ask(FromScreen::ByHand { number: 2, ms: 20_000, ago_ms: 5000 }).await;
+    s.ask(FromScreen::ByHand { number: 2, ms: 20_000, ago_ms: 5000, side: None }).await;
     s.yours(|y| y.solves == 1).await;
     let ended = b.store.newest_times(1).unwrap()[0].at;
     assert_eq!(b.machine.now() - ended, 5000, "it counts from the end of the solve");

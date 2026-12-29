@@ -239,10 +239,10 @@ void cube_view_make(CubeView *v, lv_obj_t *parent, int32_t x, int32_t y, int32_t
     lv_obj_set_pos(v->canvas, x, y);
 }
 
-void cube_view_fill(CubeView *v, const ScreenLook *look) {
+void cube_view_show(CubeView *v, const uint8_t known[54], const int16_t behind[6]) {
     uint8_t cube[54];
-    for (int i = 0; i < 54; i++) cube[i] = look->has_cube ? look->cube[i] : 6;
-    if (v->drawn && memcmp(cube, v->shown, sizeof cube) == 0 && memcmp(look->behind, v->behind, sizeof v->behind) == 0) return;
+    for (int i = 0; i < 54; i++) cube[i] = known ? known[i] : 6;
+    if (v->drawn && memcmp(cube, v->shown, sizeof cube) == 0 && memcmp(behind, v->behind, sizeof v->behind) == 0) return;
     if (!v->picture) {
         /* It stays. Without enough memory the rest of the page still shows. */
         v->picture = ui_picture((size_t)(v->size * v->size) * sizeof *v->picture);
@@ -250,12 +250,16 @@ void cube_view_fill(CubeView *v, const ScreenLook *look) {
         lv_canvas_set_buffer(v->canvas, v->picture, v->size, v->size, LV_COLOR_FORMAT_RGB565);
     }
     memcpy(v->shown, cube, sizeof cube);
-    memcpy(v->behind, look->behind, sizeof v->behind);
+    memcpy(v->behind, behind, sizeof v->behind);
     v->drawn = true;
     CubeColors colors = {.ground = v->ground, .body = 0x0b0a09, .scale = v->scale};
     for (int i = 0; i < 54; i++) colors.stickers[i] = STICKERS[cube[i]];
     cube_draw(v->picture, v->size, &colors, TURN, TILT, v->behind);
     lv_obj_invalidate(v->canvas);
+}
+
+void cube_view_fill(CubeView *v, const ScreenLook *look) {
+    cube_view_show(v, look->has_cube ? look->cube : NULL, look->behind);
 }
 
 void set_text(lv_obj_t *label, const char *text) {
@@ -309,4 +313,37 @@ lv_color_t ring_color(const ScreenLook *look, bool lit) {
         [SCREEN_RING_WHITE] = 0xffffff, [SCREEN_RING_GREEN] = 0x45d287, [SCREEN_RING_RED] = 0xff6a5e,
     };
     return tone(look->ring_blinks && !lit ? 0x3b3939 : COLORS[look->ring]);
+}
+
+/* One side of a cube. The nine colors fit into the pointer that LVGL keeps for whoever makes an object. */
+
+static void draw_stickers(lv_event_t *event) {
+    lv_obj_t *obj = lv_event_get_current_target_obj(event);
+    uint32_t colors = (uint32_t)(uintptr_t)lv_obj_get_user_data(obj);
+    lv_area_t all;
+    lv_obj_get_coords(obj, &all);
+    int32_t step = (lv_area_get_width(&all) + 2) / 3;
+    lv_draw_rect_dsc_t one;
+    lv_draw_rect_dsc_init(&one);
+    one.radius = 3;
+    for (int i = 0; i < 9; i++) {
+        one.bg_color = tone(STICKERS[colors >> 3 * i & 7]);
+        int32_t x = all.x1 + i % 3 * step, y = all.y1 + i / 3 * step;
+        lv_area_t area = {x, y, x + step - 3, y + step - 3};
+        lv_draw_rect(lv_event_get_layer(event), &one, &area);
+    }
+}
+
+lv_obj_t *stickers_make(lv_obj_t *parent, int32_t size) {
+    lv_obj_t *obj = box(parent, 0, 0, size, size);
+    lv_obj_add_event_cb(obj, draw_stickers, LV_EVENT_DRAW_MAIN, NULL);
+    return obj;
+}
+
+void stickers_show(lv_obj_t *obj, const uint8_t colors[9]) {
+    uint32_t all = 0;
+    for (int i = 0; i < 9; i++) all |= (uint32_t)(colors[i] & 7) << 3 * i;
+    if (all == (uint32_t)(uintptr_t)lv_obj_get_user_data(obj)) return;
+    lv_obj_set_user_data(obj, (void *)(uintptr_t)all);
+    lv_obj_invalidate(obj);
 }

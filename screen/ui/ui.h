@@ -25,10 +25,13 @@ void ui_start(uint64_t now, const char *version, uint16_t chip);
 /* Call this often, about as often as pictures are to change. It runs the core and LVGL. */
 void ui_run(uint64_t now);
 
-/* Whenever a finger comes down, moves or lifts, in pixels of the page as it is read. */
-void ui_touch(uint64_t now, bool down, int32_t x, int32_t y);
+/* So many fingers count at the same time. All but the first only mean something in a duel. */
+#define UI_FINGERS 2
 
-/* The finger is gone without having lifted, so nothing counts as tapped. */
+/* Whenever a finger comes down, moves or lifts, in pixels of the page as it is read. The first one is 0. */
+void ui_touch(uint64_t now, int finger, bool down, int32_t x, int32_t y);
+
+/* The fingers are gone without having lifted, so nothing counts as tapped. */
 void ui_touch_lost(uint64_t now);
 
 /* How bright the panel is to look, from 0 to 100. */

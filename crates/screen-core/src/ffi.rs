@@ -15,18 +15,23 @@ use crate::{Core, Look, RowLook, ScreenAct, ScreenFlash, ScreenList};
 /// C passes numbers, and could pass one that no act has.
 const fn act_of(number: u8) -> Option<ScreenAct> {
     use ScreenAct as A;
-    const ALL: [A; 45] = [
+    const ALL: [A; 56] = [
         A::GoHome,
         A::GoPractice,
         A::GoTimer,
         A::GoPlay,
         A::OpenSettings,
+        A::OpenWifi,
         A::OpenPart,
         A::OpenPick,
         A::OpenTimes,
         A::OpenPatterns,
         A::OpenFamous,
         A::OpenRace,
+        A::OpenPuppet,
+        A::OpenYourself,
+        A::OpenDuel,
+        A::OpenTime,
         A::Solve,
         A::Scramble,
         A::Pattern,
@@ -39,6 +44,10 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::Cubes,
         A::OtherCube,
         A::Skip,
+        A::Puppet,
+        A::Duel,
+        A::SecondCube,
+        A::LeaveDuel,
         A::Delete,
         A::Undo,
         A::Session,
@@ -50,6 +59,7 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::Which,
         A::Case,
         A::ClearCases,
+        A::UseOwnNet,
         A::Way,
         A::Group,
         A::FamousSolve,
@@ -58,6 +68,7 @@ const fn act_of(number: u8) -> Option<ScreenAct> {
         A::Surprise,
         A::Watch,
         A::Slow,
+        A::Fast,
         A::Beat,
         A::Repeat,
         A::Other,
@@ -167,6 +178,19 @@ pub extern "C" fn screen_press(now: u64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn screen_lift(now: u64) {
     with((), |core| core.lift(now));
+}
+
+/// One of two fingers came down on the page of a duel, in its left half 0 or right half 1. `on_clock` if it's on
+/// the large area with the time. True if it was for a clock. Then call `screen_lift_half` once it lifts, and
+/// none of the other functions for touches.
+#[unsafe(no_mangle)]
+pub extern "C" fn screen_press_half(now: u64, finger: u8, half: u8, on_clock: bool) -> bool {
+    with(false, |core| core.press_half(now, finger.into(), half.into(), on_clock))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn screen_lift_half(now: u64, finger: u8) {
+    with((), |core| core.lift_half(now, finger.into()));
 }
 
 /// The finger is gone without having lifted.

@@ -10,7 +10,7 @@ use twist_types::{Face, Ring, Tips};
 
 /// Raised on any change to these messages. On a mismatch only [`ToScreen::Hello`], [`FromScreen::Hello`],
 /// [`ToScreen::Progress`] and the update messages count, so their form must never change.
-pub const PROTOCOL_VERSION: u16 = 11;
+pub const PROTOCOL_VERSION: u16 = 12;
 
 /// The Pi repeats the view and its progress this often, even if nothing changed.
 pub const VIEW_EVERY_MS: u32 = 1000;
@@ -83,6 +83,125 @@ pub enum ToScreen {
     Contest(Contest),
     /// The clock of a smart cube that the machine has mixed.
     CubeClock(CubeClock),
+    /// The smart cube in somebody's hand, with each of its turns, and the one that follows it.
+    Puppet(Puppet),
+    /// `None` on a computer whose network isn't the program's business.
+    Wifi(Option<Wifi>),
+    /// The solve with a smart cube that the machine can repeat. `None` while there is none.
+    Yourself(Option<Yourself>),
+    /// Two people against each other. `None` while there is no duel.
+    Duel(Option<Duel>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Duel {
+    pub sides: [DuelSide; 2],
+    /// `None` after a round that didn't come to an end.
+    pub phase: Option<DuelPhase>,
+    /// Only once both are done, so that nobody gets a head start.
+    pub scramble: String<96>,
+    /// 0 or 1, once both are done. `None` for a draw.
+    pub winner: Option<u8>,
+    /// Something that both should know.
+    pub note: String<96>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DuelSide {
+    pub player: String<32>,
+    pub wins: u16,
+    /// What measures this side, such as `Mat 1`, once it has begun.
+    pub clock: String<16>,
+    /// Its clock runs since so long. The screen counts on by itself.
+    pub running_ms: Option<u32>,
+    /// How long this side took.
+    pub ms: Option<u32>,
+    pub near: Near,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DuelPhase {
+    /// The machine mixes the first player's cube.
+    Scramble,
+    /// The second player's cube has to go in.
+    Swap,
+    /// That gets the same scramble.
+    Other,
+    /// Each clock starts and stops by itself.
+    Ready,
+    Done,
+}
+
+/// The last one, or the one that was picked from the times.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Yourself {
+    pub id: u32,
+    pub ms: u32,
+    pub near: Near,
+    pub turns: u16,
+    /// Nothing in its session was faster.
+    pub is_best: bool,
+    pub parts: Vec<Split, SPLITS>,
+    /// What the machine took to show it just now, if that was longer.
+    pub took_ms: Option<u32>,
+}
+
+/// How fast a person's own solve is repeated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pace {
+    /// With all of its pauses.
+    Real,
+    /// Four times as slow.
+    Slow,
+    Double,
+}
+
+/// The Wi-Fi of the machine. The networks themselves are chosen on the web page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wifi {
+    pub now: Net,
+    /// The network that it's in or is getting into.
+    pub name: String<32>,
+    pub ip: String<45>,
+    /// The machine's own network, as soon as it's known.
+    pub own: Option<OwnNet>,
+    pub own_open: bool,
+    /// Somebody wants it here, so it stays.
+    pub own_chosen: bool,
+    /// Why the latest try to get into a network didn't work.
+    pub failed: String<96>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Net {
+    /// The Wi-Fi of the machine doesn't answer.
+    Missing,
+    /// In none. It looks for one that it knows.
+    Alone,
+    Joining,
+    Joined,
+    Own,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnNet {
+    pub name: String<32>,
+    pub password: String<63>,
+    /// The text of a QR code that lets a phone join.
+    pub code: String<160>,
+}
+
+/// Both cubes are held with white on top and green in front, whatever way they really are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Puppet {
+    /// The machine follows the hand now.
+    pub is_on: bool,
+    /// `None` without a smart cube outside of the machine.
+    pub hand: Option<Vec<Face, 54>>,
+    /// `None` until the machine has read it.
+    pub inside: Option<Vec<Face, 54>>,
+    /// Turns until both are alike. `None` while the machine looks for the way.
+    pub behind: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -334,6 +453,9 @@ pub enum AgainPage {
     Shown,
     Beat,
     Race,
+    Puppet,
+    Yourself,
+    Duel,
 }
 
 /// A list, without what is in it.
@@ -370,7 +492,7 @@ pub struct Row {
     pub picture: Option<Picture>,
     pub mark: Mark,
     pub tag: Option<Tag>,
-    /// A solve that the machine can show turn for turn.
+    /// The machine can show it turn for turn.
     pub plays: bool,
 }
 
@@ -634,6 +756,8 @@ pub enum FromScreen {
         ms: u32,
         /// How long ago it ended. The Pi may have been away.
         ago_ms: u32,
+        /// Whose it is in a duel, 0 or 1.
+        side: Option<u8>,
     },
     /// Leaves one of [`List::Times`] out of everything, or takes it back in.
     Keep {
@@ -649,6 +773,12 @@ pub enum FromScreen {
     PickCase(Pick),
     /// Picks none, which means all.
     ClearCases,
+    /// Ends the duel with its score.
+    LeaveDuel,
+    /// Opens the machine's own Wi-Fi, to stay.
+    UseOwnNet,
+    /// One of [`List::Times`] that has its turns, for [`ToScreen::Yourself`].
+    PickTime(u32),
     LookBy(Way),
     /// An entry of [`List::Groups`].
     PickGroup(Pick),
@@ -666,6 +796,8 @@ pub enum FromScreen {
     Clock {
         running: bool,
         ago_ms: u32,
+        /// Whose it is in a duel, 0 or 1.
+        side: Option<u8>,
     },
     /// The rows from this one on. It gets no [`ToScreen::Answer`], but the rows, or the new table if the list
     /// has changed.
@@ -718,6 +850,14 @@ pub enum Choice {
     /// Brings its scramble, so that a person can beat it.
     Beat(u32),
     Surprise,
+    /// Follows the smart cube in somebody's hand.
+    Puppet,
+    /// Repeats the solve with this [`Yourself::id`].
+    Yourself(Pace, u32),
+    /// The next round of a duel, or the first one.
+    Duel,
+    /// In a duel, the second player's cube is in the machine now.
+    SecondCube,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -899,6 +1039,47 @@ mod tests {
             }),
         }));
         round_trip(ToScreen::CubeClock(CubeClock::Running { ms: u32::MAX }));
+        let cube = || Some(core::iter::repeat_n(Face::B, 54).collect());
+        round_trip(ToScreen::Puppet(Puppet {
+            is_on: true,
+            hand: cube(),
+            inside: cube(),
+            behind: Some(u8::MAX),
+        }));
+        let split = Split { name: full(), ms: u32::MAX, look_ms: Some(u32::MAX) };
+        round_trip(ToScreen::Yourself(Some(Yourself {
+            id: u32::MAX,
+            ms: u32::MAX,
+            near: Near::Seconds,
+            turns: u16::MAX,
+            is_best: true,
+            parts: core::iter::repeat_n(split.clone(), SPLITS).collect(),
+            took_ms: Some(u32::MAX),
+        })));
+        let side = DuelSide {
+            player: full(),
+            wins: u16::MAX,
+            clock: full(),
+            running_ms: Some(u32::MAX),
+            ms: Some(u32::MAX),
+            near: Near::Seconds,
+        };
+        round_trip(ToScreen::Duel(Some(Duel {
+            sides: [side.clone(), side],
+            phase: Some(DuelPhase::Done),
+            scramble: full(),
+            winner: Some(1),
+            note: full(),
+        })));
+        round_trip(ToScreen::Wifi(Some(Wifi {
+            now: Net::Own,
+            name: full(),
+            ip: full(),
+            own: Some(OwnNet { name: full(), password: full(), code: full() }),
+            own_open: true,
+            own_chosen: true,
+            failed: full(),
+        })));
         round_trip(ToScreen::Notice(full()));
         round_trip(ToScreen::Shown(Some(Shown {
             number: u32::MAX,
@@ -929,7 +1110,6 @@ mod tests {
                 result: Some(HeatResult { ms: u32::MAX, won: Some(true), even_ms: Some(u32::MAX) }),
             }),
         }));
-        let split = Split { name: full(), ms: u32::MAX, look_ms: Some(u32::MAX) };
         round_trip(ToScreen::Splits(Splits {
             id: u32::MAX,
             parts: core::iter::repeat_n(split, SPLITS).collect(),

@@ -71,8 +71,8 @@ EMSCRIPTEN_KEEPALIVE void web_receive(double now, uint32_t length) {
 /* Puts bytes for the Pi at web_out, and returns how many. */
 EMSCRIPTEN_KEEPALIVE uint32_t web_send(void) { return screen_send(out, sizeof out); }
 
-EMSCRIPTEN_KEEPALIVE void web_touch(double now, bool down, int32_t x, int32_t y) {
-    ui_touch((uint64_t)now, down, x, y);
+EMSCRIPTEN_KEEPALIVE void web_touch(double now, int32_t finger, bool down, int32_t x, int32_t y) {
+    ui_touch((uint64_t)now, finger, down, x, y);
 }
 
 EMSCRIPTEN_KEEPALIVE void web_touch_lost(double now) { ui_touch_lost((uint64_t)now); }

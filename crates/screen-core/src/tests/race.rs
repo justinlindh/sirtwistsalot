@@ -126,7 +126,7 @@ fn the_clock_tells_the_pi_at_once_and_shows_how_far_the_machine_is() {
     assert_eq!((desk.page(), desk.look().timer), (P::Race, ScreenTimer::Armed));
     desk.heard();
     desk.core.lift(desk.now);
-    assert_eq!(desk.heard(), [FromScreen::Clock { running: true, ago_ms: 0 }]);
+    assert_eq!(desk.heard(), [FromScreen::Clock { running: true, ago_ms: 0, side: None }]);
     assert_eq!(desk.page(), P::Timer);
     // The machine turns now, and covers nothing.
     let mut going = contest(true, Phase::Going);
@@ -142,7 +142,7 @@ fn the_clock_tells_the_pi_at_once_and_shows_how_far_the_machine_is() {
     desk.heard();
     assert!(!desk.core.press(desk.now));
     desk.core.lift(desk.now);
-    assert!(desk.heard().contains(&FromScreen::Clock { running: false, ago_ms: 0 }));
+    assert!(desk.heard().contains(&FromScreen::Clock { running: false, ago_ms: 0, side: None }));
     assert_eq!(desk.page(), P::Race, "the Pi's word on this clock doesn't bring it back");
 }
 

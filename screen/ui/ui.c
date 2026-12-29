@@ -20,6 +20,8 @@ static lv_point_t finger_at;
 static bool finger_down;
 /* The core didn't want the present touch, so the pages don't hear of it. */
 static bool finger_ignored;
+/* Whether each one is down, and whether that was for a clock in a duel. */
+static bool down_now[UI_FINGERS], for_clock[UI_FINGERS];
 
 uint64_t ui_now(void) { return time_now; }
 
@@ -91,8 +93,19 @@ void ui_run(uint64_t now) {
     lv_timer_handler();
 }
 
-void ui_touch(uint64_t now, bool down, int32_t x, int32_t y) {
+void ui_touch(uint64_t now, int which, bool down, int32_t x, int32_t y) {
+    if (which < 0 || which >= UI_FINGERS) return;
     time_now = now;
+    bool comes = down && !down_now[which], goes = !down && down_now[which];
+    down_now[which] = down;
+    if (comes) for_clock[which] = screen_press_half(now, (uint8_t)which, duel_half(x), duel_on_clock(x, y));
+    if (for_clock[which]) {
+        if (goes) screen_lift_half(now, (uint8_t)which);
+        for_clock[which] = down;
+        draw();
+        return;
+    }
+    if (which != 0) return;
     if (down && !finger_down) finger_ignored = !screen_press(now);
     if (!down && finger_down) screen_lift(now);
     finger_down = down;
@@ -108,6 +121,8 @@ void ui_touch_lost(uint64_t now) {
     screen_lose_finger();
     drop_finger();
     finger_down = false;
+    memset(down_now, 0, sizeof down_now);
+    memset(for_clock, 0, sizeof for_clock);
 }
 
 int ui_light(void) { return look.light; }
