@@ -8,7 +8,7 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 pub mod frame;
 
 /// Raised on any change to these messages. A mismatch refuses everything but flashing.
-pub const PROTOCOL_VERSION: u16 = 6;
+pub const PROTOCOL_VERSION: u16 = 7;
 
 /// Longest run the Pico accepts.
 pub const MAX_STEPS: usize = 64;
@@ -67,6 +67,24 @@ pub enum ToPico {
     StartRun {
         run: u32,
         late_ms: u16,
+    },
+    /// Begins an open run, whose steps come later with `Steps`. Refused like `StartRun`.
+    ///
+    /// The Pico ends it like any finished run: after `EndRun`, after half a minute without a step, and no later
+    /// than [`LATEST_START_MS`] after it began.
+    Follow {
+        run: u32,
+        speed: Speed,
+    },
+    /// What the open run does from step number `from` on. It replaces every step that hasn't begun. The next one
+    /// begins as soon as the one before is done.
+    ///
+    /// Refused with `NoSuchRun` unless this very run is going on, so it never begins anything by itself, and with
+    /// `TooLate` if step `from` has begun already.
+    Steps {
+        run: u32,
+        from: u16,
+        steps: Vec<Step, MAX_STEPS>,
     },
     /// Leaves out the steps of the present run that haven't begun. It ends like any finished run as soon as the
     /// motors stand still, so this isn't a stop.
@@ -137,6 +155,8 @@ pub enum Refusal {
     ProtocolMismatch,
     /// Times for some steps but not for others, out of order, or later than [`LATEST_START_MS`].
     BadStarts,
+    /// The step that something was meant for has begun.
+    TooLate,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,9 +181,17 @@ pub enum FromPico {
         run: u32,
         at_us: u64,
     },
+    /// An open run begins this step now. Only here it's certain which one it is, since `Steps` may have replaced
+    /// it at the last moment.
+    StepBegun {
+        run: u32,
+        step: u16,
+        what: Step,
+        at_us: u64,
+    },
     StepDone {
         run: u32,
-        step: u8,
+        step: u16,
         at_us: u64,
     },
     RunFinished {
@@ -172,7 +200,7 @@ pub enum FromPico {
     },
     RunStopped {
         run: u32,
-        steps_done: u8,
+        steps_done: u16,
         reason: StopReason,
     },
     JogDone {

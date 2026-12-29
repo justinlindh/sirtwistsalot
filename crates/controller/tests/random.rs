@@ -224,3 +224,43 @@ fn a_self_test_cut_off_at_any_moment_leaves_every_motor_where_it_belongs() {
         b.events.clear();
     }
 }
+
+#[test]
+fn an_open_run_does_what_was_said_last_whenever_that_came() {
+    let seed = rand::rng().random();
+    println!("seed {seed}");
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut b = Bench::asked();
+    for _ in 0..40 {
+        b.events.clear();
+        let before = b.motors.map(|m| m.tip);
+        b.follow(some_speed(&mut rng)).unwrap();
+        // What the Pico has, as far as the Pi knows.
+        let mut all: Vec<Step> = Vec::new();
+        for _ in 0..rng.random_range(1..60) {
+            let from = b.steps_done() + rng.random_range(0..4);
+            let count = rng.random_range(0..5);
+            let steps = some_steps(&mut rng, count);
+            match b.steps(from as u16, steps.clone()) {
+                Ok(()) => {
+                    all.truncate(from);
+                    all.extend(steps);
+                }
+                Err(why) => {
+                    let begun = if from > all.len() { Refusal::BadStep } else { Refusal::TooLate };
+                    assert_eq!(why, begun);
+                }
+            }
+            b.us(rng.random_range(0..300_000));
+        }
+        b.until("all steps", |b| b.steps_done() == all.len());
+        let mut expected = before;
+        for t in all.iter().flat_map(|s| s.turns()) {
+            expected[t.face.motor()] += i32::from(t.amount.quarters()) * 1600;
+        }
+        assert_eq!(b.motors.map(|m| m.tip), expected);
+        b.send(ToPico::EndRun { run: 1 }).unwrap();
+        b.until("the end", |b| !b.running());
+        b.ms(20);
+    }
+}

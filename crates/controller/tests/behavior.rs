@@ -420,3 +420,47 @@ fn a_run_that_is_late_catches_up_in_its_pauses() {
     assert_eq!(ends(u16::MAX, &[]), ends(0, &[]));
     assert!(ends(u16::MAX, &slow).abs_diff(ends(0, &[])) <= 1);
 }
+
+#[test]
+fn waiting_steps_of_an_open_run_can_be_replaced_until_they_begin() {
+    let mut b = Bench::asked();
+    let [r, u, r_back, u_back] = four_turns()[..] else { unreachable!() };
+    b.follow(FAST).unwrap();
+    assert_eq!(b.steps(1, vec![r]), Err(Refusal::BadStep), "there is no step before it");
+    b.steps(0, vec![r, u, u]).unwrap();
+    b.ms(20);
+    // The first one has begun by now.
+    assert_eq!(b.steps(0, vec![u]), Err(Refusal::TooLate));
+    b.steps(1, vec![r_back, u]).unwrap();
+    b.steps(2, vec![u_back]).unwrap();
+    b.until("three turns", |b| b.steps_done() == 3);
+    b.ms(200);
+    assert_eq!(b.steps_done(), 3);
+    let tips = [Face::R, Face::U].map(|f| b.motors[f.motor()].tip);
+    assert_eq!(tips, [0, -1600]);
+    b.steps(3, vec![u, r]).unwrap();
+    b.send(ToPico::EndRun { run: 1 }).unwrap();
+    b.until("the end", |b| !b.running());
+    assert_eq!(b.count(|e| matches!(e, FromPico::RunFinished { .. })), 1);
+    assert_eq!(b.steps(4, vec![u]), Err(Refusal::NoSuchRun));
+}
+
+#[test]
+fn steps_of_an_open_run_flow_into_each_other() {
+    let mut b = Bench::asked();
+    b.follow(FAST).unwrap();
+    b.ms(10);
+    let sent = b.now;
+    // Each comes while the one before is being done.
+    for (n, step) in four_turns().into_iter().enumerate() {
+        b.steps(n as u16, vec![step]).unwrap();
+        if n < 3 {
+            b.until("the one before", |b| b.steps_done() == n);
+            b.ms(1);
+        }
+    }
+    b.until("the last one", |b| b.steps_done() == 4);
+    let each = twist_motion::turn_seconds(FAST.speed, FAST.accel, Amount::Cw) * 1e6 + 15e3;
+    let took = (b.now - sent) as f32;
+    assert!((took - 4.0 * each).abs() < 1500.0, "{took} instead of {}", 4.0 * each);
+}

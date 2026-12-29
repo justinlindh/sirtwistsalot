@@ -161,6 +161,8 @@ export const client = {
   playSolve: (id: string, how: PlayHow) => post(`/api/famous/${encodeURIComponent(id)}/play`, { how }),
   beatSolve: (id: string) => post(`/api/famous/${encodeURIComponent(id)}/beat`),
 
+  /** The machine does what the smart cube in the hand does. */
+  puppet: () => post('/api/puppet'),
   race: (start: RaceStart) => post('/api/race', start),
   raceSwapped: () => post('/api/race/swapped'),
   raceSkip: () => post('/api/race/skip'),

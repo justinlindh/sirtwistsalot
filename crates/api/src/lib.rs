@@ -265,6 +265,8 @@ api! {
             #[serde(default)]
             handover: Option<Handover>,
         },
+        /// Follow a smart cube in somebody's hand. `POST /api/puppet` begins it.
+        Puppet,
         /// Solve until this much is done and no more, and leave the rest to a person. If more than that is
         /// done already, the result is a random cube that is solved up to there. `color` is as in `Practice`.
         /// `handover` is filled in once the cube has been read.

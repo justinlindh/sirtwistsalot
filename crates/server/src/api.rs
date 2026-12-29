@@ -27,7 +27,7 @@ use crate::store::BackupFile;
 use crate::store::sessions::LONGEST_NAME;
 use crate::store::times::NewTime;
 use crate::system::Order;
-use crate::{App, live, origin, play, practice, report, screen, web};
+use crate::{App, live, origin, play, practice, puppet, report, screen, web};
 
 type Ours = Shared<Arc<App>>;
 
@@ -73,6 +73,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/famous/{id}/play", get(play_times).post(play_solve))
         .route("/famous/{id}/beat", post(beat_famous))
         .route("/race", post(race))
+        .route("/puppet", post(follow_hand))
         .route("/race/beat", post(beat))
         .route("/race/swapped", post(swapped))
         .route("/race/skip", post(skip))
@@ -399,6 +400,12 @@ async fn rename_session(Shared(app): Ours, At(id): At<i64>, Body(new): Body<NewN
 }
 
 // Races.
+
+/// The machine does what somebody's smart cube does.
+async fn follow_hand(Shared(app): Ours) -> Answer<StatusCode> {
+    puppet::start(&app.machine, &app.cubes).await?;
+    Ok(StatusCode::ACCEPTED)
+}
 
 async fn race(Shared(app): Ours, Body(start): Body<RaceStart>) -> Answer<StatusCode> {
     app.races.race(start).await?;

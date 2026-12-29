@@ -93,6 +93,8 @@ export function actionTitle(action: Action): string {
       return action.total_ms === null ? 'Solve at full speed' : `Solve in ${seconds(action.total_ms)}`;
     case 'repeat':
       return action.turns === null ? "The machine's way" : `Repeat: ${action.name}`;
+    case 'puppet':
+      return 'Puppet';
     case 'practice':
       return 'Practice';
     case 'solve_up_to':
@@ -148,6 +150,9 @@ export function verdict(run: RunSummary): string {
         return `Scrambled${time}, ${turns}`;
       case 'endurance':
         return `Endurance finished${time}`;
+      // Most of the time went by without a turn.
+      case 'puppet':
+        return `Puppet, ${turns}`;
       default:
         return `Done${time}, ${turns}`;
     }

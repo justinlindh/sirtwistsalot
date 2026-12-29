@@ -101,14 +101,14 @@ pub(crate) struct Seen {
 }
 
 /// One run as it will be stored.
-struct Record {
-    detail: RunDetail,
-    began: Instant,
-    turning: Duration,
+pub(crate) struct Record {
+    pub detail: RunDetail,
+    pub began: Instant,
+    pub turning: Duration,
     /// When the first step began, for a run with a clock.
     clock: Option<Instant>,
     /// It turned slower than the speed profile, so it says little about that.
-    gentle: bool,
+    pub gentle: bool,
     /// Something went wrong on the way, even if the run ended well.
     troubled: bool,
     /// How often each face was put right, in `Face::MOTORS` order.
@@ -116,12 +116,12 @@ struct Record {
     /// How many of these were because its motor had lost its place.
     slips: [u32; 6],
     /// Speeds at which motors missed steps.
-    missed: Vec<f32>,
+    pub missed: Vec<f32>,
     /// The first and the last pictures, once the result has proven them right.
     proven: Vec<Seen>,
-    tuning: Tuning,
+    pub tuning: Tuning,
     /// As they were when the run began.
-    settings: Settings,
+    pub settings: Settings,
     sets: TipSets,
 }
 
@@ -143,11 +143,11 @@ impl Record {
     }
 }
 
-fn ms(time: Duration) -> u32 {
+pub(crate) fn ms(time: Duration) -> u32 {
     time.as_millis().min(u128::from(u32::MAX)) as u32
 }
 
-fn add(total: &mut Option<u32>, time: Duration) {
+pub(crate) fn add(total: &mut Option<u32>, time: Duration) {
     *total = Some(total.unwrap_or(0).saturating_add(ms(time)));
 }
 
@@ -164,12 +164,13 @@ impl Owner {
         let summary = match prepared.aim {
             Aim::Endurance { rounds, minutes } => self.endurance(prepared, rounds, minutes, ask).await,
             Aim::Repeat(ref repeat) => self.repeat(&prepared, repeat, ask).await,
+            Aim::Hand => self.puppet(prepared, ask).await,
             _ => self.one_run(prepared, None, ask).await,
         };
         self.shared.publish(Event::RunEnded(summary));
     }
 
-    fn begin(&mut self, prepared: &Prepared, part_of: Option<i64>) -> Record {
+    pub fn begin(&mut self, prepared: &Prepared, part_of: Option<i64>) -> Record {
         let rec = self.record(prepared, part_of);
         let started = rec.detail.clone();
         self.writer.write(move |store| store.begin_run(&started));
@@ -455,7 +456,7 @@ impl Owner {
     }
 
     /// Learns from a run and stores it.
-    async fn conclude(&mut self, mut rec: Record, result: Result<Option<Problem>, Halt>) -> RunSummary {
+    pub async fn conclude(&mut self, mut rec: Record, result: Result<Option<Problem>, Halt>) -> RunSummary {
         self.early = None;
         let result = match result {
             Err(Halt::Failed(p)) => Err(Halt::Failed(self.blame_color(p).await)),
@@ -527,7 +528,7 @@ impl Owner {
     }
 
     /// Other tips were on the motors all the time, so what this run has shown so far was about them.
-    fn start_over(&mut self, rec: &mut Record, tips: Tips) {
+    pub fn start_over(&mut self, rec: &mut Record, tips: Tips) {
         self.forget_run(rec);
         self.change_tips(tips);
         rec.troubled = false;
@@ -830,7 +831,7 @@ impl Owner {
         Ok(None)
     }
 
-    fn stage(&mut self, rec: &Record, stage: Stage) {
+    pub fn stage(&mut self, rec: &Record, stage: Stage) {
         if let Some(progress) = &mut self.progress {
             progress.stage = stage;
             progress.times = rec.detail.summary.times.clone();
@@ -839,7 +840,7 @@ impl Owner {
     }
 
     /// The cube before the first turn, with every tip square.
-    async fn starting_cube(&mut self, rec: &mut Record, first: bool) -> Result<Cube, Halt> {
+    pub async fn starting_cube(&mut self, rec: &mut Record, first: bool) -> Result<Cube, Halt> {
         let square_known = |o: &Self| o.status.is_none_or(|s| s.square_known);
         if let Some(cube) = self.corrected.take().filter(|_| first && square_known(self)) {
             self.note(LogLevel::Info, "Using the reading that you corrected.");
@@ -1009,18 +1010,7 @@ impl Owner {
             Some(run) => run,
             None => self.load(steps, pace, starts_ms).await?,
         };
-        self.motion = Some(Motion {
-            pico_run: run,
-            steps: steps.to_vec(),
-            offset,
-            accepted: false,
-            finished: false,
-            started_us: 0,
-            started_at: None,
-            late: Duration::ZERO,
-            done_us: Vec::new(),
-            ended_us: 0,
-        });
+        self.motion = Some(Motion { offset, ..Motion::new(run, steps.to_vec()) });
         let late_ms =
             self.due_since.take().map_or(0, |t| t.elapsed().as_millis().min(u16::MAX.into()) as u16);
         if let Some(motion) = &mut self.motion {
@@ -1172,7 +1162,7 @@ fn plan_of(
     }
 }
 
-fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {
+pub(crate) fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {
     RunProgress {
         id: rec.detail.summary.id,
         action: rec.detail.summary.action.clone(),

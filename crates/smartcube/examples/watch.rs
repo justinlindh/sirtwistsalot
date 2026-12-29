@@ -19,7 +19,7 @@ use twist_smartcube::bluez::BlueZ;
 use twist_smartcube::events::up;
 use twist_smartcube::keeper::{Keeper, News, Why};
 use twist_smartcube::radio::Found;
-use twist_smartcube::session::{Report, Turned};
+use twist_smartcube::session::{Report, Timing, Turned};
 use twist_smartcube::{Address, model};
 use twist_types::Face;
 
@@ -93,6 +93,7 @@ impl Watch {
             News::Radio(false) => println!("There is no Bluetooth, or it's switched off. Trying again."),
             // Handled by whoever chooses.
             News::Nearby(_) => {}
+            News::Timing { timing, .. } => println!("{}", on_the_way(&timing)),
             News::Connected { address, name } => {
                 println!("Connected to {name}, a {}.", model(&name));
                 self.names.insert(address, name);
@@ -167,8 +168,7 @@ impl Watch {
             let high = seen.delays[(seen.delays.len() - 1) * 95 / 100];
             println!(
                 "Delay beyond the quickest turn: {middle} ms in the middle, {high} ms for 95 of 100, {most} ms at \
-                 most.\nThe quickest turn has a delay too, which can't be seen from here. The two clocks also \
-                 drift apart a little in a long test."
+                 most.\nThe two clocks also drift apart a little in a long test, which counts here."
             );
         }
         if let Some(cube) = &self.cube {
@@ -179,6 +179,19 @@ impl Watch {
 
 fn solved(cube: &Cube) -> &'static str {
     if cube.is_solved() { " solved" } else { "" }
+}
+
+/// One way is about half of a question with its answer.
+fn on_the_way(timing: &Timing) -> String {
+    let [middle, high] = timing.later;
+    let quickest = timing.answer.map_or("nobody knows how long".into(), |ms| {
+        format!("about {} ms, half of the {ms} ms that a question with its answer took", ms / 2)
+    });
+    format!(
+        "From the cube to this computer, over {} turns: the quickest took {quickest}. Beyond that it was \
+         {middle} ms in the middle, and {high} ms for 95 of 100.",
+        timing.turns
+    )
 }
 
 /// The closest one with a fitting name.

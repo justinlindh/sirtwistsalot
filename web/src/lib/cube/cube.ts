@@ -133,4 +133,23 @@ export function inverse(turn: Turn): Turn {
   return { face: turn.face, quarters: turn.quarters === 2 ? 2 : turn.quarters === 1 ? 3 : 1 };
 }
 
+const AMOUNTS = [1, 2, 3] as const;
+
+/** The turn that makes one cube of the other, or the two of opposite sides. `null` if it takes more. */
+export function between(from: string, to: string): Turn[] | null {
+  for (const face of FACES) {
+    for (const quarters of AMOUNTS) {
+      const one: Turn = { face, quarters };
+      const turned = applyTurn(from, one);
+      if (turned === to) return [one];
+      if (FACES.indexOf(face) > 2) continue;
+      for (const more of AMOUNTS) {
+        const other: Turn = { face: OPPOSITE[face], quarters: more };
+        if (applyTurn(turned, other) === to) return [one, other];
+      }
+    }
+  }
+  return null;
+}
+
 export const OPPOSITE: Readonly<Record<Face, Face>> = { U: 'D', D: 'U', R: 'L', L: 'R', F: 'B', B: 'F' };

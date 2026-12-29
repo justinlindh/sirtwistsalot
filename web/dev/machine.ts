@@ -160,6 +160,8 @@ export class Machine {
   }
   /** What the server would say about smart cubes. Tests set it as they need it. */
   private smartClocks: SmartClock[] = [];
+  /** What the hand has done that the machine has yet to do. */
+  private toFollow: Turn[] = [];
   private smartCubes: SmartCubes = { radio: true, connected: [], known: [], nearby: [] };
   private seen: Orientation | null = null;
   /** Looked after by `Races`. */
@@ -382,6 +384,12 @@ export class Machine {
 
   // ---- Starting and stopping -----------------------------------------------------------------
 
+  puppet(): void {
+    const hand = this.smartCubes.connected.find((c) => !c.in_machine);
+    if (!hand) throw new Refusal(409, 'no_smart_cube', 'There is no cube to follow.', 'Turn a side of your smart cube, and it connects.');
+    this.start({ kind: 'puppet' });
+  }
+
   start(action: Action): void {
     this.validate(action);
     if (this.active) throw new Refusal(409, 'running', 'A run is already going.', 'Wait for it, or press Stop.');
@@ -489,6 +497,8 @@ export class Machine {
         return action.cube;
       case 'pattern':
         return PATTERNS.find((p) => p.id === action.id)!.cube;
+      case 'puppet':
+        return null;
       case 'turns':
         return start && toUsual(applyTurns(start, notation(action.text)), this.scheme);
     }
@@ -617,6 +627,7 @@ export class Machine {
         this.update();
       if (action.kind === 'endurance') await this.endurance(action, abort, total);
       else if (action.kind === 'repeat') await this.repeat(action, abort, total);
+      else if (action.kind === 'puppet') await this.follow(abort, total);
       else await this.once(action, abort, total);
       this.shown = this.mockState.cube === SOLVED && action.kind !== 'scramble' ? 'solved' : null;
       if (action.kind === 'endurance') why = problem('heat_check', 'The motors have worked for a while.', 'Feel each one now. None should be too hot to touch.');
@@ -696,6 +707,31 @@ export class Machine {
     this.record({ kind: 'set_scramble', text: action.scramble }, 'done', null, progress, own, started, progress.id, this.nextId++);
     progress.preparing = false;
     await this.once(action, abort, total);
+  }
+
+  /** Follows the first smart cube, until half a minute without a turn. */
+  private async follow(abort: AbortController, total: { turns: number }): Promise<void> {
+    const progress = this.active!.progress;
+    await this.pause(250, abort);
+    const inHand = () => toMachine(this.smartCubes.connected[0]?.cube ?? SOLVED, this.scheme);
+    this.toFollow = [];
+    this.mockState = { ...this.mockState, cube: inHand() };
+    this.setCube(inHand());
+    progress.stage = 'turn';
+    this.emit({ event: 'run', data: { ...progress } });
+    this.update();
+    for (let idle = 0; idle < 30_000; idle += 20) {
+      await this.pause(20, abort);
+      const turn = this.toFollow.shift();
+      if (!turn) continue;
+      idle = 0;
+      await this.pause(110, abort);
+      const side = FACES.find((f) => this.scheme[f] === turn.face)!;
+      this.turnTrue([{ ...turn, face: side }]);
+      this.cube = this.mockState.cube;
+      total.turns = ++progress.steps_done;
+      this.emit({ event: 'step_done', data: { run: progress.id, step: progress.steps_done, cube: this.cube! } });
+    }
   }
 
   private async once(
@@ -1232,6 +1268,7 @@ export class Machine {
       const [first, ...rest] = this.smartCubes.connected;
       if (!first) return;
       const cube = applyTurns(first.cube, [turn]);
+      this.toFollow.push(turn);
       this.smartCubes = { ...this.smartCubes, connected: [{ ...first, cube }, ...rest] };
       this.emit({ event: 'smart_turn', data: { id: first.id, turn: writeTurn(turn), cube } });
     }

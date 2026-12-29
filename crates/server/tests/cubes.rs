@@ -2,7 +2,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -17,10 +17,13 @@ use twist_cube::{Cube, notation};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::calibration::{PROVEN, STEPS};
 use twist_machine::fakes::{FakePlanner, MemoryStore};
+use twist_machine::orientation::Orientation;
 use twist_machine::{Machine, Parts, wall_clock};
 use twist_practice::stages::Goal;
+use twist_protocol::FromPico;
 use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::mock;
+use twist_server::puppet;
 use twist_server::race::Races;
 use twist_server::receivers::Receivers;
 use twist_server::solves::Clocks;
@@ -608,17 +611,116 @@ async fn a_cube_inside_is_kept_through_the_rests_of_an_endurance_run() {
     assert!(b.cubes.describe().connected.is_empty() && b.cubes.describe().known.len() == 1);
 }
 
+impl Bench {
+    async fn alike(&self, model: MockModel) -> Duration {
+        let began = Instant::now();
+        let inside = || self.panel.state().borrow().cube.clone().unwrap();
+        let hand = || {
+            let hand: Cube = self.real(model).parse().unwrap();
+            let state = self.panel.state();
+            let way = Orientation::new(state.borrow().up, state.borrow().front).unwrap();
+            way.load(&hand).to_string()
+        };
+        while inside() != hand() {
+            assert!(began.elapsed() < Duration::from_secs(40), "never alike");
+            sleep(Duration::from_millis(5)).await;
+        }
+        began.elapsed()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_machine_follows_a_smart_cube_and_never_takes_it_for_the_one_inside() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::with(folder.path(), 10, PLANNER.clone());
+    let model = MockModel::GanICarry4;
+    assert_eq!(puppet::start(&b.machine, &b.cubes).await.unwrap_err().code, "no_smart_cube");
+    let mut events = b.cubes.events();
+    // They begin differently.
+    b.turn(model, "R U F'").await;
+    until(&mut events, is).await;
+    b.act(MockAction::PutCube { scrambled: true, up: None, front: None }).await;
+    b.close_up().await;
+    puppet::start(&b.machine, &b.cubes).await.unwrap();
+    b.alike(model).await;
+    // Middle turns come right through the centers, and turning the whole cube does nothing.
+    b.turn(model, "M E' R2 S x M2 L U' y D F").await;
+    sleep(Duration::from_secs(3)).await;
+    b.alike(model).await;
+    // Some packets get lost, and then the connection.
+    b.smart(model, Act::LosePackets { on: true }).await;
+    b.turn(model, "R U R' U' R' F R2 U' R' U' R U R' F'").await;
+    sleep(Duration::from_secs(4)).await;
+    b.alike(model).await;
+    b.smart(model, Act::LosePackets { on: false }).await;
+    b.smart(model, Act::CutOff).await;
+    b.turn(model, "B L").await;
+    sleep(Duration::from_secs(5)).await;
+    println!("alike {:?} after the connection was lost", Duration::from_secs(5) + b.alike(model).await);
+    assert!(b.machine.snapshot().run.is_some());
+    assert!(!b.cubes.describe().connected[0].in_machine);
+    sleep(Duration::from_secs(35)).await;
+    let last = b.machine.snapshot().last_run.unwrap();
+    assert_eq!(last.outcome, twist_api::Outcome::Done, "{:?}", last.problem);
+    b.turn(model, "R").await;
+    sleep(Duration::from_secs(3)).await;
+    assert!(b.machine.snapshot().run.is_none());
+}
+
+/// From a cube's packet to the first pulse of the motor, in real time: everything that the Pi does on the way. The
+/// mock's Pico looks for messages every 2 ms, which is part of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_motor_begins_almost_at_once_after_the_packet() {
+    let folder = tempfile::tempdir().unwrap();
+    let mock = mock::start(1.0).unwrap();
+    let store = Arc::new(SqliteStore::open(folder.path(), "test").unwrap());
+    let (radio, mut given) = Wire::new(I3);
+    let cube = radio.cube.clone();
+    let machine = machine(&mock, 10, PLANNER.clone());
+    let cubes = Cubes::start(vec![radio], machine.clone(), store);
+    let mut events = cubes.events();
+    let packets = timeout(Duration::from_secs(20), given.recv()).await.unwrap().unwrap();
+    until(&mut events, is).await;
+    mock.panel.act(MockAction::PutCube { scrambled: false, up: None, front: None }).await.unwrap();
+    sleep(Duration::from_millis(1500)).await;
+    mock.panel.act(MockAction::Lever { closed: true }).await.unwrap();
+    mock.panel.act(MockAction::Lid { closed: true }).await.unwrap();
+    sleep(Duration::from_millis(1500)).await;
+    let mut pico = mock.link.events();
+    puppet::start(&machine, &cubes).await.unwrap();
+    while machine.snapshot().run.is_none_or(|r| r.stage != Stage::Turn) {
+        sleep(Duration::from_millis(5)).await;
+    }
+    sleep(Duration::from_millis(200)).await;
+    let mut delays = Vec::new();
+    for n in 0..60u64 {
+        let turn = Turn::new(Face::ALL[n as usize % 6], Amount::Cw);
+        let packet = cube.lock().unwrap().turn(turn, 500 * (n + 1));
+        let sent = Instant::now();
+        packets.send(packet).await.unwrap();
+        while !matches!(pico.recv().await.unwrap(), FromPico::StepBegun { .. }) {}
+        delays.push(sent.elapsed());
+        while !matches!(pico.recv().await.unwrap(), FromPico::StepDone { .. }) {}
+    }
+    delays.sort();
+    println!("from packet to motor: {:?} in the middle, {:?} for 95 of 100", delays[30], delays[56]);
+    // Generous, for a busy computer.
+    assert!(delays[30] < Duration::from_millis(20));
+}
+
 /// A radio with one cube, whose packets arrive the moment that they are sent.
 struct Wire {
     address: Address,
+    cube: Arc<Mutex<Pretend>>,
     /// Gets the end for the packets once somebody connects.
-    give: std::sync::Mutex<Option<mpsc::Sender<mpsc::Sender<Vec<u8>>>>>,
+    give: Mutex<Option<mpsc::Sender<mpsc::Sender<Vec<u8>>>>>,
 }
 
 impl Wire {
     fn new(address: Address) -> (Arc<Self>, mpsc::Receiver<mpsc::Sender<Vec<u8>>>) {
         let (give, given) = mpsc::channel(1);
-        (Arc::new(Wire { address, give: std::sync::Mutex::new(Some(give)) }), given)
+        let cube = Arc::new(Mutex::new(Pretend::new(Generation::Two, address, Cube::solved())));
+        (Arc::new(Wire { address, cube, give: Mutex::new(Some(give)) }), given)
     }
 }
 
@@ -635,11 +737,11 @@ impl Radio for Wire {
         let (packets, inbox) = mpsc::channel(64);
         let (outbox, mut commands) = mpsc::channel::<Vec<u8>>(16);
         let answers = packets.clone();
-        let address = self.address;
+        let (address, cube) = (self.address, self.cube.clone());
         let closed = tokio::spawn(async move {
-            let cube = Pretend::new(Generation::Two, address, Cube::solved());
             while let Some(command) = commands.recv().await {
-                if let Ok(Some(answer)) = cube.answer(&command) {
+                let answer = cube.lock().unwrap().answer(&command);
+                if let Ok(Some(answer)) = answer {
                     let _ = answers.send(answer).await;
                 }
             }
@@ -663,22 +765,22 @@ async fn a_turn_becomes_an_event_almost_at_once() {
     let mock = mock::start(1.0).unwrap();
     let store = Arc::new(SqliteStore::open(folder.path(), "test").unwrap());
     let (radio, mut given) = Wire::new(I3);
+    let cube = radio.cube.clone();
     let cubes = Cubes::start(vec![radio], machine(&mock, 10, Arc::new(FakePlanner)), store);
     let (mut events, mut pages) = (cubes.events(), cubes.subscribe().1);
     let packets = timeout(Duration::from_secs(20), given.recv()).await.unwrap().unwrap();
     until(&mut events, is).await;
 
-    let mut cube = Pretend::new(Generation::Two, I3, Cube::solved());
     let mut delays = Vec::new();
     for n in 0..200u64 {
         let turn = Turn::new(Face::ALL[n as usize % 6], Amount::Cw);
-        let packet = cube.turn(turn, 10 * (n + 1));
+        let packet = cube.lock().unwrap().turn(turn, 10 * (n + 1));
         let sent = Instant::now();
         packets.send(packet).await.unwrap();
         let turned =
             until(&mut events, |e| if let What::Turned(t) = &e.what { Some(*t) } else { None }).await;
         delays.push(sent.elapsed());
-        assert_eq!((turned.turn, turned.cube), (turn, cube.believed));
+        assert_eq!((turned.turn, turned.cube), (turn, cube.lock().unwrap().believed));
         while !matches!(pages.recv().await.unwrap(), Page::SmartTurn { .. }) {}
         sleep(Duration::from_millis(5)).await;
     }
