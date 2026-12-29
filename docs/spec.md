@@ -7,7 +7,7 @@ This document says what to build and how the pieces talk to each other. The buil
 ## 1. Goals
 
 1. Tap **Start** on the machine and it solves the cube. Hold Start and it scrambles it. Neither needs a network or a browser.
-2. Do everything else from a web page: solve, scramble, set the cube to a given scramble, turn single faces, watch the cameras, see what was detected, tune, and calibrate.
+2. Do everything else from a web page: solve, scramble, set the cube to a given scramble, hand over a cube to practice on, turn single faces, watch the cameras, see what was detected, tune, and calibrate.
 3. Run the whole thing on a laptop with no hardware, through a mock machine realistic enough to demo and to test against.
 4. Never let the web page or the Pi bypass a safety rule. The Pico enforces them alone.
 
@@ -56,6 +56,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/api` | Every type the web page sees. The TypeScript types are generated from it | |
 | `crates/cube` | Cube state, notation, facelets, validity, patterns | |
 | `crates/solver` | Two-phase search, tables, choice of the quickest solution | |
+| `crates/practice` | The cases of PLL, OLL and F2L, and random cubes that have them | |
 | `crates/protocol` | Messages between Pi and Pico, and their framing | yes |
 | `crates/screen` | Messages between Pi and touchscreen | yes |
 | `crates/screen-core` | The touchscreen's logic, for the screen itself and for the mock | yes |
@@ -122,6 +123,8 @@ Every kind of run is the same pipeline with a different goal:
 | Set to state | A state painted or pasted by the user |
 | Pattern | A named state, such as checkerboard |
 | Apply turns | The current state with the typed turns applied, done literally |
+| Practice | A random cube with a chosen case (section 4.8) |
+| Solve up to here | The cube solved up to a stage, whichever such cube is the quickest to reach (section 4.8) |
 
 Targets, on the Pi:
 
@@ -248,6 +251,24 @@ Until a picture has shown them, the limits of Standard tips count, since the spe
 
 **Square after a swap.** Tips click onto the same hubs, so a motor's square for one set is a fixed angle away from its square for the other. The machine keeps that angle once it knows it. So after a swap it moves each motor by it, looks at all six tips in one picture, corrects those that are more than 1.2° off, and looks again. A tip without a rubber ring hangs back behind its hub, so its hub pushes it. The first time a set is used, the first look gives the angle, and no guided step is needed. If a tip is more than 10° off or a face more than 3°, square is found the thorough way.
 
+### 4.8 Cubes to practice on
+
+The machine hands over a cube that a person goes on with. The case lies on the side away from the cross, whose color can be any of the six, or a random one each time. White is the default.
+
+| Set | The cube comes out with | Cases |
+|---|---|---|
+| PLL | Only the last layer's places left | 21 |
+| OLL | The first two layers done | 57 |
+| Last layer | The first two layers done, anything on top but a solved one | – |
+| F2L | One pair missing, anything on top | 41 |
+| Cross | Anything | – |
+
+- **Practice** takes the cube in any state and picks one of the chosen cases, each as likely as the others. Everything else is random: the side the case is seen from, how the top is turned, which pair is missing, and what comes after. So it is a goal like any other.
+- **The cases** have the names and numbers that most cubers use. The numbers of F2L and the letters a and b differ between some lists. The tests work out all cases from the cube's geometry and compare the names, the counts and the chances with that.
+- **Solve up to here** stops at the cross, at one, two or three pairs, at F2L or at OLL. It never does more than that: the next stage is always left, so nobody gets a cube that is solved by accident. If a cube is there already, nothing turns. If it is further, it becomes a random cube that fits.
+- **How it finds the way.** Any cube that fits will do, so it doesn't go by way of a solved one. Up to three pairs it looks at the cross and the pairs alone, and mostly proves that nothing is quicker. For F2L and OLL it goes in two phases, like the solver, where the second one ignores the last layer. The time budget is the solver's, and its tables are made in memory after the start, in the background. If the result of a run is wrong, it searches again from there.
+- **What it leaves** is in the run: the case or the stage, the cube, and how to hold it. That is with the last layer on top, after tipping the cube over once at most, or turning it upside down.
+
 ## 5. Safety
 
 ### 5.1 Rules the Pico enforces
@@ -356,7 +377,7 @@ Every page has this bar on top. On a phone the first four pages are at the botto
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ Sir Twists-a-Lot  ● READY  Lid ✓ Lever ✓ Heat ✓ 24.1 V ✓   [ STOP ]  │
-│ Machine   Times   Cube   History   Cameras  Tune  Calibrate  System  │
+│ Machine  Times  Practice  Cube  History  Cameras  Tune  Calibrate …  │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -482,6 +503,30 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Flash the Pico with the program built into this version. The page warns if the versions don't match.
 - Back up and restore settings and calibration.
 - *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
+
+### 6.9 Practice
+
+For getting the next cube with one tap.
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│ Practice                                    Cross  ■ ■ ■ ■ ■ ■ ▨     │
+│ [PLL] [OLL] [Last layer] [F2L] [Cross]  │                            │
+│ [Aa] [Ab] [E ] [F ] [Ga] [Gb] ...       │   3D cube, live            │
+│ [H ] [Ja] [Jb] [Na] [Nb] [Ra] ...       │   Take it out like this:   │
+│ Only the last places are left.          │   yellow on top, ...       │
+│ 4 of 21 picked.                         │ [     NEXT     ] [Which?]  │
+├─────────────────────────────────────────┴────────────────────────────┤
+│ Solve up to here                                                     │
+│ [Cross] [One pair] ... [F2L] [OLL]          3D cube, live            │
+│ The last layer is yours.  [ Solve up to F2L ]                        │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- Each case is a button with a small drawing: from above for PLL and OLL, and from a corner for F2L, since its pair may be further down. No case chosen means all of them.
+- The choice stays, on every device, until somebody changes it.
+- The cube is the machine's own while it turns. Then it tips over to how it should be held, and stays in view until the next run has read a cube.
+- The page doesn't say which case it is. **Which case?** shows it. The history names it.
 
 ### 6.10 Access
 
@@ -622,8 +667,9 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | Request | Purpose |
 |---|---|
 | `GET /api/state` | Everything the page needs to draw itself |
-| `POST /api/actions` | Start a run: `solve`, `scramble`, `set_scramble`, `set_state`, `pattern`, `turns`, `endurance` |
+| `POST /api/actions` | Start a run: `solve`, `scramble`, `set_scramble`, `set_state`, `pattern`, `turns`, `endurance`, `practice`, `solve_up_to` |
 | `POST /api/actions/preview` | The same, returning the plan without moving |
+| `GET /api/practice`, `PUT /api/practice/choice` | The cases, and what was chosen last |
 | `POST /api/stop` | Stop |
 | `POST /api/read` | Read the cube without moving |
 | `PUT /api/reading/stickers` | Correct a reading |
