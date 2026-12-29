@@ -266,7 +266,8 @@ def check_cable(m):
     m.restart()
     m.until(lambda w: w["now"]["kind"] == "own")
     # From now on the test's own cable is one that the machine knows of.
-    m.root("nmcli device set usb0 managed yes")
+    m.root("sed -i s/interface-name:usb0.// /etc/NetworkManager/conf.d/90-trial.conf")
+    m.root("nmcli general reload && nmcli device set usb0 managed yes")
     now, took = m.until(lambda w: w["cable"] and w["now"]["kind"] == "alone")
     say(f"With a cable its own network ended after {took:.0f} s. The address is {now['ip']}")
     time.sleep(90)
