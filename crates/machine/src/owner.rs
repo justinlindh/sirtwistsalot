@@ -18,10 +18,10 @@ use twist_api::{
     MachineStatus, Problem, Reading, RunProgress, SafetyState, Settings, StickerCorrection,
 };
 use twist_cube::{Cube, Step};
-use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, Status, ToPico};
+use twist_protocol::{Config, FromPico, LogLevel, PROTOCOL_VERSION, ResetReason, Status, ToPico};
 use twist_solver::Options;
 use twist_types::{Activity, Face, Inputs as PicoInputs, Press, Ring, StopReason, Tips};
-use twist_vision::{ReadingFrames, Scene};
+use twist_vision::{ReadingFrames, Recognized, Scene};
 
 use crate::actions::{self, Aim, Prepared};
 use crate::brains::{Planner, Reader, Seen, Watch};
@@ -205,7 +205,7 @@ struct Photo {
     seen: Result<Seen, CameraError>,
     light: Option<Light>,
     /// The remembered cube, if that was looked for, and whether this is it.
-    compared: Option<(Expected, Option<bool>)>,
+    compared: Option<(Expected, Option<Recognized>)>,
     /// The cube, if this photo was only taken to remember it.
     read: Option<Cube>,
     kinds: [Option<Tips>; 6],
@@ -310,6 +310,8 @@ pub(crate) struct Owner {
     pub looked_again: bool,
     /// Which way round the cube is, as last told to everybody.
     shown: Option<Orientation>,
+    /// The power came on, and since then the motors could never have moved.
+    just_switched_on: bool,
     /// A face jammed, and nobody has looked inside yet.
     pub jammed: bool,
     pub next_photo: Instant,
@@ -521,6 +523,7 @@ impl Machine {
             scene_running: false,
             looked_again: false,
             shown: None,
+            just_switched_on: false,
             jammed: false,
             next_photo: Instant::now(),
             movement: Movement::default(),
@@ -1226,6 +1229,12 @@ impl Owner {
             SafetyState::Stopped { reason: StopReason::DriverFault, .. } if status.inputs.fault => {
                 return Some(problem::driver_fault());
             }
+            SafetyState::Stopped { needs_lid: true, .. } if self.just_switched_on => {
+                // Once the cube is recognized, the lever may stay where it is.
+                let looking = self.loaded == Seen::Unclear && self.is_looking();
+                let known = self.loaded != Seen::Unclear;
+                return Some(if looking { problem::looking() } else { problem::off_briefly(known) });
+            }
             SafetyState::Stopped { needs_lid: true, .. } => return Some(problem::needs_lid()),
             _ => {}
         }
@@ -1440,7 +1449,8 @@ impl Owner {
 
     fn on_pico(&mut self, message: FromPico) {
         match message {
-            FromPico::HelloAck { protocol, firmware, square_known, .. } => {
+            FromPico::HelloAck { protocol, firmware, square_known, reset } => {
+                self.just_switched_on = reset == ResetReason::PowerUp;
                 self.self_test.note_greeting();
                 // A new program doesn't know what the one before was doing, but the Pico does.
                 if square_known && self.suspects.is_none() {
@@ -1519,6 +1529,8 @@ impl Owner {
         let old = self.status.replace(new);
         let closed = new.inputs.loop_closed;
         let was_closed = old.is_some_and(|s| s.inputs.loop_closed);
+        self.just_switched_on &= matches!(new.safety, SafetyState::Open | SafetyState::NoPower)
+            || new.safety == (SafetyState::Stopped { reason: StopReason::PowerLost, needs_lid: true });
         self.self_test.note_start(new.inputs.start_pressed);
         if new.inputs.start_pressed && !old.is_some_and(|s| s.inputs.start_pressed) {
             self.somebody_is_there();
@@ -1732,7 +1744,8 @@ impl Owner {
                         });
                         let light = Some(Light { dark, lit: reader.glow(&frames) });
                         let compared = expected.map(|e| {
-                            (e, reader.recognize(&frames, &calibration, &e.way, &e.cube, confidence))
+                            let found = reader.recognize(&frames, &calibration, &e.way, &e.cubes, confidence);
+                            (e, found)
                         });
                         let seen = Ok(known.map_or_else(|| watch.result(), |(seen, _)| seen));
                         let scene = Some(Scene::of(&frames));
@@ -1830,7 +1843,7 @@ impl Owner {
                     Seen::Cube(_) | Seen::SameCaps => self.show_way(Some(self.way())),
                     Seen::Unclear => {
                         if let Some((expected, same)) = photo.compared {
-                            self.looked_again = !self.compared(expected, same);
+                            self.looked_again = !self.compared(&expected, same);
                         }
                     }
                 }

@@ -51,6 +51,7 @@ export function describe(state: State | null, link: Link): Status {
     if (safety === 'switch_stuck') return 'Unplug the machine';
     if (run?.countdown) return `Starts in ${run.countdown}`;
     if (run) return STAGES[run.stage];
+    if (machine.blocked?.code === 'off_briefly') return 'Not ready';
     if (typeof safety === 'object') return 'Stopped';
     switch (safety) {
       case 'open':

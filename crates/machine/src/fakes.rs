@@ -15,7 +15,7 @@ use twist_cube::{Cube, Step};
 use twist_protocol::{Config, FromPico, PROTOCOL_VERSION, Refusal, ResetReason, Speed, Status, ToPico};
 use twist_solver::{Options, Plan, SolveError};
 use twist_types::{Activity, Amount, Face, Inputs, Press, Ring, SafetyState, StopReason, Tips, Turn};
-use twist_vision::{Calibration, Glow, Picture, ReadingFrames, Shots, Sticker, Unreadable};
+use twist_vision::{Calibration, Glow, Picture, ReadingFrames, Recognized, Shots, Sticker, Unreadable};
 
 use crate::brains::{Angles, Planner, Reader, Seen, Watch};
 use crate::calibration::{CalibrationData, PROVEN, STEPS, Slack};
@@ -761,10 +761,11 @@ impl Reader for FakeReader {
         frames: &ReadingFrames,
         calibration: &Calibration,
         way: &Orientation,
-        cube: &Cube,
+        cubes: &[Cube],
         min_confidence: f32,
-    ) -> Option<bool> {
-        self.read(frames, calibration, way, min_confidence).cube.ok().map(|seen| seen == *cube)
+    ) -> Option<Recognized> {
+        let seen = self.read(frames, calibration, way, min_confidence).cube.ok()?;
+        Some(cubes.iter().position(|known| *known == seen).map_or(Recognized::Other, Recognized::This))
     }
 
     fn tips(&self, frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {

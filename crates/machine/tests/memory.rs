@@ -7,8 +7,9 @@ use std::sync::Arc;
 use common::{Bench, code, scrambled, turns, wait};
 use twist_api::{Action, CameraId, Outcome, Press};
 use twist_cube::Cube;
+use twist_machine::brains::Planner;
 use twist_machine::brains::Seen;
-use twist_machine::fakes::{MemoryStore, Rig, Trouble};
+use twist_machine::fakes::{FakePlanner, MemoryStore, Rig, Trouble};
 use twist_machine::orientation::Orientation;
 
 /// Some way that isn't the usual one.
@@ -190,17 +191,28 @@ async fn opening_the_machine_forgets_the_cube_but_losing_power_does_not() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_power_cut_in_the_middle_of_a_run_leaves_a_cube_that_nobody_knows() {
-    let mut b = used().await;
-    b.rig.truth().troubles.push_back(Trouble::Pause(2));
-    b.machine.act(Action::Solve).await.unwrap();
-    wait(1500).await;
-    b.rig.link(false);
-    b.ended().await;
-    b.rig.link(true);
-    let b = start_again(b);
-    wait(1000).await;
-    assert_eq!(b.blocked().as_deref(), Some("loading_not_seen"));
+async fn a_power_cut_in_the_middle_of_a_run_leaves_a_cube_that_the_run_explains() {
+    for (what, by_hand, blocked) in
+        [("left alone", None, None), ("turned by hand", Some("F"), Some("loading_not_seen"))]
+    {
+        let mut b = used().await;
+        b.rig.truth().troubles.push_back(Trouble::Pause(2));
+        b.machine.act(Action::Solve).await.unwrap();
+        wait(1500).await;
+        b.rig.link(false);
+        b.ended().await;
+        let cube = b.truth();
+        if let Some(turns) = by_hand {
+            b.rig.truth().cube = Some(cube.turned(FakePlanner.parse(turns).unwrap().turns));
+        }
+        b.rig.link(true);
+        let b = start_again(b);
+        wait(1000).await;
+        assert_eq!(b.blocked().as_deref(), blocked, "{what}");
+        if blocked.is_none() {
+            assert_eq!(b.machine.snapshot().cube, Some(cube.to_string()), "and it's shown as it is");
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]
