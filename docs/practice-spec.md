@@ -19,7 +19,7 @@ A proposal for the next part of Sir Twists-a-Lot: one box that scrambles, times,
 | 1 | Times: storage, sessions, averages, graph. **Built** | 1, 2 | Nothing new |
 | 2 | Practice: cases on the real cube, "solve up to here". **Built** on the web page | 7, 8 | Nothing new |
 | 3 | Speed mats. **Built**, and not yet tried with a real one | 20 | A jack, a transistor and three resistors per mat |
-| 4 | Smart cube: connection and a live cube on the screen | (groundwork) | A GAN cube |
+| 4 | Smart cube: connection and a live cube on the screen. **Built**, and not yet tried with a real one | (groundwork) | A GAN cube |
 | 5 | A clock that runs by itself, and a solve in four bars | 11, 12 | Steps 1 and 4 |
 | 6 | Watch yourself, then Puppet | 13, 15 | Step 4, a new message to the Pico |
 | 7 | Duel: two people, two cubes, the same scramble | 22 | Steps 1 and 3, a second mat or something that stands in for it |
@@ -57,31 +57,7 @@ Bluetooth timers from GAN use an open, unencrypted protocol and can come later. 
 
 ## 8. Step 4: Smart cubes
 
-### 8.1 Connecting
-
-- The machine looks for cubes that it knows, all the time, and connects within a few seconds after a side is turned. There is no pairing.
-- A new cube is taken if it's the only one near. If there are more, a list on the System page shows them once.
-- A small cube on the timer page shows that one is there, and follows every turn. If the cube has a gyroscope, it follows how it's held as well.
-- A low battery is said once, in a line that goes away by itself.
-
-| Cube | Reports | Peculiarities |
-|---|---|---|
-| GAN i3 | Turns with times, state, battery, how it's held | Repeats the last turns, so lost ones are mended |
-| GAN i Carry 4 | Turns with times, state, battery | Its counter doesn't work in state reports. No gyroscope |
-
-### 8.2 What the cube believes
-
-A smart cube counts turns from a state that it takes for solved, and can be wrong. The software keeps the difference, and corrects it without a word whenever the cameras have read that very cube. Outside the machine, a solve that ends in a state that's the usual distance away counts as solved, and corrects it as well.
-
-### 8.3 For others to build on
-
-One stream of events: connected, turned (side, direction, the cube's time, our time), state, solved, held, battery, gone. Everything in steps 5 and 6 uses that and nothing else, so another brand of cube needs only its own decoder.
-
-### 8.4 In mock mode
-
-A simulated cube that speaks the real packets. It's turned in the mock panel, or by the machine when it's inside. It can lose packets, lose the connection, fall asleep, and have a wrong idea of solved.
-
-**Done when** the owner's cube connects by itself ten times in a row, 1 000 turns by hand arrive without a gap, and pulling out the Bluetooth adapter changes nothing about the rest of the machine.
+Built. It's in section 14 of the main spec, with the events that steps 5 and 6 use and nothing else. Still to be done with the owner's cube: it connects by itself ten times in a row, and 1 000 turns by hand arrive without a gap.
 
 ## 9. Step 5: A clock that runs by itself
 

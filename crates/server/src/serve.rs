@@ -26,7 +26,7 @@ use crate::storage::Storage;
 use crate::store::SqliteStore;
 use crate::system::{Control, NoControl, PiControl, SCREEN_PROGRAMS, Vitals, url};
 use crate::time_of_day::TimeOfDay;
-use crate::{App, clock, hands, real, router, systemd};
+use crate::{App, clock, hands, real, router, solves, systemd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Half {
@@ -203,6 +203,8 @@ async fn run(
         mock.as_ref().map(|m| m.radio.clone()).filter(|_| options.smart_cubes != Some(Half::Real));
     let mock_smart_cubes = mock_radio.is_some();
     let cubes = Cubes::start(mock_radio.unwrap_or_else(real::radio), machine.clone(), store.clone());
+
+    solves::follow(&cubes, store.clone());
 
     // Any mock half means that this may be somebody's own computer, unless told otherwise.
     let control: Arc<dyn Control> = match PiControl::here().filter(|_| !any_mock || options.control_pi) {

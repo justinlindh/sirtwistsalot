@@ -1100,11 +1100,11 @@ It's found without a word in these ways:
 
 All cubes are the usual way and corrected. Turns never wait behind `Held`, which is left out if somebody reads too slowly.
 
-**What this has to carry.** None of it is built yet:
+**What this has to carry.** Of these, only the time and the turns are kept so far:
 
 | Wish | How the events carry it |
 |---|---|
-| A clock that runs by itself | It's ready at `InMachine(false)` after a scramble, starts with the first `Turned` and stops at `Solved`. The time is the difference of the two clocks, and `at` of the last event is when it ended. Turns by the machine come before `InMachine(false)`, so they never start it. If the first or the last time is guessed, the time is only nearly exact |
+| A clock that shows on its own | The time of a cube that the machine has mixed is kept already (`solves.rs`). What's missing is a clock that shows it. It's ready at `InMachine(false)` after a scramble, starts with the first `Turned` and stops at `Solved`. The time is the difference of the two clocks, and `at` of the last event is when it ended. Turns by the machine come before `InMachine(false)`, so they never start it. If the first or the last time is guessed, the time is only nearly exact |
 | Four bars | Each `Turned` holds the whole cube, so a stage is done at the first turn after which it stays done. The pause before a stage's first turn is looking, and the rest is turning |
 | A stored time | Splits and turns are differences of the cube's clock, counted from the first turn |
 | Watch yourself | The turns with their clocks, and the cube before the first one as the state to begin with. Two quarter turns of one side in a row make a half turn. The machine turns by color, so it doesn't matter how the cube lies |

@@ -16,6 +16,7 @@ mod real;
 mod report;
 pub mod screen;
 pub mod serve;
+pub mod solves;
 pub mod storage;
 pub mod store;
 pub mod system;

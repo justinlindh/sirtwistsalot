@@ -120,6 +120,10 @@ fn find(db: &Connection, id: i64) -> rusqlite::Result<Option<Time>> {
     db.query_row(&format!("SELECT {TIME} FROM times WHERE id = ?1"), [id], time).optional()
 }
 
+fn is_deleted(db: &Connection, id: i64) -> bool {
+    db.query_row("SELECT deleted FROM times WHERE id = ?1", [id], |r| r.get(0)).unwrap_or(false)
+}
+
 /// The number of a time that this one only repeats.
 fn repeated(db: &Connection, new: &NewTime) -> rusqlite::Result<Option<i64>> {
     db.query_row(
@@ -307,12 +311,7 @@ impl SqliteStore {
         }
         whole.machine_ms = whole.machine_ms.or(new.machine_ms);
         if is_new {
-            let is_deleted = |id| {
-                change
-                    .query_row("SELECT deleted FROM times WHERE id = ?1", [id], |r| r.get(0))
-                    .unwrap_or(false)
-            };
-            let given = hands.given(new.began_at(), is_deleted).filter(|_| !typed);
+            let given = hands.given(new.began_at(), |id| is_deleted(&change, id)).filter(|_| !typed);
             if let Some(given) = given {
                 (whole.scramble, whole.case) = (given.scramble.clone(), given.case.clone());
                 whole.machine_ms = whole.machine_ms.or(given.machine_ms);
@@ -364,6 +363,14 @@ impl SqliteStore {
         }
         self.tell_times_changed();
         Ok(whole)
+    }
+
+    /// Of the cube that came from the machine, if a solve that began then could be about it.
+    pub fn scramble_in_hand(&self, began_at: i64) -> Result<Option<String>> {
+        let db = self.db();
+        let hands = self.hands();
+        let is_deleted = |id| is_deleted(&db, id);
+        Ok(hands.given(began_at, is_deleted).and_then(|given| given.scramble.clone()))
     }
 
     /// Everything about one time, unless it was deleted.

@@ -8,16 +8,18 @@ use async_trait::async_trait;
 use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::{Instant, sleep, timeout};
-use twist_api::{Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, Tips};
+use twist_api::{
+    Action, Event as Page, MockAction, MockFault, MockModel, MockSmartAction as Act, TimeSource, Tips,
+};
 use twist_cube::{Cube, notation};
 use twist_machine::brains::RealReader;
 use twist_machine::calibration::{PROVEN, STEPS};
 use twist_machine::fakes::{FakePlanner, MemoryStore};
 use twist_machine::{Machine, Parts, wall_clock};
-use twist_server::Panel;
 use twist_server::cubes::{Cubes, NoRadio};
 use twist_server::mock;
 use twist_server::store::SqliteStore;
+use twist_server::{Panel, hands, solves};
 use twist_smartcube::Address;
 use twist_smartcube::events::{Event, What};
 use twist_smartcube::keeper::Why;
@@ -34,6 +36,12 @@ struct Bench {
     machine: Machine,
     cubes: Cubes,
     store: Arc<SqliteStore>,
+}
+
+/// A time of day that goes with the simulated time.
+fn simulated(from: i64) -> impl Fn() -> i64 {
+    let start = Instant::now();
+    move || from + start.elapsed().as_millis() as i64
 }
 
 fn machine(mock: &mock::Mock, rest_s: u32) -> Machine {
@@ -54,7 +62,7 @@ fn machine(mock: &mock::Mock, rest_s: u32) -> Machine {
         planner: Arc::new(FakePlanner),
         reader: Arc::new(RealReader),
         store: Arc::new(store),
-        clock: wall_clock(),
+        clock: Arc::new(simulated(wall_clock()())),
     })
     .unwrap()
 }
@@ -174,6 +182,45 @@ async fn the_cameras_correct_a_cube_that_is_wrong_about_itself() {
     let saved = b.store.smart_cubes().unwrap();
     assert_eq!((saved.len(), saved[0].address), (1, I3));
     assert!(!saved[0].differences[0].is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_solve_of_what_the_machine_has_mixed_is_kept_with_its_turns() {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::new(folder.path());
+    hands::follow(b.machine.clone(), b.store.clone());
+    solves::follow(&b.cubes, b.store.clone());
+    let mut events = b.cubes.events();
+    // Mixing and solving it by hand is nobody's time.
+    b.turn(MockModel::GanI3, "R U2 F'").await;
+    until(&mut events, is).await;
+    b.turn(MockModel::GanI3, "F U2 R'").await;
+    until(&mut events, |e| (e.what == What::Solved).then_some(())).await;
+    sleep(Duration::from_secs(2)).await;
+    b.smart(MockModel::GanI3, Act::PutIn).await;
+    b.close_up().await;
+    b.run(Action::SetScramble { text: "R U2 F' L D B".into() }).await;
+    sleep(Duration::from_secs(1)).await;
+    b.act(MockAction::Lid { closed: false }).await;
+    b.act(MockAction::Lever { closed: false }).await;
+    b.act(MockAction::TakeCube).await;
+    sleep(Duration::from_secs(5)).await;
+    assert_eq!(b.store.times(9).unwrap().solves, 0);
+
+    b.turn(MockModel::GanI3, "B' D' L'").await;
+    sleep(Duration::from_secs(2)).await;
+    b.turn(MockModel::GanI3, "F U2 R'").await;
+    until(&mut events, |e| (e.what == What::Solved).then_some(())).await;
+    sleep(Duration::from_millis(500)).await;
+    let [time] = &b.store.newest_times(9).unwrap()[..] else { panic!("one time") };
+    assert_eq!((time.source, time.scramble.as_deref()), (TimeSource::SmartCube, Some("R U2 F' L D B")));
+    let turns: Vec<_> = time.turns.iter().map(|t| t.turn.as_str()).collect();
+    assert!(
+        turns == ["B'", "D'", "L'", "F", "U", "U", "R'"]
+            || turns == ["B'", "D'", "L'", "F", "U'", "U'", "R'"]
+    );
+    assert_eq!((time.turns[0].ms, time.turns[6].ms), (0, time.ms));
+    assert!((2000..5000).contains(&time.ms), "{}", time.ms);
 }
 
 #[tokio::test(start_paused = true)]
