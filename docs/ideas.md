@@ -59,6 +59,7 @@ All of these need one job first: the Pi talks to the cube by Bluetooth, with no 
 | 25 | Mystery pattern, with its name at the end | S |
 | 26 | Cube of the day, without streaks or reminders | S |
 | 27 | Turning to a beat | M |
+| 32 | Famous solves: paste a scramble and the turns somebody made, such as a world record. The machine makes the scramble and repeats the solve in the time it really took. Then try to beat it on the same scramble. Collections of such solves exist, so ask before copying a whole one | M |
 
 ## For competitions
 
