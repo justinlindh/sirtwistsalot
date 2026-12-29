@@ -14,7 +14,7 @@ Set a cube inside, close the lid and tap the button. Two cameras read all six fa
 - **Hold** it until the ring turns purple, then let go to scramble.
 - **Press** it while the cube turns to stop.
 - **Put the cube in any way round.** The cameras watch it go in.
-- **Use the touchscreen** to pick patterns and speeds, and to see your times.
+- **Use the touchscreen** for all of this without a phone: practice, races, duels, famous solves and your times.
 - **Use the web page** for everything else: set the cube to a scramble you type in, watch what the cameras see, tune the speed, and look back at past solves.
 
 ## How it works
@@ -71,7 +71,7 @@ The Pi decides what to turn. The Pico decides whether it's safe, and times every
 
 Rust on the Pi and the Pico, with a Svelte web page. It starts at boot and works without a network.
 
-![Four pages of the touchscreen: home, starting up, running, and patterns](docs/images/touchscreen.png)
+![Four pages of the touchscreen: home, running, what there is to play, and a race against the machine](docs/images/touchscreen.png)
 
 The touchscreen has its own program, drawn with LVGL around the same Rust. The mock runs it in the browser.
 
@@ -81,7 +81,7 @@ A mock mode runs all of it with no hardware. A simulated Pico runs the real safe
 |---|---|
 | [`docs/spec.md`](docs/spec.md) | What everything does, and why |
 | [`docs/ideas.md`](docs/ideas.md) | What it could do next |
-| [`docs/touchscreen-spec.md`](docs/touchscreen-spec.md) | The touchscreen's new menu, famous solves and races, being built. [`docs/mockups/touchscreen.html`](docs/mockups/touchscreen.html) shows them |
+| [`docs/touchscreen-spec.md`](docs/touchscreen-spec.md) | What the touchscreen's menu is to be. What is built is in the spec. [`docs/mockups/touchscreen.html`](docs/mockups/touchscreen.html) shows its pages |
 | [`crates/`](crates) | Cube, solver, vision, safety, motion, mock machine and server |
 | [`web/`](web) | The web page |
 | [`famous/`](famous) | The library of famous solves, and how to add to it |

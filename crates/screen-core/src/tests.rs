@@ -17,13 +17,17 @@ use crate::ScreenPage as P;
 use crate::update::TRIAL_MS;
 
 mod cube_clock;
+mod duel;
 mod extras;
 mod famous;
 mod gadgets;
 mod lists;
 mod practice;
+mod puppet;
 mod race;
 mod startup;
+mod wifi;
+mod yourself;
 
 const SPEEDS: [&str; 3] = ["Careful", "Normal", "Fast"];
 const SESSIONS: [&str; 2] = ["New cube", "One-handed"];
@@ -232,6 +236,15 @@ impl Desk {
         self.send(ToScreen::Answer { to: *seq, refused });
     }
 
+    /// This is the only thing that has gone out, and it works.
+    fn granted(&mut self, expected: FromScreen) {
+        let mut frames = self.frames();
+        frames.retain(|f| f.message != FromScreen::Heartbeat);
+        let [Frame { seq, message }] = frames.as_slice() else { panic!("{frames:?}") };
+        assert_eq!(*message, expected);
+        self.send(ToScreen::Answer { to: *seq, refused: None });
+    }
+
     /// What the message at the bottom says, if it's about something that didn't work.
     fn refusal(&self) -> Option<std::string::String> {
         let look = self.look();
@@ -404,10 +417,13 @@ fn no_page_is_more_than_two_taps_from_home() {
         P::Patterns,
         P::Famous,
         P::Race,
+        P::Puppet,
+        P::Yourself,
+        P::Duel,
     ] {
         assert!(pages.contains(&page), "nothing leads to {page:?}");
     }
-    assert_eq!(pages.len(), 11);
+    assert_eq!(pages.len(), 14);
 }
 
 #[test]
@@ -1090,7 +1106,7 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         Mode::Failed,
     ];
     let steps = [Step::Waiting, Step::UnderWay, Step::Done, Step::Trouble];
-    match rng.random_range(0..44) {
+    match rng.random_range(0..52) {
         0 => ToScreen::Hello {
             protocol: if rng.random_bool(0.8) { PROTOCOL_VERSION } else { rng.random() },
             version: anything(rng),
@@ -1192,6 +1208,10 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
         42..44 => ToScreen::CubeClock(
             *[CubeClock::Off, CubeClock::Ready, CubeClock::Running { ms: 1500 }].choose(rng).unwrap(),
         ),
+        44..46 => ToScreen::Puppet(puppet::anything(rng)),
+        50..52 => ToScreen::Duel(duel::anything(rng)),
+        48..50 => ToScreen::Yourself(yourself::anything(rng)),
+        46..48 => ToScreen::Wifi(wifi::anything(rng)),
         38 => ToScreen::Notice(anything(rng)),
         39 => ToScreen::Shown(rng.random_bool(0.8).then(|| Shown {
             surprise: rng.random(),
@@ -1278,13 +1298,24 @@ fn any_message(rng: &mut StdRng) -> ToScreen {
     }
 }
 
-const ALL_ACTS: [A; 45] = [
+const ALL_ACTS: [A; 56] = [
     A::OpenFamous,
     A::OpenRace,
     A::Level,
     A::Cubes,
     A::OtherCube,
     A::Skip,
+    A::OpenWifi,
+    A::OpenYourself,
+    A::OpenDuel,
+    A::Duel,
+    A::SecondCube,
+    A::LeaveDuel,
+    A::OpenTime,
+    A::Fast,
+    A::UseOwnNet,
+    A::OpenPuppet,
+    A::Puppet,
     A::Way,
     A::Group,
     A::FamousSolve,
@@ -1368,7 +1399,9 @@ fn anything_can_happen() {
                     rng.random_range(0..9),
                 );
             }
-            _ => match rng.random_range(0..3) {
+            _ => match rng.random_range(0..5) {
+                3 => drop(core.press_half(now, rng.random_range(0..3), rng.random_range(0..3), rng.random())),
+                4 => core.lift_half(now, rng.random_range(0..3)),
                 0 => core.lose_finger(),
                 1 => core.lift(now),
                 _ => {}
@@ -1395,6 +1428,16 @@ fn anything_can_happen() {
             &look.big_word,
             &look.under,
             &look.rival,
+            &look.wifi_title,
+            &look.yourself_words,
+            &look.duel_words,
+            &look.duelists[0].time,
+            &look.duelists[1].hint,
+            &look.yourself_took,
+            &look.wifi_text,
+            &look.own_code,
+            &look.puppet_words,
+            &look.puppet_state,
             &look.race_words,
             &look.bar_words,
             &look.levels[3],
@@ -1434,6 +1477,9 @@ fn anything_can_happen() {
                     | FromScreen::PickGroup(_)
                     | FromScreen::PickSolve(_)
                     | FromScreen::PickAny
+                    | FromScreen::LeaveDuel
+                    | FromScreen::PickTime(_)
+                    | FromScreen::UseOwnNet
                     | FromScreen::SetRace { .. }
                     | FromScreen::Keep { .. }
             ) {

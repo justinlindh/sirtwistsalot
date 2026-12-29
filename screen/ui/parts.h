@@ -96,7 +96,14 @@ typedef struct {
     bool drawn;
 } CubeView;
 void cube_view_make(CubeView *v, lv_obj_t *parent, int32_t x, int32_t y, int32_t size);
+/* `known` is NULL if the cube isn't. For `behind` see the look. */
+void cube_view_show(CubeView *v, const uint8_t known[54], const int16_t behind[6]);
+/* The cube that the page is about. */
 void cube_view_fill(CubeView *v, const ScreenLook *look);
+
+/* One side of a cube, flat, with colors as in STICKERS. */
+lv_obj_t *stickers_make(lv_obj_t *parent, int32_t size);
+void stickers_show(lv_obj_t *obj, const uint8_t colors[9]);
 
 /* These change only what is different, so that nothing is drawn in vain. */
 void set_text(lv_obj_t *label, const char *text);

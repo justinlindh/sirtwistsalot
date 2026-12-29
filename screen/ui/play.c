@@ -10,7 +10,7 @@
 #define PLAY_CUBE 210
 
 static struct {
-    lv_obj_t *patterns, *how_many;
+    lv_obj_t *patterns, *how_many, *puppet, *yourself;
     CubeView cube;
 } play;
 
@@ -37,6 +37,9 @@ lv_obj_t *play_make(void) {
     cube_view_make(&play.cube, famous, 2 * TILE_W + GAP - PLAY_CUBE - 6, (2 * TILE_H + GAP - PLAY_CUBE) / 2, PLAY_CUBE);
     tile(root, 2, 0, SCREEN_ACT_OPEN_RACE, "Race the machine", "At your own level", NULL);
     play.patterns = tile(root, 0, 2, SCREEN_ACT_OPEN_PATTERNS, "Patterns", "", &play.how_many);
+    tile(root, 2, 1, SCREEN_ACT_OPEN_DUEL, "Duel", "Two people, one scramble", NULL);
+    tile(root, 1, 2, SCREEN_ACT_OPEN_YOURSELF, "Watch yourself", "", &play.yourself);
+    tile(root, 2, 2, SCREEN_ACT_OPEN_PUPPET, "Puppet", "", &play.puppet);
     return root;
 }
 
@@ -46,6 +49,10 @@ void play_fill(const ScreenLook *look, bool lit) {
     char text[24] = "";
     if (look->patterns.count > 0) lv_snprintf(text, sizeof text, "%u to pick from", look->patterns.count);
     set_text(play.how_many, text);
+    char last[32] = "Needs a smart cube";
+    if (look->has_yourself) lv_snprintf(last, sizeof last, "Your %s", str(look->yourself_time));
+    set_text(play.yourself, last);
+    set_text(play.puppet, look->has_hand ? "It copies your hands" : "Needs a smart cube");
 }
 
 /* Patterns */
@@ -54,17 +61,11 @@ void play_fill(const ScreenLook *look, bool lit) {
 #define PATTERN_W ((PAGE_W - (LANES - 1) * GAP) / LANES)
 #define PATTERN_H 116
 #define GRID_Y 44
-#define STICKER 16
-#define STICKER_STEP 18
-#define PICTURE (3 * STICKER_STEP - (STICKER_STEP - STICKER))
+#define PICTURE 52
 
 static lv_obj_t *pattern_make(lv_obj_t *parent) {
     lv_obj_t *obj = button(parent, 0, 0, PATTERN_W, PATTERN_H, PLAIN, SCREEN_ACT_PATTERN);
-    lv_obj_t *picture = box(obj, 0, 0, PICTURE, PICTURE);
-    lv_obj_align(picture, LV_ALIGN_TOP_MID, 0, 6);
-    for (int i = 0; i < 9; i++) {
-        paint(box(picture, i % 3 * STICKER_STEP, i / 3 * STICKER_STEP, STICKER, STICKER), LINE, 3);
-    }
+    lv_obj_align(stickers_make(obj, PICTURE), LV_ALIGN_TOP_MID, 0, 6);
     lv_obj_t *name = words(obj, 0, 0, PATTERN_W - 12, TEXT_SMALL, "");
     lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(name, -3, 0);
@@ -75,9 +76,7 @@ static void pattern_fill(lv_obj_t *item, const ScreenRow *row, uint16_t index, c
     lv_obj_t *picture = lv_obj_get_child(item, 0), *name = lv_obj_get_child(item, 1);
     set_entry(item, look->patterns.revision, index);
     set_shown(picture, row && row->has_picture);
-    if (row && row->has_picture) {
-        for (int i = 0; i < 9; i++) set_ground(lv_obj_get_child(picture, i), tone(STICKERS[row->picture[i]]));
-    }
+    if (row && row->has_picture) stickers_show(picture, row->picture);
     set_text(name, row ? str(row->name) : "");
     /* In the middle of the room below the picture. */
     lv_obj_update_layout(name);

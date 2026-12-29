@@ -22,6 +22,8 @@ enum ScreenPage
   SCREEN_PAGE_RUNNING,
   // Speed, how the machine is, and its web address.
   SCREEN_PAGE_SETTINGS,
+  // The network that the machine is in, or its own.
+  SCREEN_PAGE_WIFI,
   // Where to stop solving.
   SCREEN_PAGE_PART,
   SCREEN_PAGE_PRACTICE,
@@ -40,6 +42,12 @@ enum ScreenPage
   SCREEN_PAGE_BEAT,
   // A person against the machine.
   SCREEN_PAGE_RACE,
+  // The machine copies a smart cube.
+  SCREEN_PAGE_PUPPET,
+  // The machine repeats a solve that somebody did with a smart cube.
+  SCREEN_PAGE_YOURSELF,
+  // Two people, a cube each, the same scramble.
+  SCREEN_PAGE_DUEL,
   // Comes up by itself after a while without a touch or a run.
   SCREEN_PAGE_IDLE,
 };
@@ -125,6 +133,8 @@ enum ScreenWord
   SCREEN_WORD_REFUSAL,
   SCREEN_WORD_MAT,
   SCREEN_WORD_SMART_CUBE,
+  // The machine's own Wi-Fi is open.
+  SCREEN_WORD_WIFI,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -150,21 +160,29 @@ typedef uint8_t ScreenTips;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
-enum ScreenStep
+// What the buttons of a duel do.
+enum ScreenDuel
 #if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
   : uint8_t
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
-  SCREEN_STEP_WAITING,
-  SCREEN_STEP_UNDER_WAY,
-  SCREEN_STEP_DONE,
-  SCREEN_STEP_TROUBLE,
+  // There is none yet.
+  SCREEN_DUEL_BEGIN,
+  // The machine turns for it.
+  SCREEN_DUEL_TURNING,
+  SCREEN_DUEL_SECOND_CUBE,
+  // The clocks are the two players' own.
+  SCREEN_DUEL_READY,
+  // At least one of them runs.
+  SCREEN_DUEL_RUNNING,
+  // This round is over.
+  SCREEN_DUEL_AGAIN,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
-typedef enum ScreenStep ScreenStep;
+typedef enum ScreenDuel ScreenDuel;
 #else
-typedef uint8_t ScreenStep;
+typedef uint8_t ScreenDuel;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -186,6 +204,24 @@ enum ScreenTimer
 typedef enum ScreenTimer ScreenTimer;
 #else
 typedef uint8_t ScreenTimer;
+#endif // __STDC_VERSION__ >= 202311L
+#endif // __cplusplus
+
+enum ScreenStep
+#if defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+  : uint8_t
+#endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
+ {
+  SCREEN_STEP_WAITING,
+  SCREEN_STEP_UNDER_WAY,
+  SCREEN_STEP_DONE,
+  SCREEN_STEP_TROUBLE,
+};
+#ifndef __cplusplus
+#if __STDC_VERSION__ >= 202311L
+typedef enum ScreenStep ScreenStep;
+#else
+typedef uint8_t ScreenStep;
 #endif // __STDC_VERSION__ >= 202311L
 #endif // __cplusplus
 
@@ -237,12 +273,18 @@ enum ScreenAct
   SCREEN_ACT_GO_TIMER,
   SCREEN_ACT_GO_PLAY,
   SCREEN_ACT_OPEN_SETTINGS,
+  SCREEN_ACT_OPEN_WIFI,
   SCREEN_ACT_OPEN_PART,
   SCREEN_ACT_OPEN_PICK,
   SCREEN_ACT_OPEN_TIMES,
   SCREEN_ACT_OPEN_PATTERNS,
   SCREEN_ACT_OPEN_FAMOUS,
   SCREEN_ACT_OPEN_RACE,
+  SCREEN_ACT_OPEN_PUPPET,
+  SCREEN_ACT_OPEN_YOURSELF,
+  SCREEN_ACT_OPEN_DUEL,
+  // An entry of the times that has its turns.
+  SCREEN_ACT_OPEN_TIME,
   SCREEN_ACT_SOLVE,
   SCREEN_ACT_SCRAMBLE,
   // An entry of the patterns.
@@ -261,6 +303,11 @@ enum ScreenAct
   SCREEN_ACT_CUBES,
   SCREEN_ACT_OTHER_CUBE,
   SCREEN_ACT_SKIP,
+  SCREEN_ACT_PUPPET,
+  // The next round of a duel.
+  SCREEN_ACT_DUEL,
+  SCREEN_ACT_SECOND_CUBE,
+  SCREEN_ACT_LEAVE_DUEL,
   // An entry of the times.
   SCREEN_ACT_DELETE,
   // Takes back the last deletion.
@@ -280,6 +327,8 @@ enum ScreenAct
   // An entry of the cases.
   SCREEN_ACT_CASE,
   SCREEN_ACT_CLEAR_CASES,
+  // Opens the machine's own Wi-Fi.
+  SCREEN_ACT_USE_OWN_NET,
   // How to look at the library, by its place on the page.
   SCREEN_ACT_WAY,
   // An entry of the groups.
@@ -293,6 +342,8 @@ enum ScreenAct
   SCREEN_ACT_SURPRISE,
   SCREEN_ACT_WATCH,
   SCREEN_ACT_SLOW,
+  // Twice as fast.
+  SCREEN_ACT_FAST,
   SCREEN_ACT_BEAT,
   // Shows the same once more.
   SCREEN_ACT_REPEAT,
@@ -353,6 +404,16 @@ typedef struct ScreenListState {
   int32_t chosen;
 } ScreenListState;
 #define ScreenListState_NONE (ScreenListState){ .is_known = false, .revision = 0, .count = 0, .chosen = -1 }
+
+// One player.
+typedef struct ScreenDuelLook {
+  uint8_t name[33];
+  uint8_t time[18];
+  // What to do, or what measures this side.
+  uint8_t hint[33];
+  ScreenTimer clock;
+  bool has_won;
+} ScreenDuelLook;
 
 // A part of a solve, as a bar.
 typedef struct ScreenSplitRow {
@@ -419,6 +480,33 @@ typedef struct ScreenLook {
   // Changes whenever a row does, so that the pages ask for them again.
   uint32_t rows;
   uint8_t address[97];
+  ScreenDuel duel;
+  // Such as `2 : 1`.
+  uint8_t duel_score[17];
+  uint8_t duel_words[145];
+  // Once both are done.
+  uint8_t duel_scramble[97];
+  struct ScreenDuelLook duelists[2];
+  // The solve that the machine can repeat. Its bars are in `splits`.
+  bool has_yourself;
+  uint8_t yourself_time[18];
+  uint8_t yourself_words[49];
+  // Why it took the machine longer.
+  uint8_t yourself_took[97];
+  bool has_wifi;
+  // Its own network is open, so the address leads nowhere for whoever isn't in it.
+  bool own_net_open;
+  bool can_open_own_net;
+  // It has an address, so its page can be opened from another device.
+  bool is_reachable;
+  uint8_t wifi_title[65];
+  uint8_t wifi_text[145];
+  // Why the latest try didn't work.
+  uint8_t wifi_failed[97];
+  uint8_t own_net[33];
+  uint8_t own_password[64];
+  // The text of a QR code that lets a phone join.
+  uint8_t own_code[161];
   // A new program for the screen is coming in.
   bool updating;
   uint8_t updated_percent;
@@ -503,6 +591,17 @@ typedef struct ScreenLook {
   bool solve_has_turns;
   bool solve_has_scramble;
   uint8_t notice[241];
+  // The smart cube in the hand, and the one in the machine. The rest is as with `cube` and `behind`.
+  bool has_hand;
+  uint8_t hand[54];
+  int16_t hand_behind[6];
+  bool has_inside;
+  uint8_t inside[54];
+  int16_t inside_behind[6];
+  bool puppet_is_on;
+  uint8_t puppet_words[97];
+  // How far the one in the machine is behind.
+  uint8_t puppet_state[25];
   // The third button after a solve was shown.
   uint8_t other[17];
   bool has_other;
@@ -595,6 +694,16 @@ bool screen_press(uint64_t now);
 
 // The finger lifted. Call it before the pages hear of it.
 void screen_lift(uint64_t now);
+
+// One of two fingers came down on the page of a duel, in its left half 0 or right half 1. `on_clock` if it's on
+// the large area with the time. True if it was for a clock. Then call `screen_lift_half` once it lifts, and
+// none of the other functions for touches.
+bool screen_press_half(uint64_t now,
+                       uint8_t finger,
+                       uint8_t half,
+                       bool on_clock);
+
+void screen_lift_half(uint64_t now, uint8_t finger);
 
 // The finger is gone without having lifted.
 void screen_lose_finger(void);

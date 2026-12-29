@@ -45,6 +45,8 @@ lv_obj_t *home_make(void);
 void home_fill(const ScreenLook *look, bool lit);
 lv_obj_t *settings_make(void);
 void settings_fill(const ScreenLook *look, bool lit);
+lv_obj_t *wifi_make(void);
+void wifi_fill(const ScreenLook *look, bool lit);
 lv_obj_t *part_make(void);
 void part_fill(const ScreenLook *look, bool lit);
 lv_obj_t *practice_make(void);
@@ -67,6 +69,15 @@ void shown_fill(const ScreenLook *look, bool lit);
 lv_obj_t *beat_make(void);
 lv_obj_t *race_make(void);
 void race_fill(const ScreenLook *look, bool lit);
+lv_obj_t *puppet_make(void);
+void puppet_fill(const ScreenLook *look, bool lit);
+lv_obj_t *yourself_make(void);
+void yourself_fill(const ScreenLook *look, bool lit);
+lv_obj_t *duel_make(void);
+void duel_fill(const ScreenLook *look, bool lit);
+/* Which player's half of the screen this is, and whether it's on the area with their time. */
+uint8_t duel_half(int32_t x);
+bool duel_on_clock(int32_t x, int32_t y);
 lv_obj_t *idle_make(void);
 void idle_fill(const ScreenLook *look, bool lit);
 void idle_move(uint64_t now);
@@ -74,6 +85,10 @@ void idle_move(uint64_t now);
 /* The two strips, around every page that has a place. */
 void frame_make(lv_obj_t *parent);
 void frame_fill(const ScreenLook *look);
+
+/* A bar for each part of a solve, from the splits of the look. */
+#define BARS_H 186
+void bars_fill(const ScreenLook *look, lv_obj_t *parent, int32_t left, int32_t width);
 
 /* A list of any length. It has only as many items as fit into its area and a few more, and gives each of them the
  * next row that comes into view. */
@@ -95,7 +110,8 @@ typedef struct {
     lv_obj_t *area, *end;
     /* Of the area, along the list. */
     int32_t room;
-    int items;
+    /* How many are in use, of those that were made. */
+    int items, made;
     lv_obj_t *item[MOST_ITEMS];
     /* What the page showed last. */
     ScreenListState shown;
@@ -103,6 +119,8 @@ typedef struct {
 } Shelf;
 
 void shelf_make(Shelf *s, lv_obj_t *root, int32_t x, int32_t y, int32_t w, int32_t h);
+/* Changes the lanes of a list that goes down, and starts it from the top. The items keep their size. */
+void shelf_arrange(Shelf *s, int32_t lanes, int32_t w, int32_t y, int32_t h);
 void shelf_fill(Shelf *s, ScreenListState now, const ScreenLook *look);
 
 #endif

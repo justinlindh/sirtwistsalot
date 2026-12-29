@@ -254,6 +254,7 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_HOME] = {home_make, home_fill, NULL},
     [SCREEN_PAGE_RUNNING] = {running_make, running_fill, NULL},
     [SCREEN_PAGE_SETTINGS] = {settings_make, settings_fill, NULL},
+    [SCREEN_PAGE_WIFI] = {wifi_make, wifi_fill, NULL},
     [SCREEN_PAGE_PART] = {part_make, part_fill, NULL},
     [SCREEN_PAGE_PRACTICE] = {practice_make, practice_fill, NULL},
     [SCREEN_PAGE_PICK] = {pick_make, pick_fill, NULL},
@@ -265,5 +266,8 @@ const Page pages[PAGES] = {
     [SCREEN_PAGE_SHOWN] = {shown_make, shown_fill, NULL},
     [SCREEN_PAGE_BEAT] = {beat_make, timer_fill, NULL},
     [SCREEN_PAGE_RACE] = {race_make, race_fill, NULL},
+    [SCREEN_PAGE_PUPPET] = {puppet_make, puppet_fill, NULL},
+    [SCREEN_PAGE_YOURSELF] = {yourself_make, yourself_fill, NULL},
+    [SCREEN_PAGE_DUEL] = {duel_make, duel_fill, NULL},
     [SCREEN_PAGE_IDLE] = {idle_make, idle_fill, idle_move},
 };

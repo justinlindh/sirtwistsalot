@@ -246,7 +246,7 @@ fn row(solve: &SolveSummary, way: Way) -> Row {
     }
 }
 
-fn stickers(cube: &str) -> Option<heapless::Vec<Face, 54>> {
+pub fn stickers(cube: &str) -> Option<heapless::Vec<Face, 54>> {
     cube.chars().map(Face::from_letter).collect::<Option<heapless::Vec<Face, 54>>>().filter(|c| c.is_full())
 }
 
@@ -318,7 +318,12 @@ pub struct Played {
 
 /// What to say below the name while it's played.
 pub fn place_of(played: Option<&Played>, action: &Action) -> Option<String> {
-    let Action::Repeat { name, .. } = action else { return None };
+    let Action::Repeat { name, done_ms, pace, .. } = action else { return None };
+    if done_ms.is_some() {
+        // One's own, from a smart cube.
+        let fast = *pace == RepeatPace::Double;
+        return Some(if fast { "Twice as fast" } else { "With your own pauses" }.into());
+    }
     played.filter(|p| who(&p.solve) == *name).map(|p| place(&p.solve))
 }
 

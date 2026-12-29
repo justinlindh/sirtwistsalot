@@ -6,11 +6,7 @@ As parts are built, their text moves to `spec.md` and goes from here.
 
 ## 1. Places
 
-Built, with Home, Solve part of it, *Again*, Settings, Practice, Pick cases, Famous solves, Race the machine, Timer, Your times, Patterns and the strip for messages. Section 13.2 of the [main spec](spec.md) says how. Still to come:
-
-| Place | Gets |
-|---|---|
-| **Play** | Duel, Watch yourself, Puppet |
+Built. Section 13.2 of the [main spec](spec.md) says how.
 
 - **Home is for the cube.** Nothing else is offered there. *Again* is the one exception.
 - **A place stays free** until what belongs there works, so nothing moves later. What is built but can't be used now says what it needs, such as "Needs a smart cube", and keeps its spot.
@@ -40,5 +36,5 @@ Built in the machine and on the web page. Sections 4.11 and 5.8 of the [main spe
 
 1. **Library.** Built.
 2. **Pacing.** Built.
-3. **Touchscreen:** the new menu and all of its pages, on top of 1 and 2.
-4. Watch yourself, Puppet and Duel, as in `practice-spec.md`, with their pages from the mock-up.
+3. **Touchscreen:** the new menu and all of its pages. Built.
+4. **Watch yourself, Puppet and Duel.** Built.

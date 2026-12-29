@@ -4,6 +4,7 @@
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+#include "fingers.h"
 #include "panel.h"
 #include "turn.h"
 #include "ui.h"
@@ -15,7 +16,7 @@
 #define GONE_MS 200
 #define RETRY_MS 10000
 
-/* Its status, and right after it the first finger: a number, then x and y with the low byte first. */
+/* Its status, and right after it one report for each finger. */
 #define STATUS 0x814E
 #define FINGER (STATUS + 1)
 #define FRESH 0x80
@@ -25,8 +26,6 @@ static const char *TAG = "touch";
 static i2c_master_bus_handle_t bus;
 static i2c_master_dev_handle_t chip;
 static uint64_t heard, tried;
-static bool down;
-static Point last;
 
 static bool find(void) {
     /* Which of the two it answers to depends on a pin at its start. */
@@ -64,6 +63,11 @@ void touch_start(void) {
     if (!find()) ESP_LOGE(TAG, "No touch controller");
 }
 
+static void moved(uint64_t now, int finger, bool down, int x, int y) {
+    Point p = to_picture((Point){x, y}, TURNED);
+    ui_touch(now, finger, down, p.x, p.y);
+}
+
 void touch_run(uint64_t now) {
     if (!chip) {
         if (now - tried < RETRY_MS) return;
@@ -71,26 +75,19 @@ void touch_run(uint64_t now) {
         find();
         return;
     }
-    uint8_t status, at[5];
+    uint8_t status, at[UI_FINGERS * REPORT];
     if (!read_from(STATUS, &status, 1)) status = 0;
     if (status & FRESH) {
-        int fingers = status & COUNT;
-        bool read = fingers == 0 || read_from(FINGER, at, sizeof at);
+        int count = status & COUNT;
+        if (count > UI_FINGERS) count = UI_FINGERS;
+        bool read = count == 0 || read_from(FINGER, at, (size_t)count * REPORT);
         ask_again();
         if (read) {
             heard = now;
-            if (fingers > 0) {
-                Point p = to_picture((Point){at[1] | at[2] << 8, at[3] | at[4] << 8}, TURNED);
-                down = true;
-                ui_touch(now, true, p.x, p.y);
-                last = p;
-            } else if (down) {
-                down = false;
-                ui_touch(now, false, last.x, last.y);
-            }
+            fingers_follow(now, at, count, moved);
         }
-    } else if (down && now - heard > GONE_MS) {
-        down = false;
+    } else if (fingers_any() && now - heard > GONE_MS) {
+        fingers_forget();
         ui_touch_lost(now);
     }
 }

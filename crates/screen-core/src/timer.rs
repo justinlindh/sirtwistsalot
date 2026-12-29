@@ -1,7 +1,7 @@
 //! The timer for solving a cube by hand. It runs here from the lifted finger to the next touch, so no wire
 //! delays it. Afterwards the Pi keeps the time.
 use heapless::Vec;
-use twist_screen::{Against, ByHand, Case, Contest, FromScreen, Near, Splits, Yours};
+use twist_screen::{Against, ByHand, Case, Contest, FromScreen, Near, Split, Splits, Yours};
 
 use crate::look::{Look, ScreenTimer, SplitRow};
 use crate::{Request, words};
@@ -54,6 +54,8 @@ struct Unsaved {
     number: u16,
     ms: u32,
     ended: u64,
+    /// Whose it is in a duel.
+    side: Option<u8>,
 }
 
 pub struct Timer {
@@ -141,10 +143,15 @@ impl Timer {
             id: None,
         });
         if counts {
-            self.number = self.number.wrapping_add(1);
-            let _ = self.unsaved.push(Unsaved { number: self.number, ms, ended: now });
+            self.keep(now, ms, None);
         }
         true
+    }
+
+    /// Sends a time until the Pi has it.
+    pub fn keep(&mut self, now: u64, ms: u32, side: Option<u8>) {
+        self.number = self.number.wrapping_add(1);
+        let _ = self.unsaved.push(Unsaved { number: self.number, ms, ended: now, side });
     }
 
     pub fn clear(&mut self) {
@@ -163,6 +170,7 @@ impl Timer {
             number: u.number,
             ms: u.ms,
             ago_ms: u32::try_from(now.saturating_sub(u.ended)).unwrap_or(u32::MAX),
+            side: u.side,
         })
     }
 
@@ -231,17 +239,18 @@ impl Timer {
                 words::verdict(&mut look.timer_words, solve.ms, solve.is_best);
             }
             if let Some(splits) = splits.filter(|s| Some(s.id) == solve.id) {
-                bars(splits, look);
+                bars(&splits.parts, look);
             }
         }
     }
 }
 
-fn bars(splits: &Splits, look: &mut Look) {
-    let longest = u64::from(splits.parts.iter().map(|p| p.ms).max().unwrap_or(0).max(1));
+/// Where the time of a solve went.
+pub(crate) fn bars(parts: &[Split], look: &mut Look) {
+    let longest = u64::from(parts.iter().map(|p| p.ms).max().unwrap_or(0).max(1));
     let percent = |ms: u32| u8::try_from((u64::from(ms) * 100 + longest / 2) / longest).unwrap_or(100);
-    look.parts = splits.parts.len() as u8;
-    for (part, row) in splits.parts.iter().zip(&mut look.splits) {
+    look.parts = parts.len() as u8;
+    for (part, row) in parts.iter().zip(&mut look.splits) {
         let looked = part.look_ms.unwrap_or(0).min(part.ms);
         *row = SplitRow::EMPTY;
         words::copy(&mut row.name, &part.name);

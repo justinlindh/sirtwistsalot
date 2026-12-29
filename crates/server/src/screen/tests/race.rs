@@ -64,11 +64,11 @@ async fn one_tap_scrambles_solves_and_scrambles_the_same_way_again() {
 
     s.collect(500).await;
     m.lid(false).await;
-    s.send(FromScreen::Clock { running: true, ago_ms: 0 }).await;
+    s.send(FromScreen::Clock { running: true, ago_ms: 0, side: None }).await;
     assert!(s.until(Phase::Going).await.0.clock_ms.is_some());
     s.collect(2000).await;
-    s.send(FromScreen::Clock { running: false, ago_ms: 0 }).await;
-    assert_eq!(s.ask(FromScreen::ByHand { number: 1, ms: 2000, ago_ms: 0 }).await, None);
+    s.send(FromScreen::Clock { running: false, ago_ms: 0, side: None }).await;
+    assert_eq!(s.ask(FromScreen::ByHand { number: 1, ms: 2000, ago_ms: 0, side: None }).await, None);
     let result = s.until(Phase::Done).await.0.result.unwrap();
     assert_eq!((result.ms, result.won), (2000, Some(2000 < now.rival_ms / 10 * 10)));
     let time = m.store.newest_times(1).unwrap().remove(0);
@@ -113,12 +113,12 @@ async fn with_two_cubes_the_machine_starts_with_the_finger() {
     s.until(Phase::Ready).await;
 
     let begun = Instant::now();
-    s.send(FromScreen::Clock { running: true, ago_ms: 0 }).await;
+    s.send(FromScreen::Clock { running: true, ago_ms: 0, side: None }).await;
     m.until(|now| now.run.as_ref().is_some_and(|r| r.stage == twist_api::Stage::Turn)).await;
     assert!(begun.elapsed() <= Duration::from_millis(150), "{:?}", begun.elapsed());
     s.collect(5000).await;
-    s.send(FromScreen::Clock { running: false, ago_ms: 0 }).await;
-    s.ask(FromScreen::ByHand { number: 1, ms: 5000, ago_ms: 0 }).await;
+    s.send(FromScreen::Clock { running: false, ago_ms: 0, side: None }).await;
+    s.ask(FromScreen::ByHand { number: 1, ms: 5000, ago_ms: 0, side: None }).await;
     let result = s.contest(|c| c.now.as_ref().is_some_and(|n| n.result.is_some())).await.now.unwrap().result;
     assert_eq!(result.unwrap().won, Some(true));
 }

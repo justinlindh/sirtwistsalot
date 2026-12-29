@@ -487,6 +487,18 @@ impl SqliteStore {
             .map_err(failed)
     }
 
+    /// The best time of a session, without practice.
+    pub fn best_of(&self, session: i64) -> Result<Option<u32>> {
+        let sql = "SELECT min(ms) FROM times WHERE deleted = 0 AND practiced IS NULL AND session = ?1";
+        self.db().query_row(sql, [session], |r| r.get(0)).map_err(failed)
+    }
+
+    /// The last solve whose turns are known, and can be repeated.
+    pub fn newest_with_turns(&self) -> Result<Option<i64>> {
+        let sql = "SELECT max(id) FROM times WHERE deleted = 0 AND scramble IS NOT NULL AND turns <> '[]'";
+        self.db().query_row(sql, [], |r| r.get(0)).map_err(failed)
+    }
+
     /// Leaves a time out of everything, or takes it back in. False if there is no such time.
     pub fn keep_time(&self, id: i64, keep: bool) -> Result<bool> {
         let sql = "UPDATE times SET deleted = ?2 WHERE id = ?1";

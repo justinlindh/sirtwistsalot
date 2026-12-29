@@ -235,6 +235,7 @@ fn row(time: &Time) -> Row {
         note: time.machine_ms.map(machine).unwrap_or_default(),
         ms: Some(time.ms),
         near: super::yours::near(time.unsure_ms),
+        plays: super::yours::can_repeat(time),
         ..Row::default()
     }
 }

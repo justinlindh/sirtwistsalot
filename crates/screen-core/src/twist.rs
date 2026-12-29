@@ -3,7 +3,7 @@
 use heapless::Vec;
 
 /// A single turn takes this long, if nothing hurries it.
-const TURN_MS: u64 = 160;
+pub(crate) const TURN_MS: u64 = 160;
 /// So many turns can be told from a single change.
 const MOST: usize = 2;
 
@@ -125,12 +125,14 @@ pub(crate) struct Twister {
     after: Cube,
     twists: Vec<Twist, MOST>,
     began: u64,
+    takes: u64,
     is_known: bool,
 }
 
 impl Twister {
-    pub const fn new() -> Self {
-        Twister { before: [0; 54], after: [0; 54], twists: Vec::new(), began: 0, is_known: false }
+    /// `takes` is for one turn, or for all that come at once.
+    pub const fn new(takes: u64) -> Self {
+        Twister { before: [0; 54], after: [0; 54], twists: Vec::new(), began: 0, takes, is_known: false }
     }
 
     pub fn forget(&mut self) {
@@ -159,10 +161,10 @@ impl Twister {
         let gone = now.saturating_sub(self.began);
         // Opposite sides turn together, and others one after the other. All of it takes no longer than one turn.
         let opposite = count == 2 && self.twists[0].face % 3 == self.twists[1].face % 3;
-        if count == 0 || gone >= TURN_MS {
+        if count == 0 || gone >= self.takes {
             return Some(pose);
         }
-        let each = if opposite { TURN_MS } else { TURN_MS / count };
+        let each = if opposite { self.takes } else { self.takes / count };
         let left = each - gone % each;
         let mut show = |twist: &Twist| {
             // The short way round.
@@ -209,7 +211,7 @@ mod tests {
     #[test]
     fn it_ends_as_it_stands_whatever_happens_between() {
         let mut rng = rand::rng();
-        let (mut twister, mut now) = (Twister::new(), 0);
+        let (mut twister, mut now) = (Twister::new(TURN_MS), 0);
         let mut cube = Real::random(&mut rng);
         assert!(twister.pose(0).is_none());
         for round in 0..300 {
@@ -233,7 +235,7 @@ mod tests {
     fn one_turn_goes_the_short_way_and_two_follow_each_other() {
         let start = numbers(&Real::solved());
         let (right, up) = (Twist { face: 1, quarters: 3 }, Twist { face: 0, quarters: 1 });
-        let mut twister = Twister::new();
+        let mut twister = Twister::new(TURN_MS);
         twister.stands(0, &start);
         twister.stands(1000, &turned(&start, right));
         assert_eq!(twister.pose(1000).unwrap().behind, [0, -90, 0, 0, 0, 0]);
