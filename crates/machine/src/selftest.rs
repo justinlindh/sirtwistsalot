@@ -231,22 +231,27 @@ impl Owner {
         (!told).then_some(found)
     }
 
-    /// Whether this is the moment to try the motors. A picture has to show first which tips are on them.
+    /// Whether this is the moment to try the motors. A picture has to show first which tips are on them, so this
+    /// takes one if there was none.
     pub fn motors_are_due(&mut self) -> bool {
         let Some(status) = self.status else { return false };
         if !status.may_nudge {
             self.self_test.tried = false;
             return false;
         }
-        !self.self_test.tried
+        let due = !self.self_test.tried
             && self.self_test.greeted_at.is_some_and(|t| t.elapsed() >= GREETED)
             && status.safety == SafetyState::Ready
             && !status.inputs.start_pressed
             && !self.is_wanted()
             && self.is_free_to_look()
-            && self.seen_tips.looked
-            && !self.calibration.fresh_tips
             && self.calibration.may_run(self.tips())
+            && !self.calibration.fresh_tips;
+        if due && !self.seen_tips.looked {
+            self.take_photo();
+            return false;
+        }
+        due
     }
 
     /// Whoever wants something comes first.

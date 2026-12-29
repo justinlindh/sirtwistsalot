@@ -84,7 +84,7 @@ A cube may be put in any way round. The cameras watch it go in and see which col
 
 Each motor and tip hides the far corner sticker of its own face from its camera. The expected six are on corners `URF`, `DLF`, `DRB`, `DLB`, `URB` and `ULF`, one per corner, so each follows from the other two stickers on that corner. The list is calibration data, not a constant.
 
-There are two sets of tips. Orange claws hold robot caps, and yellow corner tips hold the center pieces of an ordinary cube. They hide different places and turn at different speeds, so the software looks which are fitted (section 4.4).
+There are two sets of tips. Orange claws hold robot caps, and yellow corner tips hold the center pieces of an ordinary cube. They hide different places and turn at different speeds, so the software looks which are fitted (section 4.7).
 
 The tips also cover part of the two edge stickers beside each hidden corner, and the rim of the deck's opening covers the lower camera's view of the corner `URF`. What is left of each sticker follows from the camera's position and the sizes in `crates/vision/src/design.rs`, which come from the 3D design.
 
@@ -108,7 +108,7 @@ A motor makes 200 full steps per turn, so a quarter turn is 50 full steps, or 12
 4. **Read.** Lights on and steady, then a short and a long exposure from both cameras. Turn the pictures into 54 stickers. The lights stay on until the check is done, so that people can watch the cube turn. They go out when the run ends, however it ends, and in the rests of an endurance run. The Pi renews them every few seconds, so they also go out if it hangs.
 5. **Plan.** Find a turn list from the detected state to the goal state.
 6. **Turn.** Send the whole list to the Pico, which runs it and reports each finished turn. While a set of tips is new, or after a problem, send one step at a time and look at every tip and face in between (section 4.3).
-7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half the speed, twice at most. Then learn from what the run has shown (section 4.5).
+7. **Check.** Motors off, photograph again, and compare with the goal. If it differs, read afresh and repeat at half the speed, twice at most. Then learn from what the run has shown (section 4.4).
 
 Every kind of run is the same pipeline with a different goal:
 
@@ -160,25 +160,13 @@ A tip or face that isn't square blocks its neighbors. So the machine looks befor
 | Tip within 1.5°, face within 3° | Go on |
 | Face 3 to 5° off | Push it to square first |
 | Face more than 5° off | Find square again, read the cube, and plan afresh |
-| Tip 1.5 to 5° off | Bring it back to square and find out why it was off (section 4.5). Then read the cube, and plan afresh |
+| Tip 1.5 to 5° off | Bring it back to square and find out why it was off (section 4.4). Then read the cube, and plan afresh |
 | Claw tip more than 5° off, and all six faces measured within 5° | The motor missed steps, but nothing is stuck. As above |
 | Tip more than 5° off otherwise, or out of sight | A jam. Stop at once, and let nothing move until the lid has been opened. Ask the user to look for loose pieces, since a jam can break a finger of a corner tip |
 
 To find square after a stop, look at the tip of each face that may have been cut short, then approach from both sides. The motor stands halfway between the two results, because the tip lags by the same amount either way. If a tip then still stands crooked, the slack must have changed, so measure it again.
 
-### 4.4 Noticing which tips are fitted
-
-Nobody tells the machine which tips are on its motors, and nobody has to do anything before or after a swap. Every picture that is taken anyway is also asked for that: the loading photos, one more photo right after the lid was closed, and every look in a run.
-
-- **How.** Between its two outlines a claw is 21.9 mm wide as its camera sees it, and a corner tip 24.6 mm. The pictures are parted into tip and background once at each width, and the better one counts. Color plays no part. A corner tip more than 14° off square looks as narrow as a claw, so there the answer is "can't tell".
-- **All six count together.** At least four must be seen, and all of them alike. In doubt the last known ones stay in use, and the next picture is asked again.
-- **Then** the speed last used with these tips, their slack, their calibration and their kind of cube are in use at once. It goes to the log, and the page and the touchscreen name the tips. There is no message.
-- **One odd tip.** Two pictures in a row must show it, with the lid closed. Then nothing moves, and the machine says which side has it.
-- **The wrong ones in a run.** If a look in a run shows other tips than the ones in use, that comes before any verdict such as a jam. The run changes over, finds square, reads the cube and goes on to the same goal. Nothing that it had learned is kept. The same goes for a run in which no picture confirmed the tips.
-
-**Square after a swap.** Tips click onto the same hubs, so a motor's square for one set is a fixed angle away from its square for the other. The machine keeps that angle once it knows it. So after a swap it moves each motor by it, looks at all six tips in one picture, corrects those that are more than 1.2° off, and looks again. A tip without a rubber ring hangs back behind its hub, so its hub pushes it. The first time a set is used, the first look gives the angle, and no guided step is needed. If a tip is more than 10° off or a face more than 3°, square is found the thorough way.
-
-### 4.5 Keeping the calibration right
+### 4.4 Keeping the calibration right
 
 The guided steps in section 6.6 are for the first setup, and for after a part was changed. From then on the machine follows its own wear, and never asks anybody to calibrate. What it corrects goes to the log and to the run's history. The user sees no notice.
 
@@ -224,6 +212,7 @@ When the machine starts, it checks by itself what it can. Nobody has to do anyth
 
 - **The motors move only if the power has just come on** with the lid and the lever closed, and square is known (section 5.7). It takes about 2 s. If something was open, nothing is made up for later: the first run looks at every tip anyway. A motor that does none of its turns in two tries of a run, 4 or more in all, is named then.
 - **It gives way to everything.** Start, a choice, the lid and Stop end it. A run begins as soon as the last motor is back, which takes less than half a second. The touchscreen's Home page doesn't wait for it.
+- **The first picture says which tips are on,** and the motors wait for it. If others were put on while the power was off, their square isn't known yet, so the motors aren't tried. The first run looks at every tip.
 - **In doubt it looks again,** with the motor going the other way, before it says that a motor doesn't turn.
 - **It says no more than it knows.** A corner tip has more room on its motor than the nudge uses up, unless a ring carries it. So unless the Square step has found a ring, several tips that don't follow mean nothing, and only a single one is named.
 - **It never keeps the machine from running.** What it says about a motor is a notice. A run that comes out as planned, an opened lid or a guided step takes it back. Dead lights and a blank camera are named instead of a cube that can't be seen, and until a photo shows that they work again.
@@ -235,10 +224,23 @@ Whoever switches the machine on with a cube inside and the lid closed can start 
 
 - **What is remembered:** the last cube that was read while it was known how it lay, and that way. It's one small record, stored like the calibration, and written only when it changes. A cube that was just put in gets one look for this when the lid closes, which takes about 0.1 s.
 - **What counts is a look.** When the power comes on or the program starts, with the lid closed all the time, the first picture has to show the very same cube, lying the same way. All 42 stickers in view must have the right color, each by itself and all of them together. Any other cube, or the same one lying another way, has at least 2 that differ. An unclear picture gets a second look.
+- **The same picture shows the tips,** and is read with what belongs to them. So they may have been swapped while the power was off.
 - **If it doesn't fit,** the user is asked to open the machine, as after any loading that wasn't seen.
 - **Whoever asks meanwhile** doesn't have to ask again. The run starts as soon as the cube is known, or is refused then. This also covers the first 5 s of a program whose cameras are still starting.
 - **When it's forgotten:** as soon as the loop opens. The stored record goes when the loop closes again, or after 2 s, since the loop may also seem to open while the power goes. A jam deletes it as well, so that switching off and on is no way around looking inside.
 - **What it can't see** is a cube whose edges and corners all lie where they did, around a core that is turned. That takes slice turns by hand while the machine is off. A run then ends with the centers in the wrong places. Opening the lid once shows the cube anew.
+
+### 4.7 Noticing which tips are fitted
+
+Nobody tells the machine which tips are on its motors, and nobody has to do anything before or after a swap. Every picture that is taken anyway is also asked for that: the loading photos, one more photo right after the lid was closed, and every look in a run.
+
+- **How.** Between its two outlines a claw is 21.9 mm wide as its camera sees it, and a corner tip 24.6 mm. The pictures are parted into tip and background once at each width, and the better one counts. Color plays no part. A corner tip more than 14° off square looks as narrow as a claw, so there the answer is "can't tell".
+- **All six count together.** At least four must be seen, and all of them alike. In doubt the last known ones stay in use, and the next picture is asked again.
+- **Then** the speed last used with these tips, their slack, their calibration and their kind of cube are in use at once. It goes to the log, and the page and the touchscreen name the tips. There is no message.
+- **One odd tip.** Two pictures in a row must show it, with the lid closed. Then nothing moves, and the machine says which side has it.
+- **The wrong ones in a run.** If a look in a run shows other tips than the ones in use, that comes before any verdict such as a jam. The run changes over, finds square, reads the cube and goes on to the same goal. Nothing that it had learned is kept. The same goes for a run in which no picture confirmed the tips.
+
+**Square after a swap.** Tips click onto the same hubs, so a motor's square for one set is a fixed angle away from its square for the other. The machine keeps that angle once it knows it. So after a swap it moves each motor by it, looks at all six tips in one picture, corrects those that are more than 1.2° off, and looks again. A tip without a rubber ring hangs back behind its hub, so its hub pushes it. The first time a set is used, the first look gives the angle, and no guided step is needed. If a tip is more than 10° off or a face more than 3°, square is found the thorough way.
 
 ## 5. Safety
 

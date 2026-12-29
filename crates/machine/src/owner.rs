@@ -1407,7 +1407,7 @@ impl Owner {
     }
 
     /// Looks at the side caps, without holding up anything else. False if that isn't possible now.
-    fn take_photo(&mut self) -> bool {
+    pub fn take_photo(&mut self) -> bool {
         // The user is dragging corners, or a job needs the cameras for itself.
         let dragging = self.session.as_ref().is_some_and(|s| s.step == CalibrationStep::Cameras);
         let free = !self.photo_running && !dragging && !self.cameras_taken && !self.self_test.is_trying();

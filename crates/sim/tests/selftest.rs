@@ -542,3 +542,87 @@ async fn a_cube_swapped_while_the_power_was_off_has_to_be_shown() {
         assert_eq!(b.told(), (Some(NO_CUBE.into()), None));
     }
 }
+
+// Other tips that were put on while the power was off. Nobody saw the lid open.
+
+impl Bench {
+    /// Swaps the tips with the power off, and puts the same cube back as it lay.
+    async fn other_tips(&self, tips: Tips) {
+        self.machine.flush().await;
+        let cube = self.world.lock().cube;
+        self.world.lock().switch(false);
+        ms(1000).await;
+        {
+            let mut w = self.world.lock();
+            w.cube = None;
+            close(&mut w, false);
+            w.fit(tips);
+        }
+        ms(100).await;
+        {
+            let mut w = self.world.lock();
+            // Its faces are square, and the tips stand as they do on their motors.
+            (w.tip_error, w.turning) = (w.turning, [0.0; 6]);
+            w.cube = cube;
+            close(&mut w, true);
+        }
+        MockMachine::start(self.world.clone(), self.pico.clone()).act(MockAction::Drain).unwrap();
+        self.world.lock().switch(true);
+        while !self.status().link_up || self.pico.status().is_none() {
+            ms(1).await;
+        }
+    }
+
+    /// Solves, and says how long it took until a face turned.
+    async fn solve(&self) -> Duration {
+        let since = Instant::now();
+        let mut events = self.machine.subscribe().1;
+        self.machine.act(Action::Solve).await.unwrap();
+        let end = Bench::ended(&mut events);
+        tokio::pin!(end);
+        let mut first = None;
+        loop {
+            tokio::select! {
+                outcome = &mut end => {
+                    assert_eq!(outcome, Outcome::Done);
+                    return first.expect("something has turned");
+                }
+                () = ms(5) => {
+                    if self.world.lock().turning.iter().any(|t| t.abs() > 20.0) {
+                        first.get_or_insert(since.elapsed());
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn tips_swapped_while_the_power_was_off_are_seen_before_anything_else() {
+    for (old, new) in [(Tips::Claw, Tips::Corner), (Tips::Corner, Tips::Claw)] {
+        // At once, while the self-test would try the motors, and later. The program starts along with the power, or
+        // has gone on without it.
+        for (restarted, wait) in [(true, 60), (true, 1500), (true, 5000), (false, 1500)] {
+            let mut b = Bench::used(old, Cube::solved()).await;
+            b.other_tips(new).await;
+            if restarted {
+                b.machine = Bench::program(&b.world, &b.pico, &b.store);
+            }
+            ms(wait).await;
+            let what = format!("{new:?} after {wait} ms, restarted {restarted}");
+            if wait > 60 {
+                // The remembered cube was recognized with the new tips, and no motor is blamed.
+                assert_eq!((b.status().tips, b.told()), (new, (None, None)), "{what}");
+            }
+            let first = b.solve().await;
+            println!("{what}: {first:?} until the first turn");
+            assert!(first < Duration::from_secs(5), "{what}: {first:?}");
+            assert!(b.is_solved());
+            b.machine.flush().await;
+            let memory = b.store.memory();
+            let log = &memory.runs.last().unwrap().log;
+            assert!(log.iter().all(|l| !l.text.contains("all six motors") && l.level == "info"), "{log:?}");
+            assert_eq!(b.world.lock().jams, 0);
+        }
+    }
+}
