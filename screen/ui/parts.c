@@ -4,10 +4,13 @@
 #include <string.h>
 
 #include "cube.h"
+#include "ui.h"
 #include "ui_state.h"
 
 extern const uint8_t asset_text[], asset_wide[], asset_logo_small[], asset_logo_large[];
 extern const size_t asset_text_size, asset_wide_size, asset_logo_small_size, asset_logo_large_size;
+
+int32_t ui_small_letters = SMALL_LETTERS;
 
 static const struct {
     bool wide;
@@ -15,7 +18,8 @@ static const struct {
 } SIZES[FONTS] = {
     [WIDE_160] = {true, 160}, [WIDE_112] = {true, 112}, [WIDE_84] = {true, 84},   [WIDE_58] = {true, 58},
     [WIDE_44] = {true, 44},   [WIDE_36] = {true, 36},   [WIDE_28] = {true, 28},   [WIDE_24] = {true, 24},
-    [TEXT_30] = {false, 30},  [TEXT_26] = {false, 26},  [TEXT_21] = {false, 21},  [TEXT_18] = {false, 18},
+    [TEXT_30] = {false, 30},  [TEXT_26] = {false, 26},  [TEXT_21] = {false, 21},  /* This one can be tried in other sizes. */
+    [TEXT_SMALL] = {false, 0},
 };
 #define LINE_SPACE 3
 
@@ -34,7 +38,7 @@ void parts_start(void) {
     for (int f = 0; f < FONTS; f++) {
         const void *file = SIZES[f].wide ? asset_wide : asset_text;
         size_t size = SIZES[f].wide ? asset_wide_size : asset_text_size;
-        fonts[f] = lv_tiny_ttf_create_data(file, size, SIZES[f].size);
+        fonts[f] = lv_tiny_ttf_create_data(file, size, f == TEXT_SMALL ? ui_small_letters : SIZES[f].size);
         LV_ASSERT_NULL(fonts[f]);
     }
     load_logo(&logos[0], asset_logo_small, asset_logo_small_size);

@@ -9,11 +9,13 @@ use twist_api::{PracticeChoice, PracticeSet, SolveStage};
 use twist_cube::Cube;
 use twist_cube::check::Pieces;
 
+mod groups;
 mod names;
 mod pieces;
 #[cfg(test)]
 mod tests;
 
+pub use groups::{Group, groups};
 use names::{F2L, OLL, PLL};
 use pieces::{Pair, Top, any_top};
 
@@ -62,7 +64,8 @@ pub fn only_known(choice: &mut PracticeChoice) {
     keep(&mut choice.f2l, PracticeSet::F2l);
 }
 
-fn names_of(set: PracticeSet) -> Vec<&'static str> {
+/// The names of all cases, in the usual order.
+pub fn names_of(set: PracticeSet) -> Vec<&'static str> {
     match set {
         PracticeSet::Pll => PLL.iter().map(|(id, ..)| *id).collect(),
         PracticeSet::Oll => OLL.iter().map(|(id, ..)| *id).collect(),

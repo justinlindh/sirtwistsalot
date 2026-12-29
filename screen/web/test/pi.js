@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const { chromium } = createRequire(join(root, 'web/package.json'))('@playwright/test');
 
-export const PROTOCOL = 8;
+export const PROTOCOL = 9;
 const BUILT = join(root, 'web/public/screen');
 export const SHOTS = join(root, 'target/screen/shots');
 const TYPES = { '.js': 'text/javascript', '.wasm': 'application/wasm', '.html': 'text/html' };
@@ -21,6 +21,7 @@ export const PATTERNS = [
   'Superflip', 'Stripes', 'Gift box', 'Anaconda', 'Python', 'Tetris',
 ];
 export const SPEEDS = ['First run', 'Careful', 'Normal', 'Fast', 'Größe Zwölf, my own fast one!'];
+export const CASES = ['Aa', 'Ab', 'E', 'F', 'Ga', 'Gb', 'Gc', 'Gd', 'H', 'Ja', 'Jb', 'Na', 'Nb', 'Ra', 'Rb', 'T', 'Ua', 'Ub', 'V', 'Y', 'Z'];
 export const SESSIONS = ['New cube', 'One-handed'];
 const ROWS = 4;
 const SOLVED = [...'URFDLB'].flatMap((face) => Array(9).fill(face));
@@ -39,8 +40,8 @@ export const HEALTH = {
   lower_camera: true, runs: 128, turns: 2345, free_mb: 45_800, version: '0.1.0',
 };
 
-const row = (more) => ({ id: 0, name: '', note: '', ms: null, picture: null, ...more });
-const named = (names) => names.map((name) => row({ name }));
+const row = (more) => ({ id: 0, name: '', note: '', ms: null, picture: null, mark: 'Plain', ...more });
+export const named = (names) => names.map((name) => row({ name }));
 /** Nine stickers, by the numbers of their colors. */
 const picture = (stickers) => stickers.reduceRight((all, color) => all * 8 + color, 0);
 export const pictured = (names) => names.map((name, i) => row({ name, picture: picture([0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => (n * (i + 1)) % 6)) }));
@@ -84,6 +85,7 @@ export class Desk {
     Speeds: { rows: named(SPEEDS), chosen: 2, about: 0 },
     Sessions: { rows: named(SESSIONS).map((r, i) => ({ ...r, note: `${34 - i * 20} times` })), chosen: 0, about: 0 },
     Times: { rows: [], chosen: null, about: 1 },
+    Cases: { rows: named(CASES), chosen: null, about: 0 },
   };
   revision = 40;
   /** How long the Pi takes to find rows. */
@@ -93,6 +95,8 @@ export class Desk {
   address = 'http://sirtwist.local';
   yours = { solves: 0, best_ms: null, average_of_5_ms: null, average_of_12_ms: null, session: 1, name: 'New cube', newest: null };
   health = HEALTH;
+  practice = { set: 'Pll', picked: 0, left: null };
+  again = null;
   gadgets = { mats: ['Absent', 'Absent'], cubes: [] };
   protocol = PROTOCOL;
   /** Whether the program runs that answers a greeting. Before that, only `progress` is said. */
@@ -109,7 +113,7 @@ export class Desk {
   #wire = new Wire();
   #sending = Promise.resolve();
 
-  static async open(browser, address, { width = 800, clock = false, plugged = true, runs = true } = {}) {
+  static async open(browser, address, { width = 800, clock = false, plugged = true, runs = true, small = 0 } = {}) {
     const desk = new Desk();
     desk.plug(plugged);
     desk.runs = runs;
@@ -129,14 +133,14 @@ export class Desk {
     desk.#wire.onfail = (text) => desk.errors.push(text);
     await desk.page.exposeFunction('toPi', (bytes) => desk.#speaking && desk.#wire.decode(bytes));
     await desk.page.goto(address);
-    await desk.page.evaluate(async (w) => {
+    await desk.page.evaluate(async ([w, small]) => {
       const canvas = document.querySelector('canvas');
       canvas.style.width = `${w}px`;
       const { default: createScreen } = await import('/screen.js');
       const begun = performance.now();
-      globalThis.screenPart = await createScreen({ canvas, send: (b) => globalThis.toPi([...b]) });
+      globalThis.screenPart = await createScreen({ canvas, small, send: (b) => globalThis.toPi([...b]) });
       globalThis.loadMs = performance.now() - begun;
-    }, width);
+    }, [width, small]);
     desk.timer = setInterval(() => desk.#speaking && desk.runs && desk.hellos > 0 && desk.repeat(), 1000);
     return desk;
   }
@@ -157,7 +161,7 @@ export class Desk {
       }, this.slow);
     } else {
       this.asked.push(message);
-      const wants = message === 'NewSession' || ['Choose', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
+      const wants = ['NewSession', 'ClearCases'].includes(message) || ['Choose', 'SetPractice', 'PickCase', 'SetSpeed', 'SetSession', 'ByHand', 'Keep'].some((k) => k in Object(message));
       if (wants && this.answer !== undefined) this.say({ Answer: { to: seq, refused: this.answer } });
       this.onrequest?.(message);
     }
@@ -171,6 +175,8 @@ export class Desk {
     this.say({ Yours: this.yours });
     this.say({ Health: this.health });
     this.say({ Gadgets: this.gadgets });
+    this.showPractice({});
+    this.showAgain(this.again);
     this.show({});
   }
   sendList(list) {
@@ -207,6 +213,16 @@ export class Desk {
     const rows = all.map((t) => row({ id: t.id, ms: t.ms, name: t.case ?? (t.id % 3 ? 'Mat' : 'Touchscreen'), note: note(t.machine_ms) }));
     this.change('Times', { rows, about: this.yours.session });
     this.say({ Yours: this.yours });
+  }
+  /** What there is to practice, and what is left to a person. */
+  showPractice(change) {
+    this.practice = { ...this.practice, ...change };
+    this.say({ Practice: this.practice });
+  }
+  /** What was used last, as `[name, note, page]`. */
+  showAgain(again) {
+    this.again = again;
+    this.say({ Again: again && { name: again[0], note: again[1], page: again[2] } });
   }
   /** Which mats are there, and a cube as `[name, battery, where it is]`. */
   connect(mats, cube = null) {
@@ -265,6 +281,12 @@ export class Desk {
     for (let i = 0; i < 500 && this.#wire.open > 0; i++) await new Promise((done) => setTimeout(done, 10));
     await this.#sending;
     await this.page.waitForTimeout(ms);
+  }
+
+  /** The first text on the page that is cut off or covers something, or nothing. */
+  async tight() {
+    await this.settle();
+    return this.page.evaluate(() => globalThis.screenPart.tight());
   }
 
   /** The canvas as raw pixels, `[r, g, b, a, …]`. */

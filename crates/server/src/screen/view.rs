@@ -7,6 +7,7 @@ use twist_machine::orientation::Orientation;
 use twist_screen::{Clock, Controller, Health, Mode, Race, Starting, Step, View};
 use twist_types::{Face, Tips};
 
+use super::again::up_to;
 use super::race::{Round, State};
 use super::text::{name, sentences};
 
@@ -82,7 +83,7 @@ pub fn view(now: &Snapshot, extras: &Extras) -> View {
         ring: now.machine.ring,
         title: sentences(&title),
         detail: sentences(&detail),
-        cube: colors(now),
+        cube: cube(now),
         steps_done: short(now.run.as_ref().map_or(0, |r| r.steps_done as usize)),
         steps: short(plan.map_or(0, |p| p.steps.len())),
         time_ms,
@@ -119,10 +120,13 @@ pub fn missing_parts(now: &Snapshot) -> Option<Starting> {
 }
 
 /// The known cube has a letter per side of the machine. The screen draws colors.
-fn colors(now: &Snapshot) -> Option<Vec<Face, 54>> {
-    let way = Orientation::from_api(now.orientation?)?;
+fn cube(now: &Snapshot) -> Option<Vec<Face, 54>> {
+    colors(now.cube.as_ref()?, &Orientation::from_api(now.orientation?)?)
+}
+
+pub fn colors(cube: &str, way: &Orientation) -> Option<Vec<Face, 54>> {
     let mut colors = Vec::new();
-    for side in now.cube.as_ref()?.chars() {
+    for side in cube.chars() {
         colors.push(way.color_at(Face::from_letter(side)?)).ok()?;
     }
     colors.is_full().then_some(colors)
@@ -145,9 +149,19 @@ fn headline(now: &Snapshot, extras: &Extras) -> Headline {
         let what = action_name(&run.action, extras);
         return match (&run.outcome, &run.problem) {
             (Outcome::Done, notice) => {
-                let title = if matches!(run.action, Action::Solve) { "Solved" } else { "Done" };
-                let detail = notice.as_ref().map_or(what, |p| p.message.clone());
-                (Mode::Done, title.into(), detail)
+                let (title, about) = match &run.action {
+                    Action::Solve => ("Solved".into(), what),
+                    Action::Practice { set, .. } => {
+                        let set = twist_practice::title(*set, None);
+                        ("Ready to practice".into(), format!("{set} is on the cube."))
+                    }
+                    Action::SolveUpTo { stage, .. } => {
+                        let title = up_to(*stage).replacen("Solve", "Solved", 1);
+                        (title, "The rest is yours.".into())
+                    }
+                    _ => ("Done".into(), what),
+                };
+                (Mode::Done, title, notice.as_ref().map_or(about, |p| p.message.clone()))
             }
             (_, Some(p)) => problem(Mode::Failed, p),
             (_, None) => (Mode::Failed, "That didn't work".into(), what),
@@ -219,8 +233,8 @@ pub fn action_name(action: &Action, extras: &Extras) -> String {
         Action::Endurance { .. } => "Endurance".into(),
         Action::SolveIn { .. } => "Race".into(),
         Action::Repeat { name, .. } => name.clone(),
-        Action::Practice { .. } => "Practice".into(),
-        Action::SolveUpTo { .. } => "Solve up to here".into(),
+        Action::Practice { set, .. } => format!("{} practice", twist_practice::title(*set, None)),
+        Action::SolveUpTo { stage, .. } => up_to(*stage),
     }
 }
 

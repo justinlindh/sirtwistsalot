@@ -30,16 +30,6 @@ impl Screen {
     async fn pick(&mut self, table: Table, index: u16) -> Option<Refused> {
         self.ask(FromScreen::SetSession(Pick { revision: table.revision, index })).await
     }
-
-    async fn find<T>(&mut self, pick: impl Fn(ToScreen) -> Option<T>) -> T {
-        for _ in 0..2000 {
-            if let Some(found) = pick(self.next().await) {
-                return found;
-            }
-            self.send(FromScreen::Heartbeat).await;
-        }
-        panic!("nothing like that comes")
-    }
 }
 
 fn cube(m: &Mocked) -> String {

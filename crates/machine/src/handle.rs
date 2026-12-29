@@ -179,7 +179,8 @@ impl Shared {
             | Event::Log(_)
             | Event::TimesChanged
             | Event::FamousChanged
-            | Event::Race(_) => {}
+            | Event::Race(_)
+            | Event::PracticeChanged => {}
         }
         // Nobody listening is fine.
         let _ = inner.events.send(event);

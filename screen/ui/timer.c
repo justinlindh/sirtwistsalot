@@ -92,7 +92,7 @@ lv_obj_t *timer_make(void) {
     timer.split = box(timer.pad, PAD_X, MID_Y, PAD_W, MID_H);
     lv_obj_t *left = stack(timer.split, 0, 0, BARS_X - 20, MID_H);
     timer.split_time = label(left, 0, 0, 0, WIDE_84, INK, "");
-    timer.split_words = centered(label(left, 0, 0, BARS_X - 24, TEXT_18, MUTED, ""));
+    timer.split_words = centered(label(left, 0, 0, BARS_X - 24, TEXT_SMALL, MUTED, ""));
     for (int i = 0; i < BARS; i++) {
         lv_obj_t *row = box(timer.split, BARS_X, 0, BARS_W, 0);
         timer.bars[i].row = row;
@@ -104,7 +104,7 @@ lv_obj_t *timer_make(void) {
         lv_obj_align(timer.bars[i].name, LV_ALIGN_LEFT_MID, 0, 0);
         lv_label_set_long_mode(timer.bars[i].name, LV_LABEL_LONG_MODE_CLIP);
     }
-    timer.key = label(timer.split, BARS_X, 0, 0, TEXT_18, MUTED, "Grey is looking, orange is turning");
+    timer.key = label(timer.split, BARS_X, 0, 0, TEXT_SMALL, MUTED, "Grey is looking, orange is turning");
 
     timer.next =
         text_button(root, 0, FOOT_Y, 434, FOOT_H, MAIN, SCREEN_ACT_SCRAMBLE, WIDE_28, "Next scramble");
@@ -225,12 +225,12 @@ static lv_obj_t *session_make(lv_obj_t *parent) {
     lv_obj_t *name = words(lines, 0, 0, SESSION_W - 16, TEXT_21, "");
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_max_height(name, 52, 0);
-    words(lines, 0, 0, SESSION_W - 16, TEXT_18, "");
+    words(lines, 0, 0, SESSION_W - 16, TEXT_SMALL, "");
     return obj;
 }
 
 static void session_fill(lv_obj_t *item, const ScreenRow *row, uint16_t index, const ScreenLook *look) {
-    static const Font SIZES[] = {TEXT_21, TEXT_18};
+    static const Font SIZES[] = {TEXT_21, TEXT_SMALL};
     lv_obj_t *lines = lv_obj_get_child(item, 0), *note = lv_obj_get_child(lines, 1);
     bool is_new = index == look->sessions.count, now = !is_new && index == look->sessions.chosen;
     set_act(item, is_new ? SCREEN_ACT_NEW_SESSION : SCREEN_ACT_SESSION);
@@ -255,7 +255,7 @@ static lv_obj_t *time_make(lv_obj_t *parent) {
     label(line, 0, 0, 0, WIDE_28, INK, "");
     lv_obj_t *about = column(line, 0, 0, 320, 0);
     label(about, 0, 0, 0, TEXT_21, MUTED, "");
-    label(about, 0, 0, 0, TEXT_18, MUTED, "");
+    label(about, 0, 0, 0, TEXT_SMALL, MUTED, "");
     text_button(obj, PAGE_W - DELETE_W, 4, DELETE_W, TOUCH, PLAIN, SCREEN_ACT_DELETE, TEXT_21, "Delete");
     return obj;
 }

@@ -17,7 +17,7 @@ import zlib
 
 QEMU = os.environ.get("QEMU", "/opt/qemu/bin/qemu-system-riscv32")
 FLASH_SIZE = 16 * 1024 * 1024
-PROTOCOL = 8
+PROTOCOL = 9
 CHUNK = 256
 VIEW = {
     "mode": "Ready", "ring": "blue", "title": "Ready", "detail": "", "cube": None, "steps_done": 0, "steps": 0,

@@ -327,6 +327,19 @@ pub struct SqliteStore {
     hands: Mutex<Hands>,
     /// Counts the changes to times and sessions.
     times_changed: watch::Sender<u64>,
+    practice_changed: watch::Sender<u64>,
+}
+
+const PRACTICE: &str = "practice";
+
+fn remembered<T: DeserializeOwned>(db: &Connection, key: &str) -> Option<T> {
+    let found = db.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get::<_, String>(0));
+    found.ok().and_then(|text| serde_json::from_str(&text).ok())
+}
+
+fn remember<T: Serialize>(db: &Connection, key: &str, value: &T) -> Result<()> {
+    let values = params![key, to_json(value)?];
+    db.execute("INSERT OR REPLACE INTO meta VALUES (?1, ?2)", values).map(drop).map_err(failed)
 }
 
 impl SqliteStore {
@@ -376,6 +389,7 @@ impl SqliteStore {
             notice: None,
             hands: Mutex::default(),
             times_changed: watch::Sender::new(0),
+            practice_changed: watch::Sender::new(0),
         };
         let restored = store.restore_copy()?;
         store.notice = (damaged || restored).then(|| problem::data_lost(restored));
@@ -519,20 +533,36 @@ impl SqliteStore {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// What was chosen last on the Practice page. Damage only loses the choice.
-    pub fn practice_choice(&self) -> PracticeChoice {
-        let stored = self
-            .db()
-            .query_row("SELECT value FROM meta WHERE key = 'practice'", [], |r| r.get::<_, String>(0))
-            .ok();
-        stored.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    /// Something small that outlasts a restart. Damage only loses it.
+    pub fn remembered<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
+        remembered(&self.db(), key)
     }
 
-    pub fn save_practice_choice(&self, choice: &PracticeChoice) -> Result<()> {
-        self.db()
-            .execute("INSERT OR REPLACE INTO meta VALUES ('practice', ?1)", [to_json(choice)?])
-            .map(drop)
-            .map_err(failed)
+    pub fn remember<T: Serialize>(&self, key: &str, value: &T) -> Result<()> {
+        remember(&self.db(), key, value)
+    }
+
+    /// What was chosen last to practice, on whichever screen.
+    pub fn practice_choice(&self) -> PracticeChoice {
+        self.remembered(PRACTICE).unwrap_or_default()
+    }
+
+    /// Answers with the choice as it is now.
+    pub fn change_practice_choice(&self, change: impl FnOnce(&mut PracticeChoice)) -> Result<PracticeChoice> {
+        let db = self.db();
+        let old: PracticeChoice = remembered(&db, PRACTICE).unwrap_or_default();
+        let mut new = old.clone();
+        change(&mut new);
+        if new != old {
+            remember(&db, PRACTICE, &new)?;
+            self.practice_changed.send_modify(|n| *n += 1);
+        }
+        Ok(new)
+    }
+
+    /// Hears of every change to that choice, once it's on disk.
+    pub fn practice_changed(&self) -> watch::Receiver<u64> {
+        self.practice_changed.subscribe()
     }
 
     /// Newest first. `before` is the number of the last run already known.

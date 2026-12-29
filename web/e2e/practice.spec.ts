@@ -28,6 +28,19 @@ test('one tap brings a chosen case, and its name only when asked', async ({ page
   await expect(theCase(page, 'Which case?')).toBeEnabled();
 });
 
+test('a choice from another screen shows at once', async ({ page, standIn }) => {
+  await open(page, 'Practice');
+  await theCase(page, 'PLL T').click();
+  const choice = { set: 'pll', pll: ['T', 'H', 'Z'], oll: [], f2l: [], color: 'U', stage: 'f2l' };
+  await page.request.put(`${standIn.url}/api/practice/choice`, { data: choice });
+  await expect(page.getByText('3 of 21 picked.')).toBeVisible();
+  // Quick taps all count, though each of them is heard of as well.
+  for (const name of ['Aa', 'Ab', 'E', 'F']) await theCase(page, `PLL ${name}`).click();
+  await expect(page.getByText('7 of 21 picked.')).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.getByText('7 of 21 picked.')).toBeVisible();
+});
+
 test('the choice is still there after a reload', async ({ page }) => {
   await open(page, 'Practice');
   await page.getByRole('group', { name: 'What to practice' }).getByRole('button', { name: 'OLL' }).click();

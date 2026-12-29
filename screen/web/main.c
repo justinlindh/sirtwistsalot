@@ -47,7 +47,9 @@ EMSCRIPTEN_KEEPALIVE uint8_t *web_in(void) { return in; }
 EMSCRIPTEN_KEEPALIVE uint32_t web_in_size(void) { return sizeof in; }
 EMSCRIPTEN_KEEPALIVE uint8_t *web_out(void) { return out; }
 
-EMSCRIPTEN_KEEPALIVE void web_start(double now) {
+/* `small` is the size of the smallest letters, or 0 for the usual one. */
+EMSCRIPTEN_KEEPALIVE void web_start(double now, int32_t small) {
+    if (small > 0) ui_small_letters = small;
     lv_init();
     lv_display_t *display = lv_display_create(UI_WIDTH, UI_HEIGHT);
     lv_display_set_buffers(display, lines, NULL, sizeof lines, LV_DISPLAY_RENDER_MODE_PARTIAL);

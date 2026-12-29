@@ -41,6 +41,8 @@ class App {
   readonly standing = new Standing();
   /** The same for the library of famous solves. */
   famousRevision = $state(0);
+  /** The same for what was chosen to practice. */
+  practiceRevision = $state(0);
   now = $state(performance.now());
 
   private up = $derived(this.state?.orientation?.up);
@@ -115,6 +117,7 @@ class App {
     if (event.event === 'times_changed') this.standing.timesChanged(this.now);
     if (event.event === 'state' || event.event === 'times_changed') this.timesRevision++;
     if (event.event === 'state' || event.event === 'famous_changed') this.famousRevision++;
+    if (event.event === 'state' || event.event === 'practice_changed') this.practiceRevision++;
     if (event.event === 'log') this.log = [...this.log.slice(1 - LOG_LINES), event.data];
     if (this.state?.run && this.state.run.id !== before?.run?.id) this.runSince = this.now;
     if (this.state?.run?.stage === 'turn' && before?.run?.stage !== 'turn') this.turnSince = this.now;

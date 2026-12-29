@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
-use twist_api::{CameraId, Reading, RunDetail, Settings, SolveStage};
+use twist_api::{CameraId, PracticeSet, Reading, RunDetail, Settings, SolveStage};
 use twist_cube::check::Impossible;
 use twist_cube::notation::{NotationError, Parsed};
 use twist_cube::patterns::Pattern;
@@ -813,6 +813,12 @@ fn around(cube: &Cube) -> HashMap<Cube, Vec<Turn>> {
 }
 
 impl Planner for FakePlanner {
+    /// A turn from solved, whatever the case.
+    fn practice(&self, set: PracticeSet, cases: &[String]) -> Option<(Option<&'static str>, Cube)> {
+        let (case, _) = twist_practice::deal(set, cases, &mut rand::rng())?;
+        Some((case, Cube::solved().turned([Turn::new(Face::U, Amount::Cw)])))
+    }
+
     /// Within three turns.
     fn plan_up_to(
         &self,

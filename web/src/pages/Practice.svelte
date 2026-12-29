@@ -33,10 +33,15 @@
   let practice = $state.raw<Practice | null>(null);
   let choice = $state.raw<PracticeChoice | null>(null);
   $effect(() => {
-    if (!app.live || practice) return;
+    void app.practiceRevision;
+    if (!app.live) return;
     void app.load('practice', async () => {
-      practice = await client.practice();
-      choice = practice.choice;
+      // What was chosen here is on its way, and counts more than what another screen says.
+      await saving;
+      const before = saving;
+      const now = await client.practice();
+      practice ??= now;
+      if (saving === before) choice = now.choice;
     });
   });
 

@@ -22,6 +22,11 @@ enum ScreenPage
   SCREEN_PAGE_RUNNING,
   // Speed, how the machine is, and its web address.
   SCREEN_PAGE_SETTINGS,
+  // Where to stop solving.
+  SCREEN_PAGE_PART,
+  SCREEN_PAGE_PRACTICE,
+  // The cases of a kind.
+  SCREEN_PAGE_PICK,
   SCREEN_PAGE_TIMER,
   // The times of the chosen session, and the other sessions.
   SCREEN_PAGE_TIMES,
@@ -201,9 +206,12 @@ enum ScreenAct
 #endif // defined(__cplusplus) || __STDC_VERSION__ >= 202311L
  {
   SCREEN_ACT_GO_HOME,
+  SCREEN_ACT_GO_PRACTICE,
   SCREEN_ACT_GO_TIMER,
   SCREEN_ACT_GO_PLAY,
   SCREEN_ACT_OPEN_SETTINGS,
+  SCREEN_ACT_OPEN_PART,
+  SCREEN_ACT_OPEN_PICK,
   SCREEN_ACT_OPEN_TIMES,
   SCREEN_ACT_OPEN_PATTERNS,
   SCREEN_ACT_SOLVE,
@@ -225,6 +233,18 @@ enum ScreenAct
   // An entry of the sessions.
   SCREEN_ACT_SESSION,
   SCREEN_ACT_NEW_SESSION,
+  // What was used last.
+  SCREEN_ACT_AGAIN,
+  // Where to stop, by its place on the page.
+  SCREEN_ACT_STAGE,
+  // What to practice, by its place on the page.
+  SCREEN_ACT_SET,
+  SCREEN_ACT_NEXT_CASE,
+  // Says which case it is, or no longer.
+  SCREEN_ACT_WHICH,
+  // An entry of the cases.
+  SCREEN_ACT_CASE,
+  SCREEN_ACT_CLEAR_CASES,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -243,6 +263,7 @@ enum ScreenList
   SCREEN_LIST_SPEEDS,
   SCREEN_LIST_SESSIONS,
   SCREEN_LIST_TIMES,
+  SCREEN_LIST_CASES,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -329,6 +350,7 @@ typedef struct ScreenLook {
   struct ScreenListState speeds;
   struct ScreenListState sessions;
   struct ScreenListState times;
+  struct ScreenListState cases;
   // Changes whenever a row does, so that the pages ask for them again.
   uint32_t rows;
   uint8_t address[97];
@@ -362,6 +384,18 @@ typedef struct ScreenLook {
   uint8_t your_numbers[3][17];
   // The same in one line, as far as there are any.
   uint8_t your_averages[97];
+  // What to practice, by its place on the page, and how many of its cases are picked. 0 means all.
+  uint8_t set;
+  uint8_t picked;
+  // About the cube that the machine has left to a person, or how to get one. The title may be their time.
+  uint8_t left_title[49];
+  uint8_t left_text[145];
+  bool left_is_time;
+  // Somebody could ask which case it is.
+  bool can_tell;
+  bool has_again;
+  uint8_t again_name[33];
+  uint8_t again_note[25];
   // Whether the Pi has said how the machine is. The rest needs that.
   bool health_known;
   bool is_healthy;
@@ -390,6 +424,9 @@ typedef struct ScreenRow {
   uint8_t picture[9];
   // It was just deleted, and can be taken back.
   bool deleted;
+  bool picked;
+  // Some of what it stands for is picked.
+  bool partly;
 } ScreenRow;
 
 #ifdef __cplusplus
