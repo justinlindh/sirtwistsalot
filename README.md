@@ -80,6 +80,7 @@ A mock mode runs all of it with no hardware. A simulated Pico runs the real safe
 | Folder | Contents |
 |---|---|
 | [`docs/spec.md`](docs/spec.md) | What everything does, and why |
+| [`docs/ideas.md`](docs/ideas.md) | What it could do next |
 | [`crates/`](crates) | Cube, solver, vision, safety, motion, mock machine and server |
 | [`web/`](web) | The web page |
 | [`screen/`](screen) | The touchscreen |
