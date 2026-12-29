@@ -19,7 +19,7 @@ struct Kept(Arc<Mutex<Vec<(u8, u32)>>>);
 impl Kept {
     fn keep(&self) -> Keep {
         let kept = self.0.clone();
-        Arc::new(move |jack, time| kept.lock().unwrap().push((jack, time.ms)))
+        Arc::new(move |solve| kept.lock().unwrap().push((solve.jack, solve.ms)))
     }
 
     fn all(&self) -> Vec<(u8, u32)> {

@@ -129,7 +129,7 @@ impl Site {
         let mat = MockMat::new();
         let app = App {
             screen,
-            mats: mats::start(vec![mat.clone()], Arc::new(mats::add_time)),
+            mats: mats::start(vec![mat.clone()], mats::keep_in(store.clone())),
             machine: machine.clone(),
             store: store.clone(),
             logs: Logs::default(),
@@ -823,7 +823,12 @@ async fn a_mat_shows_on_every_open_page() {
             break mats;
         }
     };
-    assert_eq!(stopped[0]["ms"], site.mat.look().ms);
+    let ms = site.mat.look().ms;
+    assert_eq!(stopped[0]["ms"], ms);
+    socket.until("times_changed").await;
+    let times = site.store.times(10).unwrap().times;
+    assert_eq!(times.len(), 1);
+    assert_eq!((times[0].ms, times[0].source), (ms, TimeSource::Mat));
 
     site.mat.act(&MockMatAction::Plug { plugged: false });
     assert_eq!(socket.until("mats").await, json!([]));

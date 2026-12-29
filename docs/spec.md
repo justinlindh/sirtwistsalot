@@ -719,6 +719,7 @@ The signal rests low, so it's upside down for the Pi's serial port. One transist
 - A time counts once it came twice from a mat that said that it stopped, or three times from any other. That takes up to 0.4 s, and keeps out a frame that was damaged without spoiling its checksum.
 - It counts once, and only after it was seen rising. So an old time still on the display adds nothing, and neither does leafing through old times.
 - A frame that doesn't go with the ones before counts only if the next one goes with it.
+- It goes into the chosen session through `add_time` (section 8.4), with the moment when the mat first showed it.
 
 **To try a real mat:** `cargo run -p twist-mats --example listen -- <port>` prints what comes. With `--sound` it listens to a sound input, so a plain cable will do. `--help` shows what to wire.
 

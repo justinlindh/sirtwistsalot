@@ -220,7 +220,7 @@ async fn run(
     };
     let app = App {
         screen,
-        mats: mats::start(jacks, Arc::new(mats::add_time)),
+        mats: mats::start(jacks, mats::keep_in(store.clone())),
         machine: machine.clone(),
         store,
         logs,

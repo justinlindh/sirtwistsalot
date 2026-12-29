@@ -12,23 +12,41 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
-use twist_api::MatPhase;
+use twist_api::{MatPhase, TimeSource};
 use twist_machine::hardware::MatPort;
-use twist_mats::{Decoder, Mat, Phase, Shown, Time};
+use twist_machine::wall_clock;
+use twist_mats::{Decoder, Mat, Phase, Shown};
+
+use crate::store::SqliteStore;
+use crate::store::times::NewTime;
 
 /// How often a silent wire is checked for a mat that has gone.
 const LOOK: Duration = Duration::from_millis(100);
 /// A wire that ends at once isn't tried again without a pause.
 const PAUSE: Duration = Duration::from_millis(200);
 
-/// Takes each finished time once, with the number of its jack.
-pub type Keep = Arc<dyn Fn(u8, Time) + Send + Sync>;
+/// Takes each finished time once.
+pub type Keep = Arc<dyn Fn(Solve) + Send + Sync>;
 
-/// Where finished times go. Stands in for the storage of times, and only writes them into the log.
-pub fn add_time(jack: u8, time: Time) {
-    let (minutes, seconds, ms) = (time.ms / 60_000, time.ms / 1000 % 60, time.ms % 1000);
-    let part = if time.thousandths { format!("{ms:03}") } else { format!("{:02}", ms / 10) };
-    tracing::info!("The mat in jack {jack} shows {minutes}:{seconds:02}.{part}.");
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Solve {
+    pub jack: u8,
+    /// Exactly as the mat shows it.
+    pub ms: u32,
+    /// When it ended, in Unix milliseconds.
+    pub at: i64,
+}
+
+/// Puts every time into the database. That may take a moment, and the mats don't wait for it.
+pub fn keep_in(store: Arc<SqliteStore>) -> Keep {
+    Arc::new(move |solve| {
+        let store = store.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(e) = store.add_time(&NewTime::new(TimeSource::Mat, solve.at, solve.ms)) {
+                tracing::error!("The time {} ms from the mat in jack {} is lost: {e}", solve.ms, solve.jack);
+            }
+        });
+    })
 }
 
 /// Listens to these jacks from now on. The answer has the mats that are plugged in, in the jacks' order.
@@ -41,7 +59,7 @@ pub fn start(jacks: Vec<Arc<dyn MatPort>>, keep: Keep) -> watch::Receiver<Vec<tw
 }
 
 async fn listen(jack: u8, port: Arc<dyn MatPort>, keep: Keep, told: Arc<watch::Sender<Vec<twist_api::Mat>>>) {
-    let start = Instant::now();
+    let (start, clock) = (Instant::now(), wall_clock());
     // These outlive the wire, so a loose plug in an adapter costs no time.
     let (mut decoder, mut mat) = (Decoder::new(), Mat::new());
     loop {
@@ -67,7 +85,8 @@ async fn listen(jack: u8, port: Arc<dyn MatPort>, keep: Keep, told: Arc<watch::S
             };
             for frame in decoder.frames(read) {
                 if let Some(time) = mat.hear(start.elapsed(), frame) {
-                    keep(jack, time);
+                    let ago = start.elapsed().saturating_sub(time.at).as_millis() as i64;
+                    keep(Solve { jack, ms: time.ms, at: clock() - ago });
                 }
             }
             mat.pass(start.elapsed());
