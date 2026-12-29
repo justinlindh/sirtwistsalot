@@ -198,6 +198,7 @@ async fn looking_for_known_ones_ends_when_somebody_chooses() {
     p.until_own().await;
     // In the middle of a look around
     p.until(|s| s.now != WifiNow::Own).await;
+    assert!(p.status().own.is_some(), "the touchscreen has to go on showing the code");
     p.keeper.join(wish("Cube Shop", Some(PASSWORD))).unwrap();
     assert!(p.until_in("Cube Shop").await < secs(8));
 

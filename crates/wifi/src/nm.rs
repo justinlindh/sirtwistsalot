@@ -3,7 +3,7 @@
 //! NetworkManager saves the networks itself, passwords included, in files that only root can read. A polkit
 //! rule lets the program ask it for that, and for nothing beyond networks.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -528,8 +528,8 @@ impl Radio for NetworkManager {
             ..Look::default()
         };
         // The same name again would come from older profiles.
-        let mut names = Vec::new();
-        look.known.retain(|n| !names.contains(n) && (names.push(n.clone()), true).1);
+        let mut names = HashSet::new();
+        look.known.retain(|n| names.insert(n.clone()));
         let Some(antenna) = seen.antenna else {
             look.link = Link::Missing;
             return Ok(look);

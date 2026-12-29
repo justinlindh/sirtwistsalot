@@ -81,7 +81,7 @@ pub struct Status {
     pub nearby: Vec<WifiNetwork>,
     pub known: Vec<String>,
     pub failed: Option<WifiFailure>,
-    /// The machine's own network, while it's open.
+    /// The machine's own network, while it's open, or closed only for a moment to look for others.
     pub own: Option<Own>,
 }
 
@@ -283,7 +283,7 @@ impl Task {
 
     fn joining(&self, name: &str) {
         let now = WifiNow::Joining { name: name.into() };
-        self.told.send_modify(|s| (s.now, s.ip, s.own) = (now, None, None));
+        self.told.send_modify(|s| (s.now, s.ip) = (now, None));
     }
 
     fn opened(&mut self, own: Own) {
@@ -305,6 +305,9 @@ impl Task {
                 Look { link: Link::Missing, ..Look::default() }
             }
         };
+        if look.cable || matches!(look.link, Link::Joined(_)) {
+            self.own_closed = false;
+        }
         let list = nearby(&look.heard);
         self.told.send_modify(|s| {
             s.now = match &look.link {
@@ -324,7 +327,7 @@ impl Task {
                 s.nearby = list;
             }
             s.known.clone_from(&look.known);
-            if look.link != Link::Own {
+            if look.link != Link::Own && !self.own_closed {
                 s.own = None;
             }
         });
@@ -354,7 +357,6 @@ impl Task {
     async fn decide(&mut self, look: &Look) {
         if look.cable || matches!(look.link, Link::Joined(_)) {
             self.alone_since = None;
-            self.own_closed = false;
             if look.link == Link::Own {
                 tracing::info!("There is a cable, so the machine's own Wi-Fi ends.");
                 self.close().await;
