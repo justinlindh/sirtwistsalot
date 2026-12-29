@@ -53,8 +53,9 @@
     <div class="stack">
       <h1>{actionInFull(s.action)}</h1>
       <p><strong>{s.outcome === 'done' ? verdict(s) : OUTCOMES[s.outcome]}</strong><span class="muted">, {whenInText(s.started_at)}, with {s.profile}</span></p>
+      {#if s.action.kind === 'repeat' && s.action.turns_by}<p>Turns by <strong>{s.action.turns_by}</strong>.</p>{/if}
       {#if s.problem}<Trouble problem={lasting(s.problem, s.outcome)} tone={s.outcome === 'done' ? 'note' : 'wrong'} />{/if}
-      {#if s.part_of !== null}<p>Part of <a href="#/history/{s.part_of}">an endurance run</a>.</p>{/if}
+      {#if s.part_of !== null}<p>Part of <a href="#/history/{s.part_of}">a longer run</a>.</p>{/if}
     </div>
 
     <div class="layout">

@@ -1,5 +1,5 @@
 import { SOLVED } from '../src/lib/cube/cube.ts';
-import { cubeMatches, expect, test } from './fixture.ts';
+import { expect, test } from './fixture.ts';
 
 test.use({ options: { speed: 20 } });
 
@@ -31,29 +31,4 @@ test('races on two cubes: both start with the clock', async ({ page, standIn }) 
   await page.getByRole('button', { name: /Start$/ }).click();
   await expect(page.getByText(/^The machine takes/)).toBeVisible();
   await expect.poll(() => standIn.machine.trueCube).toBe(SOLVED);
-});
-
-test("repeats a person's solve in their own turns, after a countdown on every page", async ({ page, standIn }) => {
-  await page.getByRole('button', { name: 'Repeat a solve' }).click();
-  await page.getByRole('button', { name: 'Fill in an example' }).click();
-  await expect(page.getByRole('button', { name: 'Beat 9.80' })).toBeEnabled();
-  // Slow enough to be seen on a busy computer.
-  standIn.machine.mock({ kind: 'speed', factor: 2 });
-  await page.getByRole('button', { name: 'Watch it' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Starts in' })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(/^M2/).first()).toBeVisible();
-  await expect(page.getByText(/^Repeat: An example in 9\.80/)).toBeVisible({ timeout: 15_000 });
-  await cubeMatches(page, standIn);
-});
-
-test('says where a mistake is, and when the turns leave the cube unsolved', async ({ page }) => {
-  await page.getByRole('button', { name: 'Repeat a solve' }).click();
-  await page.getByRole('textbox', { name: 'Scramble', exact: true }).fill('R U');
-  await page.getByRole('textbox', { name: 'Turns', exact: true }).fill("U' Q");
-  await page.getByRole('textbox', { name: 'Time', exact: true }).fill('9.80');
-  await expect(page.getByText(/^Turns: /)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Watch it' })).toBeDisabled();
-  await page.getByRole('textbox', { name: 'Turns', exact: true }).fill("U' R");
-  await expect(page.getByText("These turns don't end in a solved cube.")).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Watch it' })).toBeEnabled();
 });

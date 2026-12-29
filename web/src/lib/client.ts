@@ -1,6 +1,5 @@
 // Requests to the machine. State never comes from here: it arrives over the WebSocket.
 import type { Action } from './api/Action';
-import type { BeatStart } from './api/BeatStart';
 import type { CalibrationInput } from './api/CalibrationInput';
 import type { CalibrationStep } from './api/CalibrationStep';
 import type { CameraId } from './api/CameraId';
@@ -15,6 +14,8 @@ import type { Pattern } from './api/Pattern';
 import type { Plan } from './api/Plan';
 import type { Practice } from './api/Practice';
 import type { PracticeChoice } from './api/PracticeChoice';
+import type { PlayHow } from './api/PlayHow';
+import type { PlayTimes } from './api/PlayTimes';
 import type { Problem } from './api/Problem';
 import type { RaceStart } from './api/RaceStart';
 import type { RunDetail } from './api/RunDetail';
@@ -155,8 +156,12 @@ export const client = {
     await send('PUT', `/api/sessions/${id}`, { name });
   },
 
+  /** How long the machine would take to show it, with the tips and the speed of now. */
+  playTimes: (id: string) => get<PlayTimes>(`/api/famous/${encodeURIComponent(id)}/play`),
+  playSolve: (id: string, how: PlayHow) => post(`/api/famous/${encodeURIComponent(id)}/play`, { how }),
+  beatSolve: (id: string) => post(`/api/famous/${encodeURIComponent(id)}/beat`),
+
   race: (start: RaceStart) => post('/api/race', start),
-  beat: (start: BeatStart) => post('/api/race/beat', start),
   raceSwapped: () => post('/api/race/swapped'),
   raceSkip: () => post('/api/race/skip'),
   raceClock: (clock: PageClock) => post('/api/race/clock', clock),

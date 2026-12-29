@@ -16,7 +16,7 @@ it('says who won, by the hundredths that everybody sees', () => {
 });
 
 it('finds the turn that a person wrote from the steps of the motors', () => {
-  const written = [['x', 0], ['R', 1], ['M', 2], ['y', 0], ['U', 1], ['z', 0]].map(([text, steps]) => ({ text: String(text), steps: Number(steps) }));
+  const written = [['x', 0], ['R', 1], ['M', 2], ['y', 0], ['U', 1], ['z', 0]].map(([text, steps]) => ({ text: String(text), steps: Number(steps), hold: { up: 'U', front: 'F' } as const }));
   const done = (steps: number) => written[writtenDone({ written }, steps)]?.text;
   expect([0, 1, 2, 3, 4].map(done)).toEqual(['R', 'M', 'M', 'U', undefined]);
 });

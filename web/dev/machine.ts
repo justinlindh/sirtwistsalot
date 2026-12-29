@@ -521,11 +521,13 @@ export class Machine {
     const written: RepeatedTurn[] = [];
     if (action.kind === 'repeat' && action.turns !== null) {
       const all = notation(`${action.scramble}\n${action.turns}`).slice(notation(action.scramble).length);
-      for (const text of action.turns.trim().split(/\s+/)) {
+      const words = action.turns.trim().split(/\s+/);
+      for (const [i, text] of words.entries()) {
         const own = all.splice(0, notation(text).length);
         const grouped = this.mockState.tips === 'claw' && own.length === 2 ? [own] : own.map((t) => [t]);
         steps.push(...grouped);
-        written.push({ text, steps: grouped.length });
+        const upTo = parseNotation(`${action.scramble}\n${words.slice(0, i + 1).join(' ')}`);
+        written.push({ text, steps: grouped.length, hold: (upTo.ok && upTo.hold) || { up: 'U', front: 'F' } });
       }
     } else if (action.kind === 'turns') steps = this.group(notation(action.text));
     else if (start !== null && goal !== null) steps = this.group(between(start, toMachine(goal, this.scheme)));

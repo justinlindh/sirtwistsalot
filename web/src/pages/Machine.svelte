@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import type { Pattern } from '../lib/api/Pattern';
   import type { Plan } from '../lib/api/Plan';
   import type { State } from '../lib/api/State';
@@ -13,7 +13,6 @@
   import LiveCube from '../lib/ui/LiveCube.svelte';
   import Net from '../lib/ui/Net.svelte';
   import RacePanel from '../lib/ui/RacePanel.svelte';
-  import RepeatPanel from '../lib/ui/RepeatPanel.svelte';
   import SmartCube from '../lib/ui/SmartCube.svelte';
   import SpeedPicker from '../lib/ui/SpeedPicker.svelte';
   import Trouble from '../lib/ui/Trouble.svelte';
@@ -21,15 +20,20 @@
 
   let { state: machine }: { state: State } = $props();
 
-  type Panel = 'scramble' | 'pattern' | 'turns' | 'race' | 'repeat' | null;
-  // svelte-ignore state_referenced_locally
-  let panel = $state<Panel>(machine.race.now && machine.race.now.phase !== 'done' ? 'race' : null);
+  type Panel = 'scramble' | 'pattern' | 'turns' | 'race' | null;
+  let panel = $state<Panel>(null);
+  const racing = $derived(machine.race.now !== null && machine.race.now.phase !== 'done');
+  // A race that begins elsewhere shows here, unless something else is open.
+  $effect(() => {
+    if (racing) untrack(() => (panel ??= 'race'));
+  });
   let scramble = $state.raw<Plan | null>(null);
   let picking = $state(false);
   let patterns = $state.raw<Pattern[]>([]);
   let dismissed = $state<number | null>(null);
 
   const run = $derived(machine.run);
+  const turnsBy = $derived(run?.action.kind === 'repeat' ? run.action.turns_by : null);
   const last = $derived(machine.last_run);
   const steps = $derived(run?.plan?.steps ?? []);
   /** A solve that somebody wrote down is shown in their own turns. */
@@ -97,6 +101,7 @@
           {:else}
             <p class="muted">{runTitle(run)}{run.preparing ? ', the scramble first' : ''}, <span class="number">{seconds(app.runTime)}</span></p>
           {/if}
+          {#if turnsBy}<p class="muted">Turns by <strong>{turnsBy}</strong></p>{/if}
           <progress max={Math.max(1, steps.length)} value={run.steps_done} aria-label="Turns done"></progress>
         </div>
       {:else}
@@ -130,12 +135,11 @@
         <button class="button" onclick={() => open('pattern')}>Pattern</button>
         <button class="button" onclick={() => open('turns')}>Turn faces</button>
         <button class="button" onclick={() => open('race')}>Race it</button>
-        <button class="button" onclick={() => open('repeat')}>Repeat a solve</button>
       </div>
     {:else}
       <div class="panel">
         <div class="row head">
-          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces', race: 'Race the machine', repeat: 'Repeat a solve' }[panel]}</h2>
+          <h2>{{ scramble: 'Scramble', pattern: 'Pattern', turns: 'Turn faces', race: 'Race the machine' }[panel]}</h2>
           <button class="button small" onclick={() => (panel = null)}>Back</button>
         </div>
         {#if panel === 'scramble'}
@@ -163,8 +167,6 @@
           </ul>
         {:else if panel === 'race'}
           <RacePanel race={machine.race} />
-        {:else if panel === 'repeat'}
-          <RepeatPanel onbeat={() => (panel = 'race')} />
         {:else}
           <div class="faces">
             {#each FACES as face (face)}

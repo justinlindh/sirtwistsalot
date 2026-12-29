@@ -63,6 +63,9 @@ class App {
   /** Time since the first turn, for a run with a clock. */
   turnTime = $derived(this.state?.run?.stage === 'turn' ? Math.max(0, this.now - this.turnSince) : 0);
 
+  /** The same at this very moment, for something that has to be on time. */
+  sinceFirstTurn = (): number => performance.now() - this.turnSince;
+
   private readonly listeners = new Set<(event: Event) => void>();
   private readonly once = new Once((busy) => (this.sending = busy));
   private readonly connection = new Connection(
