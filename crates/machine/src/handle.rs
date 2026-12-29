@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use twist_api::{
     Action, Calibration, CalibrationInput, CalibrationStep, CameraId, Event, MachineStatus, Pattern, Plan,
@@ -21,6 +21,7 @@ use crate::calibration::CalibrationData;
 use crate::hardware::{CameraSource, MotionLink};
 use crate::orientation::Orientation;
 use crate::problem;
+use crate::run::{Armed, Early};
 use crate::settings::{self, Tuning};
 use crate::store::Store;
 use crate::writer::Writer;
@@ -77,6 +78,11 @@ pub struct Backup {
 
 pub(crate) enum Command {
     Act(actions::Prepared, Reply<()>),
+    /// Get everything ready for this, and wait.
+    Arm(actions::Prepared, Reply<Armed>),
+    /// Begin what was made ready, as if since that moment.
+    Begin(Instant, Reply<()>),
+    EndEarly(Early),
     Stop(oneshot::Sender<()>),
     Read(Reply<Reading>),
     Correct(Vec<StickerCorrection>, Reply<Reading>),
@@ -99,6 +105,8 @@ pub(crate) struct Shared {
     pub frames: Mutex<Option<Arc<ReadingFrames>>>,
     /// The settings in use, together with what was calibrated.
     pub tuning: Mutex<Tuning>,
+    /// What waits to be begun.
+    pub armed: watch::Sender<Option<Armed>>,
 }
 
 struct Inner {
@@ -121,6 +129,7 @@ impl Shared {
             health: Mutex::default(),
             frames: Mutex::default(),
             tuning: Mutex::new(tuning),
+            armed: watch::Sender::new(None),
         }
     }
 
@@ -169,7 +178,8 @@ impl Shared {
             | Event::Mock(_)
             | Event::Log(_)
             | Event::TimesChanged
-            | Event::FamousChanged => {}
+            | Event::FamousChanged
+            | Event::Race(_) => {}
         }
         // Nobody listening is fine.
         let _ = inner.events.send(event);
@@ -232,6 +242,38 @@ impl Machine {
     pub async fn act(&self, action: Action) -> Result<(), Problem> {
         let prepared = actions::prepare(action, &*self.planner, &self.way())?;
         self.ask(|reply| Command::Act(prepared, reply)).await
+    }
+
+    /// Reads the cube, finds the turns and hands them to the Pico, so that [`begin`](Self::begin) starts them at
+    /// once. Whoever calls this must have been asked to, like for [`act`](Self::act).
+    ///
+    /// Only for a solve in a given time. The wait ends with anything else that happens: another run, a stop, an
+    /// opened lid, new settings, or ten minutes. [`armed`](Self::armed) tells.
+    pub async fn arm(&self, action: Action) -> Result<Armed, Problem> {
+        let prepared = actions::prepare(action, &*self.planner, &self.way())?;
+        self.ask(|reply| Command::Arm(prepared, reply)).await
+    }
+
+    /// What waits to be begun.
+    pub fn armed(&self) -> watch::Receiver<Option<Armed>> {
+        self.shared.armed.subscribe()
+    }
+
+    /// Begins it. Its time counts from `since`, such as when a person's clock started, which may have been a moment
+    /// ago. If there are pauses, the machine catches up in them.
+    pub async fn begin(&self, since: Instant) -> Result<(), Problem> {
+        self.ask(|reply| Command::Begin(since, reply)).await
+    }
+
+    /// Ends the turning of the present run after the turn under way, or lets it hurry.
+    pub async fn end_early(&self, early: Early) {
+        let _ = self.commands.send(Command::EndEarly(early)).await;
+    }
+
+    /// About how long a scrambled cube takes as fast as the machine goes, from the first turn to the end of the
+    /// last.
+    pub fn full_speed(&self) -> Duration {
+        actions::usual_solve(&lock(&self.shared.tuning))
     }
 
     /// Plans the action from the last known cube, without moving.

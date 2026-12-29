@@ -12,4 +12,12 @@ attempt: number,
 /**
  * Endurance only, counted from 1.
  */
-round: number | null, plan: Plan | null, steps_done: number, times: StageTimes, };
+round: number | null, plan: Plan | null, steps_done: number, times: StageTimes, 
+/**
+ * Still bringing the cube to the scramble of a solve that is to be repeated.
+ */
+preparing: boolean, 
+/**
+ * Seconds until the first turn: 3, 2, 1.
+ */
+countdown: number | null, };

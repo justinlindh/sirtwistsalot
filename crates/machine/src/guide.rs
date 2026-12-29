@@ -91,7 +91,7 @@ impl Owner {
                 // Whatever was moving must not go on without a guide.
                 self.post(ToPico::Stop);
                 match halt {
-                    Halt::Cancelled => {
+                    Halt::Cancelled | Halt::Skipped => {
                         self.note(LogLevel::Info, format!("Calibration: {} cancelled.", name(step)))
                     }
                     Halt::OtherTips(_) => drop(self.failures.insert(step, problem::tips_unclear())),
@@ -598,7 +598,7 @@ impl Owner {
         // A jammed face can break a finger of a corner tip, so look after each turn.
         let size = if tips == Tips::Corner { 1 } else { test.len() };
         for part in test.chunks(size) {
-            let moved = self.perform_steps(part, 0, pace).await;
+            let moved = self.perform_steps(part, 0, pace, Vec::new()).await;
             self.motion = None;
             moved?;
             if tips == Tips::Corner && self.check_step(&part[0]).await?.is_some() {

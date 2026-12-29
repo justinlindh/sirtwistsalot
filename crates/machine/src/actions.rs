@@ -1,17 +1,23 @@
 //! What each action asks for: a goal, or turns to do literally.
 
+use std::time::Duration;
+
 use rand::seq::IndexedRandom;
-use twist_api::{Action, Handover, Plan, Problem, SolveStage};
-use twist_cube::{Cube, Face, Step, Turn, notation::Hold};
+use twist_api::{Action, Handover, Plan, Problem, RepeatPace, SolveStage};
+use twist_cube::notation::{Hold, Parsed};
+use twist_cube::{Cube, Step, Turn, notation};
 use twist_solver::Options;
+use twist_types::{Amount, Face};
 
 use crate::brains::Planner;
 use crate::orientation::{Orientation, color_name};
+use crate::pacing::{LONGEST, Timed};
 use crate::problem::{impossible, problem};
 use crate::settings::{Pace, Tuning, estimate};
 
 const LONGEST_TEXT: usize = 2000;
 const MOST_TURNS: usize = 1000;
+const USUAL_TURNS: usize = 19;
 
 #[derive(Clone, Debug)]
 pub enum Aim {
@@ -28,6 +34,25 @@ pub enum Aim {
         rounds: Option<u32>,
         minutes: Option<u32>,
     },
+    Repeat(Repeat),
+}
+
+/// A solve that somebody did. Everything is for a cube held the usual way.
+#[derive(Clone, Debug)]
+pub struct Repeat {
+    pub text: String,
+    pub scramble: Cube,
+    /// `None` for the machine's own way.
+    pub turns: Option<Vec<Turn>>,
+}
+
+impl Repeat {
+    /// What to do once the cube has its scramble, with the cube lying this way.
+    pub fn aim(&self, way: &Orientation) -> Aim {
+        let Some(turns) = &self.turns else { return Aim::Goal(Cube::solved()) };
+        let turn = |t: &Turn| Step::single(Turn::new(way.side_of(t.face), t.amount));
+        Aim::Turns(turns.iter().map(turn).collect())
+    }
 }
 
 /// An action that has been checked and can run.
@@ -36,9 +61,19 @@ pub struct Prepared {
     pub action: Action,
     pub aim: Aim,
     pub note: Option<String>,
+    /// Only for a run with a clock.
+    pub timed: Option<Timed>,
 }
 
 fn turns(text: &str, planner: &dyn Planner) -> Result<(Vec<Turn>, Option<Hold>), Problem> {
+    parse(text, planner).map(|p| (p.turns, p.hold))
+}
+
+fn mistake(e: notation::NotationError) -> Problem {
+    problem("bad_notation", e.message, "Correct the marked part.")
+}
+
+fn parse(text: &str, planner: &dyn Planner) -> Result<Parsed, Problem> {
     if text.chars().count() > LONGEST_TEXT {
         return Err(problem(
             "too_long",
@@ -46,12 +81,11 @@ fn turns(text: &str, planner: &dyn Planner) -> Result<(Vec<Turn>, Option<Hold>),
             format!("Use at most {LONGEST_TEXT} letters."),
         ));
     }
-    let parsed =
-        planner.parse(text).map_err(|e| problem("bad_notation", e.message, "Correct the marked part."))?;
+    let parsed = planner.parse(text).map_err(mistake)?;
     if parsed.turns.len() > MOST_TURNS {
         return Err(problem("too_long", "That is too many turns.", format!("Use at most {MOST_TURNS}.")));
     }
-    Ok((parsed.turns, parsed.hold))
+    Ok(parsed)
 }
 
 fn cube(text: &str, planner: &dyn Planner) -> Result<Cube, Problem> {
@@ -71,9 +105,55 @@ fn in_range(name: &str, value: Option<u32>, most: u32) -> Result<(), Problem> {
     }
 }
 
+/// A time for a run, stretched by this much.
+fn total(ms: Option<u32>, by: f32) -> Result<Option<Duration>, Problem> {
+    let minutes = LONGEST.as_secs() / 60;
+    match ms {
+        Some(ms) if ms == 0 || u128::from(ms) > LONGEST.as_millis() => Err(problem(
+            "bad_request",
+            "That time can't be right.",
+            format!("Use one of up to {minutes} minutes."),
+        )),
+        ms => Ok(ms.map(|ms| Duration::from_millis(ms.into()).mul_f32(by).min(LONGEST))),
+    }
+}
+
+fn repeat(
+    scramble: &str,
+    turns: Option<&str>,
+    ms: Option<u32>,
+    pace: RepeatPace,
+    planner: &dyn Planner,
+) -> Result<(Repeat, Timed), Problem> {
+    let part = |name: &str, text: &str| {
+        parse(text, planner).map_err(|p| Problem { message: format!("{name}: {}", p.message), ..p })
+    };
+    let first = part("Scramble", scramble)?;
+    let by = match pace {
+        RepeatPace::Real => 1.0,
+        RepeatPace::Quarter => 4.0,
+        RepeatPace::Double => 0.5,
+    };
+    let mut timed = Timed { total: total(ms, by)?, written: Vec::new(), countdown: true };
+    let turns = match turns {
+        None => None,
+        Some(turns) => {
+            if part("Turns", turns)?.turns.is_empty() {
+                return Err(problem("no_turns", "There are no turns to do.", "Type some, such as R U R'."));
+            }
+            // Read in one go, since the scramble may have turned the whole cube as well.
+            let mut all = notation::written(&format!("{scramble}\n{turns}")).map_err(mistake)?;
+            timed.written = all.split_off(notation::written(scramble).map_err(mistake)?.len());
+            Some(timed.written.iter().flat_map(|w| w.turns.iter().copied()).collect())
+        }
+    };
+    let cube = Cube::solved().turned(first.turns);
+    Ok((Repeat { text: scramble.into(), scramble: cube, turns }, timed))
+}
+
 /// `way` is how the cube is in the machine now.
 pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Result<Prepared, Problem> {
-    let mut note = None;
+    let (mut note, mut timed) = (None, None);
     let (action, aim) = match action {
         Action::Solve => (Action::Solve, Aim::Goal(Cube::solved())),
         Action::Scramble { cube: wanted } => {
@@ -116,6 +196,15 @@ pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Resu
             }
             (Action::Endurance { rounds, minutes }, Aim::Endurance { rounds, minutes })
         }
+        Action::SolveIn { total_ms } => {
+            timed = Some(Timed { total: total(total_ms, 1.0)?, ..Timed::default() });
+            (Action::SolveIn { total_ms }, Aim::Goal(Cube::solved()))
+        }
+        Action::Repeat { name, scramble, turns, total_ms, pace } => {
+            let (aim, clock) = repeat(&scramble, turns.as_deref(), total_ms, pace, planner)?;
+            timed = Some(clock);
+            (Action::Repeat { name, scramble, turns, total_ms, pace }, Aim::Repeat(aim))
+        }
         Action::Practice { set, cases, color, handover: Some(handover) } => {
             let goal = cube(&handover.cube, planner)?;
             (Action::Practice { set, cases, color, handover: Some(handover) }, Aim::Goal(goal))
@@ -138,7 +227,7 @@ pub fn prepare(action: Action, planner: &dyn Planner, way: &Orientation) -> Resu
             (Action::SolveUpTo { stage, color, handover: None }, Aim::UpTo { stage, color: cross })
         }
     };
-    Ok(Prepared { action, aim, note })
+    Ok(Prepared { action, aim, note, timed })
 }
 
 /// The action with what it leaves for a person, now that the result is known, the usual way.
@@ -209,6 +298,16 @@ pub fn preview(
         scramble: None,
         estimated_ms: None,
         note: prepared.note.clone(),
+        timing: None,
+        written: Vec::new(),
+    };
+    let clock = |out: &mut Plan, steps: Vec<Step>| {
+        let Some(timed) = &prepared.timed else { return steps };
+        let arranged = timed.arrange(steps, tuning.tips);
+        let timing = timed.schedule(&arranged, &pace, tuning.drives()).to_api();
+        out.estimated_ms = Some(timing.total_ms);
+        (out.timing, out.written) = (Some(timing), arranged.written);
+        arranged.steps
     };
     match prepared.aim {
         Aim::UpTo { stage, color } => {
@@ -231,8 +330,20 @@ pub fn preview(
             if let Some(start) = start {
                 let steps = plan(&start, &way.load(&goal))?.steps;
                 out.estimated_ms = Some(estimate(&steps, &pace).as_millis() as u32);
+                let steps = clock(&mut out, steps);
                 out.steps = step_text(&steps);
             }
+        }
+        Aim::Repeat(repeat) => {
+            let start = way.load(&repeat.scramble);
+            let steps = match repeat.aim(way) {
+                Aim::Turns(steps) => steps,
+                _ => plan(&start, &way.load(&Cube::solved()))?.steps,
+            };
+            let goal = start.turned(steps.iter().flat_map(|s| s.turns()));
+            (out.start, out.goal) = (Some(repeat.scramble.to_string()), Some(way.unload(&goal).to_string()));
+            let steps = clock(&mut out, steps);
+            out.steps = step_text(&steps);
         }
         Aim::Turns(steps) => {
             let turned = |c: Cube| way.unload(&c.turned(steps.iter().flat_map(|s| s.turns())));
@@ -243,4 +354,14 @@ pub fn preview(
         Aim::Endurance { .. } => {}
     }
     Ok(out)
+}
+
+/// About how long a scrambled cube takes with these settings, from the first turn to the end of the last.
+pub fn usual_solve(tuning: &Tuning) -> Duration {
+    // The solver needs about this many turns, a third of them half ones.
+    let turn =
+        |i: usize| Turn::new(Face::ALL[i % 6], if i.is_multiple_of(3) { Amount::Half } else { Amount::Cw });
+    let steps: Vec<Step> = (0..USUAL_TURNS).map(|i| Step::single(turn(i))).collect();
+    let pace = tuning.pace();
+    estimate(&steps, &pace).saturating_sub(Duration::from_millis(pace.settle_ms.into()))
 }

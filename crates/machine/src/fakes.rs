@@ -115,7 +115,7 @@ pub struct Truth {
     pub camera_config: Option<CameraConfig>,
     pub commands: Vec<ToPico>,
     pub activities: Vec<Activity>,
-    loaded: Option<(u32, Vec<Step>, Speed)>,
+    loaded: Option<(u32, Vec<Step>, Speed, Vec<u32>)>,
     paused: Option<(u32, u8)>,
     /// The motors have held the tips since the lid was closed.
     held: bool,
@@ -376,8 +376,8 @@ impl Rig {
         self.previews[camera as usize].send_replace(Some(jpeg.into()));
     }
 
-    fn start_run(&self, run: u32) -> Result<(), Refusal> {
-        let (steps, speed, trouble, began) = {
+    fn start_run(&self, run: u32, late_ms: u16) -> Result<(), Refusal> {
+        let (steps, speed, starts, trouble, began) = {
             let mut t = self.truth();
             let trouble = t.troubles.pop_front();
             if let Some(Trouble::Refuse(why)) = trouble {
@@ -392,8 +392,9 @@ impl Rig {
             if !t.status.square_known {
                 return Err(Refusal::SquareUnknown);
             }
-            let (_, steps, speed) = t.loaded.take().filter(|l| l.0 == run).ok_or(Refusal::NoSuchRun)?;
-            (steps, speed, trouble, t.clock_us)
+            let (_, steps, speed, starts) =
+                t.loaded.take().filter(|l| l.0 == run).ok_or(Refusal::NoSuchRun)?;
+            (steps, speed, starts, trouble, t.clock_us)
         };
         self.status(|s| s.safety = SafetyState::Moving);
         self.emit(FromPico::RunStarted { run, at_us: began });
@@ -419,7 +420,9 @@ impl Rig {
                     settle_ms: speed.settle_ms,
                     slack: Slack { overshoot_deg: speed.overshoot_deg, return_deg: speed.return_deg },
                 };
-                t.clock_us += estimate(&[*step], &pace).as_micros() as u64;
+                let start = u64::from(starts.get(i).copied().unwrap_or(0));
+                let due = began + start.saturating_sub(late_ms.into()) * 1000;
+                t.clock_us = t.clock_us.max(due) + estimate(&[*step], &pace).as_micros() as u64;
                 t.clock_us
             };
             self.emit(FromPico::StepDone { run, step: i as u8, at_us });
@@ -466,11 +469,20 @@ impl Rig {
                 t.status.square_known &= t.config.as_ref().is_none_or(|old| old.tips == config.tips);
                 t.config = Some(config);
             }
-            ToPico::LoadRun { run, speed, steps } => {
-                self.truth().loaded = Some((run, steps.to_vec(), speed));
+            ToPico::LoadRun { run, speed, steps, starts_ms } => {
+                self.truth().loaded = Some((run, steps.to_vec(), speed, starts_ms.to_vec()));
+            }
+            // Only a run that waits is still there.
+            ToPico::EndRun { run } => {
+                if self.truth().paused.take_if(|p| p.0 == run).is_none() {
+                    return Err(Refusal::NoSuchRun);
+                }
+                self.status(|s| s.safety = SafetyState::Ready);
+                let at_us = self.truth().clock_us;
+                self.emit(FromPico::RunFinished { run, at_us });
             }
             ToPico::Go => return self.asked(),
-            ToPico::StartRun { run } => return self.start_run(run),
+            ToPico::StartRun { run, late_ms } => return self.start_run(run, late_ms),
             ToPico::Stop => self.stop(StopReason::Requested),
             ToPico::Jog { face, microsteps } => {
                 {
@@ -840,7 +852,7 @@ impl Planner for FakePlanner {
         let mut turns = Vec::new();
         let mut hold = None;
         let mut at = 0;
-        for word in text.split(' ') {
+        for word in text.split([' ', '\n']) {
             let turn = every_turn().find(|t| t.to_string() == word);
             match turn {
                 Some(t) => turns.push(t),

@@ -81,9 +81,15 @@ async fn program(pico: Arc<MockPico>, log: Log, mut tips: watch::Receiver<Tips>)
                 let speed = Speed { speed: 720.0, accel: 8000.0, settle_ms: 60, overshoot_deg, return_deg };
                 let steps = TURNS.map(Step::single);
                 let _ = pico.send(ToPico::Activity(Activity::Reading)).await;
-                let _ =
-                    pico.send(ToPico::LoadRun { run: 1, speed, steps: steps.into_iter().collect() }).await;
-                let _ = pico.send(ToPico::StartRun { run: 1 }).await;
+                let _ = pico
+                    .send(ToPico::LoadRun {
+                        run: 1,
+                        speed,
+                        steps: steps.into_iter().collect(),
+                        starts_ms: Default::default(),
+                    })
+                    .await;
+                let _ = pico.send(ToPico::StartRun { run: 1, late_ms: 0 }).await;
             }
             FromPico::RunFinished { .. } => drop(pico.send(ToPico::Activity(goal)).await),
             _ => {}

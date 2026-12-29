@@ -5,6 +5,7 @@ import type { Mat } from "./Mat";
 import type { MockState } from "./MockState";
 import type { Mode } from "./Mode";
 import type { Orientation } from "./Orientation";
+import type { Race } from "./Race";
 import type { Reading } from "./Reading";
 import type { RunProgress } from "./RunProgress";
 import type { RunSummary } from "./RunSummary";
@@ -26,4 +27,4 @@ orientation: Orientation | null, run: RunProgress | null, last_run: RunSummary |
 /**
  * The speed mats that are plugged in. Usually none.
  */
-mats: Array<Mat>, smart_cubes: SmartCubes, mock: MockState | null, };
+mats: Array<Mat>, smart_cubes: SmartCubes, race: Race, mock: MockState | null, };

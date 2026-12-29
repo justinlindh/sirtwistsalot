@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use twist_api::{
-    Action, CameraId, Event, Outcome, Plan, Problem, Reading, RunDetail, RunProgress, RunSummary, Settings,
-    Stage, StageTimes, StickerReading,
+    Action, CameraId, Clocked, Event, Outcome, Plan, Problem, Reading, RunDetail, RunProgress, RunSummary,
+    Settings, Stage, StageTimes, StickerReading,
 };
 use twist_cube::{Cube, Step};
 use twist_protocol::{LogLevel, MAX_STEPS, ToPico};
@@ -16,12 +16,13 @@ use twist_solver::{Options, SolveError};
 use twist_types::{Activity, Face, Tips};
 use twist_vision::{ReadingFrames, Unreadable};
 
-use crate::actions::{self, Aim, Prepared, step_text};
+use crate::actions::{self, Aim, Prepared, Repeat, step_text};
 use crate::brains::{Angles, Planner};
 use crate::calibration::{PROVEN, TipSets};
 use crate::handle::lock;
 use crate::heal::Cause;
 use crate::owner::{Halt, LIGHT_RISE, Motion, Owner};
+use crate::pacing::{CLOSE, Schedule, rounded_ms};
 use crate::problem::{self, problem};
 use crate::settings::{Pace, Tuning, estimate};
 use crate::square::{TIP_LIMIT, Verdict, judge};
@@ -53,6 +54,46 @@ enum Snag {
     Cube,
 }
 
+/// How a run that turns is ended before its last step. The step under way is finished either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Early {
+    /// Leave out what is left.
+    Skip,
+    /// Do what is left as fast as it goes.
+    Hurry,
+}
+
+/// The time that a run takes which waits to be begun.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Armed {
+    pub total: Duration,
+    /// It can't be as fast as it was asked for.
+    pub limited: bool,
+}
+
+/// The turns of one try.
+struct Turns {
+    start: Cube,
+    goal: Cube,
+    steps: Vec<Step>,
+    pace: Pace,
+    /// Only for a run with a clock.
+    schedule: Option<Schedule>,
+    first_look: Option<Arc<ReadingFrames>>,
+    /// For everybody to see. `None` if there is nothing to turn.
+    plan: Option<Plan>,
+}
+
+/// A run that has read the cube, found its turns, and waits to be begun.
+pub(crate) struct Waiting {
+    rec: Record,
+    prepared: Prepared,
+    turns: Turns,
+    /// The number under which the Pico has them already.
+    sent: Option<u32>,
+    pub since: Instant,
+}
+
 /// Pictures of a cube that is known, given by color.
 pub(crate) struct Seen {
     pub frames: Arc<ReadingFrames>,
@@ -64,6 +105,10 @@ struct Record {
     detail: RunDetail,
     began: Instant,
     turning: Duration,
+    /// When the first step began, for a run with a clock.
+    clock: Option<Instant>,
+    /// It turned slower than the speed profile, so it says little about that.
+    gentle: bool,
     /// Something went wrong on the way, even if the run ended well.
     troubled: bool,
     /// How often each face was put right, in `Face::MOTORS` order.
@@ -118,12 +163,21 @@ impl Owner {
         self.watch_stops = true;
         let summary = match prepared.aim {
             Aim::Endurance { rounds, minutes } => self.endurance(prepared, rounds, minutes, ask).await,
+            Aim::Repeat(ref repeat) => self.repeat(&prepared, repeat, ask).await,
             _ => self.one_run(prepared, None, ask).await,
         };
         self.shared.publish(Event::RunEnded(summary));
     }
 
     fn begin(&mut self, prepared: &Prepared, part_of: Option<i64>) -> Record {
+        let rec = self.record(prepared, part_of);
+        let started = rec.detail.clone();
+        self.writer.write(move |store| store.begin_run(&started));
+        rec
+    }
+
+    /// A run that isn't stored yet.
+    fn record(&mut self, prepared: &Prepared, part_of: Option<i64>) -> Record {
         let tuning = self.tuning();
         let id = self.next_run;
         self.next_run += 1;
@@ -149,12 +203,12 @@ impl Owner {
             settings: self.settings_used(),
             log: Vec::new(),
         };
-        let started = detail.clone();
-        self.writer.write(move |store| store.begin_run(&started));
         Record {
             detail,
             began: Instant::now(),
             turning: Duration::ZERO,
+            clock: None,
+            gentle: false,
             troubled: false,
             repairs: [0; 6],
             slips: [0; 6],
@@ -181,18 +235,24 @@ impl Owner {
             Err(Halt::Failed(p)) if p.code == "wrong_result" => (Outcome::Wrong, Some(p)),
             Err(Halt::Failed(p)) => (Outcome::Failed, Some(p)),
             Err(Halt::Cancelled) => (Outcome::Stopped, Some(problem::stopped_by_user())),
+            Err(Halt::Skipped) => (Outcome::Stopped, None),
             Err(Halt::OtherTips(_)) => (Outcome::Failed, Some(problem::tips_unclear())),
         };
         match (&outcome, &problem) {
             (Outcome::Done, None) => self.note(LogLevel::Info, "Done."),
             (Outcome::Done, Some(p)) => self.note(LogLevel::Warn, format!("Done, but: {}", p.message)),
             (_, Some(p)) => self.note(LogLevel::Error, p.message.clone()),
-            (_, None) => {}
+            (_, None) => self.note(LogLevel::Info, "Somebody skipped the rest."),
         }
-        let solved = matches!(rec.detail.summary.action, Action::Solve);
+        let solved = match rec.detail.summary.action {
+            Action::Solve | Action::SolveIn { .. } => true,
+            Action::Repeat { .. } => rec.detail.goal.as_deref() == Some(&*Cube::solved().to_string()),
+            _ => false,
+        };
         self.post(ToPico::Activity(match outcome {
             Outcome::Done if solved => Activity::Solved,
             Outcome::Done => Activity::Idle,
+            Outcome::Stopped if problem.is_none() => Activity::Idle,
             _ => Activity::Failed,
         }));
         rec.detail.summary.outcome = outcome;
@@ -282,12 +342,121 @@ impl Owner {
             self.light_run(true);
         }
         let result = match if ask { self.go().await } else { Ok(()) } {
-            Ok(()) => self.pipeline(&mut rec, &prepared).await,
+            Ok(()) => self.pipeline(&mut rec, &prepared, None).await,
             Err(halt) => Err(halt),
         };
         if part_of.is_none() {
             self.light_run(false);
         }
+        self.conclude(rec, result).await
+    }
+
+    /// Brings the cube to somebody's scramble, and then does what they did.
+    async fn repeat(&mut self, prepared: &Prepared, repeat: &Repeat, ask: bool) -> RunSummary {
+        let mut rec = self.begin(prepared, None);
+        self.progress = Some(RunProgress { preparing: true, ..first_progress(&rec, None) });
+        self.light_run(true);
+        let scramble = Prepared {
+            action: Action::SetScramble { text: repeat.text.clone() },
+            aim: Aim::Goal(repeat.scramble),
+            note: None,
+            timed: None,
+        };
+        let first = self.one_run(scramble, Some(rec.detail.summary.id), ask).await;
+        let problem = first.problem.unwrap_or_else(problem::internal);
+        let result = match first.outcome {
+            Outcome::Done => {
+                if let Some(progress) = &mut self.progress {
+                    progress.preparing = false;
+                }
+                // The first half may have learned something, or found other tips.
+                (rec.tuning, rec.settings) = (self.tuning(), self.settings.clone());
+                rec.detail.settings = self.settings_used();
+                rec.detail.summary.profile = profile_name(&rec.tuning);
+                rec.sets = self.calibration.sets.clone();
+                self.post(ToPico::Activity(Activity::Reading));
+                let then = Prepared { aim: repeat.aim(&self.way()), ..prepared.clone() };
+                self.pipeline(&mut rec, &then, None).await
+            }
+            Outcome::Stopped => Err(Halt::Stopped(problem)),
+            Outcome::Wrong | Outcome::Failed => Err(Halt::Failed(problem)),
+        };
+        self.light_run(false);
+        self.conclude(rec, result).await
+    }
+
+    /// Reads the cube and finds the turns, but leaves it to [`begin_waiting`](Self::begin_waiting) to do them.
+    pub async fn arm(&mut self, prepared: Prepared) -> Result<Armed, Problem> {
+        self.watch_stops = true;
+        let mut rec = self.record(&prepared, None);
+        self.post(ToPico::Activity(Activity::Reading));
+        self.light_run(true);
+        let found = self.get_ready(&mut rec, &prepared).await;
+        self.light_run(false);
+        self.post(ToPico::Activity(Activity::Idle));
+        let (turns, sent) = found.map_err(|halt| match halt {
+            Halt::Stopped(p) | Halt::Failed(p) => p,
+            Halt::Cancelled | Halt::Skipped => problem::stopped_by_user(),
+            Halt::OtherTips(_) => problem::tips_unclear(),
+        })?;
+        let armed = turns.schedule.as_ref().map_or_else(
+            || Armed { total: Duration::ZERO, limited: false },
+            |s| Armed { total: s.total, limited: s.to_api().limited },
+        );
+        self.wait_to_begin(Waiting { rec, prepared, turns, sent, since: Instant::now() }, armed);
+        Ok(armed)
+    }
+
+    async fn get_ready(
+        &mut self,
+        rec: &mut Record,
+        prepared: &Prepared,
+    ) -> Result<(Turns, Option<u32>), Halt> {
+        self.go().await?;
+        let mut goal = match prepared.aim {
+            Aim::Goal(goal) => Some(self.way().load(&goal)),
+            _ => None,
+        };
+        let mut first = self.starting_cube(rec, true).await;
+        if let Err(Halt::OtherTips(tips)) = first {
+            self.start_over(rec, tips);
+            first = self.starting_cube(rec, true).await;
+        }
+        let turns = self.find_turns(rec, prepared, &mut goal, first?, 0).await?;
+        // Unless it has to look on the way, the Pico can have them all now.
+        let sent = if self.looks(rec, &turns).0 == 0 && !self.is_uneasy(rec) && !turns.steps.is_empty() {
+            let part = &turns.steps[..turns.steps.len().min(MAX_STEPS)];
+            let starts = turns.schedule.as_ref().map(|s| s.starts_ms(0, part.len(), Duration::ZERO));
+            Some(self.load(part, turns.pace, starts.unwrap_or_default()).await?)
+        } else {
+            None
+        };
+        Ok((turns, sent))
+    }
+
+    /// Does the turns that were found before.
+    /// Its time counts from `since`.
+    pub async fn begin_waiting(&mut self, waiting: Waiting, since: Instant) {
+        let Waiting { mut rec, prepared, turns, sent, .. } = waiting;
+        self.watch_stops = true;
+        (self.loaded_run, self.due_since) = (sent, Some(since));
+        rec.began = Instant::now();
+        rec.detail.summary.started_at = (self.clock)();
+        let started = rec.detail.clone();
+        self.writer.write(move |store| store.begin_run(&started));
+        self.progress = Some(first_progress(&rec, None));
+        self.post(ToPico::Activity(Activity::Reading));
+        self.light_run(true);
+        let result = self.pipeline(&mut rec, &prepared, Some(turns)).await;
+        (self.loaded_run, self.due_since) = (None, None);
+        self.light_run(false);
+        let summary = self.conclude(rec, result).await;
+        self.shared.publish(Event::RunEnded(summary));
+    }
+
+    /// Learns from a run and stores it.
+    async fn conclude(&mut self, mut rec: Record, result: Result<Option<Problem>, Halt>) -> RunSummary {
+        self.early = None;
         let result = match result {
             Err(Halt::Failed(p)) => Err(Halt::Failed(self.blame_color(p).await)),
             result => result,
@@ -312,7 +481,11 @@ impl Owner {
             // Somebody stopped it, which says nothing about the tips.
             Err(_) => false,
         };
-        let proof = result.is_ok() && !trouble && rec.detail.summary.turns >= TURNS_TO_PROVE;
+        // Slow turns go well at any speed profile, and a miss among them has another reason than the speed.
+        let proof = result.is_ok() && !trouble && !rec.gentle && rec.detail.summary.turns >= TURNS_TO_PROVE;
+        if rec.gentle {
+            rec.missed.clear();
+        }
         let set = self.calibration.set_mut(rec.tuning.tips);
         if trouble {
             set.good_runs = 0;
@@ -322,13 +495,19 @@ impl Owner {
             set.good_speed = set.good_speed.max(rec.tuning.profile.speed);
         }
         self.adjust_speed(&rec.missed, &rec.tuning, proof);
-        if result.is_ok() && rec.detail.summary.turns > 0 {
+        if result.is_ok() && rec.detail.summary.turns > 0 && !rec.gentle {
             self.correct_drift().await;
         }
     }
 
     /// Returns something the user should know, if there is anything.
-    async fn pipeline(&mut self, rec: &mut Record, prepared: &Prepared) -> Result<Option<Problem>, Halt> {
+    /// Without `ready`, the turns have yet to be found.
+    async fn pipeline(
+        &mut self,
+        rec: &mut Record,
+        prepared: &Prepared,
+        mut ready: Option<Turns>,
+    ) -> Result<Option<Problem>, Halt> {
         if !self.calibration.can_see() {
             return self.turn_blind(rec, prepared).await;
         }
@@ -339,12 +518,12 @@ impl Owner {
             _ => None,
         };
         for _ in 0..MOST_CHANGES {
-            match self.with_these_tips(rec, prepared, &mut goal).await {
+            match self.with_these_tips(rec, prepared, &mut goal, ready.take()).await {
                 Err(Halt::OtherTips(tips)) => self.start_over(rec, tips),
                 result => return result,
             }
         }
-        self.with_these_tips(rec, prepared, &mut goal).await
+        self.with_these_tips(rec, prepared, &mut goal, None).await
     }
 
     /// Other tips were on the motors all the time, so what this run has shown so far was about them.
@@ -372,9 +551,9 @@ impl Owner {
         rec: &mut Record,
         prepared: &Prepared,
         goal: &mut Option<Cube>,
+        mut ready: Option<Turns>,
     ) -> Result<Option<Problem>, Halt> {
         let way = self.way();
-        let proven = self.calibration.set(self.tips()).good_runs >= PROVEN;
         // Wrong results, and how often the speed was halved.
         let (mut wrong, mut halved) = (0, 0);
         // A motor whose turns were all missing from the last wrong results, and how many that were.
@@ -384,64 +563,36 @@ impl Owner {
                 (p.attempt, p.plan, p.steps_done) = (attempt, None, 0);
             }
             rec.troubled |= attempt > 1;
-            self.stage(rec, Stage::Read);
-            let began = Instant::now();
-            let read = self.starting_cube(rec, attempt == 1).await;
-            add(&mut rec.detail.summary.times.read_ms, began.elapsed());
-            let start = read?;
+            let turns = match ready.take() {
+                Some(turns) => turns,
+                None => {
+                    self.stage(rec, Stage::Read);
+                    let began = Instant::now();
+                    let read = self.starting_cube(rec, attempt == 1).await;
+                    add(&mut rec.detail.summary.times.read_ms, began.elapsed());
+                    self.find_turns(rec, prepared, goal, read?, halved).await?
+                }
+            };
             if attempt == 1 && rec.detail.start.is_none() {
-                rec.detail.start = Some(way.unload(&start).to_string());
+                rec.detail.start = Some(way.unload(&turns.start).to_string());
                 rec.detail.reading = self.reading.clone();
             }
-            let first_look = self.last_look();
-
-            let literal = match &prepared.aim {
-                Aim::Turns(steps) if goal.is_none() => Some(steps.clone()),
-                _ => None,
-            };
-            // The slack may have been measured again in the meantime.
-            rec.tuning = Tuning::new(&rec.settings, &self.calibration);
-            let tuning = rec.tuning.clone();
-            let pace = (0..halved).fold(tuning.pace(), |pace, _| pace.halved());
-            self.stage(rec, Stage::Plan);
-            let began = Instant::now();
-            let steps = match (literal, &prepared.aim, *goal) {
-                (Some(steps), ..) => steps,
-                (None, Aim::UpTo { stage, color }, _) => {
-                    // The quickest way there may lead somewhere else from here.
-                    *goal = None;
-                    let (cross, stage) = (way.side_of(*color), *stage);
-                    self.plan(&tuning, &pace, move |p, o| p.plan_up_to(&start, cross, stage, o)).await?
-                }
-                (None, _, goal) => {
-                    let goal = goal.unwrap_or(start);
-                    self.plan(&tuning, &pace, move |p, o| p.plan(&start, &goal, o)).await?
-                }
-            };
-            let goal = *goal.get_or_insert_with(|| start.turned(steps.iter().flat_map(|step| step.turns())));
-            rec.detail.goal = Some(way.unload(&goal).to_string());
-            rec.detail.summary.action = actions::handed_over(prepared, &way.unload(&goal), &way);
-            if let Some(progress) = self.progress.as_mut().filter(|p| p.id == rec.detail.summary.id) {
-                progress.action = rec.detail.summary.action.clone();
+            let (looks, watched) = self.looks(rec, &turns);
+            let Turns { start, goal, steps, pace, schedule, first_look, plan } = turns;
+            if let Some(progress) = &mut self.progress {
+                progress.plan = plan;
             }
-            add(&mut rec.detail.summary.times.plan_ms, began.elapsed());
+            let tuning = rec.tuning.clone();
             if steps.is_empty() {
                 rec.detail.summary.times.total_ms = Some(ms(rec.began.elapsed()));
                 return Ok(None);
             }
-            let ends = (way.unload(&start).to_string(), way.unload(&goal).to_string());
-            self.show_plan(rec, prepared, Some(ends), &steps, estimate(&steps, &pace));
+            if attempt == 1 && prepared.timed.as_ref().is_some_and(|t| t.countdown) {
+                self.count_down(rec).await?;
+            }
 
             self.stage(rec, Stage::Turn);
-            // Tips that are new, or have just made trouble, get a look after every step.
-            let watched = rec.troubled || !proven;
-            let is_new = pace.speed > self.calibration.set(tuning.tips).good_speed;
-            let looks = match (watched, is_new) {
-                (true, _) => steps.len(),
-                (false, true) => FIRST_STEPS,
-                (false, false) => 0,
-            };
-            let turned = self.turn(rec, &steps, pace, looks, Some(start)).await;
+            let turned = self.turn(rec, &steps, pace, looks, Some(start), schedule.as_ref()).await;
             if matches!(&turned, Err(Halt::Failed(p)) if p.code == "jam") {
                 rec.missed.push(pace.speed);
             }
@@ -485,7 +636,16 @@ impl Owner {
                     }
                     if cube == Some(goal) {
                         self.self_test.forget_motors();
-                        self.note_angles(&angles, if watched { &steps[steps.len() - 1..] } else { &steps });
+                        if !rec.gentle {
+                            self.note_angles(
+                                &angles,
+                                if watched { &steps[steps.len() - 1..] } else { &steps },
+                            );
+                        }
+                        if let Some(clock) = &mut rec.detail.summary.times.clock {
+                            // More tries take longer.
+                            clock.limited = clock.wanted_ms.is_some_and(|w| clock.ms > w + rounded_ms(CLOSE));
+                        }
                         rec.proven = [(first_look, start), (self.last_look(), goal)]
                             .into_iter()
                             .filter_map(|(frames, cube)| {
@@ -524,6 +684,98 @@ impl Owner {
             }
         }
         Err(Halt::Failed(problem::wrong_result(wrong)))
+    }
+
+    /// Finds the turns of one try, and how to do them.
+    async fn find_turns(
+        &mut self,
+        rec: &mut Record,
+        prepared: &Prepared,
+        goal: &mut Option<Cube>,
+        start: Cube,
+        halved: u32,
+    ) -> Result<Turns, Halt> {
+        let (first_look, way) = (self.last_look(), self.way());
+        let literal = match &prepared.aim {
+            Aim::Turns(steps) if goal.is_none() => Some(steps.clone()),
+            _ => None,
+        };
+        // The slack may have been measured again in the meantime.
+        rec.tuning = Tuning::new(&rec.settings, &self.calibration);
+        let tuning = rec.tuning.clone();
+        let mut pace = (0..halved).fold(tuning.pace(), |pace, _| pace.halved());
+        self.stage(rec, Stage::Plan);
+        let began = Instant::now();
+        let mut steps = match (literal, &prepared.aim, *goal) {
+            (Some(steps), ..) => steps,
+            (None, Aim::UpTo { stage, color }, _) => {
+                // The quickest way there may lead somewhere else from here.
+                *goal = None;
+                let (cross, stage) = (way.side_of(*color), *stage);
+                self.plan(&tuning, &pace, move |p, o| p.plan_up_to(&start, cross, stage, o)).await?
+            }
+            (None, _, goal) => {
+                let goal = goal.unwrap_or(start);
+                self.plan(&tuning, &pace, move |p, o| p.plan(&start, &goal, o)).await?
+            }
+        };
+        let goal = *goal.get_or_insert_with(|| start.turned(steps.iter().flat_map(|step| step.turns())));
+        rec.detail.goal = Some(way.unload(&goal).to_string());
+        rec.detail.summary.action = actions::handed_over(prepared, &way.unload(&goal), &way);
+        if let Some(progress) = self.progress.as_mut().filter(|p| p.id == rec.detail.summary.id) {
+            progress.action = rec.detail.summary.action.clone();
+        }
+        add(&mut rec.detail.summary.times.plan_ms, began.elapsed());
+        // Another try is late already, so it goes as fast as it can.
+        let (mut schedule, mut written) = (None, Vec::new());
+        if let Some(timed) = prepared.timed.as_ref().filter(|_| rec.clock.is_none() && !steps.is_empty()) {
+            let arranged = timed.arrange(steps, tuning.tips);
+            let found = timed.schedule(&arranged, &pace, tuning.drives());
+            rec.gentle |= found.pace.speed < pace.speed;
+            pace = found.pace;
+            (steps, written, schedule) = (arranged.steps, arranged.written, Some(found));
+        }
+        let mut plan = None;
+        if !steps.is_empty() {
+            let ends = (way.unload(&start).to_string(), way.unload(&goal).to_string());
+            let time = schedule.as_ref().map_or_else(|| estimate(&steps, &pace), |s| s.total);
+            let timing = schedule.as_ref().map(Schedule::to_api);
+            plan = Some(Plan { timing, written, ..plan_of(rec, prepared, Some(ends), &steps, time) });
+        }
+        Ok(Turns { start, goal, steps, pace, schedule, first_look, plan })
+    }
+
+    /// How many of the first steps get a look, and whether that is because the tips are new or have just made
+    /// trouble.
+    fn looks(&self, rec: &Record, turns: &Turns) -> (usize, bool) {
+        let set = self.calibration.set(rec.tuning.tips);
+        let watched = rec.troubled || set.good_runs < PROVEN;
+        let looks = match (watched, turns.pace.speed > set.good_speed) {
+            (true, _) => turns.steps.len(),
+            (false, true) => FIRST_STEPS,
+            (false, false) => 0,
+        };
+        (looks, watched)
+    }
+
+    /// A tip may be loose.
+    fn is_uneasy(&self, rec: &Record) -> bool {
+        self.calibration.can_see() && self.calibration.set(rec.tuning.tips).uneasy_runs > 0
+    }
+
+    /// Counts to the first turn where everybody can see it.
+    async fn count_down(&mut self, rec: &Record) -> Result<(), Halt> {
+        for left in (1..=3).rev() {
+            if let Some(progress) = &mut self.progress {
+                progress.countdown = Some(left);
+            }
+            self.stage(rec, Stage::Countdown);
+            self.during(tokio::time::sleep(Duration::from_secs(1))).await?;
+        }
+        if let Some(progress) = &mut self.progress {
+            progress.countdown = None;
+        }
+        Ok(())
     }
 
     /// The pictures of the last reading, unless somebody corrected it by hand.
@@ -569,35 +821,13 @@ impl Owner {
             self.find_square().await?;
         }
         let pace = rec.tuning.pace();
-        self.show_plan(rec, prepared, None, steps, estimate(steps, &pace));
-        self.stage(rec, Stage::Turn);
-        self.turn(rec, steps, pace, 0, None).await?;
-        Ok(None)
-    }
-
-    fn show_plan(
-        &mut self,
-        rec: &mut Record,
-        prepared: &Prepared,
-        ends: Option<(String, String)>,
-        steps: &[Step],
-        time: Duration,
-    ) {
-        let text = step_text(steps);
-        let (start, goal) = ends.unzip();
-        rec.detail.steps.extend(text.iter().cloned());
-        let plan = Plan {
-            action: rec.detail.summary.action.clone(),
-            start,
-            goal,
-            steps: text,
-            scramble: None,
-            estimated_ms: Some(ms(time)),
-            note: prepared.note.clone(),
-        };
+        let plan = plan_of(rec, prepared, None, steps, estimate(steps, &pace));
         if let Some(progress) = &mut self.progress {
             progress.plan = Some(plan);
         }
+        self.stage(rec, Stage::Turn);
+        self.turn(rec, steps, pace, 0, None, None).await?;
+        Ok(None)
     }
 
     fn stage(&mut self, rec: &Record, stage: Stage) {
@@ -665,6 +895,9 @@ impl Owner {
     /// steps, as many as `looks`, and returns what must be put right before it can go on. Before the rest it
     /// also reads the cube, if it's known how it began, since a motor that lost a half turn stands square.
     /// While a tip may be loose, it goes on looking every few steps.
+    ///
+    /// With a `schedule`, each step waits for its time. Looks only cost time if there is none left between two
+    /// steps.
     async fn turn(
         &mut self,
         rec: &mut Record,
@@ -672,32 +905,55 @@ impl Owner {
         pace: Pace,
         looks: usize,
         start: Option<Cube>,
+        mut schedule: Option<&Schedule>,
     ) -> Result<Option<Snag>, Halt> {
-        let (alone, rest) = steps.split_at(looks.min(steps.len()));
-        let uneasy = self.calibration.can_see() && self.calibration.set(rec.tuning.tips).uneasy_runs > 0;
-        let mut done = 0;
-        for part in alone.chunks(1).chain(rest.chunks(if uneasy { FEW_STEPS } else { MAX_STEPS })) {
-            let result = self.perform_steps(part, done as u32, pace).await;
+        let (looks, uneasy) = (looks.min(steps.len()), self.is_uneasy(rec));
+        let (mut pace, mut done) = (pace, 0);
+        while done < steps.len() {
+            let size = match uneasy {
+                _ if done < looks => 1,
+                true => FEW_STEPS,
+                false => MAX_STEPS,
+            };
+            let part = &steps[done..steps.len().min(done + size)];
+            let passed = rec.clock.map_or(Duration::ZERO, |t| t.elapsed());
+            let starts = schedule.map(|s| s.starts_ms(done, part.len(), passed)).unwrap_or_default();
+            let result = self.perform_steps(part, done as u32, pace, starts).await;
             let motion = self.motion.take();
             if result.is_err() {
                 self.post(ToPico::Stop);
             }
+            let mut did = part.len();
             if let Some(m) = motion {
                 let before = ms(rec.turning);
                 rec.detail.step_ms.extend(m.done_us.iter().map(|us| before + (us / 1000) as u32));
                 let turned = m.steps[..m.done_us.len()].iter().map(|s| s.turns().count() as u32);
                 rec.detail.summary.turns += turned.sum::<u32>();
-                let last = if m.finished { m.ended_us.saturating_sub(m.started_us) } else { 0 };
+                // One that was ended before its first step never started.
+                let whole = m.finished && m.started_at.is_some();
+                let last = if whole { m.ended_us.saturating_sub(m.started_us) } else { 0 };
                 rec.turning += Duration::from_micros(last.max(m.done_us.last().copied().unwrap_or(0)));
+                if self.early.is_some() {
+                    did = m.done_us.len();
+                }
+                self.note_clock(rec, &m, &pace, schedule);
             }
             rec.detail.summary.times.turn_ms = Some(ms(rec.turning));
             rec.detail.summary.times.total_ms = Some(ms(rec.began.elapsed()));
             result?;
-            done += part.len();
-            if done == steps.len() || (done > looks && !uneasy) {
+            done += did;
+            match self.early {
+                Some(Early::Skip) if done < steps.len() => return Err(Halt::Skipped),
+                Some(Early::Hurry) => {
+                    (schedule, pace) = (None, rec.tuning.pace());
+                    (self.early, self.hurries) = (None, true);
+                }
+                _ => {}
+            }
+            if did == 0 || done == steps.len() || (done > looks && !uneasy) {
                 continue;
             }
-            match self.check_step(&part[part.len() - 1]).await? {
+            match self.check_step(&part[did - 1]).await? {
                 Some(Verdict::Crooked(face, _)) => return Ok(Some(Snag::Tip(face))),
                 Some(Verdict::Lost(face)) => return Ok(Some(Snag::Face(face))),
                 _ => {}
@@ -705,7 +961,7 @@ impl Owner {
             if done == looks
                 && let Some(start) = start
             {
-                let expected = start.turned(alone.iter().flat_map(|step| step.turns()));
+                let expected = start.turned(steps[..looks].iter().flat_map(|step| step.turns()));
                 if self.look_until_clear(Some(rec.detail.summary.id)).await?.0 != Some(expected) {
                     return Ok(Some(Snag::Cube));
                 }
@@ -714,10 +970,45 @@ impl Owner {
         Ok(None)
     }
 
-    /// The Pico's word is final: this returns well only if it says that the run finished.
-    pub async fn perform_steps(&mut self, steps: &[Step], offset: u32, pace: Pace) -> Result<(), Halt> {
+    /// Reads the clock at the end of these steps, for a run that has one.
+    fn note_clock(&self, rec: &mut Record, motion: &Motion, pace: &Pace, schedule: Option<&Schedule>) {
+        let (Some(started_at), true) = (motion.started_at, motion.finished) else { return };
+        let old = rec.detail.summary.times.clock;
+        if schedule.is_none() && old.is_none() {
+            return;
+        }
+        let due = started_at.checked_sub(motion.late).unwrap_or(started_at);
+        let before = started_at - *rec.clock.get_or_insert(due);
+        // The Pico knows best how long its part took. Nothing moves in the wait after the last step.
+        let here = Duration::from_micros(motion.ended_us.saturating_sub(motion.started_us));
+        let total = before + here.saturating_sub(Duration::from_millis(pace.settle_ms.into()));
+        let wanted_ms = old.map_or_else(|| schedule.and_then(|s| s.to_api().wanted_ms), |c| c.wanted_ms);
+        rec.detail.summary.times.clock = Some(Clocked { ms: rounded_ms(total), wanted_ms, limited: false });
+    }
+
+    /// Hands turns to the Pico, and says under which number.
+    async fn load(&mut self, steps: &[Step], pace: Pace, starts_ms: Vec<u32>) -> Result<u32, Halt> {
         self.next_pico_run = self.next_pico_run.wrapping_add(1);
         let run = self.next_pico_run;
+        let steps = steps.iter().copied().take(MAX_STEPS).collect();
+        let starts_ms = starts_ms.into_iter().take(MAX_STEPS).collect();
+        self.send(ToPico::LoadRun { run, speed: pace.for_pico(), steps, starts_ms }).await?;
+        Ok(run)
+    }
+
+    /// The Pico's word is final: this returns well only if it says that the run finished. Each step waits for its
+    /// time in `starts_ms`, or for nothing if that is empty.
+    pub async fn perform_steps(
+        &mut self,
+        steps: &[Step],
+        offset: u32,
+        pace: Pace,
+        starts_ms: Vec<u32>,
+    ) -> Result<(), Halt> {
+        let run = match self.loaded_run.take() {
+            Some(run) => run,
+            None => self.load(steps, pace, starts_ms).await?,
+        };
         self.motion = Some(Motion {
             pico_run: run,
             steps: steps.to_vec(),
@@ -725,13 +1016,22 @@ impl Owner {
             accepted: false,
             finished: false,
             started_us: 0,
+            started_at: None,
+            late: Duration::ZERO,
             done_us: Vec::new(),
             ended_us: 0,
         });
-        let steps = steps.iter().copied().take(MAX_STEPS).collect();
-        self.send(ToPico::LoadRun { run, speed: pace.for_pico(), steps }).await?;
-        self.send(ToPico::StartRun { run }).await?;
+        let late_ms =
+            self.due_since.take().map_or(0, |t| t.elapsed().as_millis().min(u16::MAX.into()) as u16);
+        if let Some(motion) = &mut self.motion {
+            motion.late = Duration::from_millis(late_ms.into());
+        }
+        self.send(ToPico::StartRun { run, late_ms }).await?;
         self.started_moving();
+        if self.early.is_some() {
+            // Somebody wanted that just before it began.
+            self.post(ToPico::EndRun { run });
+        }
         while !self.motion.as_ref().is_some_and(|m| m.finished) {
             if let Err(halt) = self.pump().await {
                 let cut = self.motion.as_ref().and_then(|m| m.steps.get(m.done_us.len()).copied());
@@ -827,6 +1127,7 @@ impl Owner {
         result.map(|(reading, _)| reading).map_err(|halt| match halt {
             Halt::Stopped(p) | Halt::Failed(p) => p,
             Halt::Cancelled => problem::stopped_by_user(),
+            Halt::Skipped => problem::stopped_by_user(),
             Halt::OtherTips(_) => problem::tips_unclear(),
         })
     }
@@ -847,6 +1148,30 @@ fn profile_name(tuning: &Tuning) -> String {
     }
 }
 
+/// Notes the steps, and puts them as the pages show them.
+fn plan_of(
+    rec: &mut Record,
+    prepared: &Prepared,
+    ends: Option<(String, String)>,
+    steps: &[Step],
+    time: Duration,
+) -> Plan {
+    let steps = step_text(steps);
+    let (start, goal) = ends.unzip();
+    rec.detail.steps.extend(steps.iter().cloned());
+    Plan {
+        action: rec.detail.summary.action.clone(),
+        start,
+        goal,
+        steps,
+        scramble: None,
+        estimated_ms: Some(ms(time)),
+        note: prepared.note.clone(),
+        timing: None,
+        written: Vec::new(),
+    }
+}
+
 fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {
     RunProgress {
         id: rec.detail.summary.id,
@@ -857,6 +1182,8 @@ fn first_progress(rec: &Record, round: Option<u32>) -> RunProgress {
         plan: None,
         steps_done: 0,
         times: StageTimes::default(),
+        preparing: false,
+        countdown: None,
     }
 }
 

@@ -32,6 +32,7 @@ use crate::memory::{Expected, Memory};
 use crate::movement::Movement;
 use crate::orientation::{Orientation, color_name};
 use crate::problem;
+use crate::run::{Armed, Early, Waiting};
 use crate::selftest::{Light, SelfTest};
 use crate::settings::{self, Tuning};
 use crate::store::StoreError;
@@ -54,6 +55,8 @@ const LIGHTS_FOR_PHOTO: Duration = Duration::from_secs(2);
 pub(crate) const LIGHT_RISE: Duration = Duration::from_millis(20);
 /// A run that the Pico no longer performs, without having said how it ended.
 const LOST_AFTER: Duration = Duration::from_secs(1);
+/// A run that nobody begins for this long is off. The Pico forgets the request after 15 minutes.
+const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
 /// Longer than a regular status takes to arrive.
 const STATUS_LATE: Duration = Duration::from_millis(300);
 
@@ -66,6 +69,8 @@ pub(crate) enum Halt {
     Cancelled,
     /// The pictures show other tips than the ones in use.
     OtherTips(Tips),
+    /// Somebody doesn't want to see the rest.
+    Skipped,
 }
 
 enum Input {
@@ -145,9 +150,15 @@ impl Inputs {
 }
 
 enum Job {
-    Run { prepared: Prepared, ask: bool },
+    Run {
+        prepared: Prepared,
+        ask: bool,
+    },
     Read(Reply<Reading>),
     Calibrate(CalibrationStep),
+    /// Get everything ready for a run that begins later.
+    Arm(Prepared, Reply<Armed>),
+    Begin(Box<Waiting>, Instant),
 }
 
 /// A loading photo that has been looked at.
@@ -174,6 +185,10 @@ pub(crate) struct Motion {
     pub accepted: bool,
     pub finished: bool,
     pub started_us: u64,
+    /// The same by this computer's clock.
+    pub started_at: Option<Instant>,
+    /// How much too late that was.
+    pub late: Duration,
     /// When each step finished, from the first movement.
     pub done_us: Vec<u64>,
     pub ended_us: u64,
@@ -261,6 +276,16 @@ pub(crate) struct Owner {
     pub progress: Option<RunProgress>,
     pub log: Vec<LogLine>,
     pub motion: Option<Motion>,
+    /// Steps that the Pico has already, for the run that begins now.
+    pub loaded_run: Option<u32>,
+    /// When the run that begins now should have begun.
+    pub due_since: Option<Instant>,
+    /// How the present turning is to be ended.
+    pub early: Option<Early>,
+    /// It does the rest as fast as it goes already.
+    pub hurries: bool,
+    /// A run that only waits for the moment to begin. Anything else that happens ends the wait.
+    waiting: Option<Box<Waiting>>,
     not_moving_since: Option<Instant>,
     pub jogged: Option<Face>,
     /// Faces that may have stopped anywhere since square was last confirmed. `None` is any of them.
@@ -409,6 +434,11 @@ impl Machine {
             progress: None,
             log: Vec::new(),
             motion: None,
+            loaded_run: None,
+            due_since: None,
+            early: None,
+            hurries: false,
+            waiting: None,
             not_moving_since: None,
             jogged: None,
             suspects: None,
@@ -487,6 +517,8 @@ impl Owner {
     async fn perform(&mut self, job: Job) {
         self.busy = true;
         self.halt = None;
+        (self.early, self.hurries) = (None, false);
+        self.disarm();
         self.publish_machine();
         match job {
             Job::Run { prepared, ask } => self.run(prepared, ask).await,
@@ -498,6 +530,11 @@ impl Owner {
                 self.self_test.forget_motors();
                 self.guide(step).await;
             }
+            Job::Arm(prepared, reply) => {
+                let result = self.arm(prepared).await;
+                let _ = reply.send(result);
+            }
+            Job::Begin(waiting, since) => self.begin_waiting(*waiting, since).await,
         }
         self.busy = false;
         self.cameras_taken = false;
@@ -509,6 +546,18 @@ impl Owner {
         self.configure();
         self.set_lights();
         self.publish_machine();
+    }
+
+    /// Keeps a run until somebody begins it.
+    pub fn wait_to_begin(&mut self, waiting: Waiting, armed: Armed) {
+        self.waiting = Some(Box::new(waiting));
+        self.shared.armed.send_replace(Some(armed));
+    }
+
+    /// Lets go of a run that waits to be begun. Whatever the Pico has of it stays there, and does nothing.
+    pub fn disarm(&mut self) {
+        self.waiting = None;
+        self.shared.armed.send_if_modified(|armed| armed.take().is_some());
     }
 
     // Waiting without going deaf.
@@ -719,8 +768,27 @@ impl Owner {
             Command::Act(prepared, reply) => {
                 let _ = reply.send(self.on_act(prepared));
             }
+            Command::Arm(prepared, reply) => {
+                self.somebody_is_there();
+                let refusal =
+                    if self.is_occupied() { Some(self.occupied()) } else { self.blocked_for(&prepared) };
+                match refusal {
+                    Some(p) => drop(reply.send(Err(p))),
+                    None => self.job = Some(Job::Arm(prepared, reply)),
+                }
+            }
+            Command::Begin(since, reply) => {
+                let ready = !self.is_occupied() && self.blocked().is_none();
+                let waiting = self.waiting.take_if(|_| ready);
+                let _ = reply.send(if waiting.is_some() { Ok(()) } else { Err(problem::nothing_waits()) });
+                if let Some(waiting) = waiting {
+                    self.job = Some(Job::Begin(waiting, since));
+                }
+            }
+            Command::EndEarly(early) => self.end_early(early),
             Command::Stop(reply) => {
                 self.pressed = None;
+                self.disarm();
                 self.self_test.cut_off |= self.self_test.is_trying();
                 self.stop_job(Halt::Stopped(problem::stopped_by_user()));
                 let _ = reply.send(());
@@ -797,6 +865,25 @@ impl Owner {
                     || problem::problem("no_session", "That step isn't running any more.", "Start it again.");
                 let _ = reply.send(if open { Ok(()) } else { Err(gone()) });
             }
+        }
+    }
+
+    fn end_early(&mut self, early: Early) {
+        // Only a race ends its solve like this.
+        if !self.progress.as_ref().is_some_and(|p| matches!(p.action, Action::SolveIn { .. })) {
+            return;
+        }
+        if early == Early::Hurry && self.hurries {
+            return;
+        }
+        match &self.motion {
+            Some(m) if m.accepted => {
+                self.early = Some(early);
+                self.post(ToPico::EndRun { run: m.pico_run });
+            }
+            Some(_) => self.early = Some(early),
+            None if early == Early::Skip => self.stop_job(Halt::Skipped),
+            None => self.early = Some(early),
         }
     }
 
@@ -927,6 +1014,9 @@ impl Owner {
     pub fn adopt_settings(&mut self, new: Settings) -> oneshot::Receiver<Option<()>> {
         let changed = settings::changed(&self.settings, &new);
         self.settings = new.clone();
+        if !self.busy {
+            self.disarm();
+        }
         if self.loaded == Seen::SameCaps {
             self.show_way(Some(self.tuning().usual_orientation));
         }
@@ -1227,6 +1317,7 @@ impl Owner {
                     self.configure();
                 } else {
                     // It restarted, and has forgotten its settings.
+                    self.disarm();
                     self.self_test.begin_again();
                     self.greet();
                 }
@@ -1236,7 +1327,7 @@ impl Owner {
             FromPico::StartButton(press) => self.on_press(press),
             FromPico::RunStarted { run, at_us } => {
                 if let Some(m) = self.motion.as_mut().filter(|m| m.pico_run == run) {
-                    m.started_us = at_us;
+                    (m.started_us, m.started_at) = (at_us, Some(Instant::now()));
                 }
             }
             FromPico::StepDone { run, step, at_us } => self.on_step(run, step, at_us),
@@ -1310,6 +1401,9 @@ impl Owner {
             self.lit_since = Some(Instant::now());
         }
 
+        if self.waiting.is_some() && !self.busy && self.blocked().is_some() {
+            self.disarm();
+        }
         if new.safety == SafetyState::Moving {
             self.not_moving_since = None;
         } else if self.not_moving_since.is_none() {
@@ -1398,6 +1492,9 @@ impl Owner {
         if self.lit_for_run && left.is_some_and(|left| left < LIGHTS_FOR_RUN / 2) {
             self.set_lights();
         }
+        if self.waiting.as_ref().is_some_and(|w| now >= w.since + LONGEST_WAIT) {
+            self.disarm();
+        }
         self.erase_if_due(false);
         if self.self_test.dark_is_late() {
             self.set_lights();
@@ -1414,6 +1511,7 @@ impl Owner {
 
     /// Forgets how the cube lay, and gets ready to watch the next one go in.
     pub fn start_watching(&mut self) {
+        self.disarm();
         self.doubt_tips();
         self.loaded = Seen::Unclear;
         self.opening += 1;
