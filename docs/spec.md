@@ -1045,7 +1045,7 @@ The two halves can be mixed: `--motion mock --cameras real`, and the reverse. Th
 A drawer on every page, only in mock mode, for the things a person would do by hand:
 
 ```
-┌─ MOCK MACHINE ───────────────────────────────────────────────────────┐
+┌─ MOCK MACHINE ─────────────────────────────── [Own window] [Close] ──┐
 │ Lid [open|closed]   Lever [out|in]   Heat [ok|tripped]  (START)      │
 │ Power [on|off]    Ring ●                                             │
 │ Cube  [Take out] [Put in solved] [Put in scrambled] [Turn by hand]   │
@@ -1063,7 +1063,8 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 │ Speed mat   [Plug in mat] [Tells start and stop ▼] [Thousandths]     │
 │             [Noisy cable] [Reset]   (two pads and a display)         │
 │ Network [New famous solve]                                           │
-│ Touchscreen [Plug in] [Switch off and on] [Restart Pi] [Shut down Pi]│
+│ Touchscreen [Plug in] [Own window]                                   │
+│             [Switch off and on] [Restart Pi] [Shut down Pi]          │
 │             [The next start works ▼]   (its picture)                 │
 └──────────────────────────────────────────────────────────────────────┘
 ```
@@ -1071,6 +1072,8 @@ A drawer on every page, only in mock mode, for the things a person would do by h
 - START works like the real one: click to tap, press and hold to scramble, and press during a run to stop.
 - *New famous solve* acts as if the library had been updated. A mock asks nobody on the network, unless the program is started with `--famous-updates on`. A few solves with made-up names stand in its library, so that there are some with turns.
 - **The power switch and the Pi** act like the real ones. When the power goes, the machine's part of the program ends in the middle of whatever it does, and nothing of that is stored. With the power back it begins anew from what is stored, once the mock's Raspberry Pi has started, in about 7 s. *Restart Pi* and *Shut down Pi* let it end tidily first. The server and the page with this panel go on, and say "The machine is switched off." or "The machine is starting." A race whose machine part is over goes on afterwards. Any other race, and a duel, are gone. *Blow MOTORS fuse* only takes the motors' power.
+- **Its upper edge can be dragged,** or moved with the arrow keys. The browser remembers the height, and a double-click brings back the usual one.
+- **Own window** takes the whole panel out of the page, or only the touchscreen, which is then as large as the real one and grows with its window. Closing the window or *Bring it back* puts the part into the page again. All pages of one browser know about these windows, so that no two of them fight over the touchscreen's wire.
 - A **MOCK** badge is always visible in the top bar.
 - The speed mat sends the bytes of a real one, as slowly. Hold it with the mouse, a finger or the space bar until it's green, and let go to start. It can be any of the three kinds in section 8.5, count hundredths, have a noisy cable, and be pulled out at any time.
 - A cube goes in any way round. What isn't chosen is picked at random.
