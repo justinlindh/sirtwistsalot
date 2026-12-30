@@ -26,15 +26,28 @@ export function route(hash: string): { page: PageId; rest: string | null } {
   return { page, rest: rest ? rest : null };
 }
 
+const HEIGHT_KEY = 'mock-height';
+
 class View {
   at = $state.raw(route(location.hash));
   hidden = $state(document.hidden);
   still = $state(false);
   mockOpen = $state(false);
+  private height = $state(Number(localStorage.getItem(HEIGHT_KEY)) || null);
   /** The page shows a clock for each person, so the mats' own would only be the same times again. */
   timing = $state(false);
   /** The mock touchscreen plugs itself in again whenever the panel comes back. */
-  screenPlugged = $state(false);
+  screenPlugged = $state(new URLSearchParams(location.search).has('screen'));
+
+  /** How high somebody made the mock panel, in pixels. `null` leaves it to the panel. */
+  get mockHeight(): number | null {
+    return this.height;
+  }
+  set mockHeight(to: number | null) {
+    this.height = to;
+    if (to === null) localStorage.removeItem(HEIGHT_KEY);
+    else localStorage.setItem(HEIGHT_KEY, String(to));
+  }
 
   constructor() {
     window.addEventListener('hashchange', () => {

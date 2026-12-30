@@ -99,7 +99,7 @@
 {#if app.live && app.state?.mock && view.mockOpen}
   <MockPanel mock={app.state.mock} />
 {/if}
-<div class={['under', { mock: view.mockOpen }]}></div>
+<div class={['under', { mock: view.mockOpen }]} style:--mock-height={view.mockHeight === null ? null : `${view.mockHeight}px`}></div>
 
 <style>
   main {
@@ -145,7 +145,7 @@
       height: calc(70px + env(safe-area-inset-bottom));
     }
     .under.mock {
-      height: calc(70px + 50dvh);
+      height: calc(70px + var(--mock-height, 50dvh));
     }
   }
 </style>

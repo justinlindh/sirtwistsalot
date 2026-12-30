@@ -12,12 +12,18 @@
   import { WAYS } from '../cube/scheme.ts';
   import { app } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
+  import { windows } from '../state/windows.svelte.ts';
+  import Edge from './Edge.svelte';
   import { hold } from './hold.ts';
   import MockMat from './MockMat.svelte';
+  import MockStart from './MockStart.svelte';
   import Ring from './Ring.svelte';
   import Touchscreen from './Touchscreen.svelte';
 
-  let { mock }: { mock: MockState } = $props();
+  /** `own` fills a window of its own. */
+  let { mock, own = false }: { mock: MockState; own?: boolean } = $props();
+  let panel = $state<HTMLElement>();
+  const height = $derived(own || view.mockHeight === null ? null : `${view.mockHeight}px`);
 
   let scenarios = $state.raw<MockScenario[]>([]);
   let scenario = $state('');
@@ -99,154 +105,174 @@
   );
 </script>
 
-<section id="mock" aria-labelledby="mock-title">
+<section id="mock" aria-labelledby="mock-title" class={{ own, sized: height !== null }} style:--mock-height={own ? '100dvh' : height} bind:this={panel}>
+  {#if !own}<Edge {panel} />{/if}
   <div class="head">
     <h2 id="mock-title">Mock machine</h2>
     <button class="button main small" onclick={() => app.mock({ kind: 'demo' })}>Demo</button>
-    <button class="button small close" onclick={() => (view.mockOpen = false)}>Close</button>
+    {#if own}
+      <button class="button small aside" onclick={() => windows.bringBack('mock')}>Back into the page</button>
+    {:else if windows.open.mock}
+      <button class="button small aside" onclick={() => (view.mockOpen = false)}>Close</button>
+    {:else}
+      <button class="button small aside" onclick={() => windows.detach('mock')}>Own window</button>
+      <button class="button small" onclick={() => (view.mockOpen = false)}>Close</button>
+    {/if}
   </div>
 
-  <div class="body">
-    <div class="start">
-      <!-- The click comes with letting go, after the press has had its answer. -->
-      <button data-keeps-message class={['press', { blink: app.state?.machine.ring.endsWith('_blink') }]} style:--color="var(--ring-{(app.state?.machine.ring ?? 'dark').replace('_blink', '')})" {@attach press}>
-        START
-      </button>
-      <p class="muted small-text">Tap to solve.<br />Hold to scramble.<br />Press to stop.</p>
-    </div>
-
-    <fieldset>
-      <legend>Hands</legend>
-      <div class="set">
-        <button class="button small" aria-pressed={mock.lid_closed} onclick={() => app.mock({ kind: 'lid', closed: !mock.lid_closed })}>
-          Lid <b>{mock.lid_closed ? 'closed' : 'open'}</b>
+  {#if windows.open.mock && !own}
+    <p class="away">It has a window of its own. <button class="button small" onclick={() => windows.bringBack('mock')}>Bring it back</button></p>
+  {:else}
+    <div class="body">
+      <div class="start">
+        <!-- The click comes with letting go, after the press has had its answer. -->
+        <button data-keeps-message class={['press', { blink: app.state?.machine.ring.endsWith('_blink') }]} style:--color="var(--ring-{(app.state?.machine.ring ?? 'dark').replace('_blink', '')})" {@attach press}>
+          START
         </button>
-        <button class="button small" aria-pressed={mock.lever_closed} onclick={() => app.mock({ kind: 'lever', closed: !mock.lever_closed })}>
-          Lever <b>{mock.lever_closed ? 'in' : 'out'}</b>
-        </button>
-        <button class="button small" aria-pressed={mock.heat_tripped} onclick={() => app.mock({ kind: 'heat', tripped: !mock.heat_tripped })}>
-          Heat <b>{mock.heat_tripped ? 'tripped' : 'ok'}</b>
-        </button>
-        <button class="button small" aria-pressed={mock.power_on} onclick={() => app.mock({ kind: 'power', on: !mock.power_on })}>
-          Power <b>{mock.power_on ? 'on' : 'off'}</b>
-        </button>
-        <button class="button small" disabled={!tipsInReach} aria-describedby="tips-reach" onclick={() => app.mock({ kind: 'fit_tips', tips: mock.tips === 'claw' ? 'corner' : 'claw' })}>
-          Swap tips <b>{mock.tips === 'claw' ? 'robot' : 'standard'}</b>
-        </button>
-        <label class="filament">
-          Printed in
-          <select
-            disabled={!tipsInReach}
-            aria-describedby="tips-reach"
-            value={mock.filament}
-            onchange={(e) => app.mock({ kind: 'tip_filament', filament: e.currentTarget.value as Filament })}
-          >
-            {#each Object.entries(FILAMENTS) as [value, name] (value)}<option {value}>{name}</option>{/each}
-          </select>
-        </label>
+        <p class="muted small-text">Tap to solve.<br />Hold to scramble.<br />Press to stop.</p>
       </div>
-      <div class="set">
-        <button class="button small" aria-pressed={mock.away} onclick={() => app.mock({ kind: 'carry', away: !mock.away })}>
-          {mock.away ? 'Take it home' : 'Take it somewhere else'}
-        </button>
-      </div>
-      <p class="muted small-text">Somewhere else it knows no Wi-Fi. The password of every made-up network is <b>speedcube</b>.</p>
-      {#if !tipsInReach}<p id="tips-reach" class="muted small-text">To swap the tips, take the cube out and leave everything open.</p>{/if}
-    </fieldset>
 
-    <fieldset>
-      <legend>Cube: {mock.cube === null ? 'none' : colors(mock)}</legend>
-      <div class="set">
-        <button class="button small" disabled={mock.cube === null} onclick={() => app.mock({ kind: 'take_cube' })}>Take out</button>
-        <button class="button small" onclick={() => put(false)}>Put in solved</button>
-        <button class="button small" onclick={() => put(true)}>Put in scrambled</button>
-        <select aria-label="Which way round to put it in" bind:value={way}>
-          <option value="">Any way round</option>
-          {#each ways as w (w.key)}<option value={w.key}>{colors(w)}</option>{/each}
-        </select>
-      </div>
-      <form
-        class="set"
-        onsubmit={(e) => {
-          e.preventDefault();
-          if (byHand.trim()) void app.mock({ kind: 'turn_by_hand', text: byHand });
-        }}
-      >
-        <input type="text" aria-label="Turns to make by hand" placeholder="R U2 F'" autocapitalize="characters" autocomplete="off" spellcheck="false" bind:value={byHand} />
-        <button class="button small">Turn by hand</button>
-      </form>
-    </fieldset>
-
-    <MockMat mat={mock.mat} />
-
-    {#if app.state?.mode.mock_smart_cubes}
       <fieldset>
-        <legend>Smart cube: {how}</legend>
+        <legend>Hands</legend>
+        <div class="set">
+          <button class="button small" aria-pressed={mock.lid_closed} onclick={() => app.mock({ kind: 'lid', closed: !mock.lid_closed })}>
+            Lid <b>{mock.lid_closed ? 'closed' : 'open'}</b>
+          </button>
+          <button class="button small" aria-pressed={mock.lever_closed} onclick={() => app.mock({ kind: 'lever', closed: !mock.lever_closed })}>
+            Lever <b>{mock.lever_closed ? 'in' : 'out'}</b>
+          </button>
+          <button class="button small" aria-pressed={mock.heat_tripped} onclick={() => app.mock({ kind: 'heat', tripped: !mock.heat_tripped })}>
+            Heat <b>{mock.heat_tripped ? 'tripped' : 'ok'}</b>
+          </button>
+          <button class="button small" aria-pressed={mock.power_on} onclick={() => app.mock({ kind: 'power', on: !mock.power_on })}>
+            Power <b>{mock.power_on ? 'on' : 'off'}</b>
+          </button>
+          <button class="button small" disabled={!tipsInReach} aria-describedby="tips-reach" onclick={() => app.mock({ kind: 'fit_tips', tips: mock.tips === 'claw' ? 'corner' : 'claw' })}>
+            Swap tips <b>{mock.tips === 'claw' ? 'robot' : 'standard'}</b>
+          </button>
+          <label class="filament">
+            Printed in
+            <select
+              disabled={!tipsInReach}
+              aria-describedby="tips-reach"
+              value={mock.filament}
+              onchange={(e) => app.mock({ kind: 'tip_filament', filament: e.currentTarget.value as Filament })}
+            >
+              {#each Object.entries(FILAMENTS) as [value, name] (value)}<option {value}>{name}</option>{/each}
+            </select>
+          </label>
+        </div>
+        <div class="set">
+          <button class="button small" aria-pressed={mock.away} onclick={() => app.mock({ kind: 'carry', away: !mock.away })}>
+            {mock.away ? 'Take it home' : 'Take it somewhere else'}
+          </button>
+        </div>
+        <p class="muted small-text">Somewhere else it knows no Wi-Fi. The password of every made-up network is <b>speedcube</b>.</p>
+        {#if !tipsInReach}<p id="tips-reach" class="muted small-text">To swap the tips, take the cube out and leave everything open.</p>{/if}
+      </fieldset>
+
+      <fieldset>
+        <legend>Cube: {mock.cube === null ? 'none' : colors(mock)}</legend>
+        <div class="set">
+          <button class="button small" disabled={mock.cube === null} onclick={() => app.mock({ kind: 'take_cube' })}>Take out</button>
+          <button class="button small" onclick={() => put(false)}>Put in solved</button>
+          <button class="button small" onclick={() => put(true)}>Put in scrambled</button>
+          <select aria-label="Which way round to put it in" bind:value={way}>
+            <option value="">Any way round</option>
+            {#each ways as w (w.key)}<option value={w.key}>{colors(w)}</option>{/each}
+          </select>
+        </div>
         <form
           class="set"
           onsubmit={(e) => {
             e.preventDefault();
-            if (smartTurns.trim()) void withSmart({ kind: 'turn', text: smartTurns });
+            if (byHand.trim()) void app.mock({ kind: 'turn_by_hand', text: byHand });
           }}
         >
-          <select aria-label="Which smart cube" bind:value={model}>
-            {#each MODELS as m (m.model)}<option value={m.model}>{m.name}</option>{/each}
-          </select>
-          <input type="text" aria-label="Turns of the smart cube" autocapitalize="characters" autocomplete="off" spellcheck="false" bind:value={smartTurns} />
-          <button class="button small" disabled={smart?.in_machine}>Turn it</button>
+          <input type="text" aria-label="Turns to make by hand" placeholder="R U2 F'" autocapitalize="characters" autocomplete="off" spellcheck="false" bind:value={byHand} />
+          <button class="button small">Turn by hand</button>
         </form>
-        <div class="set">
-          {#if model === 'gan_i3'}<button class="button small" onclick={() => withSmart({ kind: 'hold' })}>Hold another way</button>{/if}
-          <button class="button small" disabled={smart?.in_machine} onclick={() => withSmart({ kind: 'put_in' })}>Put it in</button>
-          <button class="button small" disabled={!smart?.awake} onclick={() => withSmart({ kind: 'sleep' })}>Fall asleep</button>
-          <button class="button small" disabled={!smart?.connected} onclick={() => withSmart({ kind: 'cut_off' })}>Cut it off</button>
-          <button class="button small" aria-pressed={smart?.loses_packets ?? false} onclick={() => withSmart({ kind: 'lose_packets', on: !smart?.loses_packets })}>
-            Lose packets{#if smart?.loses_packets}<b>on</b>{/if}
-          </button>
-          <button class="button small" onclick={() => withSmart({ kind: 'confuse' })}>Confuse it</button>
-          <button class="button small" onclick={() => withSmart({ kind: 'battery', percent: (smart?.battery ?? 80) > 15 ? 8 : 80 })}>
-            Battery <b>{smart?.battery ?? 80} %</b>
-          </button>
+      </fieldset>
+
+      <MockMat mat={mock.mat} />
+
+      {#if app.state?.mode.mock_smart_cubes}
+        <fieldset>
+          <legend>Smart cube: {how}</legend>
+          <form
+            class="set"
+            onsubmit={(e) => {
+              e.preventDefault();
+              if (smartTurns.trim()) void withSmart({ kind: 'turn', text: smartTurns });
+            }}
+          >
+            <select aria-label="Which smart cube" bind:value={model}>
+              {#each MODELS as m (m.model)}<option value={m.model}>{m.name}</option>{/each}
+            </select>
+            <input type="text" aria-label="Turns of the smart cube" autocapitalize="characters" autocomplete="off" spellcheck="false" bind:value={smartTurns} />
+            <button class="button small" disabled={smart?.in_machine}>Turn it</button>
+          </form>
+          <div class="set">
+            {#if model === 'gan_i3'}<button class="button small" onclick={() => withSmart({ kind: 'hold' })}>Hold another way</button>{/if}
+            <button class="button small" disabled={smart?.in_machine} onclick={() => withSmart({ kind: 'put_in' })}>Put it in</button>
+            <button class="button small" disabled={!smart?.awake} onclick={() => withSmart({ kind: 'sleep' })}>Fall asleep</button>
+            <button class="button small" disabled={!smart?.connected} onclick={() => withSmart({ kind: 'cut_off' })}>Cut it off</button>
+            <button class="button small" aria-pressed={smart?.loses_packets ?? false} onclick={() => withSmart({ kind: 'lose_packets', on: !smart?.loses_packets })}>
+              Lose packets{#if smart?.loses_packets}<b>on</b>{/if}
+            </button>
+            <button class="button small" onclick={() => withSmart({ kind: 'confuse' })}>Confuse it</button>
+            <button class="button small" onclick={() => withSmart({ kind: 'battery', percent: (smart?.battery ?? 80) > 15 ? 8 : 80 })}>
+              Battery <b>{smart?.battery ?? 80} %</b>
+            </button>
+          </div>
+        </fieldset>
+      {/if}
+
+      <fieldset>
+        <legend>Network</legend>
+        <div class="set"><button class="button small" onclick={() => app.act(client.mockFamous)}>New famous solve</button></div>
+      </fieldset>
+
+      {#if app.state?.mode.mock_screen && windows.open.screen}
+        <fieldset>
+          <legend>Touchscreen: in its own window</legend>
+          <div class="set"><button class="button small" onclick={() => windows.bringBack('screen')}>Bring it back</button></div>
+          <MockStart {mock} />
+        </fieldset>
+      {:else if app.state?.mode.mock_screen}
+        <Touchscreen {mock} />
+      {/if}
+
+      <fieldset>
+        <legend>Scenario and speed</legend>
+        <div class="set scenario">
+          <select aria-label="Scenario" bind:value={scenario}>
+            {#each scenarios as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+          </select>
+          <button class="button small" disabled={!chosen} onclick={() => app.mock({ kind: 'scenario', id: scenario })}>Play</button>
+        </div>
+        {#if chosen}<p class="muted small-text about">{chosen.about}</p>{/if}
+        <div class="set speeds" role="group" aria-label="Speed of the mock">
+          {#each [0.5, 1, 2, 5] as factor (factor)}
+            <button class="button small" aria-pressed={mock.speed === factor} onclick={() => app.mock({ kind: 'speed', factor })}>{factor}×</button>
+          {/each}
         </div>
       </fieldset>
-    {/if}
 
-    <fieldset>
-      <legend>Network</legend>
-      <div class="set"><button class="button small" onclick={() => app.act(client.mockFamous)}>New famous solve</button></div>
-    </fieldset>
-
-    {#if app.state?.mode.mock_screen}<Touchscreen {mock} />{/if}
-
-    <fieldset>
-      <legend>Scenario and speed</legend>
-      <div class="set scenario">
-        <select aria-label="Scenario" bind:value={scenario}>
-          {#each scenarios as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-        </select>
-        <button class="button small" disabled={!chosen} onclick={() => app.mock({ kind: 'scenario', id: scenario })}>Play</button>
-      </div>
-      {#if chosen}<p class="muted small-text about">{chosen.about}</p>{/if}
-      <div class="set speeds" role="group" aria-label="Speed of the mock">
-        {#each [0.5, 1, 2, 5] as factor (factor)}
-          <button class="button small" aria-pressed={mock.speed === factor} onclick={() => app.mock({ kind: 'speed', factor })}>{factor}×</button>
-        {/each}
-      </div>
-    </fieldset>
-
-    <!-- Used the least, so it's folded away, unless one is on. -->
-    <details open={mock.faults.length > 0}>
-      <summary>Faults</summary>
-      <div class="set">
-        {#each FAULTS as { label, fault } (label)}
-          <button class="button small" aria-pressed={isOn(fault)} onclick={() => app.mock({ kind: 'fault', fault, on: !isOn(fault) })}>
-            {label}{#if isOn(fault)}<b>on</b>{/if}
-          </button>
-        {/each}
-        <button class="button small" disabled={!mock.power_on} onclick={() => app.mock({ kind: 'power', on: false })}>Cut power now</button>
-      </div>
-    </details>
-  </div>
+      <!-- Used the least, so it's folded away, unless one is on. -->
+      <details open={mock.faults.length > 0}>
+        <summary>Faults</summary>
+        <div class="set">
+          {#each FAULTS as { label, fault } (label)}
+            <button class="button small" aria-pressed={isOn(fault)} onclick={() => app.mock({ kind: 'fault', fault, on: !isOn(fault) })}>
+              {label}{#if isOn(fault)}<b>on</b>{/if}
+            </button>
+          {/each}
+          <button class="button small" disabled={!mock.power_on} onclick={() => app.mock({ kind: 'power', on: false })}>Cut power now</button>
+        </div>
+      </details>
+    </div>
+  {/if}
   <p class="sr" role="status"><Ring ring={app.state?.machine.ring ?? null} /> Ring: {(app.state?.machine.ring ?? 'unknown').replace('_', ' ')}</p>
 </section>
 
@@ -255,23 +281,39 @@
     position: sticky;
     bottom: 0;
     z-index: 9;
+    display: flex;
+    flex-direction: column;
     max-height: min(52dvh, 520px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
     border-top: 2px dashed var(--ink);
     background: var(--base);
-    padding: 12px var(--gutter) 18px;
+  }
+  section.sized {
+    height: var(--mock-height);
+    max-height: calc(100dvh - 130px);
+  }
+  section.own {
+    height: 100dvh;
+    max-height: none;
+    padding-top: 12px;
+    border-top: 0;
   }
   .head {
     display: flex;
     align-items: center;
     gap: 16px;
-    margin-bottom: 12px;
+    flex: none;
+    padding: 0 var(--gutter) 12px;
   }
-  .close {
+  .aside {
     margin-left: auto;
   }
+  .away {
+    padding: 0 var(--gutter) 18px;
+  }
   .body {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 var(--gutter) 18px;
     display: flex;
     flex-wrap: wrap;
     gap: 18px 36px;
@@ -362,12 +404,15 @@
     margin: 6px 0 8px;
   }
   @media (max-width: 860px) {
-    section {
+    section:not(.own) {
       position: fixed;
       right: 0;
       bottom: calc(61px + env(safe-area-inset-bottom));
       left: 0;
       max-height: 50dvh;
+    }
+    section.sized {
+      max-height: calc(100dvh - 200px);
     }
   }
 </style>
