@@ -91,7 +91,8 @@ fn main() -> ! {
         pins::output(pin);
     }
 
-    let why = match traces.reason() {
+    let reason = traces.reason();
+    let why = match reason {
         ResetReason::PowerUp => "It has just got power.",
         ResetReason::Watchdog => "The watchdog has restarted it.",
         ResetReason::Requested => "RUN, a debugger or something else has restarted it.",
@@ -120,20 +121,24 @@ fn main() -> ! {
     start::watchdog();
     start::feed(WATCHDOG_US);
 
-    block_on(join(usb.run(), talk(class, board))).0
+    block_on(join(usb.run(), talk(class, board, reason))).0
 }
 
-async fn talk<'d>(class: CdcAcmClass<'d, Driver<'d, USB>>, mut board: Board) -> ! {
+async fn talk<'d>(class: CdcAcmClass<'d, Driver<'d, USB>>, mut board: Board, reason: ResetReason) -> ! {
     let (mut sender, mut receiver) = class.split();
-    let mut bringup = Bringup::new();
+    let mut bringup = Bringup::new(reason);
+    let mut alone = false;
     let mut packet = [0; PACKET];
     loop {
         start::feed(WATCHDOG_US);
-        bringup.poll(&mut board);
+        bringup.poll(&mut board, alone);
         // Reading waits for a millisecond at most, which is also the pace of everything here.
-        match with_timeout(Duration::from_micros(500), receiver.read_packet(&mut packet)).await {
+        let read = with_timeout(Duration::from_micros(500), receiver.read_packet(&mut packet)).await;
+        // Without a computer at the plug this fails at once.
+        alone = matches!(read, Ok(Err(EndpointError::Disabled)));
+        match read {
             Ok(Ok(count)) => packet[..count].iter().for_each(|key| bringup.key(&mut board, *key)),
-            Ok(Err(EndpointError::Disabled)) => bringup_alone(&mut bringup, &mut board).await,
+            Ok(Err(EndpointError::Disabled)) => embassy_time::Timer::after_micros(500).await,
             Ok(Err(EndpointError::BufferOverflow)) | Err(_) => {}
         }
         if board.text.is_empty() || !sender.dtr() {
@@ -148,10 +153,4 @@ async fn talk<'d>(class: CdcAcmClass<'d, Driver<'d, USB>>, mut board: Board) -> 
         }
         let _ = with_timeout(Duration::from_millis(1), sender.write_packet(&packet[..count])).await;
     }
-}
-
-/// Without a terminal nobody could stop a motor.
-async fn bringup_alone(bringup: &mut Bringup, board: &mut Board) {
-    bringup.end(board);
-    embassy_time::Timer::after_millis(1).await;
 }
