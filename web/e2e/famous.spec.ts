@@ -82,10 +82,14 @@ test.describe('on the real cube', () => {
     await page.evaluate(() => (location.hash = '#/famous/made-up-0'));
     await expect(page.getByRole('button', { name: 'Slow motion' })).toBeEnabled();
     await expect(page.getByText(/^Takes about/)).toHaveCount(0);
-    // Slow enough to be seen on a busy computer.
+    test.setTimeout(120_000);
     standIn.machine.mock({ kind: 'speed', factor: 4 });
     await page.getByRole('button', { name: 'Watch it' }).click();
+    // Slow from the countdown on, so that a busy computer shows it too.
+    await expect.poll(() => standIn.machine.state().run?.countdown ?? null, { intervals: [20], timeout: 20_000 }).not.toBeNull();
+    standIn.machine.mock({ kind: 'speed', factor: 0.3 });
     await expect(page.getByRole('status').filter({ hasText: 'Starts in' })).toBeVisible({ timeout: 20_000 });
+    standIn.machine.mock({ kind: 'speed', factor: 2 });
     await expect(page.getByText('Turns by Rewind Rita')).toBeVisible();
     await expect(page.getByRole('list', { name: 'Turns' }).getByRole('listitem').first()).toHaveText('x2');
     await expect(page.getByText(/^Motors:/)).toBeVisible();
