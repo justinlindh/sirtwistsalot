@@ -19,7 +19,7 @@ Not goals: logins or user accounts, access from outside the home network, cubes 
 |---|---|---|
 | Operating system | Raspberry Pi OS Lite, 64-bit | It carries Raspberry Pi's own camera software and Pico flashing tools. Nothing here needs a desktop |
 | Pi language | Rust | One fast binary, and it shares code with the Pico |
-| Pico language | Rust, `no_std`, with Embassy | Safety and motion code is then the same code in the mock and on the Pico |
+| Pico language | Rust, `no_std`, on Embassy's hardware crate, without its executor | Safety and motion code is then the same code in the mock and on the Pico. One loop without interrupts has a longest round that can be measured |
 | Camera access | Rust, with the `libcamera` crate | It sets exposure, gain, white balance and focus on every single frame, which the short and long exposures need. The `rpicam` command-line tools document no way to change exposure while running |
 | Web server | axum, on Tokio | HTTP, WebSocket and embedded files in one process |
 | Web page | TypeScript, Svelte 5 and Vite, with three.js for the 3D cube | Compiled into the Rust binary, so there is nothing else to deploy |
@@ -66,6 +66,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/startup` | A small program that tells the touchscreen how the Pi's start goes on, before `sirtwist` runs | |
 | `crates/motion` | Speed profiles and step timing | yes |
 | `crates/controller` | The safety state machine, square tracking, ring colors | yes |
+| `crates/pico` | The Pico's main loop, apart from its pins: feeding the step pulses, the record in flash, the serial line, trying out a new board | yes |
 | `crates/vision` | Regions, color reading, sticker assignment | |
 | `crates/machine` | Runs, hardware traits, settings, calibration | |
 | `crates/sim` | Mock Pico, mock cameras, mock Wi-Fi, virtual cube, fault injection | |
@@ -74,7 +75,7 @@ The Pi decides **what** to turn. The Pico decides **whether** it may turn, and *
 | `crates/smartcube` | Smart cubes: what they say, mending lost turns, and the connections | |
 | `crates/server` | API, WebSocket, storage. Builds the `sirtwist` binary | |
 | `web/` | The web page | |
-| `firmware/` | Pico program. Thin: pins, timers and flash around `controller` and `motion` | yes |
+| `firmware/` | Pico program. Thin: pins, timers and flash for `crates/pico` | yes |
 | `screen/` | The touchscreen's pages, and its programs for the board and the browser | |
 | `deploy/` | systemd unit, package, install notes | |
 | `famous/` | The library's file, how to add to it, and its own license note | |
@@ -253,7 +254,7 @@ Whoever switches the machine on with a cube inside and the lid closed can start 
 - **The same picture shows the tips,** and is read with what belongs to them. So they may have been swapped while the power was off.
 - **After a cut in the middle of a run** the cube may be the one after any of these turns, or after one quarter of a half turn. A side or two opposite ones may stand between positions. Then their angle is measured first, and they count as if turned back to the nearest quarter turn. Of the 16 to 30 stickers that are in view then, one may disagree. That proves how the cube lies, since any other way moves all its corners and edges. The run reads it afresh in any case before it plans.
 - **Writing down the turns** holds nothing up: they go to the memory card while the first turn begins. If the power goes before they are there, the cube from before still fits until that turn is halfway.
-- **After a short time without power** the lid has to be opened once all the same, by rule S2, until the motor supply's capacitors have emptied to 5 V. The page says "The power was off only briefly." The lever can stay where it is, since the machine has recognized the cube by then.
+- **After a short time without power** it's the same. The motor supply's capacitors may still be charged, but the drivers were reset when the 5 V went.
 - **Puppet** has no turns to write down beforehand. So after a cut in the middle of it somebody opens the lid.
 - **If it doesn't fit,** the user is asked to open the machine, as after any loading that wasn't seen.
 - **Whoever asks meanwhile** doesn't have to ask again. The run starts as soon as the cube is known, or is refused then. This also covers the first 5 s of a program whose cameras are still starting.
@@ -384,7 +385,7 @@ These live in `crates/controller`. No message from the Pi can switch one off. Ea
 | # | Requirement |
 |---|---|
 | S1 | Motors are off at power-up. They may go on only when the loop input is high, the motor voltage is at least 22 V, and no driver reports a fault. Then somebody has to ask: with a choice on the touchscreen or the web page, or with Start, which must be seen released, then pressed, and acts when released again. The one exception is the self-test right after the power came on (section 5.7) |
-| S2 | A stop is the loop opening, a driver fault, the motor voltage falling below 19.5 V, or Start being pressed while the ring is white. On a stop, motors go off, every queued turn is forgotten, and nothing moves until somebody asks again. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts while the motors still have power |
+| S2 | A stop is the loop opening, a driver fault, the motor voltage falling below 19.5 V, or Start being pressed while the ring is white. On a stop, motors go off, every queued turn is forgotten, and nothing moves until somebody asks again. After a voltage loss or a driver fault, the lid must also be opened and closed, since only that is sure to reset the drivers. The same goes for a Pico that restarts, whether by the watchdog, RUN, a debugger or an update. Only if the chip itself reports a power-on or a brown-out, the drivers were reset as well, since the 5 V that feed it also hold their RESET high. If the reason is unclear, the lid must be opened. The same goes for a loop that was open for less than 5 ms, as with a lid switch that rattles: the Pico may see that although the drivers' RESET, which falls more slowly, never got low enough |
 | S3 | If the loop has been open for 5 s and the motor voltage is still above 19.5 V, the motor switch is stuck. Show red and refuse to start until power is removed |
 | S4 | Each motor's square position is a saved electrical phase plus a count of odd quarter turns. An odd count moves square by half a cycle |
 | S5 | Within 0.3 ms of switching the motors on, step each the short way to its saved phase. If the power went during a run, the odd counts are unknown, so step each to halfway between its two possible phases. Then none jumps by more than 1.8°. Track whether the drivers have forgotten their phase, which happens whenever the loop opens or power goes |
@@ -447,7 +448,7 @@ The web page uses the same colors for the same states.
 
 ### 5.6 Where this differs from the build guide
 
-- **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving. It writes to two places in turn, so if the power fails during a write, the one before still counts. Otherwise all six squares would be lost.
+- **Saving the square counts.** The guide says to store the count after every finished turn. Instead, the Pico writes a "run in progress" mark to flash before a run, and the final counts after it. If power fails in between, the mark is found at the next start and treated as a slip. It gives the same protection with two writes per run, made while no motor is moving. Each record goes to a new page of flash, in two sectors in turn, so if the power fails during a write, the one before still counts. Otherwise all six squares would be lost. A sector is erased once in 16 runs, and ahead of time, so no run waits for it. That lasts for more than a million runs.
 - **Lights during a run.** The guide lights the cube only for photos. Then the live pictures would be black, and nobody could watch the cube turn. So the lights stay on from the start signal to the end of the check. They draw about 3 W, which adds little heat in that time.
 - **Lights while loading.** The guide lights the cube only for photos. During loading that would flash twice a second in the user's face, so the lights stay on steadily instead, until nothing has moved in the pictures for 2 minutes. So there is time to swap six tips. After that the cameras look once a second without the lights. If something moves by the light of the room, or somebody presses Start or chooses something, the lights come back. All of it ends 20 minutes after the machine was opened. The Pi renews the lights, and the Pico still turns them off by itself after 2 minutes.
 
@@ -800,7 +801,7 @@ pub trait MatPort: Send + Sync {
 
 ### 8.2 Pi to Pico
 
-Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encoded, with a sequence number and a CRC, in COBS frames. Commands are acknowledged, and repeated if not. A version mismatch refuses everything but flashing.
+Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encoded, with a sequence number and a CRC, in COBS frames. Commands are acknowledged, and repeated if not, three times at most. A version mismatch refuses everything but flashing. The port may be missing or go away at any time. The Pi looks for it twice a second, and the link counts as down after 500 ms without a frame.
 
 | To the Pico | Purpose |
 |---|---|
@@ -855,7 +856,7 @@ Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encod
 | Claw | 3.5° | 3.5° | Half of the slack. Without it every face ends short |
 | Corner | 8° | 13° | Leaves the tip square if a ring carries it, and within 2° if not, with the slack as drawn. The Square step finds the right value |
 
-STEP pulses are at least 1.9 µs high and 1.9 µs low. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
+STEP pulses are 2 µs high and at least 2 µs low. The DRV8825 needs 1.9 µs of each. The Pico's PIO times them to 20 ns. The fastest that the limits allow is 160 000 a second on each of two motors, and the profile *Full* at 1/32 step takes 80 000. The Pico can't reset the drivers or put them to sleep: those pins follow the loop.
 
 ### 8.3 Browser to Pi
 
@@ -1133,7 +1134,7 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
   - **With a network cable** that gives the machine an address, it never opens its own network, unless somebody chooses it. The Wi-Fi goes on beside it.
   - **Storage.** `/etc/NetworkManager/system-connections` leads to `network` on the data partition, for root only. The first time, the Wi-Fi from Raspberry Pi Imager is taken over. Afterwards only the data partition counts, so what was forgotten stays forgotten.
   - **Passwords** can be sent to the program but never come back out. They aren't in the log, the bug report, the backup or the history. There is one exception: the touchscreen and the System page show the one of the machine's own network. It's made to be shown, and there is no login on a trusted network anyway.
-- **Pico.** Flashed from the Pi over the debug wires with OpenOCD.
+- **Pico.** Flashed from the Pi over the debug wires with OpenOCD, with *Flash the Pico* on the System page. The package carries the program and its version, which only changes when the program does. Flashing leaves the record of the motors' square alone. Afterwards the lid has to be opened once if the motors had power, since the drivers weren't reset.
 
 ## 12. Building it
 

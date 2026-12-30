@@ -1,7 +1,10 @@
 PICO := thumbv8m.main-none-eabihf
-PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller -p twist-screen -p twist-screen-core
+PICO_CRATES := -p twist-types -p twist-protocol -p twist-motion -p twist-controller -p twist-pico -p twist-screen \
+	-p twist-screen-core
+PICO_PROGRAMS := firmware/target/$(PICO)/release
 
-.PHONY: check rust pico web card types demo deb deb-test camera-test screen screen-test screen-header screen-board screen-board-test
+.PHONY: check rust pico pico-programs pico-emulator web card types demo deb deb-test camera-test screen screen-test \
+	screen-header screen-board screen-board-test
 
 # The whole program with no hardware, on http://127.0.0.1:8080
 demo:
@@ -18,8 +21,23 @@ rust:
 	cargo test --workspace
 	git diff --exit-code -- web/src/lib/api
 
-pico:
+pico: pico-programs
 	cargo check --target $(PICO) $(PICO_CRATES)
+	cd firmware && cargo fmt --check
+	cd firmware && cargo clippy --release --features bringup --lib --bins -- -D warnings
+
+# The Pico's program and the one for trying out a new board, into target/pico
+pico-programs:
+	cd firmware && cargo build --locked --release && cargo build --locked --release --features bringup --bin bringup
+	mkdir -p target/pico
+	cp $(PICO_PROGRAMS)/sirtwist-pico target/pico/sirtwist-pico.elf
+	cp $(PICO_PROGRAMS)/bringup target/pico/bringup.elf
+	cargo run --quiet -p twist-pico --example uf2 -- target/pico/sirtwist-pico.elf target/pico/sirtwist-pico.uf2
+	cargo run --quiet -p twist-pico --example uf2 -- target/pico/bringup.elf target/pico/bringup.uf2
+
+# Tries both programs in an emulator of the Pico. Takes minutes, and needs Podman or Docker.
+pico-emulator:
+	firmware/emulator/run.sh
 
 web:
 	@if [ -f web/package.json ]; then cd web && npm run check && npm test; fi

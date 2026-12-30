@@ -148,12 +148,15 @@ in_box grep -q ', kept' /etc/sirtwist.conf
 in_box bash /test/on-pi.sh rollback
 test "$(version)" = "$first.newer"
 
-step "Real hardware says what's wrong, and keeps trying"
+step "A machine with nothing connected starts, and the page says what's missing"
 in_box sed -i 's/=mock$/=real/' /etc/sirtwist.conf
-no in_box systemctl restart sirtwist
+in_box systemctl restart sirtwist
 sleep 8
-in_box journalctl --unit sirtwist --no-pager --lines 30 | grep 'Error:' | tail -n 2
-in_box systemctl show --property NRestarts,SubState sirtwist
+test "$(api http://localhost/api/state)" = 200
+in_box curl --silent http://localhost/api/state | grep '"link_up":false' | grep --only-matching '"code":"link_down"'
+said=$(in_box journalctl --unit sirtwist --no-pager "_PID=$(process)" | grep -c "The port to the Pico, /dev/ttyAMA0, can't be opened")
+test "$said" = 1
+in_box ls /var/lib/sirtwist/motion-real-cameras-real
 in_box sed -i 's/=real$/=mock/' /etc/sirtwist.conf
 in_box systemctl restart sirtwist
 

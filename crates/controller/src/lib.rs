@@ -32,10 +32,12 @@ use twist_types::{Activity, Face, Inputs, Press, Ring, SafetyState, Step, StopRe
 
 mod button;
 mod nudge;
+mod reset;
 mod square;
 
 use button::{Button, Times};
 use nudge::{Allowance, NUDGE_ACCEL, NUDGE_HOLD_US, NUDGE_SETTLE_MS, NUDGE_SPEED, Nudge, Stage};
+pub use reset::Traces;
 pub use square::Saved;
 use square::Square;
 
@@ -45,6 +47,9 @@ pub const START_MV: u32 = 22_000;
 pub const STOP_MV: u32 = 19_500;
 /// Below this the drivers have surely lost their phase. Above it they may still hold one.
 const DRIVERS_RESET_MV: u32 = 5_000;
+/// The loop must be open for this long until the drivers have surely lost it. 1 µF at 1 kΩ holds their RESET up for
+/// up to 2 ms, and the loop input falls before that.
+const LOOP_RESETS_US: u64 = 5_000;
 /// The motor switch must have dropped the voltage by this long after the loop opens.
 const STUCK_US: u64 = 5_000_000;
 /// The drivers may report a fault for this long after the loop closes, while they wake.
@@ -198,6 +203,8 @@ struct Moving {
     nudge: bool,
     /// The drivers lost their phase after this movement began.
     forgot: bool,
+    /// They may have.
+    in_doubt: bool,
     overdue_at: u64,
 }
 
@@ -262,8 +269,13 @@ pub struct Controller {
 
 impl Controller {
     /// `saved` is what flash holds, or `None` if that is blank or damaged.
-    pub fn new(now: u64, inputs: Inputs, saved: Option<Saved>, reset: ResetReason, firmware: &str) -> Self {
-        let square = Square::new(saved);
+    pub fn new(now: u64, inputs: Inputs, saved: Option<Saved>, traces: Traces, firmware: &str) -> Self {
+        let mut square = Square::new(saved);
+        let reset = traces.reason();
+        if reset == ResetReason::PowerUp {
+            // The motor voltage can't tell this. It's back long before the Pico looks for the first time.
+            square.drivers_forgot();
+        }
         let mut controller = Controller {
             now,
             inputs,
@@ -492,10 +504,16 @@ impl Controller {
 
     fn watch_gate(&mut self) {
         let Inputs { loop_closed, motor_mv, fault, .. } = self.inputs;
-        if !loop_closed || motor_mv < DRIVERS_RESET_MV {
+        let open_us = self.open_since.map_or(0, |since| self.now - since);
+        if motor_mv < DRIVERS_RESET_MV || (!loop_closed && open_us >= LOOP_RESETS_US) {
             self.square.drivers_forgot();
             if let Some(m) = &mut self.moving {
                 m.forgot = true;
+            }
+        } else if !loop_closed {
+            self.square.drivers_may_have_forgotten();
+            if let Some(m) = &mut self.moving {
+                m.in_doubt = true;
             }
         }
         if !loop_closed {
@@ -717,7 +735,7 @@ impl Controller {
         let overdue_at = self.now + movement.lasts_ns() / 1000 + OVERDUE_US;
         self.next = Some(movement.clone());
         let nudge = self.is_nudging();
-        self.moving = Some(Moving { movement, aligning, nudge, forgot: false, overdue_at });
+        self.moving = Some(Moving { movement, aligning, nudge, forgot: false, in_doubt: false, overdue_at });
     }
 
     fn movement_ended(&mut self, now: u64, pulses: [u32; 6]) {
@@ -733,6 +751,8 @@ impl Controller {
             }
             if m.forgot {
                 self.square.drivers_forgot();
+            } else if m.in_doubt {
+                self.square.drivers_may_have_forgotten();
             }
             if self.motors_on {
                 if m.aligning {

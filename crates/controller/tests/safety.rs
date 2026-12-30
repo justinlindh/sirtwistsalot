@@ -3,7 +3,7 @@
 mod bench;
 
 use bench::*;
-use twist_controller::Saved;
+use twist_controller::{Saved, Traces};
 use twist_protocol::{Config, FromPico, Refusal, Speed, ToPico};
 use twist_types::{Activity, Amount, Face, Inputs, Ring, SafetyState, Step, StopReason, Tips, Turn};
 
@@ -119,13 +119,7 @@ fn s1_drivers_must_be_reset_after_a_restart() {
     b.run(FAST, vec![turn(Face::R, Amount::Cw)]);
     b.ms(50);
     // Only the Pico restarts. The drivers keep their phase, which it can't know.
-    b.controller = twist_controller::Controller::new(
-        b.now,
-        b.inputs,
-        b.flash,
-        twist_protocol::ResetReason::Watchdog,
-        "bench",
-    );
+    b.restart(Traces::WATCHDOG);
     b.greet();
     b.tap();
     assert_eq!(b.start(FAST, four_turns()), Err(Refusal::NotReady));
@@ -133,6 +127,136 @@ fn s1_drivers_must_be_reset_after_a_restart() {
     b.tap();
     b.run(FAST, four_turns());
     assert!(b.is_square());
+}
+
+/// The loop input falls a little sooner than RESET does, and a lid that rattles may close again in between.
+#[test]
+fn s2_a_loop_that_opens_for_a_moment_leaves_the_drivers_in_doubt() {
+    // In the middle of a turn, and with the motors at rest after one.
+    for mid_turn in [true, false] {
+        let mut b = if mid_turn { Bench::mid_turn() } else { Bench::asked() };
+        if !mid_turn {
+            b.run(FAST, vec![turn(Face::R, Amount::Cw)]);
+            b.ms(20);
+        }
+        b.set(|i| (i.loop_closed, i.fault) = (false, true));
+        assert!(!b.motors_on());
+        b.us(2000);
+        b.set(|i| (i.loop_closed, i.fault) = (true, false));
+        b.ms(50);
+        assert_eq!(b.safety(), Bench::stopped(StopReason::PowerLost, true), "{mid_turn}");
+        b.tap();
+        nothing_moves(&mut b, 100);
+        b.cycle_lid();
+        assert_eq!(b.safety(), SafetyState::Ready);
+    }
+}
+
+#[test]
+fn s2_a_lid_switch_that_bounces_while_it_closes_asks_for_nothing() {
+    let mut b = Bench::asked();
+    b.run(FAST, four_turns());
+    b.open_lid();
+    for _ in 0..3 {
+        b.set(|i| *i = Inputs { loop_closed: true, motor_mv: 24_000, fault: false, ..*i });
+        b.us(1500);
+        // The drivers stood at home already, so it makes no difference if they were reset again.
+        b.set(|i| (i.loop_closed, i.fault) = (false, true));
+        b.us(1500);
+    }
+    b.close_lid();
+    assert_eq!(b.safety(), SafetyState::Ready);
+}
+
+/// Starts anew while the motors have power, which is all that the Pico ever sees: the big capacitor is full within
+/// milliseconds, long before it looks for the first time. `drivers` is where they stand.
+fn started_with(traces: Traces, drivers: [i32; 6]) -> Bench {
+    let mut b = Bench::ready();
+    b.motors.iter_mut().zip(drivers).for_each(|(m, d)| m.driver = d);
+    b.restart(traces);
+    b.greet();
+    b.ms(50);
+    b
+}
+
+const HAD_POR: u32 = 1 << 16;
+const HAD_BOR: u32 = 1 << 17;
+
+fn traces(chip_reset: u32) -> Traces {
+    Traces { chip_reset, watchdog: false, ran_before: false }
+}
+
+fn drivers_were_reset(traces: Traces) {
+    let mut b = started_with(traces, [0; 6]);
+    assert_eq!(b.safety(), SafetyState::Ready, "nobody has to open anything");
+    b.nudge_out(Face::R);
+    b.send(ToPico::EndNudges).unwrap();
+    b.until("the end of the nudge", |b| !b.motors_on());
+    b.tap();
+    b.run(FAST, four_turns());
+    assert!(b.is_square());
+}
+
+/// The drivers stand where the last run has left them, which the Pico can't know.
+fn drivers_may_stand_anywhere(traces: Traces) {
+    let mut b = started_with(traces, PHASES);
+    assert_eq!(b.safety(), Bench::stopped(StopReason::PowerLost, true), "{traces:?}");
+    assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotReady));
+    b.tap();
+    nothing_moves(&mut b, 1000);
+    b.cycle_lid();
+    assert_eq!(b.safety(), SafetyState::Ready);
+}
+
+#[test]
+fn s2_a_power_on_of_the_chip_means_that_the_drivers_were_reset() {
+    drivers_were_reset(traces(HAD_POR));
+}
+
+#[test]
+fn s2_a_brown_out_of_the_chip_means_that_the_drivers_were_reset() {
+    drivers_were_reset(traces(HAD_BOR));
+}
+
+#[test]
+fn s2_after_the_watchdog_the_lid_has_to_be_opened() {
+    drivers_may_stand_anywhere(Traces { watchdog: true, ran_before: true, ..traces(HAD_POR) });
+    // HAD_WATCHDOG_RESET_PSM
+    drivers_may_stand_anywhere(Traces { watchdog: true, ran_before: true, ..traces(1 << 28) });
+    drivers_may_stand_anywhere(Traces { ran_before: true, ..traces(1 << 28) });
+}
+
+#[test]
+fn s2_after_a_panic_the_lid_has_to_be_opened() {
+    // The program restarts itself with the watchdog.
+    drivers_may_stand_anywhere(Traces::WATCHDOG);
+}
+
+#[test]
+fn s2_after_run_was_low_the_lid_has_to_be_opened() {
+    drivers_may_stand_anywhere(traces(1 << 18));
+}
+
+#[test]
+fn s2_after_a_debugger_or_an_update_the_lid_has_to_be_opened() {
+    // OpenOCD resets the processor alone, so the register still tells of the power-on before.
+    for had in [HAD_POR, HAD_BOR] {
+        drivers_may_stand_anywhere(Traces { ran_before: true, ..traces(had) });
+    }
+    // HAD_DP_RESET_REQ, HAD_RESCUE and HAD_HZD_SYS_RESET_REQ
+    for bit in [19, 21, 27] {
+        drivers_may_stand_anywhere(traces(1 << bit));
+    }
+    // An update over USB restarts the chip with its watchdog, and no program has run before.
+    drivers_may_stand_anywhere(Traces { watchdog: true, ..traces(HAD_POR) });
+}
+
+#[test]
+fn s2_without_a_clear_reason_the_lid_has_to_be_opened() {
+    // Nothing, everything, the reasons that nobody expects, and two that contradict each other.
+    for had in [0, u32::MAX, 0xffff, 1 << 20, 1 << 25, 1 << 26, HAD_POR | 1 << 18, HAD_BOR | 1 << 28] {
+        drivers_may_stand_anywhere(traces(had));
+    }
 }
 
 // The exception to S1: the self-test after a power-up.
@@ -187,10 +311,11 @@ fn s1_nudges_need_a_power_up_with_the_loop_closed() {
     // Neither does a restart of the Pico alone, even if the drivers were reset meanwhile.
     let mut b = Bench::switched_on();
     b.motors.iter_mut().for_each(|m| m.driver = 0);
-    let off = Inputs { motor_mv: 0, ..b.inputs };
-    let watchdog = twist_protocol::ResetReason::Watchdog;
-    b.controller = twist_controller::Controller::new(b.now, off, b.flash, watchdog, "bench");
+    let on = std::mem::replace(&mut b.inputs.motor_mv, 0);
+    b.restart(Traces::WATCHDOG);
     b.greet();
+    b.ms(5);
+    b.set(|i| i.motor_mv = on);
     b.ms(50);
     assert_eq!(b.safety(), SafetyState::Ready);
     assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked));
@@ -243,7 +368,7 @@ fn s1_nudges_end_with_any_stop_request_or_move() {
         let mut b = Bench::switched_on();
         end(&mut b);
         b.ms(100);
-        assert!(!b.controller.status().may_nudge, "{what}");
+        assert!(!b.status().may_nudge, "{what}");
         assert_eq!(b.nudge(Face::R, true), Err(Refusal::NotAsked), "{what}");
         nothing_moves(&mut b, 100);
     }

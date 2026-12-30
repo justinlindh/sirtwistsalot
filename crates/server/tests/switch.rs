@@ -106,7 +106,8 @@ impl Bench {
     async fn turns(&self) {
         let turning = |b: &Self| b.machine.snapshot().run.is_some_and(|r| r.stage == Stage::Turn);
         self.until("turning", turning).await;
-        sleep(Duration::from_millis(300)).await;
+        // With the 5 ms for which the mock's Pico outlasts the switch, the motors stop after 300 ms of turning.
+        sleep(Duration::from_millis(295)).await;
     }
 
     async fn power(&self, on: bool) {
@@ -159,9 +160,9 @@ async fn the_machine_goes_with_the_power_and_begins_anew_with_it() {
     assert!(b.world.lock().cube.unwrap().is_solved());
 }
 
-/// The motor drivers haven't surely forgotten where they were. Only the lid resets them, and that is enough.
+/// The motor supply hasn't emptied by then, but the drivers were reset with the loop's 5 V.
 #[tokio::test(start_paused = true)]
-async fn after_a_short_time_without_power_the_lid_is_opened_once() {
+async fn after_a_short_time_without_power_nobody_has_to_open_anything() {
     let folder = tempfile::tempdir().unwrap();
     let b = Bench::new(folder.path()).await;
     let mut events = b.machine.subscribe().1;
@@ -172,14 +173,6 @@ async fn after_a_short_time_without_power_the_lid_is_opened_once() {
     sleep(Duration::from_secs(3)).await;
     b.power(true).await;
     b.until("back", |b| b.machine.restarts() == 1).await;
-    sleep(Duration::from_secs(1)).await;
-    let why = b.machine.snapshot().machine.blocked.unwrap();
-    println!("{} {}", why.message, why.fix.unwrap());
-    assert_eq!(why.code, "off_briefly");
-    // The lever stays where it is.
-    b.act(MockAction::Lid { closed: false });
-    sleep(Duration::from_secs(1)).await;
-    b.act(MockAction::Lid { closed: true });
     b.until("ready", |b| b.why().is_none()).await;
     b.machine.act(Action::Solve).await.unwrap();
     assert_eq!(ended(&mut events).await.outcome, Outcome::Done);

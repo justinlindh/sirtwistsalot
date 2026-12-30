@@ -18,6 +18,13 @@ if [ -n "$(git status --porcelain)" ]; then
     version="$version.changed"
 fi
 
+# The Pico's program has a version of its own, which only changes when it does.
+pico=(firmware crates/pico crates/controller crates/motion crates/protocol crates/types)
+pico_version=$(git log -1 --format=g%h -- "${pico[@]}")
+if [ -n "$(git status --porcelain -- "${pico[@]}")" ]; then
+    pico_version="$pico_version.changed"
+fi
+
 # The touchscreen's program for the mock panel. It has a container of its own.
 if [ -e screen/build.sh ]; then
     ENGINE=$engine screen/build.sh >&2
@@ -38,7 +45,8 @@ if ! "$engine" --version | grep -qi podman; then
 fi
 
 "$engine" build --tag localhost/sirtwist-build deploy/container
-"$engine" run --rm "${as[@]}" --security-opt label=disable --env VERSION="$version" --env SCREEN_BOARD=$board \
+"$engine" run --rm "${as[@]}" --security-opt label=disable --env VERSION="$version" --env PICO_VERSION="$pico_version" \
+    --env SCREEN_BOARD=$board \
     --volume "$PWD:/src:ro" --volume "$work:/work" \
     localhost/sirtwist-build bash /src/deploy/container/package.sh
 

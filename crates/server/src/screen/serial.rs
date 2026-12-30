@@ -47,10 +47,11 @@ impl ScreenPort for SerialPort {
     }
 }
 
-struct Serial(AsyncFd<File>);
+/// An open port. Reading or writing fails once it's gone.
+pub(crate) struct Serial(AsyncFd<File>);
 
 impl Serial {
-    fn open(path: &Path) -> io::Result<Self> {
+    pub(crate) fn open(path: &Path) -> io::Result<Self> {
         let port = port::open(path)?;
         // SAFETY: A `File` keeps its descriptor open and the same until it's dropped, and nothing here
         // replaces it.

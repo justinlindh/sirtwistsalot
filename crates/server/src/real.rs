@@ -8,11 +8,13 @@ use twist_machine::hardware::{CameraSource, MotionLink, ScreenPort};
 use twist_smartcube::radio::Radio;
 use twist_wifi::nm::NetworkManager;
 
+use crate::pico::{self, SerialPico};
 use crate::screen::serial::SerialPort;
 use crate::system::PiControl;
 
-pub fn link() -> anyhow::Result<Arc<dyn MotionLink>> {
-    anyhow::bail!("this build can't talk to a real Pico yet. Use --motion mock, or --mock for both halves")
+/// It may be missing, or silent. Then the page says so.
+pub fn link(port: Option<PathBuf>) -> Arc<dyn MotionLink> {
+    SerialPico::start(port.unwrap_or_else(|| pico::PATH.into()))
 }
 
 /// They may be missing, which is no reason not to start. `data` is where they keep what they remember.

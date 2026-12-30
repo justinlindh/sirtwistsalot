@@ -48,6 +48,9 @@ pub struct Options {
     /// Where the Pico, motors, switches and buttons come from
     #[arg(long, value_enum, default_value = "real")]
     motion: Half,
+    /// The serial port of the real Pico. By default the one on the Pi's pins 8 and 10
+    #[arg(long, value_name = "PORT")]
+    pico: Option<PathBuf>,
     /// Where the pictures come from
     #[arg(long, value_enum, default_value = "real")]
     cameras: Half,
@@ -164,7 +167,7 @@ async fn run(
 
     let link = match &mock {
         Some(m) if motion == Half::Mock => m.link.clone(),
-        _ => real::link()?,
+        _ => real::link(options.pico),
     };
     let source = match &mock {
         Some(m) if cameras == Half::Mock => m.cameras.clone(),

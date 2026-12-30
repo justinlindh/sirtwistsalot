@@ -9,15 +9,20 @@ rust=$(rustc --print sysroot)/share/doc
 notice() { printf '\n\n======== %s ========\n\n' "$1" && cat "${@:2}"; }
 
 crates() {
-    cargo tree --locked --target "$arm" --edges normal,no-proc-macro --prefix none --format '{p}|{l}' "$@" |
+    cargo tree --locked --target "$chip" --edges normal,no-proc-macro --prefix none --format '{p}|{l}' "$@" |
         grep -v '(/\|(\*)'
 }
 
 echo "Sir Twists-a-Lot contains the works below, each under the terms that follow it. Those in the"
 echo "touchscreen's programs have a file of their own."
 notice "Smart cubes: what they say is read after these projects" crates/smartcube/licenses/{gan,smartcube}*.txt
-{ crates -p twist-server --features bluetooth && crates -p twist-camera --features libcamera &&
-    crates -p twist-startup; } | sort -u |
+{
+    chip=$arm
+    crates -p twist-server --features bluetooth && crates -p twist-camera --features libcamera &&
+        crates -p twist-startup
+    chip=thumbv8m.main-none-eabihf
+    crates --manifest-path firmware/Cargo.toml
+} | sort -u |
     while IFS='|' read -r crate terms; do
         read -r name number _ <<< "$crate"
         folder=$(echo "$CARGO_HOME"/registry/src/*/"$name-${number#v}")
@@ -30,9 +35,12 @@ notice "Smart cubes: what they say is read after these projects" crates/smartcub
         case $name in
             bluer) texts=(crates/smartcube/licenses/bluer.txt) ;;
             # These come without a text.
-            ts-rs) texts=("$here/licenses/ts-rs.txt") ;;
-            drm-fourcc) texts=("$here/licenses/drm-fourcc.txt") ;;
+            ts-rs | drm-fourcc | void | embedded-storage) texts=("$here/licenses/$name.txt") ;;
             libcamera | libcamera-sys) texts=("$here/licenses/libcamera.txt") ;;
+            embassy-*) [ -n "${texts[0]:-}" ] || texts=("$here/licenses/embassy.txt") ;;
+            cortex-m | cortex-m-rt) texts=("$here/licenses/cortex-m.txt") ;;
+            # Made from Raspberry Pi's own descriptions of the chip.
+            rp-pac | rp2040-boot2) texts=("$here/licenses/raspberrypi-pico.txt") ;;
             custom_debug) texts=("$rust/rust/licenses/Apache-2.0.txt") ;;
         esac
         if [ -z "${texts[0]:-}" ]; then

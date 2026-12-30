@@ -12,12 +12,12 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 use twist_api::MockFault;
-use twist_controller::{Controller, Outputs, Saved};
+use twist_controller::{Controller, Outputs, Saved, Traces};
 use twist_cube::{Amount, Turn};
 use twist_machine::hardware::{LinkError, MotionLink};
 use twist_motion::{CYCLE_UNITS, Movement, QUARTER_UNITS, STEP_DEGREES, Track, UNITS_PER_STEP};
 use twist_protocol::frame::{self, Decoder};
-use twist_protocol::{FromPico, Refusal, ResetReason, Status, ToPico};
+use twist_protocol::{FromPico, Refusal, Status, ToPico};
 use twist_types::{Face, Inputs, Tips};
 
 use crate::world::{SharedWorld, World};
@@ -27,14 +27,17 @@ const FIRMWARE: &str = concat!("mock ", env!("CARGO_PKG_VERSION"));
 const SUPPLY_V: f64 = 24.1;
 /// The motor supply's capacitors charge fast through the motor switch, and motors that are on drain them fast.
 /// These are time constants: how long the voltage takes to come within 37% of where it's going.
-const CHARGE_S: f64 = 0.02;
+const CHARGE_S: f64 = 0.001;
 const DISCHARGE_ON_S: f64 = 0.05;
-/// The same with the motors off, which is the capacitance times whatever resistance lies across it. It's a guess
-/// until somebody measures the real supply. It decides how long the power has to be off until the drivers have
-/// surely forgotten their phase, which is about 1.6 times this. Before that, only opening the lid resets them.
+/// The same with the motors off: the big capacitor, and the resistor that drains it.
 const DISCHARGE_OFF_S: f64 = 10.0;
 /// A driver forgets its phase below this.
 const DRIVER_RESET_V: f64 = 6.0;
+
+/// The 5 V for the Pico and the drivers' RESET outlast the power switch by this much.
+pub(crate) const FIVE_VOLTS_US: u64 = 5_000;
+/// From the 5 V to the Pico's first look at anything. The motors have all of their voltage by then.
+const START_US: u64 = 10_000;
 
 /// How long a motor takes to answer when the motors go on.
 const INERTIA_US: u64 = 300;
@@ -99,6 +102,10 @@ pub struct Board {
     world: SharedWorld,
     now: u64,
     volts: f64,
+    /// Since when the power switch is off.
+    off_since: Option<u64>,
+    /// When the Pico begins to run.
+    starts_at: u64,
     motors: [Motor; 6],
     /// The tips that the angles in `motors` belong to.
     fitted: Tips,
@@ -115,6 +122,8 @@ impl Board {
             world,
             now: 0,
             volts: 0.0,
+            off_since: None,
+            starts_at: 0,
             motors: [Motor::default(); 6],
             fitted: Tips::default(),
             flash: None,
@@ -222,9 +231,13 @@ impl Board {
     fn tick(&mut self, world: &mut World, us: u64) {
         self.now += us;
         self.fit(world);
-        self.power(world, us as f64 / 1e6);
-        if !world.power_on {
+        let five_volts = self.five_volts(world);
+        self.power(world, five_volts, us as f64 / 1e6);
+        if !five_volts {
             self.unplug(world);
+            return;
+        }
+        if self.now < self.starts_at {
             return;
         }
         let inputs = Inputs {
@@ -236,7 +249,7 @@ impl Board {
         if self.chip.is_none() {
             let saved = self.flash.and_then(|f| Saved::from_bytes(&f));
             self.chip = Some(Chip {
-                controller: Controller::new(self.now, inputs, saved, ResetReason::PowerUp, FIRMWARE),
+                controller: Controller::new(self.now, inputs, saved, Traces::POWER_ON, FIRMWARE),
                 decoder: Decoder::new(),
                 out: Outputs::default(),
                 on_since: self.now,
@@ -278,7 +291,17 @@ impl Board {
         }
     }
 
-    fn power(&mut self, world: &mut World, seconds: f64) {
+    fn five_volts(&mut self, world: &World) -> bool {
+        if !world.power_on {
+            return self.now < *self.off_since.get_or_insert(self.now) + FIVE_VOLTS_US;
+        }
+        if self.off_since.take().is_some() && self.chip.is_none() {
+            self.starts_at = self.now + START_US;
+        }
+        true
+    }
+
+    fn power(&mut self, world: &mut World, five_volts: bool, seconds: f64) {
         let switch = world.loop_closed() || world.has(&MockFault::SwitchStuck);
         let fed = world.power_on && !world.has(&MockFault::MotorFuse) && switch;
         let on = self.chip.as_ref().is_some_and(|c| c.out.motors_on);
@@ -292,7 +315,8 @@ impl Board {
             // The loop also resets the drivers, which clears a fault.
             world.faults.retain(|f| *f != MockFault::DriverFault);
         }
-        if !world.loop_closed() || self.volts < DRIVER_RESET_V {
+        // Their RESET is on the loop, which hangs on the same 5 V as the Pico.
+        if !world.loop_closed() || !five_volts || self.volts < DRIVER_RESET_V {
             self.motors.iter_mut().for_each(|m| m.driver = 0);
         }
     }

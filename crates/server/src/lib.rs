@@ -13,6 +13,7 @@ pub mod logs;
 pub mod mats;
 pub mod mock;
 mod origin;
+pub mod pico;
 mod pictures;
 pub mod play;
 mod practice;
