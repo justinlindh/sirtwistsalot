@@ -71,6 +71,8 @@ pub struct Snapshot {
 pub struct Health {
     pub firmware: Option<String>,
     pub firmware_matches: bool,
+    /// How often the Pico has said which program it runs.
+    pub greetings: u32,
     pub link_errors: u32,
     pub camera_restarts: u32,
 }
@@ -102,6 +104,11 @@ pub(crate) enum Command {
     Backup(oneshot::Sender<Backup>),
     Calibrate(CalibrationStep, Reply<()>),
     CalibrationInput(CalibrationStep, CalibrationInput, Reply<()>),
+    /// Begin nothing any more, for this reason.
+    Hold(Problem, Reply<()>),
+    Release,
+    /// What is known about a Pico that can't be used.
+    Explain(Option<Problem>),
 }
 
 pub(crate) type Reply<T> = oneshot::Sender<Result<T, Problem>>;
@@ -343,6 +350,22 @@ impl Machine {
             let _ = life.task.await;
         }
         self.shared.go_blank(why, self.now());
+    }
+
+    /// Keeps everything from beginning, and tells everybody why. Refused while something goes on or waits.
+    ///
+    /// It ends with [`release`](Self::release), or by itself after two minutes.
+    pub async fn hold(&self, why: Problem) -> Result<(), Problem> {
+        self.ask(|reply| Command::Hold(why, reply)).await
+    }
+
+    pub async fn release(&self) {
+        let _ = self.tell(Command::Release).await;
+    }
+
+    /// Says why the Pico can't be used, better than "it doesn't answer". Counts only as long as it can't.
+    pub async fn explain_pico(&self, why: Option<Problem>) {
+        let _ = self.tell(Command::Explain(why)).await;
     }
 
     /// Which way round the cube is, or the usual way while that's unknown.

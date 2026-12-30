@@ -54,12 +54,15 @@
     return screen.matches ? screen.version : `${screen.version}, doesn't match this version`;
   }
 
+  /** Once its program works, the Pico needs no word here. */
+  const PICO_TROUBLE = ['flashing', 'firmware_mismatch', 'pico_unreachable', 'pico_wires', 'pico_refuses', 'pico_deaf', 'no_openocd'];
+
   type Job = 'restart' | 'reboot' | 'shutdown' | 'flash' | 'restore';
   const JOBS: Record<Job, { button: string; ask: string; go: string; done: string }> = {
     restart: { button: 'Restart program', ask: 'The page is gone for a few seconds.', go: 'Restart', done: 'Restarting the program.' },
     reboot: { button: 'Restart Pi', ask: 'The page is gone for about a minute.', go: 'Restart the Pi', done: 'Restarting the Pi.' },
     shutdown: { button: 'Shut down Pi', ask: 'To start it again, switch the machine off and on.', go: 'Shut down', done: 'Shutting down.' },
-    flash: { button: 'Flash the Pico', ask: "Writes this version's program to the Pico. The motors stay off meanwhile.", go: 'Flash it', done: 'Flashing the Pico. The log shows how it goes.' },
+    flash: { button: 'Flash the Pico', ask: "The machine does this by itself when it's needed. It takes a few seconds, and the motors stay off meanwhile.", go: 'Flash it', done: 'The Pico runs the right program.' },
     restore: { button: 'Restore a backup', ask: 'Replaces all settings and the calibration.', go: 'Restore', done: 'Backup restored.' },
   };
   let asking = $state<Job | null>(null);
@@ -101,8 +104,8 @@
 
 <div class="page">
   <h1>System</h1>
-  {#if info && !info.firmware_matches}
-    <Trouble problem={{ code: 'firmware', message: "The Pico's program doesn't match this version, so nothing can run.", fix: 'Flash the Pico.' }} />
+  {#if machine.machine.blocked && PICO_TROUBLE.includes(machine.machine.blocked.code)}
+    <Trouble problem={machine.machine.blocked} />
   {/if}
   {#if info?.power_warning}
     <Trouble problem={{ code: 'power', message: "The Pi isn't getting enough power.", fix: 'Check its supply and cable.' }} />

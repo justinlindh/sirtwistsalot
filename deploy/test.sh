@@ -22,7 +22,7 @@ step() { echo "== $*"; }
 no() { if "$@"; then echo "this should have been refused: $*" >&2; exit 1; fi; }
 
 cp "$deb" "$folder/first.deb"
-cp "$here/on-pi.sh" "$folder/"
+cp "$here/on-pi.sh" "$here/test/flash.tcl" "$folder/"
 # A newer version of the same package, for the update.
 podman run --rm --volume "$folder:/test" localhost/sirtwist-test sh -ec '
     dpkg-deb --raw-extract /test/first.deb /newer
@@ -41,8 +41,11 @@ box=$(podman run --detach --systemd=always --cap-add SYS_ADMIN --volume "$folder
     localhost/sirtwist-test)
 in_box sh -c 'until systemctl is-system-running 2> /dev/null | grep -Eq "running|degraded"; do sleep 0.2; done'
 in_box sh -c '
-    mkdir -p /pretend/proc/device-tree /etc/systemd/system/sirtwist.service.d /boot/firmware
+    mkdir -p /pretend/proc/device-tree/aliases /etc/systemd/system/sirtwist.service.d /boot/firmware
     printf "Raspberry Pi 5 Model B" > /pretend/proc/device-tree/model
+    printf "/axi/pcie@1000120000/rp1/gpio@d0000" > /pretend/proc/device-tree/aliases/gpio0
+    printf "#!/bin/sh\nexec /usr/bin/qemu-aarch64 -L /pretend /usr/bin/openocd \"\$@\"\n" > /usr/local/bin/openocd
+    chmod +x /usr/local/bin/openocd
     cp /test/emulate.conf /etc/systemd/system/sirtwist.service.d/
     echo "arm_boost=1" > /boot/firmware/config.txt
     echo "console=serial0,115200 console=tty1 root=x rootwait" > /boot/firmware/cmdline.txt'
@@ -81,6 +84,16 @@ no in_box grep -q serial0 /boot/firmware/cmdline.txt
 # This container leaves out all documents.
 in_box dpkg-deb --contents /test/first.deb | grep usr/share/doc/sirtwist/licenses.txt
 in_box grep -q rfkill /usr/lib/systemd/system/bluetooth.service.d/sirtwist.conf
+
+step "Writing the Pico's program: a power cut never leaves half of it"
+# shellcheck disable=SC2016
+in_box sh -c 'sed -n "/^proc flash_pico/,\$p" /usr/lib/sirtwist/pico.cfg > /tmp/flash.cfg'
+in_box env FOLDER=/usr/lib/sirtwist openocd -f /tmp/flash.cfg -f /test/flash.tcl > "$folder/flash.log" 2>&1 ||
+    { tail "$folder/flash.log"; exit 1; }
+grep "no half program" "$folder/flash.log"
+# The whole file, as far as it goes without pins.
+no in_box openocd -f /usr/lib/sirtwist/pico.cfg -c 'flash_pico /usr/lib/sirtwist' > "$folder/flash.log" 2>&1
+grep "Cannot open LinuxGPIOD chip" "$folder/flash.log"
 
 step "The web page, on port 80 and by name"
 in_box curl --silent http://localhost/ | grep -i '<title>'
@@ -151,9 +164,11 @@ test "$(version)" = "$first.newer"
 step "A machine with nothing connected starts, and the page says what's missing"
 in_box sed -i 's/=mock$/=real/' /etc/sirtwist.conf
 in_box systemctl restart sirtwist
-sleep 8
+sleep 3
 test "$(api http://localhost/api/state)" = 200
 in_box curl --silent http://localhost/api/state | grep '"link_up":false' | grep --only-matching '"code":"link_down"'
+# Then it has tried to restart the Pico and to write its program.
+in_box sh -c 'until curl --silent http://localhost/api/state | grep --only-matching pico_unreachable; do sleep 0.5; done'
 said=$(in_box journalctl --unit sirtwist --no-pager "_PID=$(process)" | grep -c "The port to the Pico, /dev/ttyAMA0, can't be opened")
 test "$said" = 1
 in_box ls /var/lib/sirtwist/motion-real-cameras-real

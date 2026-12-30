@@ -2,10 +2,16 @@
 //!
 //! It takes lines of text and answers in text. The motors' drivers are off, except while `turn` or `cutoff` goes on.
 //! Any key ends whatever goes on.
+//!
+//! Without a computer at the USB plug, the Start button and the ring show whether the drivers forget their phase
+//! whenever the Pico takes them for reset. A driver that forgets goes back to its home phase. So the first press
+//! turns the motors away from there and switches the drivers off, and the next one switches them on again: a motor
+//! that jumps had a driver that was reset meanwhile.
 
 use core::fmt::Write;
 
 use twist_controller::START_MV;
+use twist_protocol::ResetReason;
 use twist_types::Face;
 
 use crate::pins::{BLUE, DIR, ENABLE, FAULT, GREEN, LIGHTS, LOOP, MODE, RED, START, STEP, mode_bits};
@@ -33,6 +39,15 @@ const QUARTER: u32 = 50 * MICROSTEPS as u32;
 const SETTLE_MS: u64 = 300;
 const CUTOFF_MS: u64 = 60_000;
 const SHOW_MS: u64 = 500;
+/// 2.7° from home. There a motor stands well without current, so only a driver that was reset makes it jump. At
+/// 3.6° it wouldn't know which way to go.
+const AWAY: u32 = 12;
+/// Long enough to see whether a motor jumps.
+const LOOK_MS: u64 = 1000;
+/// The drivers are at home once the loop has been open for this long.
+const HOME_MS: u64 = 200;
+/// A press of Start that isn't a bounce.
+const PRESS_MS: u64 = 20;
 
 pub const HELP: &str = "\
 Every command ends with Enter. Any key ends what goes on.\r
@@ -67,7 +82,20 @@ enum Doing {
         done: u32,
         heeds_loop: bool,
     },
+    /// The drivers of all motors are on, to turn them away from home, or only to look.
+    Flicking {
+        since: u64,
+        done: u32,
+        steps: u32,
+    },
 }
+
+/// Red, green and blue of the ring.
+type Color = [bool; 3];
+const STARTED_WITH_POWER: Color = [false, true, false];
+const STARTED_OTHERWISE: Color = [true, false, false];
+const AWAY_FROM_HOME: Color = [false, false, true];
+const NOT_READY: Color = [true, true, true];
 
 /// How often a pin has gone low for a moment.
 #[derive(Default)]
@@ -83,6 +111,15 @@ pub struct Bringup {
     /// What `in` has shown last.
     levels: (bool, bool, bool),
     on: heapless::Vec<usize, 8>,
+    /// Nobody is at the USB plug.
+    alone: bool,
+    /// What the ring shows then.
+    color: Color,
+    open_since: Option<u64>,
+    /// The open loop has sent all drivers home, and none has stepped since.
+    at_home: bool,
+    /// Since when Start is pressed, until that has had its effect. `None` while released.
+    pressed: Option<Option<u64>>,
 }
 
 fn motor(name: &str) -> Option<usize> {
@@ -92,13 +129,19 @@ fn motor(name: &str) -> Option<usize> {
 }
 
 impl Bringup {
-    pub fn new() -> Self {
+    pub fn new(reason: ResetReason) -> Self {
+        let color = if reason == ResetReason::PowerUp { STARTED_WITH_POWER } else { STARTED_OTHERWISE };
         Bringup {
             line: heapless::String::new(),
             doing: Doing::Nothing,
             spikes: Spikes::default(),
             levels: (false, false, false),
             on: heapless::Vec::new(),
+            alone: false,
+            color,
+            open_since: None,
+            at_home: false,
+            pressed: None,
         }
     }
 
@@ -127,13 +170,6 @@ impl Bringup {
                 let _ = bench.write_char(key.into());
             }
             _ => {}
-        }
-    }
-
-    /// The terminal is gone, so nobody could press a key.
-    pub fn end(&mut self, bench: &mut impl Bench) {
-        if self.doing != Doing::Nothing {
-            self.stop(bench, "Stopped, since the terminal was gone.");
         }
     }
 
@@ -214,28 +250,17 @@ impl Bringup {
     }
 
     fn turn(&mut self, bench: &mut impl Bench, motor: usize, heeds_loop: bool) {
-        let mv = bench.motor_mv();
-        let trouble = if !bench.read(LOOP) {
-            "The loop is open. Close lid and lever, and plug in HEAT."
-        } else if !bench.read(FAULT) {
-            "FAULT is low, so a driver has tripped or one isn't plugged in well."
-        } else if mv < START_MV {
-            "The motors have less than 22 V."
-        } else {
-            ""
-        };
-        if !trouble.is_empty() {
+        if let Some(trouble) = trouble(bench) {
             let _ = write!(bench, "{trouble}\r\n");
             return;
         }
+        self.at_home = false;
         let _ = bench.write_str(if heeds_loop {
             "A quarter turn and back, at 45 degrees a second.\r\n"
         } else {
             "To and fro for a minute. This does not heed the loop, so what stops the motor now is the wiring.\r\n"
         });
-        for (i, pin) in MODE.into_iter().enumerate() {
-            Bench::write(bench, pin, mode_bits(MICROSTEPS) >> i & 1 == 1);
-        }
+        set_mode(bench);
         Bench::write(bench, STEP[motor], false);
         Bench::write(bench, DIR[motor], true);
         self.spikes = Spikes::default();
@@ -275,11 +300,32 @@ impl Bringup {
         }
     }
 
-    /// Call this every millisecond or more often.
-    pub fn poll(&mut self, bench: &mut impl Bench) {
+    /// Call this every millisecond or more often. `alone` says that nobody is at the USB plug, so nobody could
+    /// press a key either.
+    pub fn poll(&mut self, bench: &mut impl Bench, alone: bool) {
         let now = bench.now();
+        if bench.read(LOOP) {
+            self.open_since = None;
+        } else if now >= *self.open_since.get_or_insert(now) + HOME_MS {
+            self.at_home = true;
+        }
+        if alone != self.alone {
+            self.alone = alone;
+            if self.doing != Doing::Nothing {
+                self.stop(bench, "Stopped, since the USB plug went in or out.");
+            }
+            for pin in [RED, GREEN, BLUE] {
+                Bench::write(bench, pin, self.on.contains(&pin));
+            }
+            if alone {
+                show(bench, self.color);
+            }
+        }
+        if alone {
+            return self.flick(bench, now);
+        }
         match &mut self.doing {
-            Doing::Nothing => {}
+            Doing::Nothing | Doing::Flicking { .. } => {}
             Doing::Inputs { shown_at } => {
                 let levels = (bench.read(LOOP), bench.read(FAULT), !bench.read(START));
                 if levels == self.levels && now < *shown_at + SHOW_MS {
@@ -348,10 +394,84 @@ impl Bringup {
             }
         }
     }
+
+    /// Whether the drivers forget whenever the Pico believes so. See the README for what to look at.
+    fn flick(&mut self, bench: &mut impl Bench, now: u64) {
+        if let Doing::Flicking { since, done, steps } = &mut self.doing {
+            let (elapsed, steps) = (now.saturating_sub(*since + SETTLE_MS), *steps);
+            let last = if steps > 0 { u64::from(steps) * STEP_MS + SETTLE_MS } else { LOOK_MS };
+            if !bench.read(LOOP) || !bench.read(FAULT) || now >= *since + SETTLE_MS + last {
+                Bench::write(bench, ENABLE, true);
+                set_steps(bench, false);
+                // Unless something went wrong on the way.
+                if *done == steps && steps > 0 {
+                    self.color = AWAY_FROM_HOME;
+                    show(bench, self.color);
+                }
+                self.doing = Doing::Nothing;
+            } else if now >= *since + SETTLE_MS {
+                let high = elapsed % STEP_MS < STEP_MS / 2;
+                if !high {
+                    set_steps(bench, false);
+                } else if (elapsed / STEP_MS) as u32 == *done && *done < steps {
+                    *done += 1;
+                    set_steps(bench, true);
+                }
+            }
+            return;
+        }
+        if bench.read(START) {
+            if self.pressed.take().is_some() {
+                show(bench, self.color);
+            }
+            return;
+        }
+        let press = self.pressed.get_or_insert(Some(now));
+        if press.take_if(|began| now >= *began + PRESS_MS).is_none() {
+            return;
+        }
+        if trouble(bench).is_some() {
+            return show(bench, NOT_READY);
+        }
+        set_mode(bench);
+        set_steps(bench, false);
+        for pin in DIR {
+            Bench::write(bench, pin, true);
+        }
+        let steps = if core::mem::take(&mut self.at_home) { AWAY } else { 0 };
+        Bench::write(bench, ENABLE, false);
+        self.doing = Doing::Flicking { since: now, done: 0, steps };
+    }
 }
 
-impl Default for Bringup {
-    fn default() -> Self {
-        Self::new()
+/// Why no motor can turn.
+fn trouble(bench: &mut impl Bench) -> Option<&'static str> {
+    if !bench.read(LOOP) {
+        Some("The loop is open. Close lid and lever, and plug in HEAT.")
+    } else if !bench.read(FAULT) {
+        Some("FAULT is low, so a driver has tripped or one isn't plugged in well.")
+    } else if bench.motor_mv() < START_MV {
+        Some("The motors have less than 22 V.")
+    } else {
+        None
+    }
+}
+
+fn set_mode(bench: &mut impl Bench) {
+    for (i, pin) in MODE.into_iter().enumerate() {
+        Bench::write(bench, pin, mode_bits(MICROSTEPS) >> i & 1 == 1);
+    }
+}
+
+/// STEP of all motors at once.
+fn set_steps(bench: &mut impl Bench, high: bool) {
+    for pin in STEP {
+        Bench::write(bench, pin, high);
+    }
+}
+
+fn show(bench: &mut impl Bench, color: Color) {
+    for (pin, on) in [RED, GREEN, BLUE].into_iter().zip(color) {
+        Bench::write(bench, pin, on);
     }
 }

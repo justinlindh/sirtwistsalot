@@ -18,8 +18,14 @@ if [ -n "$(git status --porcelain)" ]; then
     version="$version.changed"
 fi
 
-# The Pico's program has a version of its own, which only changes when it does.
-pico=(firmware crates/pico crates/controller crates/motion crates/protocol crates/types)
+# The Pico's program has a version of its own. The machine writes another one to the Pico by itself, and may ask
+# for the lid afterwards, so it only changes with the files that the program is made of.
+pico=(firmware/src firmware/Cargo.toml firmware/Cargo.lock firmware/pico.x firmware/build.rs firmware/.cargo
+    ':!firmware/src/bin')
+for crate in pico controller motion protocol types; do
+    pico+=("crates/$crate/src" "crates/$crate/Cargo.toml")
+done
+pico+=(':!crates/pico/src/bringup.rs')
 pico_version=$(git log -1 --format=g%h -- "${pico[@]}")
 if [ -n "$(git status --porcelain -- "${pico[@]}")" ]; then
     pico_version="$pico_version.changed"

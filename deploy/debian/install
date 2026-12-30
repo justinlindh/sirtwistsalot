@@ -1,6 +1,6 @@
 sirtwist usr/bin
 sirtwist.conf etc
 sirtwist-names.conf etc/NetworkManager/dnsmasq-shared.d
-boot-settings pico.cfg pico.elf pico.version sirtwist-camera sirtwist-startup solver-tables.bin usr/lib/sirtwist
+boot-settings pico.cfg pico-rest.bin pico-start.bin pico.version sirtwist-camera sirtwist-startup solver-tables.bin usr/lib/sirtwist
 sirtwist-card usr/sbin
 sirtwist.rules usr/share/polkit-1/rules.d

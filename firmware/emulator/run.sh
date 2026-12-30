@@ -15,8 +15,11 @@ in_emulator() {
     echo "$engine run --rm --interactive --network none --security-opt label=disable" \
         "--volume $built/$1:/pico.elf:ro localhost/sirtwist-pico-emulator /pico.elf"
 }
+# In two parts, as the Pi writes it.
+objcopy --input-target elf32-little --output-target binary "$built/sirtwist-pico" "$built/sirtwist-pico.bin"
+PICO_BINARY=$built/sirtwist-pico.bin
 PICO_EMULATOR=$(in_emulator sirtwist-pico)
 PICO_EMULATOR_BRINGUP=$(in_emulator bringup)
-export PICO_EMULATOR PICO_EMULATOR_BRINGUP
+export PICO_BINARY PICO_EMULATOR PICO_EMULATOR_BRINGUP
 cd ../..
 exec cargo test -p twist-pico --test emulator -- --ignored --nocapture "$@"

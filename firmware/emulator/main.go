@@ -10,6 +10,8 @@
 //	fault          the processor finds a fault where it is
 //	usb HEX        somebody types on the computer at the USB plug
 //	reset          the chip starts anew, with its flash as it is
+//	erase HEX N    OpenOCD empties N bytes of flash from this place on
+//	flash HEX HEX  and writes there. Bits only go from 1 to 0, as in the real one
 //	quit
 //
 // After run and reset come lines of output: "e CYCLE PIN LEVEL" for each edge, "u CYCLE HEX" for each byte to the
@@ -18,6 +20,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"debug/elf"
 	"encoding/hex"
 	"fmt"
@@ -48,6 +51,13 @@ func number(s string, base int) uint64 {
 		log.Fatal(err)
 	}
 	return n
+}
+
+// The chip's own boot program isn't part of the emulator. Like that one, this starts nothing without an image block
+// within the first 4 KB.
+func startable(flash []byte) bool {
+	begin := bytes.Index(flash[:4096], []byte{0xd3, 0xde, 0xff, 0xff})
+	return begin >= 0 && begin%4 == 0 && bytes.Contains(flash[begin:begin+640], []byte{0x79, 0x35, 0x12, 0xab})
 }
 
 func main() {
@@ -113,30 +123,49 @@ func main() {
 		case "adc":
 			chip.SetADC(int(number(word[1], 10)), uint16(number(word[2], 10)))
 		case "uart":
-			bytes, err := hex.DecodeString(word[1])
+			data, err := hex.DecodeString(word[1])
 			if err != nil {
 				log.Fatal(err)
 			}
-			toPico = append(toPico, bytes...)
+			toPico = append(toPico, data...)
 			nextByte = max(nextByte, float64(chip.Cycles)+10*cyclesPerBit)
 		case "jump":
 			chip.CPU0.R[15] = uint32(number(word[1], 16))
 		case "fault":
 			chip.CPU0.Exception(3)
 		case "usb":
-			bytes, err := hex.DecodeString(word[1])
+			data, err := hex.DecodeString(word[1])
 			if err != nil {
 				log.Fatal(err)
 			}
-			chip.SendUSBCDC(bytes)
+			chip.SendUSBCDC(data)
 		case "poke":
 			chip.Write16(uint32(number(word[1], 16)), uint16(number(word[2], 16)))
 		case "reset":
 			start()
 			toPico, nextByte, fedAt = nil, 0, 0
+		case "erase":
+			from := number(word[1], 16)
+			for i := range chip.Flash[from : from+number(word[2], 10)] {
+				chip.Flash[from+uint64(i)] = 0xff
+			}
+		case "flash":
+			data, err := hex.DecodeString(word[2])
+			if err != nil {
+				log.Fatal(err)
+			}
+			from := number(word[1], 16)
+			for i, b := range data {
+				chip.Flash[from+uint64(i)] &= b
+			}
 		case "quit":
 			return
 		case "run":
+			if !startable(chip.Flash[:]) {
+				fmt.Fprintf(out, ". %d %d 0 ffffffff 0 0\n", chip.Cycles, chip.BootCount())
+				out.Flush()
+				break
+			}
 			lowest := chip.CPU0.R[13]
 			longest := uint64(0)
 			for end := number(word[1], 10); end > 0; end-- {

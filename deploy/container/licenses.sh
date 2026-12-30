@@ -35,7 +35,8 @@ notice "Smart cubes: what they say is read after these projects" crates/smartcub
         case $name in
             bluer) texts=(crates/smartcube/licenses/bluer.txt) ;;
             # These come without a text.
-            ts-rs | drm-fourcc | void | embedded-storage) texts=("$here/licenses/$name.txt") ;;
+            ts-rs | drm-fourcc | void | embedded-storage | ioctl-sys) texts=("$here/licenses/$name.txt") ;;
+            gpiocdev | gpiocdev-uapi) texts=("$here/licenses/gpiocdev.txt") ;;
             libcamera | libcamera-sys) texts=("$here/licenses/libcamera.txt") ;;
             embassy-*) [ -n "${texts[0]:-}" ] || texts=("$here/licenses/embassy.txt") ;;
             cortex-m | cortex-m-rt) texts=("$here/licenses/cortex-m.txt") ;;

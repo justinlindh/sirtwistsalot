@@ -42,6 +42,7 @@ chrono.workspace = true
 clap.workspace = true
 crc.workspace = true
 futures-util.workspace = true
+gpiocdev.workspace = true
 heapless.workspace = true
 jpeg-decoder.workspace = true
 jpeg-encoder.workspace = true

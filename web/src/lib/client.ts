@@ -105,8 +105,8 @@ const get = async <T>(path: string, timeout?: number): Promise<T> =>
 const send = (method: string, path: string, body?: unknown, timeout?: number) =>
   request(method, path, body === undefined ? null : JSON.stringify(body), timeout, body === undefined ? undefined : 'application/json');
 
-const post = async (path: string, body?: unknown): Promise<void> => {
-  await send('POST', path, body);
+const post = async (path: string, body?: unknown, timeout?: number): Promise<void> => {
+  await send('POST', path, body, timeout);
 };
 
 export const client = {
@@ -191,7 +191,8 @@ export const client = {
   restoreSolve: (id: string) => post(`/api/famous/${encodeURIComponent(id)}/restore`),
 
   system: () => get<SystemInfo>('/api/system'),
-  systemDo: (what: 'restart' | 'reboot' | 'shutdown' | 'flash') => post(`/api/system/${what}`),
+  /** Flashing answers once it's done, and the others wait for one that goes on. */
+  systemDo: (what: 'restart' | 'reboot' | 'shutdown' | 'flash') => post(`/api/system/${what}`, undefined, 90_000),
   log: () => get<LogLine[]>('/api/system/log'),
   restoreBackup: async (file: Blob) => {
     await request('POST', '/api/system/backup', file, 60_000, 'application/octet-stream');

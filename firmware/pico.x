@@ -111,6 +111,9 @@ SECTIONS
 }
 
 ASSERT(__start_block_addr < ORIGIN(FLASH) + 4K, "The image block is too far from the start for the boot program");
+/* deploy/files/pico.cfg writes the first 512 bytes last, page by page, and counts on this. */
+ASSERT(__start_block_addr >= ORIGIN(FLASH) + 256, "The image block belongs into the last page to be written");
+ASSERT(__lprogram >= ORIGIN(FLASH) + 512, "The program begins within the part that is written last");
 ASSERT(__lprogram % 4 == 0 && __sprogram % 4 == 0 && __eprogram % 4 == 0, ".data must consist of whole words");
 ASSERT(__sprogram >= _stack_start, "The program would lie in the stack");
 ASSERT(SIZEOF(.got) == 0, "There is relocatable code");

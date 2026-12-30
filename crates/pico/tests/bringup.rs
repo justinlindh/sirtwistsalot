@@ -4,7 +4,8 @@ use std::collections::VecDeque;
 use std::fmt;
 
 use twist_pico::bringup::{Bench, Bringup};
-use twist_pico::pins::{DIR, ENABLE, FAULT, GREEN, LOOP, RED, START, STEP};
+use twist_pico::pins::{BLUE, DIR, ENABLE, FAULT, GREEN, LOOP, RED, START, STEP};
+use twist_protocol::ResetReason;
 
 struct Pins {
     now: u64,
@@ -77,6 +78,8 @@ impl Bench for Pins {
 struct Evening {
     pins: Pins,
     bringup: Bringup,
+    /// No computer at the USB plug.
+    alone: bool,
 }
 
 impl Evening {
@@ -97,7 +100,7 @@ impl Evening {
             ignored: 0,
         };
         pins.out[ENABLE] = true;
-        Evening { pins, bringup: Bringup::new() }
+        Evening { pins, bringup: Bringup::new(ResetReason::PowerUp), alone: false }
     }
 
     /// Gives what it answers at once.
@@ -114,7 +117,7 @@ impl Evening {
         self.pins.text.clear();
         for _ in 0..ms {
             self.pins.now += 1;
-            self.bringup.poll(&mut self.pins);
+            self.bringup.poll(&mut self.pins, self.alone);
         }
         std::mem::take(&mut self.pins.text)
     }
@@ -130,7 +133,7 @@ fn no_command_but_the_two_for_motors_touches_enable() {
         e.say(line);
         for _ in 0..3000 {
             e.pins.now += 1;
-            e.bringup.poll(&mut e.pins);
+            e.bringup.poll(&mut e.pins, false);
             assert!(e.pins.out[ENABLE], "{line:?}");
         }
         // Any key ends it.
@@ -241,4 +244,107 @@ fn the_line_to_the_pi_shows_both_ways() {
     e.pins.from_pi.extend(b"ok\n");
     assert!(e.ms(3000).contains(r"o k \n"));
     assert_eq!(e.pins.to_pi, b"???");
+}
+
+impl Evening {
+    /// Gives how long the drivers were on, and how far all motors have turned.
+    fn press_start(&mut self) -> (u32, i32) {
+        let before = self.pins.at;
+        let mut on = 0;
+        self.pins.inputs[START] = false;
+        for ms in 0..3000 {
+            self.pins.inputs[START] = ms > 100;
+            self.ms(1);
+            on += u32::from(!self.pins.out[ENABLE]);
+        }
+        let turned = std::array::from_fn::<i32, 6, _>(|m| self.pins.at[m] - before[m]);
+        assert_eq!(turned, [turned[0]; 6]);
+        assert!(self.pins.out[ENABLE]);
+        (on, turned[0])
+    }
+
+    fn lid(&mut self, closed: bool) {
+        self.pins.inputs[LOOP] = closed;
+        self.pins.inputs[FAULT] = closed;
+    }
+
+    fn ring(&self) -> [bool; 3] {
+        [RED, GREEN, BLUE].map(|pin| self.pins.out[pin])
+    }
+}
+
+const RED_RING: [bool; 3] = [true, false, false];
+const GREEN_RING: [bool; 3] = [false, true, false];
+const BLUE_RING: [bool; 3] = [false, false, true];
+
+#[test]
+fn without_a_computer_start_shows_whether_the_drivers_forget() {
+    let mut e = Evening::new();
+    e.alone = true;
+    e.ms(10);
+    assert_eq!(e.ring(), GREEN_RING, "it has just got power");
+    // Nobody knows where the drivers stand, so this only switches them on.
+    assert!(matches!(e.press_start(), (1200..=1400, 0)));
+    // A loop that opens for a moment proves nothing.
+    e.lid(false);
+    e.ms(50);
+    e.lid(true);
+    assert_eq!(e.press_start().1, 0);
+
+    e.lid(false);
+    e.ms(300);
+    e.lid(true);
+    assert_eq!(e.press_start().1, 12);
+    assert_eq!(e.ring(), BLUE_RING);
+    // Again and again, without moving it any further.
+    assert_eq!((e.press_start().1, e.press_start().1), (0, 0));
+    assert_eq!(e.ring(), BLUE_RING);
+
+    // The Pico restarts.
+    for (reason, ring) in [
+        (ResetReason::PowerUp, GREEN_RING),
+        (ResetReason::Requested, RED_RING),
+        (ResetReason::Watchdog, RED_RING),
+    ] {
+        e.bringup = Bringup::new(reason);
+        e.ms(10);
+        assert_eq!(e.ring(), ring);
+        assert!(matches!(e.press_start(), (1200..=1400, 0)), "it only looks");
+    }
+}
+
+#[test]
+fn start_moves_nothing_while_a_computer_is_there_or_something_is_missing() {
+    let mut e = Evening::new();
+    e.lid(false);
+    e.ms(300);
+    e.lid(true);
+    assert_eq!(e.press_start(), (0, 0));
+    e.alone = true;
+    e.pins.mv = 5000;
+    assert_eq!(e.press_start(), (0, 0));
+    e.pins.inputs[START] = false;
+    e.ms(50);
+    assert_eq!(e.ring(), [true; 3], "not ready");
+    e.pins.inputs[START] = true;
+    e.ms(1);
+    assert_eq!(e.ring(), GREEN_RING);
+    // With everything there, an open lid and a computer both end it.
+    e.pins.mv = 24_000;
+    for by_lid in [true, false] {
+        e.pins.inputs[START] = false;
+        e.ms(100);
+        assert!(!e.pins.out[ENABLE]);
+        e.pins.inputs[START] = true;
+        if by_lid {
+            e.lid(false)
+        } else {
+            e.alone = false
+        }
+        e.ms(1);
+        assert!(e.pins.out[ENABLE]);
+        e.lid(true);
+        e.ms(10);
+    }
+    assert_eq!(e.ring(), [false; 3], "the ring belongs to the terminal again");
 }

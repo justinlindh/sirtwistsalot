@@ -7,6 +7,7 @@ mod clock;
 pub mod cubes;
 pub mod duel;
 pub mod famous;
+pub mod flasher;
 pub mod hands;
 mod live;
 pub mod logs;

@@ -2,6 +2,6 @@ Package: *
 Pin: origin archive.raspberrypi.com
 Pin-Priority: 100
 
-Package: libcamera*:any libpisp*:any
+Package: libcamera*:any libpisp*:any openocd:any
 Pin: origin archive.raspberrypi.com
 Pin-Priority: 990

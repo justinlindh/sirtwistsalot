@@ -30,7 +30,12 @@ RUSTFLAGS="-C target-feature=+crt-static" CARGO_TARGET_DIR=/work/target-static \
 
 # The Pico's. Its settings for the linker count only in its own folder.
 (cd firmware && CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=true cargo build --locked --release)
-cp "$CARGO_TARGET_DIR/thumbv8m.main-none-eabihf/release/sirtwist-pico" /work/pico.elf
+# In two parts, because the first 512 bytes are written last. See pico.cfg.
+objcopy --input-target elf32-little --output-target binary \
+    "$CARGO_TARGET_DIR/thumbv8m.main-none-eabihf/release/sirtwist-pico" /work/pico.bin
+head --bytes 512 /work/pico.bin > /work/pico-start.bin
+tail --bytes +513 /work/pico.bin > /work/pico-rest.bin
+test -s /work/pico-rest.bin
 
 # Made new each time, since a change to the solver may change them.
 rm -rf /work/tables
@@ -42,7 +47,7 @@ cd /work/package/sirtwist
 cp -r "$src/deploy/debian" debian
 cp "$src/deploy/files/"* "$src/deploy/initramfs/"* "$src/deploy/on-pi.sh" "$CARGO_TARGET_DIR/$arm/release/sirtwist" \
     "$CARGO_TARGET_DIR/$arm/release/sirtwist-camera" "/work/target-static/$arm/release/sirtwist-startup" \
-    /work/tables/solver-tables.bin /work/pico.elf .
+    /work/tables/solver-tables.bin /work/pico-start.bin /work/pico-rest.bin .
 echo "$PICO_VERSION" > pico.version
 cp "$src/LICENSE" debian/copyright
 (cd "$src" && deploy/container/licenses.sh "$arm") > licenses.txt

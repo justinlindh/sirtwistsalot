@@ -529,6 +529,45 @@ fn square_outlasts_the_power_and_the_mark_of_a_run_does_too() {
     assert_eq!(hello(&chip), Some((ResetReason::PowerUp, false)), "the run never ended");
 }
 
+/// The steps of `flash_pico` in `deploy/files/pico.cfg`, with a power cut after each.
+#[test]
+#[ignore = "needs the emulator: make pico-emulator"]
+fn a_program_that_is_only_partly_written_never_starts() {
+    let binary = std::fs::read(std::env::var("PICO_BINARY").expect("make pico-emulator sets this")).unwrap();
+    let hex = |part: &[u8]| part.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let (start, rest) = binary.split_at(512);
+    let mut chip = a_new_machine();
+    chip.greet(16);
+    chip.calibrate();
+    let mut steps = vec![format!("erase 0 {}", binary.len().next_multiple_of(4096))];
+    let mut at = 512;
+    for part in rest.chunks(rest.len().div_ceil(5)) {
+        steps.push(format!("flash {at:x} {}", hex(part)));
+        at += part.len();
+    }
+    // The chip writes 256 bytes at a time.
+    steps.extend(start.chunks(256).enumerate().map(|(i, page)| format!("flash {:x} {}", i * 256, hex(page))));
+    let last = steps.len() - 1;
+    for (i, step) in steps.iter().enumerate() {
+        chip.tell(step);
+        chip.forget();
+        chip.decoder = Decoder::new();
+        chip.tell("reset");
+        chip.us(20_000);
+        let hello = chip.events.iter().find(|(_, e)| matches!(e, FromPico::HelloAck { .. }));
+        assert_eq!(hello.is_some(), i == last, "after step {i}");
+        if i < last {
+            assert!(
+                chip.changes(ENABLE, false).is_empty()
+                    && STEP.iter().all(|p| chip.changes(*p, true).is_empty())
+            );
+        }
+    }
+    let hello = chip.events.iter().find(|(_, e)| matches!(e, FromPico::HelloAck { .. }));
+    let Some((_, FromPico::HelloAck { protocol, square_known, .. })) = hello else { unreachable!() };
+    assert_eq!((*protocol, *square_known), (PROTOCOL_VERSION, true), "the square is still stored");
+}
+
 #[test]
 #[ignore = "needs the emulator: make pico-emulator"]
 fn the_bring_up_program_answers_over_usb() {

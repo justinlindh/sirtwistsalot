@@ -29,12 +29,12 @@
 
 | Address | Contents |
 |---|---|
-| `0x10000000` | The program, at most 1 MB |
+| `0x10000000` | The program, at most 1 MB. The Pi writes its first 512 bytes last, and without them the chip starts nothing. So a write that is cut off never leaves half a program |
 | `0x10100000` | Two sectors with where the motors stand. Flashing the program leaves them alone |
 
 ## The first evening with a new board
 
-`bringup` tries each wire on its own. It isn't part of the package, and it never switches the motors on by itself. You need a computer with a USB port, and any program for serial ports, such as `picocom /dev/ttyACM0`.
+`bringup` tries each wire on its own. It isn't part of the package, and it never switches the motors on by itself. Leave `MOTION=mock` in `/etc/sirtwist.conf` until you are through, as it comes: with `real`, the Pi replaces `bringup` by the real program. You need a computer with a USB port, and any program for serial ports, such as `picocom /dev/ttyACM0`.
 
 ### 1. Only the Pico, on USB
 
@@ -91,15 +91,25 @@ Switch off, wait a minute, and plug in one motor. No cube yet.
 | `turn R` | Open the lid meanwhile | It stops at once, and says why |
 | `cutoff R` | Open the lid, swing the lever, or pull HEAT, one at a time | The motor goes limp although the program goes on. This is the test in the build guide with the jumper on TEST |
 
-**Flick the switch.** This shows whether the drivers are always reset when the Pico is. Put two channels of a scope on the LID point, which is the drivers' RESET, and on the Pico's 3V3 pin. The trigger is 3V3 falling through 2 V. Switch off and on again as fast as you can, some twenty times.
+**Flick the switch.** After a short loss of power the Pico takes the drivers for reset. This shows whether they are. Pull out the USB cable, since it would keep the Pico going. Without it the ring and the Start button take over. Stick a strip of paper on the motor's shaft, so that its end is 10 cm out.
 
-| What you see | What it means |
-|---|---|
-| LID is below 0.7 V whenever 3V3 comes back from less than 1 V | All is well. Switching off and on never needs the lid |
-| 3V3 stays above 2 V | The Pico didn't notice, and neither did the drivers |
-| 3V3 went below 1 V while LID stayed above 0.7 V | The Pico restarts and takes the drivers for reset, which they may not be. A motor could then jump by up to 3.6° once. 470 Ω from LID to ground instead of 1 kΩ makes that rarer |
+1. Open the lid for a moment, and close it. That resets the drivers.
+2. Press Start. The motor turns by 2.7° and lets go, and the ring turns blue.
+3. Switch the machine off and on again as fast as you can.
+4. Look at the ring. Press Start, and watch the end of the paper: it stays where it is, or jumps by 5 mm.
 
-After each flick, the first line of `bringup` says why it has started, with the register `CHIP_RESET`. `0x00010000` is a power-on and `0x00020000` a brown-out. Any other number means that the real program would ask for the lid.
+| Ring after the flick | Motor | What it means |
+|---|---|---|
+| Green: the Pico takes the drivers for reset | Jumps | They were. All is well |
+| Green | Stays | They weren't. With the real program a motor could jump by up to 3.6° once, right after such a flick. 470 Ω from LID to ground instead of 1 kΩ makes that rarer |
+| Blue: the Pico didn't notice | Either | All is well. The real program notices that the loop or the motors' power was gone, and asks for the lid |
+| Red: it restarted, but not only from lack of power | Either | All is well. The real program asks for the lid |
+
+Do that some twenty times, also a little slower each time. The ring is white while you press Start if the motors aren't ready, so wait a second after switching on. For practice, press Start twice without a flick: the motor stays.
+
+With a scope you can see it directly. Put two channels on the LID point, which is the drivers' RESET, and on the Pico's 3V3 pin. The trigger is 3V3 falling through 2 V. All is well if LID is below 0.7 V whenever 3V3 comes back from less than 1 V.
+
+Plug in USB again, and the first line of `bringup` says why it has started, with the register `CHIP_RESET`. `0x00010000` is a power-on and `0x00020000` a brown-out. Any other number means that the real program would ask for the lid.
 
 Which way each motor turns doesn't matter here. The guided steps on the web page find that out.
 
@@ -107,10 +117,10 @@ Which way each motor turns doesn't matter here. The guided steps on the web page
 
 Copy `target/pico/sirtwist-pico.uf2` onto the drive, as in step 1. Then do the last cutoff test of the build guide with it: with the jumper on TEST and the lid open, the ring is red after 5 s.
 
-With the base closed, *Flash the Pico* on the System page does it over the debug wires, or on the Pi:
+From then on nobody has to. With `MOTION=real` in `/etc/sirtwist.conf` the Pi writes the program over the debug wires by itself, also into a new Pico that has none, so this step may even be left out. *Flash the Pico* on the System page does it at once, and so does this on the Pi:
 
 ```
-openocd -f /usr/lib/sirtwist/pico.cfg -c "program /usr/lib/sirtwist/pico.elf verify reset exit"
+openocd -f /usr/lib/sirtwist/pico.cfg -c "flash_pico /usr/lib/sirtwist"
 ```
 
 A Pico that is flashed while the motors have power can't know where the drivers stand. So it asks for the lid to be opened once.

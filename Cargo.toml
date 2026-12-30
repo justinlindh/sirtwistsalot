@@ -40,6 +40,7 @@ clap = { version = "4", features = ["derive"] }
 cobs = { version = "0.3", default-features = false }
 crc = "3"
 futures-util = "0.3"
+gpiocdev = "0.8"
 heapless = { version = "0.8", features = ["serde"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.7"
