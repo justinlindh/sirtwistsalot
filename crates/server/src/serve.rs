@@ -19,6 +19,8 @@ use crate::cubes::Cubes;
 use crate::duel::Duels;
 use crate::famous::Famous;
 use crate::famous::updates::{self, Updates};
+use crate::flasher::tools::OpenOcd;
+use crate::flasher::{Around, Flasher};
 use crate::hands::ClockId;
 use crate::logs::Logs;
 use crate::mats;
@@ -242,10 +244,23 @@ async fn run(
         (None, Some(mock)) => Some(Keeper::start(mock.wifi.clone(), Times::quick())),
         (None, None) => None,
     };
-    let control: Arc<dyn Control> = match pi {
+    let own_pi = pi.is_some();
+    let mut control: Arc<dyn Control> = match pi {
         Some(pi) => Arc::new(pi),
         None => Arc::new(NoControl),
     };
+    if own_pi && motion == Half::Real {
+        let around = Around {
+            machine: machine.clone(),
+            races: races.clone(),
+            duels: duels.clone(),
+            store: store.clone(),
+        };
+        match Flasher::start(around, Arc::new(OpenOcd::here())) {
+            Some(flasher) => control = flasher.along_with(control),
+            None => tracing::warn!("This version comes without a program for the Pico."),
+        }
+    }
     let listener = TcpListener::bind(listen).await.map_err(|e| {
         anyhow::anyhow!("can't listen on {listen}: {e}. Choose another address with --listen")
     })?;

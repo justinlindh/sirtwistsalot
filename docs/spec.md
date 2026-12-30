@@ -674,7 +674,7 @@ A checklist of guided steps. Each shows whether it's done, when, and its result.
 - Wi-Fi (section 6.13).
 - Versions, uptime, Pi temperature, power warnings, free space, link quality to the Pico and cameras, and whether the jacks for speed mats and Bluetooth are ready.
 - Live log with a level filter, and a download of everything needed for a bug report.
-- Flash the Pico with the program built into this version. The page warns if the versions don't match.
+- The machine gives the Pico its program by itself (section 11). If that doesn't work, the page says what to check, and *Flash the Pico* tries again.
 - Back up and restore settings, calibration and solves of one's own.
 - The smart cubes that the machine knows, with *It's solved now* and *Forget*, and others nearby to choose from.
 - *Restart program*, *Restart Pi* and *Shut down Pi*. The machine may be switched off at any moment without shutting down. If the memory card isn't protected, for example during maintenance, the page says so.
@@ -801,7 +801,7 @@ pub trait MatPort: Send + Sync {
 
 ### 8.2 Pi to Pico
 
-Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encoded, with a sequence number and a CRC, in COBS frames. Commands are acknowledged, and repeated if not, three times at most. A version mismatch refuses everything but flashing. The port may be missing or go away at any time. The Pi looks for it twice a second, and the link counts as down after 500 ms without a frame.
+Serial on the Pi's pins 8 and 10, at 921 600 baud. Messages are `postcard`-encoded, with a sequence number and a CRC, in COBS frames. Commands are acknowledged, and repeated if not, three times at most. With another protocol version nothing runs until the Pico has the right program, which the Pi sees to by itself (section 11). The port may be missing or go away at any time. The Pi looks for it twice a second, and the link counts as down after 500 ms without a frame.
 
 | To the Pico | Purpose |
 |---|---|
@@ -1134,7 +1134,13 @@ The tips' own color doesn't matter. White light on top of it counts as glare, an
   - **With a network cable** that gives the machine an address, it never opens its own network, unless somebody chooses it. The Wi-Fi goes on beside it.
   - **Storage.** `/etc/NetworkManager/system-connections` leads to `network` on the data partition, for root only. The first time, the Wi-Fi from Raspberry Pi Imager is taken over. Afterwards only the data partition counts, so what was forgotten stays forgotten.
   - **Passwords** can be sent to the program but never come back out. They aren't in the log, the bug report, the backup or the history. There is one exception: the touchscreen and the System page show the one of the machine's own network. It's made to be shown, and there is no login on a trusted network anyway.
-- **Pico.** Flashed from the Pi over the debug wires with OpenOCD, with *Flash the Pico* on the System page. The package carries the program and its version, which only changes when the program does. Flashing leaves the record of the motors' square alone. Afterwards the lid has to be opened once if the motors had power, since the drivers weren't reset.
+- **Pico.** The package carries its program and that program's version, which only changes when the program does. The Pi writes it over the debug wires with OpenOCD, by itself, so nobody needs to know that the Pico has a program. An update takes about as long as the machine's start, and a new Pico some ten seconds.
+  - **When.** At once if the Pico speaks another protocol version, or nothing at all. If only the program is another one, the machine works with it. Then it's replaced while the machine starts after an update, or else as soon as the lid is open and the lights are off, since then nobody is there. Never during a run, a race, a duel or Puppet, and never if somebody has put a program of their own on it.
+  - **Silence.** After 5 s without a word the Pi pulls the Pico's RUN low for 20 ms, over its pin 16 (GPIO 23), which is enough if the program hangs. Only if that doesn't help does it look at the program. The pin listens at all other times, also while the Pi starts or is off, and it's never driven high.
+  - **Meanwhile** nothing can begin, and everybody who asks reads that the motor controller is getting its program. Orders to restart or shut down wait until it's done.
+  - **A power cut** in the middle is no harm. The first 512 bytes, without which the chip starts nothing, are erased first and written last, after the rest was compared. So the Pico has a whole program or none, and the next start writes it.
+  - **Trouble.** A write that fails is tried three times for one version, also through restarts. Then the page says that the Pico doesn't take its program. Nothing is written if the debug wires reach no Pico, so that costs no tries: the page says which plug to check, and the Pi looks again every 10 s. If the program is there but the Pico is never heard, the serial wires are to blame, and the page names them.
+  - **Afterwards** the lid has to be opened once if the motors had power, since the drivers weren't reset. The record of the motors' square stays.
 
 ## 12. Building it
 

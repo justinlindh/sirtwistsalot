@@ -330,8 +330,17 @@ export class Machine {
     return this.blocked() ? 'dark' : 'blue';
   }
 
+  private pico: Problem | null = null;
+
+  /** Why the Pico can't be used, as only the real machine knows it. */
+  setPico(why: Problem | null): void {
+    this.pico = why;
+    this.update();
+  }
+
   private blocked(): Problem | null {
     const m = this.mockState;
+    if (this.pico) return this.pico;
     if (this.has('link_frozen')) return problem('link_down', "The Pico isn't answering.", 'Restart the program from the System page.');
     if (this.has('switch_stuck') && !this.loop) {
       return problem('switch_stuck', 'The motors still have power with the lid open.', 'Unplug the machine and check the motor switch.');

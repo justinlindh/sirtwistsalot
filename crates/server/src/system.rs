@@ -13,6 +13,9 @@ use rustix::process::{Signal, getpid, kill_process};
 use twist_api::Problem;
 use twist_machine::problem::problem;
 
+use crate::flasher;
+use crate::flasher::tools::{OpenOcd, Tools};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Order {
@@ -40,11 +43,6 @@ impl Control for NoControl {
         ))
     }
 }
-
-/// The program for the Pico that came with this version.
-const PICO_PROGRAM: &str = "/usr/lib/sirtwist/pico.elf";
-/// Tells OpenOCD which of the Pi's pins the debug wires are on.
-const PICO_WIRES: &str = "/usr/lib/sirtwist/pico.cfg";
 
 /// Where the package keeps the programs for the touchscreen.
 pub const SCREEN_PROGRAMS: &str = "/usr/lib/sirtwist";
@@ -94,15 +92,6 @@ pub fn is_raspberry_pi() -> bool {
 fn failed(what: &str, why: &dyn Display) -> Problem {
     tracing::error!("{what} failed: {why}");
     problem("order_failed", "That didn't work.", "Look at the log on the System page for the reason.")
-}
-
-fn run(program: &str, arguments: &[&str]) -> Result<(), Problem> {
-    let output = Command::new(program).args(arguments).output().map_err(|e| failed(program, &e))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(failed(program, &String::from_utf8_lossy(&output.stderr)))
-    }
 }
 
 impl PiControl {
@@ -167,14 +156,11 @@ impl Control for PiControl {
             Order::Restart => kill_process(getpid(), Signal::TERM).map_err(|e| failed("ending", &e)),
             Order::Reboot => self.end("reboot"),
             Order::Shutdown => self.end("poweroff"),
-            Order::Flash if !Path::new(PICO_PROGRAM).exists() => Err(problem(
-                "no_firmware",
-                "This version comes without a program for the Pico.",
-                "Install the complete package, then try again.",
-            )),
+            // With the real Pico the flasher does this, which also knows whether it helped.
             Order::Flash => {
-                let program = format!("program {PICO_PROGRAM} verify reset exit");
-                run("openocd", &["-f", PICO_WIRES, "-c", &program])
+                let tools = OpenOcd::here();
+                tools.version().ok_or_else(flasher::no_program)?;
+                flasher::judge(&tools.write(&|| ()))
             }
         }
     }

@@ -29,12 +29,12 @@
 
 | Address | Contents |
 |---|---|
-| `0x10000000` | The program, at most 1 MB |
+| `0x10000000` | The program, at most 1 MB. The Pi writes its first 512 bytes last, and without them the chip starts nothing. So a write that is cut off never leaves half a program |
 | `0x10100000` | Two sectors with where the motors stand. Flashing the program leaves them alone |
 
 ## The first evening with a new board
 
-`bringup` tries each wire on its own. It isn't part of the package, and it never switches the motors on by itself. You need a computer with a USB port, and any program for serial ports, such as `picocom /dev/ttyACM0`.
+`bringup` tries each wire on its own. It isn't part of the package, and it never switches the motors on by itself. Leave `MOTION=mock` in `/etc/sirtwist.conf` until you are through, as it comes: with `real`, the Pi replaces `bringup` by the real program. You need a computer with a USB port, and any program for serial ports, such as `picocom /dev/ttyACM0`.
 
 ### 1. Only the Pico, on USB
 
@@ -117,10 +117,10 @@ Which way each motor turns doesn't matter here. The guided steps on the web page
 
 Copy `target/pico/sirtwist-pico.uf2` onto the drive, as in step 1. Then do the last cutoff test of the build guide with it: with the jumper on TEST and the lid open, the ring is red after 5 s.
 
-With the base closed, *Flash the Pico* on the System page does it over the debug wires, or on the Pi:
+From then on nobody has to. With `MOTION=real` in `/etc/sirtwist.conf` the Pi writes the program over the debug wires by itself, also into a new Pico that has none, so this step may even be left out. *Flash the Pico* on the System page does it at once, and so does this on the Pi:
 
 ```
-openocd -f /usr/lib/sirtwist/pico.cfg -c "program /usr/lib/sirtwist/pico.elf verify reset exit"
+openocd -f /usr/lib/sirtwist/pico.cfg -c "flash_pico /usr/lib/sirtwist"
 ```
 
 A Pico that is flashed while the motors have power can't know where the drivers stand. So it asks for the lid to be opened once.

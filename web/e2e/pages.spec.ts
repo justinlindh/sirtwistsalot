@@ -297,6 +297,24 @@ test('asks before shutting down', async ({ page, standIn }) => {
   expect(standIn.posts.get('/api/system/shutdown')).toBe(1);
 });
 
+test('says what the motor controller needs while it has no program', async ({ page, standIn }) => {
+  await open(page, 'System');
+  const flash = page.getByRole('button', { name: 'Flash the Pico' });
+  await expect(flash).toBeVisible();
+  standIn.machine.setPico({ code: 'flashing', message: 'The motor controller is getting its program.', fix: 'That takes a few seconds.' });
+  await expect(page.getByText('The motor controller is getting its program.')).toBeVisible();
+  const wires = "The motor controller doesn't answer, not even over its debug wires.";
+  const fix = "Check that its board has 5 V, and the plug with the three debug wires on the Pico. They come from the Pi's pins 22 (SWCLK), 18 (SWDIO) and 20 (ground). It goes on by itself.";
+  standIn.machine.setPico({ code: 'pico_unreachable', message: wires, fix });
+  await expect(page.getByText(wires)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('system.png') });
+  await open(page, 'Machine');
+  await expect(page.getByText(wires)).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('machine.png') });
+  standIn.machine.setPico(null);
+  await expect(page.getByText(wires)).toHaveCount(0);
+});
+
 test('every page fits its width and passes the accessibility checks', async ({ page, standIn }) => {
   standIn.machine.read();
   await page.getByRole('button', { name: 'MOCK' }).click();

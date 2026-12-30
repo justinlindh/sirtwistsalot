@@ -79,7 +79,16 @@ pub fn pico_unreachable() -> Problem {
     problem(
         "pico_unreachable",
         "The motor controller doesn't answer, not even over its debug wires.",
-        "Check that its board has 5 V, and the plug with three wires on the Pico: SWCLK to the Pi's pin 22, SWDIO to pin 18, ground to pin 20. Then it goes on by itself.",
+        "Check that its board has 5 V, and the plug with the three debug wires on the Pico. They come from the Pi's pins 22 (SWCLK), 18 (SWDIO) and 20 (ground). It goes on by itself.",
+    )
+}
+
+/// The Pico answers, but only over the serial line.
+pub fn pico_wires() -> Problem {
+    problem(
+        "pico_wires",
+        "The motor controller needs an update, but its debug wires don't answer.",
+        "Check the plug with these three wires on the Pico. They come from the Pi's pins 22 (SWCLK), 18 (SWDIO) and 20 (ground). It goes on by itself.",
     )
 }
 

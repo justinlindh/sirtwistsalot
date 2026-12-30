@@ -22,6 +22,9 @@ use twist_types::{Face, Inputs, Tips};
 
 use crate::world::{SharedWorld, World};
 
+/// The bit `HAD_RUN_LOW` of the chip's register `CHIP_RESET`.
+const RUN_WAS_LOW: Traces = Traces { chip_reset: 1 << 18, watchdog: false, ran_before: false };
+
 const FIRMWARE: &str = concat!("mock ", env!("CARGO_PKG_VERSION"));
 
 const SUPPLY_V: f64 = 24.1;
@@ -110,6 +113,10 @@ pub struct Board {
     /// The tips that the angles in `motors` belong to.
     fitted: Tips,
     flash: Option<[u8; Saved::BYTES]>,
+    /// The version of the program. `None` if there is none that starts.
+    program: Option<String>,
+    /// Why the chip starts the next time.
+    traces: Traces,
     /// `None` while unplugged.
     chip: Option<Chip>,
     to_pi: Vec<u8>,
@@ -127,6 +134,8 @@ impl Board {
             motors: [Motor::default(); 6],
             fitted: Tips::default(),
             flash: None,
+            program: Some(FIRMWARE.into()),
+            traces: Traces::POWER_ON,
             chip: None,
             to_pi: Vec::new(),
         };
@@ -145,7 +154,16 @@ impl Board {
         self.now
     }
 
-    /// `None` while unplugged.
+    /// Restarts the chip over its RUN pin, with this program. Without one it does nothing any more.
+    pub fn restart(&mut self, program: Option<String>) {
+        let world = self.world.clone();
+        self.unplug(&mut world.lock());
+        self.program = program;
+        self.traces = RUN_WAS_LOW;
+        self.starts_at = self.now + START_US;
+    }
+
+    /// `None` while unplugged, or without a program.
     pub fn status(&self) -> Option<Status> {
         self.chip.as_ref().map(|c| c.controller.status())
     }
@@ -235,11 +253,13 @@ impl Board {
         self.power(world, five_volts, us as f64 / 1e6);
         if !five_volts {
             self.unplug(world);
+            self.traces = Traces::POWER_ON;
             return;
         }
         if self.now < self.starts_at {
             return;
         }
+        let Some(program) = &self.program else { return };
         let inputs = Inputs {
             loop_closed: world.loop_closed(),
             motor_mv: (self.volts * 1000.0) as u32,
@@ -249,7 +269,7 @@ impl Board {
         if self.chip.is_none() {
             let saved = self.flash.and_then(|f| Saved::from_bytes(&f));
             self.chip = Some(Chip {
-                controller: Controller::new(self.now, inputs, saved, Traces::POWER_ON, FIRMWARE),
+                controller: Controller::new(self.now, inputs, saved, self.traces, program),
                 decoder: Decoder::new(),
                 out: Outputs::default(),
                 on_since: self.now,
