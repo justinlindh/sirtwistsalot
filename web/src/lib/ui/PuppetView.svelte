@@ -6,9 +6,13 @@
   import { TurnPlayer } from '../cube3d/player.ts';
   import { app } from '../state/app.svelte.ts';
   import { view } from '../state/view.svelte.ts';
+  import CameraPicture from './CameraPicture.svelte';
   import CubeView from './CubeView.svelte';
 
-  /** The cube in the hand and the one that follows it, both with white up and green in front. */
+  /**
+   * The cube in the hand and the one that follows it, both with white up and green in front. Below them the
+   * cameras show the real one turning.
+   */
   let { run, hand }: { run: RunProgress; hand: SmartCube | undefined } = $props();
 
   /** The hand has already done the turn when it arrives, so the picture hurries after it. */
@@ -76,6 +80,10 @@
     {@render cube('hand', 'In your hand')}
     {@render cube('inside', 'In the machine')}
   </div>
+  <div class="cameras">
+    <CameraPicture camera="top" />
+    <CameraPicture camera="lower" />
+  </div>
 </section>
 
 <style>
@@ -97,17 +105,24 @@
     display: grid;
     gap: 6px;
   }
-  .pair {
+  .pair,
+  .cameras {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 28px;
+  }
+  /* The cubes, the pictures and all words fit on the page without scrolling. */
+  .cameras {
+    --high: max(150px, calc((100dvh - 350px) * 0.6));
+    grid-template-columns: repeat(2, minmax(0, calc(var(--high) * 16 / 9)));
+    justify-content: center;
   }
   figure {
     min-width: 0;
     margin: 0;
   }
   .cube {
-    height: clamp(220px, min(44vw, 100dvh - 330px), 640px);
+    height: max(130px, calc((100dvh - 350px) * 0.4));
   }
   /* As high with a word below as without one, so that nothing moves. */
   figcaption {
@@ -124,7 +139,7 @@
     color: var(--ring-green);
     font-weight: 700;
   }
-  /* Both cubes fit between the bars of a phone. */
+  /* On a phone the pictures are one below the other. */
   @media (max-width: 700px) {
     section {
       gap: 8px;
@@ -138,11 +153,22 @@
       gap: 2px;
     }
     .pair {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 0;
+      gap: 8px;
+    }
+    figcaption {
+      gap: 6px;
+    }
+    h2 {
+      font-size: 1rem;
+      white-space: nowrap;
+    }
+    .cameras {
+      --high: max(120px, calc((100dvh - 412px) * 0.35));
+      grid-template-columns: minmax(0, calc(var(--high) * 16 / 9));
+      gap: 6px;
     }
     .cube {
-      height: max(150px, calc((100dvh - 384px) / 2));
+      height: max(110px, calc((100dvh - 412px) * 0.3));
     }
   }
 </style>

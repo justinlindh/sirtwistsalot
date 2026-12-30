@@ -85,17 +85,23 @@ test('the machine follows the smart cube with one tap, until it is stopped', asy
   await expect(inside).toHaveAttribute('data-cube', there);
   await expect(status).toHaveText(/Both are alike/);
 
-  // Two cubes of one size, both in view at once.
+  // Two cubes of one size beside each other, and the pictures of both cameras, all in view at once.
   const [a, b] = [(await hand.boundingBox())!, (await inside.boundingBox())!];
   expect([b.width, b.height]).toEqual([a.width, a.height]);
   const { width, height } = page.viewportSize()!;
-  if (width < 700) expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
-  else expect([b.y, b.x >= a.x + a.width]).toEqual([a.y, true]);
+  expect([b.y, b.x >= a.x + a.width]).toEqual([a.y, true]);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const navigation = (await page.getByRole('navigation', { name: 'Pages' }).boundingBox())!;
   const free = width < 700 ? navigation.y : height;
-  expect(b.y + b.height).toBeLessThanOrEqual(free);
-  expect(a.height).toBeGreaterThan(width < 700 ? 200 : 400);
+  expect(a.height).toBeGreaterThan(width < 700 ? 120 : 200);
+  for (const name of ['Top camera, live', 'Lower camera, live']) {
+    const picture = page.getByRole('region', { name: 'Puppet' }).getByRole('img', { name });
+    await expect(picture).toBeVisible();
+    const at = (await picture.boundingBox())!;
+    expect(at.y).toBeGreaterThanOrEqual(b.y + b.height);
+    expect(at.y + at.height).toBeLessThanOrEqual(free);
+    expect(at.height).toBeGreaterThan(width < 700 ? 140 : 300);
+  }
 
   openUp(standIn);
   await expect(hand).toHaveCount(0);
