@@ -13,8 +13,8 @@ use crate::shots::{Exposure, Picker, Settings, Taken};
 use crate::wire::{self, FromWorker, ToWorker, now_ns};
 
 const ALIVE_EVERY: Duration = Duration::from_millis(100);
-/// A little less than ten live pictures a second at any frame rate.
-const LIVE_EVERY: Duration = Duration::from_millis(95);
+/// At most about twenty live pictures a second, enough to see a layer turn.
+const LIVE_EVERY: Duration = Duration::from_millis(45);
 
 /// Until the program says otherwise.
 pub const FIRST: Settings =
