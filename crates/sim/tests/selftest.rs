@@ -4,6 +4,8 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 use tokio::sync::broadcast::Receiver;
 use tokio::time::{Instant, sleep};
 use twist_api::{
@@ -645,9 +647,14 @@ async fn tips_swapped_while_the_power_was_off_are_seen_before_anything_else() {
 // Power that goes at a bad moment, or a Pico that knows nothing.
 
 impl Bench {
-    /// Has a cube inside and does these turns until the motors have gone on, and longer if asked to. The pairs are
-    /// planned, since typed turns are done one by one.
+    /// Has a cube inside and does these turns until the motors have gone on.
     async fn turning(tips: Tips, ring: bool, text: &str) -> (Self, Receiver<Event>) {
+        // Typed turns are done one by one, so the pairs are planned.
+        Bench::turning_so(tips, ring, text, PAIRS.contains(&text)).await
+    }
+
+    /// If they are `planned`, opposite sides may turn at once, and it's the way to there that counts.
+    async fn turning_so(tips: Tips, ring: bool, text: &str, planned: bool) -> (Self, Receiver<Event>) {
         let b = Bench::switched_on(tips, |w| {
             close(w, false);
             w.cube = Some(Cube::solved());
@@ -666,13 +673,12 @@ impl Bench {
         close(&mut b.world.lock(), true);
         ms(1000).await;
         let events = b.machine.subscribe().1;
-        if PAIRS.contains(&text) {
+        if planned {
             let mut data = b.machine.backup().await.unwrap();
             data.settings.values.insert("motion.pair_opposite".into(), true.into());
             b.machine.restore(data).await.unwrap();
         }
         let text = text.to_string();
-        let planned = PAIRS.contains(&&*text);
         let action = if planned { Action::SetScramble { text } } else { Action::Turns { text } };
         b.machine.act(action).await.unwrap();
         b.begun().await;
@@ -853,7 +859,13 @@ impl Bench {
     /// Cuts the power this long after somebody asked for these turns. `None` if they were over by then.
     /// Whoever switches it on again leaves the lid closed unless the machine asks for it, and has the cube solved.
     async fn stopped_after(tips: Tips, ring: bool, text: &str, after: Duration, how: Cut) -> Option<After> {
-        let (b, _events) = Bench::turning(tips, ring, text).await;
+        let (b, events) = Bench::turning(tips, ring, text).await;
+        b.stopped(events, after, how).await
+    }
+
+    /// The same for turns that have just begun.
+    async fn stopped(self, _events: Receiver<Event>, after: Duration, how: Cut) -> Option<After> {
+        let b = self;
         sleep(after).await;
         if !b.motors_on() {
             return None;
@@ -904,7 +916,18 @@ impl Bench {
     }
 }
 
-/// `TIPS=corner` for those, `RING=0` without rubber rings, and `PAIRS=1` with opposite sides. `PARTS` programs can share the `CUTS`, each with its own `PART`.
+/// A scramble as somebody would type it.
+fn random_turns(rng: &mut StdRng) -> String {
+    let turns = (0..20).map(|_| {
+        let face = ["U", "R", "F", "D", "L", "B"][rng.random_range(0..6)];
+        format!("{face}{}", ["", "2", "'"][rng.random_range(0..3)])
+    });
+    turns.collect::<Vec<_>>().join(" ")
+}
+
+/// `TIPS=corner` for those, `RING=0` without rubber rings, and `PAIRS=1` with opposite sides. `SEED=1` cuts random
+/// turns off at random moments instead of evenly spread ones, and plans them if there may be pairs.
+/// `PARTS` programs can share the `CUTS`, each with its own `PART`.
 /// `LID=2000` opens the machine for so long instead of cutting the power, and `ALONE=1` leaves the lever closed.
 #[tokio::test(start_paused = true)]
 #[ignore = "takes minutes: cargo test -p twist-sim --test selftest -- --ignored --nocapture cut_off_at_any_moment"]
@@ -920,22 +943,30 @@ async fn a_run_cut_off_at_any_moment_is_put_right_without_a_jam() {
     let (cuts, part, parts) = (from_env("CUTS", 120), from_env("PART", 0), from_env("PARTS", 1));
     let ring = from_env("RING", 1) == 1;
     let pairs = from_env("PAIRS", 0) == 1;
-    let (mut bad, mut seen) = (0, 0);
+    let how_long_open = from_env("LID", 0);
+    let seed = std::env::var("SEED").ok().map(|v| v.parse::<u64>().unwrap());
+    let (mut bad, mut seen, mut opened) = (0, 0, 0);
     for n in (part..cuts).step_by(parts as usize) {
-        let after = lasts * n / cuts;
-        let text = if pairs { PAIRS[n as usize / parts as usize % 2] } else { SINGLE };
-        let how = match (from_env("LID", 0), from_env("ALONE", 0)) {
+        let mut after = lasts * n / cuts;
+        let mut text = if pairs { PAIRS[n as usize / parts as usize % 2] } else { SINGLE }.to_string();
+        if let Some(seed) = seed {
+            let rng = &mut StdRng::seed_from_u64(seed.wrapping_mul(1_000_003).wrapping_add(n.into()));
+            (text, after) =
+                (random_turns(rng), Duration::from_millis(rng.random_range(0..lasts.as_millis()) as u64));
+        }
+        let how = match (how_long_open, from_env("ALONE", 0)) {
             (0, _) => Cut::Power,
             (open, 0) => Cut::Lid(open.into()),
             (open, _) => Cut::LidAlone(open.into()),
         };
-        let Some(it) = Bench::stopped_after(tips, ring, text, after, how).await else { continue };
+        let (b, events) = Bench::turning_so(tips, ring, &text, pairs).await;
+        let Some(it) = b.stopped(events, after, how).await else { continue };
         let (done, problem) = match &it.run {
             Ok(run) => (format!("{:?}", run.outcome), run.problem.as_ref()),
             Err(problem) => ("Asked".into(), Some(problem)),
         };
         println!(
-            "{tips:?}, cut after {after:?}: {done}, {} jams, {:?} until the first turn, opened {}, {:?}, {} between",
+            "{tips:?}, {text}, cut after {after:?}: {done}, {} jams, {:?} until the first turn, opened {}, {:?}, {} between",
             it.jams,
             it.waited,
             it.opened,
@@ -944,7 +975,9 @@ async fn a_run_cut_off_at_any_moment_is_put_right_without_a_jam() {
         );
         seen += 1;
         bad += u32::from(it.jams > 0 || done == "Failed");
+        opened += u32::from(it.opened);
     }
-    println!("{tips:?}: {bad} of {seen} went wrong");
+    println!("{tips:?}, seed {seed:?}: {bad} of {seen} went wrong, and {opened} had to be opened");
     assert_eq!(bad, 0);
+    assert!(opened == 0 || how_long_open > 0);
 }

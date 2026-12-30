@@ -1576,56 +1576,219 @@ fn many_cubes_turned_round_have_not_stayed() {
     turned_round_is_noticed(400, 8);
 }
 
-/// The power went in the middle of a turn. The cube is known to be one of a few, and may have been put back in
-/// another way since.
-fn remember_cubes_in_a_turn(kind: Kind, cubes: u64, seed: u64) {
-    println!("seed {seed}");
-    let mut noise = Noise::new(seed);
-    let ways: Vec<_> = orientation::all().collect();
-    let calibration = calibration(kind);
-    let (mut unclear, mut others) = (0, 0);
-    for n in 0..cubes {
-        let (up, front) = ways[noise.next() as usize % ways.len()];
-        let before = lying(&scrambled(&mut noise), up, front);
-        let side = Face::ALL[noise.next() as usize % 6];
-        let sides = if n % 2 == 0 { vec![side] } else { vec![side, side.opposite()] };
-        let known = [scrambled(&mut noise), before.cube.unwrap(), scrambled(&mut noise)];
-        let mut found = |there: &World| {
-            let mut world = closed(kind, there.cube.unwrap());
-            (world.up, world.front) = (there.up, there.front);
-            loose_faces(&mut world, &mut noise, 2.0, 2.0);
-            for side in &sides {
-                // Beyond an eighth of a turn it would be the next state of the run.
-                let far = 6.0 + (noise.next() % 36) as f32;
-                world.turning[side.motor()] = if noise.next().is_multiple_of(2) { far } else { -far };
-            }
-            recognize(&shoot(&world, noise.next()), &calibration, up, front, &known, SURE)
-        };
-        match found(&before) {
-            None => unclear += 1,
-            it => assert_eq!(it, Some(Recognized::This(1)), "cube {n}, {sides:?}"),
+/// A cube that the power left in the middle of a turn, and what is known of it.
+struct Left {
+    world: World,
+    /// The cube is the one with number 1, or nearly the one next to it in the run, from 3 on.
+    known: Vec<Cube>,
+    sides: Vec<Face>,
+}
+
+impl Left {
+    /// These sides stand at these angles. Everything else is a little loose, as when it's at rest.
+    fn at(kind: Kind, noise: &mut Noise, sides: &[(Face, f32)]) -> Self {
+        let cube = scrambled(noise);
+        let mut world = closed(kind, cube);
+        world.fit(kind.tips);
+        turn_about(&mut world, noise);
+        loose_faces(&mut world, noise, 2.5, 2.5);
+        let mut known = vec![scrambled(noise), cube, scrambled(noise)];
+        for (side, degrees) in sides {
+            let slack = (world.play + world.hub_play) / 2.0;
+            world.turning[side.motor()] = *degrees;
+            world.tip_error[side.motor()] = (noise.share() * 2.0 - 1.0) * slack;
+            known.extend([Amount::Cw, Amount::Ccw].map(|amount| cube.turned([Turn::new(*side, amount)])));
         }
-        for way in ways.iter().filter(|way| **way != (up, front)) {
-            let by_color = twist_machine::orientation::Orientation::new(up, front).unwrap();
-            let there = lying(&by_color.unload(&before.cube.unwrap()), way.0, way.1);
-            let it = found(&there);
-            others += u32::from(it == Some(Recognized::Other));
-            assert!(matches!(it, None | Some(Recognized::Other)), "cube {n}, {way:?}, {sides:?}");
+        Left { world, known, sides: sides.iter().map(|(side, _)| *side).collect() }
+    }
+
+    /// Anywhere up to halfway. Robot tips also turn two sides at once.
+    fn anywhere(kind: Kind, noise: &mut Noise) -> Self {
+        let side = Face::ALL[noise.next() as usize % 6];
+        let pair = kind.tips == Tips::Claw && noise.next().is_multiple_of(4);
+        let sides = [side, side.opposite()].map(|side| (side, noise.share() * 90.0 - 45.0));
+        Left::at(kind, noise, &sides[..if pair { 2 } else { 1 }])
+    }
+
+    /// What the cameras say if this is inside instead.
+    fn look(&self, there: &World, kind: Kind, noise: &mut Noise) -> Option<Recognized> {
+        let frames = shoot(there, noise.next());
+        recognize(&frames, &calibration(kind), self.world.up, self.world.front, &self.known, SURE)
+    }
+
+    /// Then it may as well count as the next quarter turn.
+    fn is_halfway(&self, side: Face) -> bool {
+        self.world.turning[side.motor()].abs() > 42.0
+    }
+
+    fn is_right(&self, found: Option<Recognized>) -> bool {
+        match found {
+            Some(Recognized::This(1)) => true,
+            Some(Recognized::This(which)) => {
+                which > 2 && self.sides.iter().any(|side| self.is_halfway(*side))
+            }
+            _ => false,
         }
     }
-    println!("{kind:?}: {unclear} of {cubes} unclear, {others} of {} plainly another", 23 * cubes);
-    assert!(unclear * 10 <= cubes);
+
+    fn at_text(&self) -> String {
+        let at = |side: &Face| format!("{side:?} at {:.1}", self.world.turning[side.motor()]);
+        self.sides.iter().map(at).collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// These need the corners of the turning side to be left out of what is measured: just off square, where they begin to
+/// cover the stickers beside them, and near the middle of a turn, where they hide the most lines.
+#[test]
+fn a_cube_is_recognized_wherever_a_turn_was_cut_off() {
+    use Face::{B, D, F, L, R, U};
+    let mut noise = Noise::new(31);
+    for kind in [Kind::DEMO, CORNER] {
+        for at in
+            [(U, 9.4), (F, 10.1), (L, -9.0), (B, 5.5), (F, 41.7), (R, 42.4), (F, -43.3), (L, 44.8), (D, 45.0)]
+        {
+            let it = Left::at(kind, &mut noise, &[at]);
+            let found = it.look(&it.world, kind, &mut noise);
+            assert!(it.is_right(found), "{kind:?}, {}: {found:?}", it.at_text());
+        }
+    }
+    for (side, one, other) in
+        [(L, -35.1, 39.7), (R, -43.6, -42.1), (F, 41.5, 36.1), (D, 34.0, -34.4), (L, -8.3, -10.0)]
+    {
+        let it = Left::at(Kind::DEMO, &mut noise, &[(side, one), (side.opposite(), other)]);
+        let found = it.look(&it.world, Kind::DEMO, &mut noise);
+        assert!(it.is_right(found), "{}: {found:?}", it.at_text());
+    }
+}
+
+/// `CUBES` for each kind, shared by `PARTS` programs that each have their own `PART`. `SEED` repeats a round, and
+/// `KIND` takes only one of the four.
+fn many(usual: u64) -> impl Iterator<Item = (Kind, u64, Noise)> {
+    let from_env =
+        |name: &str, usual: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
+    let seed = from_env("SEED", u64::from(rand::random::<u16>()));
+    println!("seed {seed}");
+    let (part, parts) = (from_env("PART", 0), from_env("PARTS", 1));
+    let cubes = (part..from_env("CUBES", usual)).step_by(parts as usize);
+    let only = from_env("KIND", 4) as usize;
+    let kinds = (0..4).filter(move |kind| only == 4 || only == *kind);
+    kinds.flat_map(move |kind| {
+        let noise = move |n| Noise::new((seed * 4 + kind as u64).wrapping_mul(1_000_003).wrapping_add(n));
+        cubes.clone().map(move |n| (KINDS[kind], n, noise(n)))
+    })
 }
 
 #[test]
-fn a_cube_in_the_middle_of_a_turn_is_told_from_one_lying_another_way() {
-    remember_cubes_in_a_turn(Kind::DEMO, 4, 5);
+#[ignore = "takes minutes: cargo test -p twist-sim --lib -- --ignored --nocapture many_cubes_are_recognized"]
+fn many_cubes_are_recognized_wherever_a_turn_was_cut_off() {
+    let (mut missed, mut wrong, mut all) = (0, 0, 0);
+    for (kind, n, mut noise) in many(100) {
+        let it = Left::anywhere(kind, &mut noise);
+        let found = it.look(&it.world, kind, &mut noise);
+        all += 1;
+        if !it.is_right(found) {
+            println!("{kind:?}, cube {n}, {}: {found:?}", it.at_text());
+            let another = matches!(found, Some(Recognized::This(_)));
+            missed += u32::from(!another);
+            wrong += u32::from(another);
+        }
+    }
+    println!("{missed} of {all} not recognized, {wrong} taken for another state");
+    assert!(wrong == 0 && missed * 100 <= all);
+}
+
+/// Somebody has put the cube back another way, turned it by hand, or put in another one. Layers stand anywhere, or are
+/// at rest as somebody would leave them.
+fn others_are_told_apart(cubes: impl Iterator<Item = (Kind, u64, Noise)>) {
+    // For each kind of change, how many there were, how many weren't clear, and how many were taken for the
+    // remembered cube.
+    let mut tally = std::collections::BTreeMap::<&str, [u32; 3]>::new();
+    for (kind, n, mut noise) in cubes {
+        let resting = n % 2 == 1;
+        let it = match resting {
+            true => Left::at(kind, &mut noise, &[]),
+            false => Left::anywhere(kind, &mut noise),
+        };
+        let (cube, up, front) = (it.known[1], it.world.up, it.world.front);
+        let by_color = Orientation::new(up, front).unwrap().unload(&cube);
+        let mut others: Vec<(&str, World)> = orientation::all()
+            .filter(|way| *way != (up, front))
+            .map(|way| ("lies another way", lying(&by_color, way.0, way.1)))
+            .collect();
+        let mut add = |what, cube: Cube| {
+            // What the run could have led to isn't another cube.
+            if !it.known.contains(&cube) {
+                others.push((what, World { cube: Some(cube), up, front, ..World::default() }));
+            }
+        };
+        add("another cube", scrambled(&mut noise));
+        for face in Face::ALL.into_iter().filter(|face| !(it.sides.contains(face) && it.is_halfway(*face))) {
+            for amount in [Amount::Cw, Amount::Ccw] {
+                add("a quarter turn by hand", cube.turned([Turn::new(face, amount)]));
+            }
+            add("a half turn by hand", cube.turned([Turn::new(face, Amount::Half)]));
+        }
+        if resting {
+            // As little as turning by hand can change. Beside a turning side, too few of these can be seen.
+            for text in ["R2 U R U R' U' R' U' R' U R'", "F2 D F D F' D' F' D' F' D F'"] {
+                let turns = twist_cube::notation::parse(text).unwrap().turns;
+                add("three edges by hand", cube.turned(turns));
+            }
+        }
+        for (what, there) in others {
+            let world = World { cube: there.cube, up: there.up, front: there.front, ..it.world.clone() };
+            let found = it.look(&world, kind, &mut noise);
+            let [all, unclear, wrong] = tally.entry(what).or_default();
+            *all += 1;
+            *unclear += u32::from(found.is_none());
+            if let Some(Recognized::This(which)) = found {
+                println!("{kind:?}, cube {n}, {}: {what}, but taken for {which}", it.at_text());
+                *wrong += 1;
+            }
+        }
+    }
+    for (what, [all, unclear, wrong]) in &tally {
+        println!("{what}: {wrong} of {all} taken for the remembered one, {unclear} unclear");
+    }
+    assert!(tally.values().all(|[_, _, wrong]| *wrong == 0));
+}
+
+/// The turning side itself was turned halfway round by hand. Only its own stickers show that, and some of them may look
+/// the same either way.
+fn taken_for_unturned(kind: Kind, noise: &mut Noise) -> Option<bool> {
+    let it = Left::anywhere(kind, noise);
+    let side = it.sides[0];
+    let turned = it.known[1].turned([Turn::new(side, Amount::Half)]);
+    let world = World { cube: Some(turned), ..it.world.clone() };
+    // Halfway, the turn could have gone on to there.
+    let apart = !it.is_halfway(side) && it.world.turning[side.motor()].abs() > 3.0;
+    apart.then(|| matches!(it.look(&world, kind, noise), Some(Recognized::This(_))))
+}
+
+/// Of this front side, one sticker in view is all that differs.
+#[test]
+fn a_single_sticker_on_the_turning_side_is_enough() {
+    assert_eq!(taken_for_unturned(KINDS[2], &mut Noise::new(286 * 1_000_003 + 28)), Some(false));
+}
+
+#[test]
+#[ignore = "takes minutes: cargo test -p twist-sim --lib -- --ignored --nocapture many_turning_sides"]
+fn many_turning_sides_that_were_turned_by_hand_are_noticed() {
+    let looks: Vec<bool> =
+        many(100).filter_map(|(kind, _, mut noise)| taken_for_unturned(kind, &mut noise)).collect();
+    let wrong = looks.iter().filter(|wrong| **wrong).count();
+    println!("{wrong} of {} taken for the remembered one", looks.len());
+    // A side that looks the same either way can't show it.
+    assert!(wrong * 50 <= looks.len());
+}
+
+#[test]
+fn a_cube_in_the_middle_of_a_turn_is_told_from_others() {
+    others_are_told_apart((0..2).map(|n| (Kind::DEMO, n, Noise::new(5 + n))));
 }
 
 #[test]
 #[ignore = "takes minutes: cargo test -p twist-sim --lib -- --ignored --nocapture many_cubes_in_the_middle"]
-fn many_cubes_in_the_middle_of_a_turn_are_told_from_ones_lying_another_way() {
-    for kind in KINDS {
-        remember_cubes_in_a_turn(kind, 30, 6);
-    }
+fn many_cubes_in_the_middle_of_a_turn_are_told_from_others() {
+    others_are_told_apart(many(10));
 }

@@ -26,7 +26,7 @@ use crate::pacing::{CLOSE, Schedule, rounded_ms};
 use crate::problem::{self, problem};
 use crate::settings::{Pace, Tuning, estimate};
 use crate::square::{TIP_LIMIT, Verdict, judge};
-use crate::tips::MOST_CHANGES;
+use crate::tips::{MOST_CHANGES, kinds_at_square};
 
 /// Longer than any picture takes. The Pico turns the lights off by itself after this.
 const LIGHTS_FOR_PICTURE: u32 = 5000;
@@ -1059,7 +1059,7 @@ impl Owner {
         let angles = {
             let (reader, taken, calibration) = (reader.clone(), taken.clone(), calibration.clone());
             tokio::task::spawn_blocking(move || {
-                (reader.angles(&taken, &calibration), reader.kinds(&taken, &calibration))
+                (reader.angles(&taken, &calibration), kinds_at_square(&*reader, &taken, &calibration))
             })
         };
         let seen = self.think(move || reader.read(&taken, &calibration, &way, confidence)).await?;

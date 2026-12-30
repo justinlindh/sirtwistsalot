@@ -40,7 +40,7 @@ use crate::run::{Armed, Early, Waiting};
 use crate::selftest::{Light, SelfTest};
 use crate::settings::{self, Tuning};
 use crate::store::{Saved, Store, StoreError};
-use crate::tips::{TipsSeen, with_tips_of};
+use crate::tips::{TipsSeen, kinds_at_square, with_tips_of};
 use crate::writer::Writer;
 
 /// Motor voltages that count as on and off, as in the Pico's rules S1 and S2.
@@ -1790,7 +1790,7 @@ impl Owner {
                     let reader = reader.clone();
                     let look = move || {
                         // What the rest of the picture means depends on the tips.
-                        let kinds = reader.kinds(&frames, &calibration);
+                        let kinds = kinds_at_square(&*reader, &frames, &calibration);
                         let calibration = with_tips_of(calibration, &kinds);
                         let cables = match check_cables {
                             true => reader.cables(&kinds, &frames, &calibration, !closed),

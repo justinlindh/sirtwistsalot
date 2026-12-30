@@ -14,6 +14,7 @@ use twist_vision::ReadingFrames;
 use crate::brains::Angles;
 use crate::owner::{Halt, Owner};
 use crate::problem::{self, problem};
+use crate::tips::kinds_at_square;
 
 const DEGREES_PER_FULL_STEP: f32 = 1.8;
 /// A tip further off than this may touch the next face that turns.
@@ -129,7 +130,8 @@ impl Owner {
 
     pub async fn angles_in(&mut self, frames: &Arc<ReadingFrames>) -> Result<Angles, Halt> {
         let (reader, frames, calibration) = (self.reader.clone(), frames.clone(), self.vision());
-        let look = move || (reader.angles(&frames, &calibration), reader.kinds(&frames, &calibration));
+        let look =
+            move || (reader.angles(&frames, &calibration), kinds_at_square(&*reader, &frames, &calibration));
         let (angles, kinds) = self.think(look).await?;
         self.check_tips(&angles, kinds).await?;
         Ok(angles)
