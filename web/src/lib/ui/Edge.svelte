@@ -2,7 +2,7 @@
   import { view } from '../state/view.svelte.ts';
 
   /** The upper edge of a panel at the bottom of the page. Dragging it changes the panel's height. */
-  let { panel }: { panel: HTMLElement | undefined } = $props();
+  let { height }: { height: number } = $props();
 
   const LEAST = 120;
   const STEP = 40;
@@ -11,12 +11,11 @@
   let most = $state(window.innerHeight - FREE);
   let grabbed: { y: number; height: number } | null = null;
 
-  const height = () => panel?.getBoundingClientRect().height ?? LEAST;
   const set = (to: number) => (view.mockHeight = Math.round(Math.max(LEAST, Math.min(most, to))));
 
   function grab(e: PointerEvent) {
     if (e.button !== 0) return;
-    grabbed = { y: e.clientY, height: height() };
+    grabbed = { y: e.clientY, height };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
   function move(e: PointerEvent) {
@@ -26,7 +25,7 @@
     const by = { ArrowUp: STEP, ArrowDown: -STEP }[e.key];
     if (by === undefined) return;
     e.preventDefault();
-    set(height() + by);
+    set(height + by);
   }
 </script>
 
@@ -40,7 +39,7 @@
   aria-label="Height of the mock panel"
   aria-valuemin={LEAST}
   aria-valuemax={most}
-  aria-valuenow={view.mockHeight ?? undefined}
+  aria-valuenow={Math.round(height)}
   tabindex="0"
   title="Drag to resize. Double-click for the usual height."
   onpointerdown={grab}

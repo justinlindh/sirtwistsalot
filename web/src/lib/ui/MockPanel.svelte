@@ -22,7 +22,7 @@
 
   /** `own` fills a window of its own. */
   let { mock, own = false }: { mock: MockState; own?: boolean } = $props();
-  let panel = $state<HTMLElement>();
+  let tall = $state(0);
   const height = $derived(own || view.mockHeight === null ? null : `${view.mockHeight}px`);
 
   let scenarios = $state.raw<MockScenario[]>([]);
@@ -105,8 +105,8 @@
   );
 </script>
 
-<section id="mock" aria-labelledby="mock-title" class={{ own, sized: height !== null }} style:--mock-height={own ? '100dvh' : height} bind:this={panel}>
-  {#if !own}<Edge {panel} />{/if}
+<section id="mock" aria-labelledby="mock-title" class={{ own, sized: height !== null }} style:--mock-height={own ? '100dvh' : height} bind:offsetHeight={tall}>
+  {#if !own}<Edge height={tall} />{/if}
   <div class="head">
     <h2 id="mock-title">Mock machine</h2>
     <button class="button main small" onclick={() => app.mock({ kind: 'demo' })}>Demo</button>
