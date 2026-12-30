@@ -113,6 +113,8 @@ pub struct Truth {
     /// The cameras show the same with and without the lights.
     pub lights_dead: bool,
     pub status: Status,
+    /// The program on the Pico, and the version of the messages it speaks.
+    pub firmware: (String, u16),
     pub config: Option<Config>,
     pub camera_config: Option<CameraConfig>,
     pub commands: Vec<ToPico>,
@@ -220,6 +222,7 @@ impl Default for Rig {
                 square_known: true,
                 may_nudge: false,
             },
+            firmware: ("fake".into(), PROTOCOL_VERSION),
             config: None,
             camera_config: None,
             commands: Vec::new(),
@@ -460,12 +463,15 @@ impl Rig {
 
     fn perform(&self, command: ToPico) -> Result<(), Refusal> {
         match command {
-            ToPico::Hello { .. } => self.emit(FromPico::HelloAck {
-                protocol: PROTOCOL_VERSION,
-                firmware: "fake".try_into().unwrap_or_default(),
-                reset: ResetReason::PowerUp,
-                square_known: true,
-            }),
+            ToPico::Hello { .. } => {
+                let (firmware, protocol) = self.truth().firmware.clone();
+                self.emit(FromPico::HelloAck {
+                    protocol,
+                    firmware: firmware.as_str().try_into().unwrap_or_default(),
+                    reset: ResetReason::PowerUp,
+                    square_known: true,
+                });
+            }
             ToPico::Configure(config) => {
                 let mut t = self.truth();
                 // Other tips have their square elsewhere.

@@ -65,6 +65,8 @@ const LOST_AFTER: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(10 * 60);
 /// Longer than a regular status takes to arrive.
 const STATUS_LATE: Duration = Duration::from_millis(300);
+/// Whoever holds the machine back is done by then, or gone.
+const LONGEST_HOLD: Duration = Duration::from_secs(120);
 
 /// Why a job ended early.
 #[derive(Clone, Debug)]
@@ -277,6 +279,10 @@ pub(crate) struct Owner {
     pub failures: BTreeMap<CalibrationStep, Problem>,
     pub status: Option<Status>,
     mismatch: bool,
+    /// Why nothing may begin now, and until when that counts.
+    held: Option<(Problem, Instant)>,
+    /// Why the Pico can't be used, if somebody knows more.
+    explained: Option<Problem>,
     /// A greeting to the Pico that it hasn't answered yet.
     greeting: bool,
     configured: Option<Config>,
@@ -507,6 +513,8 @@ impl Machine {
             failures: BTreeMap::new(),
             status: None,
             mismatch: false,
+            held: None,
+            explained: None,
             greeting: false,
             configured: None,
             cameras_were_up,
@@ -938,6 +946,23 @@ impl Owner {
                 }
             }
             Command::EndEarly(early) => self.end_early(early),
+            Command::Hold(why, reply) => {
+                let taken = self.is_wanted() || self.waiting.is_some();
+                if !taken {
+                    // A self-test of the motors ends with this, as with anything that somebody wants.
+                    self.held = Some((why, Instant::now() + LONGEST_HOLD));
+                    self.publish_machine();
+                }
+                let _ = reply.send(if taken { Err(self.occupied()) } else { Ok(()) });
+            }
+            Command::Release => {
+                self.held = None;
+                self.publish_machine();
+            }
+            Command::Explain(why) => {
+                self.explained = why;
+                self.publish_machine();
+            }
             Command::Stop(reply) => {
                 self.pressed = None;
                 self.disarm();
@@ -1063,7 +1088,7 @@ impl Owner {
 
     /// Somebody wants something, or the machine changes under a test that nobody has asked for.
     pub fn is_wanted(&self) -> bool {
-        self.is_occupied() || self.pressed.is_some() || self.closed
+        self.is_occupied() || self.pressed.is_some() || self.closed || self.held.is_some()
     }
 
     /// The cameras can measure the tips, and nothing else needs them.
@@ -1233,12 +1258,12 @@ impl Owner {
 
     /// Why nothing can run now, apart from being busy.
     pub fn blocked(&self) -> Option<Problem> {
-        let Some(status) = self.status.filter(|_| self.is_link_up()) else {
-            return Some(if self.mismatch { problem::firmware_mismatch() } else { problem::link_down() });
-        };
-        if self.mismatch {
-            return Some(problem::firmware_mismatch());
+        if let Some((why, _)) = &self.held {
+            return Some(why.clone());
         }
+        let Some(status) = self.status.filter(|_| self.is_link_up() && !self.mismatch) else {
+            return Some(self.without_pico());
+        };
         let power = status.inputs.motor_mv >= POWER_OFF_MV;
         match status.safety {
             SafetyState::SwitchStuck => return Some(problem::switch_stuck()),
@@ -1330,6 +1355,12 @@ impl Owner {
         }
     }
 
+    /// Why the Pico can't be used.
+    fn without_pico(&self) -> Problem {
+        let usual = if self.mismatch { problem::firmware_mismatch } else { problem::link_down };
+        self.explained.clone().unwrap_or_else(usual)
+    }
+
     fn blocked_for(&self, prepared: &Prepared) -> Option<Problem> {
         if let Some(p) = self.blocked() {
             return Some(p);
@@ -1345,14 +1376,14 @@ impl Owner {
 
     /// Why this guided step can't be started now.
     fn step_blocked(&self, step: CalibrationStep) -> Option<Problem> {
+        if let Some((why, _)) = &self.held {
+            return Some(why.clone());
+        }
         if let Some(p) = self.calibration.gate(step, self.tips()) {
             return Some(p);
         }
-        if !self.is_link_up() {
-            return Some(problem::link_down());
-        }
-        if self.mismatch {
-            return Some(problem::firmware_mismatch());
+        if !self.is_link_up() || self.mismatch {
+            return Some(self.without_pico());
         }
         let needs_cameras = !matches!(step, CalibrationStep::Cutoffs | CalibrationStep::Directions);
         self.missing_camera().filter(|_| needs_cameras).map(problem::camera_missing)
@@ -1483,6 +1514,7 @@ impl Owner {
                 let mut health = lock(&self.shared.health);
                 health.firmware = Some(firmware.as_str().into());
                 health.firmware_matches = !self.mismatch;
+                health.greetings += 1;
                 drop(health);
                 if std::mem::take(&mut self.greeting) {
                     self.configured = None;
@@ -1663,6 +1695,7 @@ impl Owner {
     fn on_tick(&mut self) {
         while self.helpers.try_join_next().is_some() {}
         let now = Instant::now();
+        self.held.take_if(|(_, until)| now >= *until);
         let quiet = self.not_moving_since.is_some_and(|t| now - t >= LOST_AFTER);
         if quiet && self.motion.as_ref().is_some_and(|m| m.accepted && !m.finished) {
             self.stop_job(Halt::Failed(problem::went_quiet()));

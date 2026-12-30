@@ -69,6 +69,44 @@ pub fn starting() -> Problem {
     problem("starting", "The machine is starting.", "Wait a few seconds.")
 }
 
+/// While the Pi writes the Pico's program. Nothing else can go on.
+pub fn flashing() -> Problem {
+    problem("flashing", "The motor controller is getting its program.", "That takes a few seconds.")
+}
+
+/// Neither of the two connections works, so it may just as well have no power.
+pub fn pico_unreachable() -> Problem {
+    problem(
+        "pico_unreachable",
+        "The motor controller doesn't answer, not even over its debug wires.",
+        "Check that its board has 5 V, and the plug with three wires on the Pico: SWCLK to the Pi's pin 22, SWDIO to pin 18, ground to pin 20. Then it goes on by itself.",
+    )
+}
+
+pub fn pico_refuses() -> Problem {
+    problem(
+        "pico_refuses",
+        "The motor controller doesn't take its program.",
+        "On the System page, choose Flash the Pico to try again. If that fails too, the Pico is probably broken.",
+    )
+}
+
+pub fn pico_deaf() -> Problem {
+    problem(
+        "pico_deaf",
+        "The motor controller has its program, but the two computers don't hear each other.",
+        "Check the two wires between them: the Pi's pin 8 to GP1, and pin 10 to GP0.",
+    )
+}
+
+pub fn no_openocd() -> Problem {
+    problem(
+        "no_openocd",
+        "The Raspberry Pi has no tool to write the motor controller's program.",
+        "Connect the machine to the internet and install the update again. That brings OpenOCD.",
+    )
+}
+
 pub fn firmware_mismatch() -> Problem {
     problem(
         "firmware_mismatch",
