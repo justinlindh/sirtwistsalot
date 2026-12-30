@@ -8,7 +8,7 @@
 use twist_cube::Face;
 
 use crate::design::CUBE_HALF;
-use crate::map::{Axes, FAR_OFF, Pose, Projection, moved, seen_from_top, turns_with};
+use crate::map::{Axes, FAR_OFF, Pose, Projection, behind_corners, moved, seen_from_top, turns_with};
 use crate::sample::{cameras, sum};
 use crate::window::Covers;
 use crate::{Calibration, ReadingFrames, Shots};
@@ -65,6 +65,13 @@ fn at(turned: &Turned, p: [f32; 3]) -> [f32; 3] {
 }
 
 impl Line<'_> {
+    fn in_view(&self, pose: &Pose) -> bool {
+        (0..2).all(|n| {
+            let place = moved(self.pieces[n], self.on[n], pose);
+            !behind_corners(place, self.camera.position, pose)
+        })
+    }
+
     /// From 0, for no line at all, to 1.
     fn clearness(&self, turned: [&Turned; 2], ratio: f32) -> f32 {
         let light = |place: [f32; 3]| {
@@ -105,26 +112,46 @@ fn clearness(lines: &[&Line], pose: &Pose, ratio: f32) -> f32 {
 
 /// How far each face stands from square, in the order U R F D L B. `None` where that isn't sure.
 pub fn pose(frames: &ReadingFrames, calibration: &Calibration) -> [Option<f32>; 6] {
+    let mut best: [Option<f32>; 6] = [None; 6];
+    let known = |pose: &[Option<f32>; 6]| pose.iter().flatten().count();
+    try_poses(frames, calibration, |found| {
+        // The first of the best counts, so the simplest.
+        if known(&found.sure) > known(&best) {
+            best = found.sure;
+        }
+        known(&best) == 6
+    });
+    best
+}
+
+/// One way to explain the lines.
+pub struct Found {
+    /// The angles that are beyond doubt.
+    pub sure: [Option<f32>; 6],
+    /// The best ones for all six. Most are right even where that isn't sure, and a wrong one shows in the colors
+    /// that it finds.
+    pub guess: Pose,
+}
+
+/// Explains the lines in the simplest way first: all faces are only loose, or one was left between two positions, or
+/// two that turned at once. Goes on until `enough` says so.
+pub fn try_poses(frames: &ReadingFrames, calibration: &Calibration, mut enough: impl FnMut(Found) -> bool) {
     let cameras = cameras(frames, calibration);
     let lines = lines(frames, calibration, &cameras);
     let search = Search::new(&lines, calibration);
-    let square = [0.0; 6];
-    let loose = search.sure(&square, &search.settle(&square));
-    if loose.iter().all(Option::is_some) {
-        return loose;
+    let from = |start: Pose| {
+        let found = search.settle(&start);
+        let guess = std::array::from_fn(|f| found[f].unwrap_or(start[f]));
+        Found { sure: search.sure(&start, &found), guess }
+    };
+    if enough(from([0.0; 6])) {
+        return;
     }
-    // Perhaps one face was left between two positions. Then its neighbors can't be made out either.
-    let Some(start) = search.far_off() else { return loose };
-    let one = search.sure(&start, &search.settle(&start));
-    if one.iter().all(Option::is_some) {
-        return one;
+    // Then the neighbors of such a face can't be made out either.
+    let Some(one) = search.far_off() else { return };
+    if !enough(from(one)) {
+        enough(from(search.opposite_too(one)));
     }
-    // Or two that turned at once.
-    let start = search.opposite_too(start);
-    let two = search.sure(&start, &search.settle(&start));
-    // The last of the best counts, so the simplest.
-    let known = |pose: &[Option<f32>; 6]| pose.iter().flatten().count();
-    [two, one, loose].into_iter().max_by_key(known).unwrap_or(loose)
 }
 
 /// The best guess for a cube whose faces are only loose. That is enough to find its stickers, since a wrong
@@ -199,10 +226,15 @@ impl<'a> Search<'a> {
 
     /// Whether the lines are clearly there at this angle, and clearly not at others.
     fn stands_out(&self, face: usize, pose: &Pose) -> bool {
+        // The corners of a layer in the middle of a turn hide some of them.
+        let seen: Vec<&Line> = self.layers[face].iter().filter(|l| l.in_view(pose)).copied().collect();
+        if seen.len() < LEAST_LINES {
+            return false;
+        }
         let clear = |away: f32| {
             let mut pose = *pose;
             pose[face] += away;
-            clearness(&self.layers[face], &pose, self.ratio)
+            clearness(&seen, &pose, self.ratio)
         };
         let here = clear(0.0);
         let elsewhere = [2.5, 3.5, 4.5, 5.5].map(|away| clear(away).max(clear(-away)));

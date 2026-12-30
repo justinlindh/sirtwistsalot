@@ -34,6 +34,8 @@ pub type Pose = [f32; 6];
 
 /// A face further off square than this is between two positions, and not just loose.
 pub const FAR_OFF: f32 = 10.0;
+/// The corners of a face this far off cover part of the stickers beside it.
+pub const CROOKED: f32 = 3.0;
 
 fn axis(face: Face) -> [i8; 3] {
     twist_cube::place(face.index() * 9 + 4).normal
@@ -73,9 +75,9 @@ pub fn moved(sticker: usize, place: V3, pose: &Pose) -> V3 {
     far.map_or(place, |(face, degrees)| turned(place, axis(face).map(f32::from), degrees))
 }
 
-/// Whether the corners of a face that is far off stick out between a place and the camera.
+/// Whether the corners of a crooked face stick out between a place and the camera.
 pub fn behind_corners(place: V3, eye: V3, pose: &Pose) -> bool {
-    Face::ALL.into_iter().zip(pose).filter(|(_, degrees)| degrees.abs() > FAR_OFF).any(|(face, degrees)| {
+    Face::ALL.into_iter().zip(pose).filter(|(_, degrees)| degrees.abs() > CROOKED).any(|(face, degrees)| {
         // Seen from the turned layer itself, which is a flat box then.
         let axis = axis(face).map(f32::from);
         let (from, to) = (turned(place, axis, -degrees), turned(eye, axis, -degrees));

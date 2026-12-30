@@ -79,6 +79,21 @@ async fn one_odd_tip_is_named_and_nothing_moves() {
     assert_eq!(b.run(Action::Solve).await.outcome, Outcome::Done);
 }
 
+/// From the middle of a turn, a tip can look like one of the other kind.
+#[tokio::test(start_paused = true)]
+async fn a_tip_in_the_middle_of_a_turn_is_no_odd_tip() {
+    for (degrees, blocked) in [(30.0, None), (0.0, Some("odd_tip"))] {
+        let b = Bench::ready(scrambled("R")).await;
+        swap(&b, CORNERS, scrambled("R")).await;
+        b.rig.open();
+        wait(600).await;
+        b.rig.truth().tips[Face::L.motor()] = Some(Tips::Claw);
+        b.rig.truth().shafts[Face::L.motor()] = Shaft { motor: degrees, tip: degrees, face: degrees };
+        b.load(scrambled("R")).await;
+        assert_eq!(b.blocked().as_deref(), blocked, "{degrees}°");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn nothing_is_said_about_a_swap_that_is_going_on() {
     let b = Bench::ready(scrambled("R")).await;

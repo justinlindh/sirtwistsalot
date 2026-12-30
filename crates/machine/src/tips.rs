@@ -6,9 +6,9 @@
 use twist_api::{CalibrationStep, Problem, Settings};
 use twist_protocol::LogLevel;
 use twist_types::{Face, Tips};
-use twist_vision::Calibration;
+use twist_vision::{Calibration, ReadingFrames};
 
-use crate::brains::Angles;
+use crate::brains::{Angles, Reader};
 use crate::calibration::{Done, Slack, TipSets};
 use crate::owner::{Halt, Owner};
 use crate::problem;
@@ -93,6 +93,24 @@ fn nearest_place(degrees: f32) -> f32 {
     if degrees.abs() <= APART { degrees } else { degrees - (degrees / PLACES).round() * PLACES }
 }
 
+/// Which tips are on the motors. One that seems to be of another kind than the others doesn't count while its side
+/// stands between two positions, since from there a tip can look wider or narrower than it is. It's judged again when
+/// it's back at square.
+pub(crate) fn kinds_at_square(
+    reader: &dyn Reader,
+    frames: &ReadingFrames,
+    calibration: &Calibration,
+) -> [Option<Tips>; 6] {
+    let mut kinds = reader.kinds(frames, calibration);
+    let Fitted::Odd(OddTip { others, .. }) = Fitted::new(&kinds) else { return kinds };
+    let angles = reader.angles(frames, &Calibration { tips: others, ..calibration.clone() });
+    for (i, kind) in kinds.iter_mut().enumerate() {
+        let turning = [angles.tips[i], angles.faces[i]].iter().flatten().any(|a| a.abs() > FAR);
+        *kind = kind.filter(|kind| *kind == others || !turning);
+    }
+    kinds
+}
+
 /// The calibration for the tips that a picture shows, or the same one if that isn't clear.
 pub(crate) fn with_tips_of(calibration: Calibration, kinds: &[Option<Tips>; 6]) -> Calibration {
     match Fitted::new(kinds) {
@@ -151,7 +169,8 @@ impl Owner {
         if matches!(fitted, Fitted::Odd(..)) {
             let (reader, frames, calibration) =
                 (self.reader.clone(), self.photograph().await?, self.vision());
-            fitted = Fitted::new(&self.think(move || reader.kinds(&frames, &calibration)).await?);
+            fitted =
+                Fitted::new(&self.think(move || kinds_at_square(&*reader, &frames, &calibration)).await?);
         }
         match fitted {
             Fitted::Unsure => Ok(()),

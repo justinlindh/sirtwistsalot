@@ -5,11 +5,14 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 use tokio::sync::broadcast::Receiver;
 use tokio::time::{Instant, sleep};
 use twist_api::{
     Action, DuelStart, Event, MockAction, Outcome, RaceLevel, RacePhase, RaceStart, RunSummary, Stage,
 };
+use twist_cube::{Amount, Cube, Face, Turn};
 use twist_machine::brains::{Planner, RealPlanner, RealReader};
 use twist_machine::fakes::MemoryStore;
 use twist_machine::store::Store;
@@ -23,7 +26,7 @@ use twist_sim::cameras::{self, MockCameras};
 use twist_sim::machine::MockMachine;
 use twist_sim::pi;
 use twist_sim::pico::MockPico;
-use twist_sim::world::SharedWorld;
+use twist_sim::world::{SharedWorld, World};
 use twist_types::Tips;
 
 static PLANNER: LazyLock<Arc<dyn Planner>> =
@@ -31,6 +34,7 @@ static PLANNER: LazyLock<Arc<dyn Planner>> =
 
 struct Bench {
     world: SharedWorld,
+    pico: Arc<MockPico>,
     hands: Arc<MockMachine>,
     machine: Machine,
     store: Arc<SqliteStore>,
@@ -41,12 +45,27 @@ struct Bench {
 impl Bench {
     /// A scrambled cube is inside, and everything is closed.
     async fn new(folder: &Path) -> Self {
+        let b = Bench::empty(folder, Tips::Claw).await;
+        b.act(MockAction::PutCube { scrambled: true, up: None, front: None });
+        sleep(Duration::from_millis(1500)).await;
+        b.close(true).await;
+        b
+    }
+
+    async fn empty(folder: &Path, tips: Tips) -> Self {
         let world = SharedWorld::default();
+        world.lock().fit(tips);
         let store = Arc::new(SqliteStore::open(folder, "test").unwrap());
         {
-            let ready = MemoryStore::calibrated();
+            let ready = match tips {
+                Tips::Claw => MemoryStore::calibrated(),
+                Tips::Corner => MemoryStore::with_corner_tips(),
+            };
             let mut ready = ready.memory();
-            ready.calibration.as_mut().unwrap().vision = cameras::calibration(Tips::Claw);
+            let data = ready.calibration.as_mut().unwrap();
+            data.vision = cameras::calibration(tips);
+            // As on a new machine, which goes by how the tips are drawn.
+            data.set_mut(tips).slack = None;
             store.save_calibration(ready.calibration.as_ref().unwrap(), 1).unwrap();
             store.save_settings(&ready.settings[0], 1, &[]).unwrap();
         }
@@ -69,11 +88,9 @@ impl Bench {
         let duels = Duels::start(machine.clone(), store.clone(), cubes, shown);
         let pi = pi::start(world.clone());
         tokio::spawn(mock::live_by(pi, machine.clone(), store.clone(), races.clone(), duels.clone()));
-        let b = Bench { hands: MockMachine::start(world.clone(), link), world, machine, store, races, duels };
+        let hands = MockMachine::start(world.clone(), link.clone());
+        let b = Bench { hands, pico: link, world, machine, store, races, duels };
         sleep(Duration::from_secs(2)).await;
-        b.act(MockAction::PutCube { scrambled: true, up: None, front: None });
-        sleep(Duration::from_millis(1500)).await;
-        b.close(true).await;
         b
     }
 
@@ -240,4 +257,138 @@ async fn races_and_duels_go_with_the_power() {
     sleep(Duration::from_millis(500)).await;
     let now = race().expect("the race goes on");
     assert_eq!((now.phase, now.scramble, now.rival_ms), (RacePhase::Ready, before.scramble, before.rival_ms));
+}
+
+/// What came of a power cut.
+struct After {
+    /// The motors were on when it came.
+    turning: bool,
+    /// What the machine asks for once it's back, or when the cube is to be solved.
+    asks: Option<String>,
+    /// The world as the cut left it.
+    left: World,
+    /// What was stored.
+    known: String,
+}
+
+fn scrambled(rng: &mut StdRng) -> Cube {
+    let amounts = [Amount::Cw, Amount::Half, Amount::Ccw];
+    Cube::solved().turned(
+        (0..60).map(|_| Turn::new(Face::ALL[rng.random_range(0..6)], amounts[rng.random_range(0..3)])),
+    )
+}
+
+/// When the power goes.
+#[derive(Clone, Copy, Debug)]
+enum Cut {
+    /// So long after the motors went on.
+    After(Duration),
+    /// As soon as this side has turned by between so many degrees and so many.
+    Between(Face, f32, f32),
+}
+
+/// Does this to a cube that lies this way, cuts the power, and has the cube solved afterwards.
+async fn cut(tips: Tips, cube: Cube, (up, front): (Face, Face), action: Action, when: Cut) -> After {
+    let folder = tempfile::tempdir().unwrap();
+    let b = Bench::empty(folder.path(), tips).await;
+    {
+        let mut w = b.world.lock();
+        w.cube = Some(cube);
+        (w.up, w.front) = (up, front);
+    }
+    sleep(Duration::from_millis(1500)).await;
+    b.close(true).await;
+    let on = || b.pico.status().is_some_and(|s| s.motors_on);
+    let mut events = b.machine.subscribe().1;
+    b.machine.act(action).await.unwrap();
+    b.until("moving", |_| on()).await;
+    match when {
+        Cut::After(time) => sleep(time).await,
+        Cut::Between(side, from, to) => {
+            while !(from..to).contains(&b.world.lock().turning[side.motor()]) {
+                assert!(on(), "{side:?} was never between {from}° and {to}°");
+                sleep(Duration::from_millis(1)).await;
+            }
+        }
+    }
+    let turning = on();
+    b.power(false).await;
+    let left = b.world.snapshot();
+    sleep(Duration::from_secs(20)).await;
+    let known = format!("{:?}", b.store.load().unwrap().cube);
+    b.power(true).await;
+    b.until("back", |b| b.machine.restarts() == 1).await;
+    b.until("settled", |b| !matches!(b.why().as_deref(), Some("starting" | "looking"))).await;
+    sleep(Duration::from_secs(5)).await;
+    let mut asks = b.why();
+    if asks.is_none() {
+        while events.try_recv().is_ok() {}
+        b.machine.act(Action::Solve).await.unwrap();
+        let run = ended(&mut events).await;
+        asks = run.problem.map(|p| p.code);
+        assert_eq!(run.outcome == Outcome::Done, b.world.lock().cube.unwrap().is_solved());
+        assert!(run.outcome == Outcome::Done || asks.is_some());
+    }
+    After { turning, asks, left, known }
+}
+
+/// Just off square, the corners of a side begin to cover the stickers beside it. Near the middle of a turn they hide
+/// the most lines. And a corner tip that is almost 20° off can look like a claw. With these cubes that matters.
+#[tokio::test(start_paused = true)]
+async fn a_power_cut_at_a_bad_angle_leaves_nothing_to_do() {
+    use Face::{F, L, R, U};
+    for (tips, cube, way, text, side, from, to) in [
+        (Tips::Claw, "LUFFUBULFLDLFRLFFBBDULFRUFDRLRRDUURRDDRBLBBBFDRBUBUDDL", (U, F), "U2", U, 80.0, 81.5),
+        (Tips::Claw, "LRRDUFUUFDUBDRBUBDFRLDFLFUFRLRLDRLUBBFLLLRBFDUFUDBBRBD", (U, F), "L2", L, 46.0, 48.0),
+        (
+            Tips::Corner,
+            "BBRUUFUUBLLULRFRRFLLDUFDDBBFDUFDDUULDBBLLRLRRFRRDBBDFF",
+            (L, U),
+            "R'",
+            R,
+            -67.0,
+            -66.0,
+        ),
+    ] {
+        let (action, when) = (Action::Turns { text: text.into() }, Cut::Between(side, from, to));
+        let it = cut(tips, cube.parse().unwrap(), way, action, when).await;
+        println!("{text}, {when:?}: {:.1?}", it.left.turning);
+        assert_eq!(it.asks, None, "{tips:?}, {text}, {when:?}");
+    }
+}
+
+/// `CUTS` in all, shared by `PARTS` programs that each have their own `PART`. `SEED` repeats a round, `TIPS=corner`
+/// takes those, and `FROM` and `TO` choose other milliseconds after the motors went on.
+#[tokio::test(start_paused = true)]
+#[ignore = "takes minutes: cargo test -p twist-server --test switch -- --ignored --nocapture random_moment"]
+async fn a_power_cut_at_a_random_moment_leaves_nothing_to_do() {
+    let from_env =
+        |name: &str, usual: u64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(usual);
+    let (tips, lasts) = match std::env::var("TIPS").as_deref() {
+        Ok("corner") => (Tips::Corner, 26_000),
+        _ => (Tips::Claw, 4000),
+    };
+    let seed = from_env("SEED", rand::rng().random_range(0..1_000_000));
+    let ways: Vec<_> = twist_vision::orientation::all().collect();
+    let (mut asked, mut seen, mut over) = (0, 0, 0);
+    for n in (from_env("PART", 0)..from_env("CUTS", 40)).step_by(from_env("PARTS", 1) as usize) {
+        let rng = &mut StdRng::seed_from_u64(seed.wrapping_mul(1_000_003).wrapping_add(n));
+        let (cube, way) = (scrambled(rng), ways[rng.random_range(0..ways.len())]);
+        let after = Duration::from_millis(rng.random_range(from_env("FROM", 0)..from_env("TO", lasts)));
+        let it = cut(tips, cube, way, Action::Solve, Cut::After(after)).await;
+        over += u32::from(!it.turning);
+        seen += 1;
+        if let Some(why) = it.asks {
+            asked += 1;
+            println!(
+                "cut {n}, {tips:?}, lying {way:?}, after {after:?}: {why}, sides at {:.1?}",
+                it.left.turning
+            );
+            println!("  {} instead of {}", it.left.cube.unwrap(), it.known);
+        }
+    }
+    println!(
+        "seed {seed}, {tips:?}: {asked} of {seen} cuts left something to do, {over} came after the last turn"
+    );
+    assert_eq!(asked, 0);
 }
