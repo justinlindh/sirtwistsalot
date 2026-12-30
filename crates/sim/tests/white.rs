@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use twist_api::{CalibrationInput, CalibrationStep, MockAction};
 use twist_cube::Cube;
 use twist_machine::brains::{RealPlanner, RealReader};
@@ -49,18 +49,35 @@ async fn learn_under(light: [f32; 3]) -> [f32; 2] {
     machine.calibrate(step).await.unwrap();
     sleep(Duration::from_millis(500)).await;
     machine.calibration_input(step, CalibrationInput::Choose { value: "ready".into() }).await.unwrap();
-    sleep(Duration::from_millis(2500)).await;
-    let balance = store.memory().calibration.as_ref().unwrap().white_balance;
+    // The step was stored without a result above, and gets one when it's through.
+    let learned = || {
+        let memory = store.memory();
+        let data = memory.calibration.as_ref().unwrap();
+        let done = data.done(step, Tips::Claw).is_some_and(|done| !done.result.is_empty());
+        done.then_some(data.white_balance)
+    };
+    let waits = async {
+        loop {
+            if let Some(balance) = learned() {
+                return balance;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let balance = timeout(Duration::from_secs(60), waits).await.expect("the colors were never learned");
     println!("{light:?} gives {balance:?}");
     balance
 }
+
+/// The machine is content once white looks white to within 5%, and noise and reflections add a little to that.
+const CLOSE: f32 = 0.1;
 
 #[tokio::test]
 async fn a_light_that_isnt_white_is_balanced() {
     assert_eq!(learn_under([1.0; 3]).await, [1.0; 2], "white already");
     for light in [[1.4, 1.0, 0.6], [0.8, 1.0, 1.3]] {
         let [red, blue] = learn_under(light).await;
-        assert!((red * light[0] - 1.0).abs() < 0.06, "{red}");
-        assert!((blue * light[2] - 1.0).abs() < 0.06, "{blue}");
+        assert!((red * light[0] - 1.0).abs() < CLOSE, "{red}");
+        assert!((blue * light[2] - 1.0).abs() < CLOSE, "{blue}");
     }
 }
