@@ -69,14 +69,19 @@ test('the machine follows the smart cube with one tap, until it is stopped', asy
   standIn.machine.setSmartCubes({ connected: [CUBE] });
   // Right beside the cube that it is about.
   await expect(page.getByRole('region', { name: 'Smart cube' }).getByRole('button', { name: 'Puppet' })).toBeEnabled();
+  // Puppet ends by itself after half a minute without a turn, which must not pass faster than for the page.
+  standIn.machine.mock({ kind: 'speed', factor: 1 });
   await puppet.click();
   const [hand, inside] = [page.getByTestId('puppet-hand'), page.getByTestId('puppet-inside')];
   const status = page.getByRole('region', { name: 'Puppet' }).getByRole('status');
   await expect(status).toHaveText(/Both are alike/);
+  // It stays behind until that was seen, however slowly the page is drawn.
+  standIn.machine.mock({ kind: 'speed', factor: 0.1 });
   standIn.machine.smartTurns(turns("R U R' F2 D L"));
   const there = applyTurns(SOLVED, turns("R U R' F2 D L"));
   await expect(hand).toHaveAttribute('data-cube', there);
-  await expect(status).toHaveText(/[2-5] turns behind/);
+  await expect(status).toHaveText(/[2-6] turns behind/);
+  standIn.machine.mock({ kind: 'speed', factor: 1 });
   await expect(inside).toHaveAttribute('data-cube', there);
   await expect(status).toHaveText(/Both are alike/);
 
