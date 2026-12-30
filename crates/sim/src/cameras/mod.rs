@@ -31,7 +31,7 @@ pub const WIDTH: usize = 1152;
 pub const HEIGHT: usize = 648;
 const PREVIEW_WIDTH: usize = 640;
 const PREVIEW_HEIGHT: usize = 360;
-const PREVIEW_EVERY: Duration = Duration::from_millis(100);
+const PREVIEW_EVERY: Duration = Duration::from_millis(50);
 /// The longest exposure of a live picture, in microseconds.
 const LONGEST_PREVIEW: f32 = 60_000.0;
 const PREVIEW_QUALITY: u8 = 82;

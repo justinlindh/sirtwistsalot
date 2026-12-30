@@ -551,7 +551,7 @@ The page for daily use.
 - **Turn faces** has 18 buttons, for each face clockwise, counterclockwise and half.
 - **Race it** has the levels with their times, one cube or two, and a clock to start and stop with a tap.
 - **Duel** asks for two names, if somebody wants to give any. From then on the page shows the score, what to do next, and a large clock for each of the two (section 4.13). If the machine is used for something else between two rounds, the page shows that.
-- **Puppet** stands beside the small cube while that is in somebody's hand. It takes one tap (section 4.12). From then on the page shows two cubes of the same size and nothing else, both with white up and green in front: the one in the hand, and the one in the machine. A small check mark says that they are alike. If the machine is behind for more than a moment, the number of turns stands there instead. On a phone one is below the other, and both are in view.
+- **Puppet** stands beside the small cube while that is in somebody's hand. It takes one tap (section 4.12). From then on the page shows two cubes of the same size, both with white up and green in front: the one in the hand, and the one in the machine. Below them are the live pictures of both cameras, and nothing else. A small check mark says that they are alike. If the machine is behind for more than a moment, the number of turns stands there instead. On a phone the pictures are one below the other. Cubes and pictures are all in view without scrolling.
 - A repeated solve shows its turns as they were written, which motors turn, and who worked the turns out. Its cube is held as the person held it, and turns as a whole where they turned it.
 - The bottom strip shows the turn list, the current turn and the time each stage took. After a run it shows the total, and a link to the run.
 - A failed run shows one plain sentence about what happened and what to do next.
@@ -873,7 +873,7 @@ JSON. The TypeScript types are generated from the Rust ones, and a test fails if
 | `POST /api/stop` | Stop |
 | `POST /api/read` | Read the cube without moving |
 | `PUT /api/reading/stickers` | Correct a reading |
-| `GET /api/cameras/{top,lower}/stream` | Live picture, as MJPEG |
+| `GET /api/cameras/{top,lower}/stream` | Live picture, as MJPEG, at most about 20 a second |
 | `GET /api/cameras/{top,lower}/last/{short,long,merged}` | Pictures from the last reading |
 | `POST /api/lights` | Lights on for a limited time |
 | `GET`, `PUT /api/settings`, `GET /api/settings/schema` | Settings and their definitions |
